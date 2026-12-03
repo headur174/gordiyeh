@@ -20,7 +20,10 @@ import {
   ShoppingBag,
   Percent,
   RefreshCw,
-  Scale
+  Scale,
+  Plus,
+  X,
+  Check,
 } from 'lucide-react';
 
 interface CampaignSimulatorViewProps {
@@ -28,6 +31,7 @@ interface CampaignSimulatorViewProps {
   products: CanonicalProduct[];
   currency: Currency;
   onSendCampaignToApproval: (campaignTitle: string, discount: number, expectedProfit: number) => void;
+  onAddEvent?: (event: CalendarEvent) => Promise<void> | void;
 }
 
 export type CampaignMode = 
@@ -42,9 +46,19 @@ export const CampaignSimulatorView: React.FC<CampaignSimulatorViewProps> = ({
   products,
   currency,
   onSendCampaignToApproval,
+  onAddEvent,
 }) => {
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'SIMULATOR' | 'PLANNER' | 'AB_TEST'>('SIMULATOR');
+  const [isAddCampaignOpen, setIsAddCampaignOpen] = useState(false);
+  const [campTitle, setCampTitle] = useState('');
+  const [campDateStr, setCampDateStr] = useState('');
+  const [campDaysRemaining, setCampDaysRemaining] = useState(14);
+  const [campTargetRev, setCampTargetRev] = useState(45000000);
+  const [campReadiness, setCampReadiness] = useState(70);
+  const [campMissingText, setCampMissingText] = useState('تامین موجودی کالاهای کلیدی\nآماده‌سازی بنر هدر و لندینگ کمپین');
+  const [campSuggestedAction, setCampSuggestedAction] = useState('اجرای تخفیف پلکانی با باندل هدیه');
+  const [campNotice, setCampNotice] = useState<string | null>(null);
 
   // Strategy Mode Selector
   const [campaignMode, setCampaignMode] = useState<CampaignMode>('STANDARD');
@@ -246,37 +260,57 @@ export const CampaignSimulatorView: React.FC<CampaignSimulatorViewProps> = ({
           </div>
         </div>
 
-        {/* Sub Navigation */}
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[var(--bg-main)] rounded-xl border border-[var(--border-color)] text-xs w-full lg:w-auto">
-          <button
-            onClick={() => setActiveTab('SIMULATOR')}
-            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              activeTab === 'SIMULATOR' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <Play className="w-3.5 h-3.5" />
-            شبیه‌ساز ۵ حالته سود
-          </button>
-          <button
-            onClick={() => setActiveTab('PLANNER')}
-            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              activeTab === 'PLANNER' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            تقویم رویدادها (یلدا / نوروز)
-          </button>
-          <button
-            onClick={() => setActiveTab('AB_TEST')}
-            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-              activeTab === 'AB_TEST' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <Split className="w-3.5 h-3.5" />
-            آزمون A/B هوشمند
-          </button>
+        {/* Sub Navigation + Add Campaign Button */}
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          {onAddEvent && (
+            <button
+              type="button"
+              onClick={() => setIsAddCampaignOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>افزودن کمپین جدید</span>
+            </button>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[var(--bg-main)] rounded-xl border border-[var(--border-color)] text-xs">
+            <button
+              onClick={() => setActiveTab('SIMULATOR')}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'SIMULATOR' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              شبیه‌ساز ۵ حالته سود
+            </button>
+            <button
+              onClick={() => setActiveTab('PLANNER')}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'PLANNER' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              تقویم رویدادها (یلدا / نوروز)
+            </button>
+            <button
+              onClick={() => setActiveTab('AB_TEST')}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'AB_TEST' ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Split className="w-3.5 h-3.5" />
+              آزمون A/B هوشمند
+            </button>
+          </div>
         </div>
       </div>
+
+      {campNotice && (
+        <div className="px-4 py-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{campNotice}</span>
+        </div>
+      )}
 
       {/* View: Simulator */}
       {activeTab === 'SIMULATOR' && (
@@ -871,6 +905,152 @@ export const CampaignSimulatorView: React.FC<CampaignSimulatorViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {/* Add New Campaign Modal */}
+      {isAddCampaignOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 overflow-y-auto"
+          onClick={() => setIsAddCampaignOpen(false)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!campTitle.trim()) return;
+              const newEvent: CalendarEvent = {
+                id: `evt_${Date.now()}`,
+                name: campTitle.trim(),
+                nameFa: campTitle.trim(),
+                dateStr: campDateStr.trim() || 'به‌زودی',
+                daysRemaining: Math.max(0, Number(campDaysRemaining) || 0),
+                icon: '🎯',
+                readinessScore: Math.min(100, Math.max(0, Number(campReadiness) || 65)),
+                missingItems: campMissingText
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+                activeCampaignsCount: 1,
+                targetRevenue: Math.max(1000000, Number(campTargetRev) || 25000000),
+                suggestedAction: campSuggestedAction.trim() || 'بررسی کالاهای پرفروش و تنظیم تخفیف پلکانی',
+              };
+              await onAddEvent?.(newEvent);
+              setIsAddCampaignOpen(false);
+              setCampTitle('');
+              setCampDateStr('');
+              setActiveTab('PLANNER');
+              setCampNotice(`کمپین «${newEvent.nameFa}» به تقویم کمپین‌ها اضافه شد.`);
+              setTimeout(() => setCampNotice(null), 3500);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl my-auto"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
+              <h3 className="text-sm font-bold text-[var(--text-main)]">افزودن کمپین / رویداد جدید</h3>
+              <button
+                type="button"
+                onClick={() => setIsAddCampaignOpen(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">عنوان کمپین یا مناسبت *</label>
+                <input
+                  type="text"
+                  required
+                  value={campTitle}
+                  onChange={(e) => setCampTitle(e.target.value)}
+                  placeholder="مثلاً: جشنواره فروش ویژه فصل بهار"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">تاریخ اجرا</label>
+                <input
+                  type="text"
+                  value={campDateStr}
+                  onChange={(e) => setCampDateStr(e.target.value)}
+                  placeholder="مثلاً: ۲۵ فروردین"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">روز مانده تا شروع</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={campDaysRemaining}
+                  onChange={(e) => setCampDaysRemaining(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">هدف فروش (تومان)</label>
+                <input
+                  type="number"
+                  min={100000}
+                  value={campTargetRev}
+                  onChange={(e) => setCampTargetRev(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">درصد آمادگی فعلی</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={campReadiness}
+                  onChange={(e) => setCampReadiness(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">موارد چک‌لیست / نواقص (هر خط یک مورد)</label>
+                <textarea
+                  rows={2}
+                  value={campMissingText}
+                  onChange={(e) => setCampMissingText(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">اقدام پیشنهادی اجرا</label>
+                <input
+                  type="text"
+                  value={campSuggestedAction}
+                  onChange={(e) => setCampSuggestedAction(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-color)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddCampaignOpen(false)}
+                className="px-4 py-2 rounded border border-[var(--border-color)] text-[var(--text-muted)] font-semibold cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>ثبت کمپین</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

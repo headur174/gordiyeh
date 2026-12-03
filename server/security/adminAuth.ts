@@ -413,7 +413,7 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
 
   // First-run claim UI ONLY outside production when no env ADMIN_PASSWORD and no claimed DB hash exist yet
   if (!isProduction() && !adminPassword && !getClaimedAdminRecord()) {
-    res.status(200).type("html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
+    res.status(200).type("text/html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
     return;
   }
 
@@ -450,6 +450,8 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["GET"], "/products"),
   rule(["GET"], `/products/${SEG}`),
   rule(["GET"], `/products/${SEG}/videos`),
+  rule(["POST"], `/products/${SEG}/discover-media`),
+  rule(["POST"], "/a11y/tts"),
   rule(["GET"], `/orders/track/${SEG}`),
   rule(["GET"], "/settings/store-features"),
   rule(["GET"], "/site-config"),

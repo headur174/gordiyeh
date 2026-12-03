@@ -45,7 +45,12 @@ const VisualThemeModal = React.lazy(() => import('./components/VisualThemeModal'
 const ManualTasksView = React.lazy(() => import('./components/ManualTasksView').then(m => ({ default: m.ManualTasksView })));
 const SiteVisualEditor = React.lazy(() => import('./components/storefront/SiteVisualEditor').then(m => ({ default: m.SiteVisualEditor })));
 const VisualCmsStudio = React.lazy(() => import('./components/admin/VisualCmsStudio').then(m => ({ default: m.VisualCmsStudio })));
+const WpSectionCodeStudio = React.lazy(() => import('./components/admin/WpSectionCodeStudio').then(m => ({ default: m.WpSectionCodeStudio })));
 const AdminSettingsView = React.lazy(() => import('./components/AdminSettingsView').then(m => ({ default: m.AdminSettingsView })));
+const WpThemesPanel = React.lazy(() => import('./components/admin/WpThemesPanel').then(m => ({ default: m.WpThemesPanel })));
+const WpElementorStudio = React.lazy(() => import('./components/admin/WpElementorStudio').then(m => ({ default: m.WpElementorStudio })));
+const WpPluginsPanel = React.lazy(() => import('./components/admin/WpPluginsPanel').then(m => ({ default: m.WpPluginsPanel })));
+const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPanel').then(m => ({ default: m.WpRankMathPanel })));
 
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
@@ -93,6 +98,35 @@ export default function App() {
 
   // Supervisor Tab State
   const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+  const [cmsCreateTrigger, setCmsCreateTrigger] = useState<{ kind: 'article' | 'page'; seq: number }>({
+    kind: 'article',
+    seq: 0,
+  });
+  const [cmsNavResetSeq, setCmsNavResetSeq] = useState<number>(0);
+
+  const handleSupervisorTabChange = (nextTab: string) => {
+    setActiveTab(nextTab);
+    setCmsNavResetSeq((s) => s + 1);
+  };
+
+  const handleQuickCreateDocument = (kind: 'article' | 'page') => {
+    setCurrentView('SUPERVISOR');
+    setActiveTab(kind === 'article' ? 'cms_posts' : 'cms_pages');
+    setCmsCreateTrigger((prev) => ({ kind, seq: prev.seq + 1 }));
+  };
+
+  const getCmsSectionFromTab = (
+    tab: string
+  ): 'dashboard' | 'posts' | 'pages' | 'media' | 'appearance' | 'tools' | null => {
+    if (tab === 'cms' || tab === 'cms_dashboard') return 'dashboard';
+    if (tab === 'cms_posts') return 'posts';
+    if (tab === 'cms_pages') return 'pages';
+    if (tab === 'cms_media') return 'media';
+    if (tab === 'cms_appearance') return 'appearance';
+    if (tab === 'cms_tools') return 'tools';
+    return null;
+  };
+
   const [currency, setCurrency] = useState<Currency>('TOMAN');
   const [marketMode, setMarketMode] = useState<MarketMode>('IRAN');
   const [autopilotActive, setAutopilotActive] = useState<boolean>(true);
@@ -329,7 +363,8 @@ export default function App() {
           if (d.automationMatrix) setAutomationMatrix(d.automationMatrix);
           if (Array.isArray(d.approvals)) setApprovals(d.approvals);
           if (Array.isArray(d.decisionLogs)) setDecisionLogs(d.decisionLogs);
-          if (Array.isArray(d.calendarEvents) && d.calendarEvents.length > 0) setEvents(d.calendarEvents);
+          const evs = d.calendarEvents || d.events;
+          if (Array.isArray(evs) && evs.length > 0) setEvents(evs);
           if (d.financialSummary || d.summary) setSummary(d.financialSummary || d.summary);
           if (Array.isArray(d.manualTasks) && d.manualTasks.length > 0) {
             setManualTasks(d.manualTasks);
@@ -746,9 +781,50 @@ export default function App() {
     }).catch(() => {});
   };
 
-  // Supplier Status Handler
+  const handleAddProduct = (newProduct: CanonicalProduct) => {
+    setProducts(prev => [newProduct, ...prev]);
+    fetch('/api/products', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newProduct),
+    }).catch(() => {});
+  };
+
+  const handleUpdateProduct = (updatedProduct: CanonicalProduct) => {
+    setProducts(prev => prev.map(p => (p.id === updatedProduct.id ? updatedProduct : p)));
+    fetch(`/api/products/${updatedProduct.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedProduct),
+    }).catch(() => {});
+  };
+
+  // Supplier Status & Creation Handlers
   const handleToggleSupplierStatus = (supplierId: string, newStatus: Supplier['status']) => {
     setSuppliers(prev => prev.map(s => s.id === supplierId ? { ...s, status: newStatus } : s));
+    fetch(`/api/admin/suppliers/${supplierId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: newStatus }),
+    }).catch(() => {});
+  };
+
+  const handleAddSupplier = async (newSupplier: Supplier) => {
+    setSuppliers(prev => [newSupplier, ...prev]);
+    await fetch('/api/admin/suppliers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newSupplier),
+    }).catch(() => {});
+  };
+
+  const handleAddCampaignEvent = async (newEvent: CalendarEvent) => {
+    setEvents(prev => [newEvent, ...prev]);
+    await fetch('/api/admin/campaigns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newEvent),
+    }).catch(() => {});
   };
 
   // Campaign to Approval Queue
@@ -825,18 +901,17 @@ export default function App() {
       {/* War Room Alert Banner */}
       {themeConfig.warRoomMode && (
         <div className="relative z-50 bg-gradient-to-r from-[#1E4635] via-[#2D6A4F] to-amber-700 text-[#F7F3EA] px-4 py-1.5 text-center text-xs font-bold flex items-center justify-center gap-2 shadow-lg">
-          <span className="w-2 h-2 rounded-full bg-white animate-ping shrink-0" />
           <span>حالت اتاق جنگ بازرگانی (War Room Presentation Active) • پایش اضطراری حاشیه سود و سیگنال‌های زنده رقبا</span>
         </div>
       )}
 
-      {/* Supervisor Navigation Header (Command Center top bar) */}
-      {currentView === 'SUPERVISOR' && (
+      {/* Supervisor Navigation Header & WordPress Admin Shell vs Full Storefront */}
+      {currentView === 'SUPERVISOR' ? (
         <Navigation
           currentView={currentView}
           onViewChange={setCurrentView}
           activeTab={activeTab}
-          onTabChange={setActiveTab}
+          onTabChange={handleSupervisorTabChange}
           pendingApprovalsCount={pendingApprovalsCount}
           pendingManualTasksCount={pendingManualTasksCount}
           networkMode={networkMode}
@@ -852,7 +927,171 @@ export default function App() {
             setSiteConfig(loadSiteConfig());
             setIsSiteEditorOpen(true);
           }}
-        />
+          onQuickCreateDocument={handleQuickCreateDocument}
+        >
+          <main className="flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
+            <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری ماژول مدیریت..." />}>
+              {activeTab === 'briefing' && (
+                <DailyBriefing
+                  summary={summary}
+                  pendingApprovals={approvals}
+                  onNavigateToTab={handleSupervisorTabChange}
+                  onQuickApproveFirst={() => {
+                    if (approvals[0]) handleApprove(approvals[0].id);
+                  }}
+                />
+              )}
+
+              {activeTab === 'manual_tasks' && (
+                <ManualTasksView
+                  tasks={manualTasks}
+                  onCompleteTask={handleCompleteManualTask}
+                  onCancelTask={handleCancelManualTask}
+                  onAddTask={handleAddManualTask}
+                />
+              )}
+
+              {activeTab === 'approvals' && (
+                <ApprovalQueueView
+                  approvals={approvals}
+                  onApprove={handleApprove}
+                  onReject={handleReject}
+                  onEditAndApprove={handleEditAndApprove}
+                  onApproveAndRememberRule={handleApproveAndRememberRule}
+                />
+              )}
+
+              {activeTab === 'rules' && (
+                <RuleEngineView
+                  rules={rules}
+                  automationMatrix={automationMatrix}
+                  onUpdateRuleThreshold={handleUpdateRuleThreshold}
+                  onToggleRule={handleToggleRule}
+                  onUpdateAutomationMatrix={handleUpdateAutomationMatrix}
+                  onAddNewRule={handleAddNewRule}
+                />
+              )}
+
+              {activeTab === 'catalog' && (
+                <CatalogBrainView
+                  products={products}
+                  currency={currency}
+                  onExplainProduct={setExplainingProduct}
+                  onSwitchSupplierOffer={handleSwitchSupplierOffer}
+                  onToggleKillList={handleToggleKillList}
+                  onRepriceProduct={handleRepriceProduct}
+                  onAddProduct={handleAddProduct}
+                  onUpdateProduct={handleUpdateProduct}
+                />
+              )}
+
+              {getCmsSectionFromTab(activeTab) && (
+                <VisualCmsStudio
+                  products={products}
+                  headlessShell
+                  activeSection={getCmsSectionFromTab(activeTab) || 'dashboard'}
+                  onSectionChange={(sec) => {
+                    const map: Record<string, string> = {
+                      dashboard: 'cms_dashboard',
+                      posts: 'cms_posts',
+                      pages: 'cms_pages',
+                      media: 'cms_media',
+                      appearance: 'cms_appearance',
+                      tools: 'cms_tools',
+                    };
+                    setActiveTab(map[sec] || 'cms_dashboard');
+                  }}
+                  createTrigger={cmsCreateTrigger}
+                  navResetSeq={cmsNavResetSeq}
+                />
+              )}
+
+              {activeTab === 'themes' && (
+                <WpThemesPanel
+                  onOpenCustomizer={() => {
+                    setSiteConfig(loadSiteConfig());
+                    setIsSiteEditorOpen(true);
+                  }}
+                  onOpenElementor={() => handleSupervisorTabChange('elementor')}
+                  onOpenThemeModal={() => setIsThemeModalOpen(true)}
+                />
+              )}
+
+              {activeTab === 'elementor' && (
+                <WpElementorStudio onOpenStorefront={() => setCurrentView('STOREFRONT')} />
+              )}
+
+              {activeTab === 'plugins' && (
+                <WpPluginsPanel onNavigateTab={handleSupervisorTabChange} />
+              )}
+
+              {activeTab === 'rank_math' && (
+                <WpRankMathPanel products={products} onNavigateTab={handleSupervisorTabChange} />
+              )}
+
+              {activeTab === 'settings' && (
+                <AdminSettingsView onPreviewLoader={() => setIsLoaderPreview(true)} />
+              )}
+
+              {activeTab === 'suppliers' && (
+                <SuppliersView
+                  suppliers={suppliers}
+                  onToggleSupplierStatus={handleToggleSupplierStatus}
+                  onAddSupplier={handleAddSupplier}
+                />
+              )}
+
+              {activeTab === 'campaigns' && (
+                <CampaignSimulatorView
+                  events={events}
+                  products={products}
+                  currency={currency}
+                  onSendCampaignToApproval={handleSendCampaignToApproval}
+                  onAddEvent={handleAddCampaignEvent}
+                />
+              )}
+
+              {activeTab === 'decisions' && (
+                <DecisionLogView
+                  logs={decisionLogs}
+                />
+              )}
+
+              {activeTab === 'ask' && (
+                <AskCommerceView
+                  summary={summary}
+                  networkMode={networkMode}
+                  onSendActionToApproval={handleSendActionToApproval}
+                />
+              )}
+
+              {activeTab === 'security' && (
+                <SecurityAndCocaView />
+              )}
+
+              {activeTab === 'builder' && (
+                <WpSectionCodeStudio />
+              )}
+            </React.Suspense>
+          </main>
+        </Navigation>
+      ) : (
+        <main className="flex-1 w-full p-0 max-w-full">
+          <StorefrontView
+            products={products}
+            currency={currency}
+            onOrderCreated={handleOrderCreated}
+            onSwitchToSupervisor={() => {
+              setCurrentView('SUPERVISOR');
+              setActiveTab('approvals');
+            }}
+            onSwitchSupplierOffer={handleSwitchSupplierOffer}
+            networkMode={networkMode}
+            onNetworkModeChange={handleNetworkModeChange}
+            pendingApprovalsCount={pendingApprovalsCount}
+            pendingManualTasksCount={pendingManualTasksCount}
+          />
+        </main>
       )}
 
       {/* Branded Initial Transition Loader (smoothly fades as soon as bootstrap settles, or stays open in preview mode) */}
@@ -870,126 +1109,6 @@ export default function App() {
           )}
         </>
       )}
-
-      {/* Main Container */}
-      <main className={`flex-1 w-full ${currentView === 'STOREFRONT' ? 'p-0 max-w-full' : 'max-w-7xl mx-auto p-4 sm:p-6 lg:p-8'}`}>
-        {/* VIEW 1: Full Customer Storefront (ویترین مشتری ۰ تا ۱۰۰ بدون هدرهای تکراری) */}
-        {currentView === 'STOREFRONT' && (
-          <StorefrontView
-            products={products}
-            currency={currency}
-            onOrderCreated={handleOrderCreated}
-            onSwitchToSupervisor={() => {
-              setCurrentView('SUPERVISOR');
-              setActiveTab('approvals');
-            }}
-            onSwitchSupplierOffer={handleSwitchSupplierOffer}
-            networkMode={networkMode}
-            onNetworkModeChange={handleNetworkModeChange}
-            pendingApprovalsCount={pendingApprovalsCount}
-            pendingManualTasksCount={pendingManualTasksCount}
-          />
-        )}
-
-        {/* VIEW 2: Supervisor Commerce OS Brain & Admin Modules (Lazy Code-Split) */}
-        {currentView === 'SUPERVISOR' && (
-          <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری ماژول مدیریت..." />}>
-            {activeTab === 'briefing' && (
-              <DailyBriefing
-                summary={summary}
-                pendingApprovals={approvals}
-                onNavigateToTab={setActiveTab}
-                onQuickApproveFirst={() => {
-                  if (approvals[0]) handleApprove(approvals[0].id);
-                }}
-              />
-            )}
-
-            {activeTab === 'manual_tasks' && (
-              <ManualTasksView
-                tasks={manualTasks}
-                onCompleteTask={handleCompleteManualTask}
-                onCancelTask={handleCancelManualTask}
-                onAddTask={handleAddManualTask}
-              />
-            )}
-
-            {activeTab === 'approvals' && (
-              <ApprovalQueueView
-                approvals={approvals}
-                onApprove={handleApprove}
-                onReject={handleReject}
-                onEditAndApprove={handleEditAndApprove}
-                onApproveAndRememberRule={handleApproveAndRememberRule}
-              />
-            )}
-
-            {activeTab === 'rules' && (
-              <RuleEngineView
-                rules={rules}
-                automationMatrix={automationMatrix}
-                onUpdateRuleThreshold={handleUpdateRuleThreshold}
-                onToggleRule={handleToggleRule}
-                onUpdateAutomationMatrix={handleUpdateAutomationMatrix}
-                onAddNewRule={handleAddNewRule}
-              />
-            )}
-
-            {activeTab === 'catalog' && (
-              <CatalogBrainView
-                products={products}
-                currency={currency}
-                onExplainProduct={setExplainingProduct}
-                onSwitchSupplierOffer={handleSwitchSupplierOffer}
-                onToggleKillList={handleToggleKillList}
-                onRepriceProduct={handleRepriceProduct}
-              />
-            )}
-
-            {activeTab === 'cms' && (
-              <VisualCmsStudio products={products} />
-            )}
-
-            {activeTab === 'settings' && (
-              <AdminSettingsView onPreviewLoader={() => setIsLoaderPreview(true)} />
-            )}
-
-            {activeTab === 'suppliers' && (
-              <SuppliersView
-                suppliers={suppliers}
-                onToggleSupplierStatus={handleToggleSupplierStatus}
-              />
-            )}
-
-            {activeTab === 'campaigns' && (
-              <CampaignSimulatorView
-                events={events}
-                products={products}
-                currency={currency}
-                onSendCampaignToApproval={handleSendCampaignToApproval}
-              />
-            )}
-
-            {activeTab === 'decisions' && (
-              <DecisionLogView
-                logs={decisionLogs}
-              />
-            )}
-
-            {activeTab === 'ask' && (
-              <AskCommerceView
-                summary={summary}
-                networkMode={networkMode}
-                onSendActionToApproval={handleSendActionToApproval}
-              />
-            )}
-
-            {activeTab === 'security' && (
-              <SecurityAndCocaView />
-            )}
-          </React.Suspense>
-        )}
-      </main>
 
       {/* Visual Personalization & Theme Modal */}
       {isThemeModalOpen && (
@@ -1024,13 +1143,6 @@ export default function App() {
             onClose={() => setExplainingProduct(null)}
           />
         </React.Suspense>
-      )}
-
-      {/* Supervisor Footer (Storefront has its own rich footer) */}
-      {currentView === 'SUPERVISOR' && (
-        <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)] py-4 px-4 text-center text-xs text-[var(--text-muted)]">
-          GORDIYEH Commerce OS • سیستم عامل هوشمند و ویترین فروشگاه مهندسی گُردیه • پنل نظارت و اتوماسیون بازرگانی
-        </footer>
       )}
     </div>
   );

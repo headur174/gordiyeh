@@ -1,30 +1,30 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { CanonicalProduct, Currency } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
 import { VirtualList } from './VirtualList';
-import { 
-  Sparkles, 
-  HelpCircle, 
-  Layers, 
-  RefreshCw, 
-  AlertTriangle, 
-  CheckCircle2, 
-  EyeOff, 
-  TrendingUp, 
-  Package, 
-  Truck, 
-  ShieldCheck, 
+import { scoreRankMathProduct } from './admin/WpRankMathPanel';
+import {
+  Sparkles,
+  HelpCircle,
+  RefreshCw,
+  CheckCircle2,
+  EyeOff,
+  Truck,
+  ShieldCheck,
   Search,
   Zap,
-  Tag,
   Building2,
-  Filter,
   X,
   RotateCcw,
-  SlidersHorizontal,
   ArrowUpDown,
   Edit3,
-  Check
+  Check,
+  Plus,
+  Save,
+  Package,
+  Table2,
+  LayoutGrid,
+  TrendingUp,
 } from 'lucide-react';
 
 interface CatalogBrainViewProps {
@@ -34,19 +34,15 @@ interface CatalogBrainViewProps {
   onSwitchSupplierOffer: (productId: string, offerId: string) => void;
   onToggleKillList: (productId: string) => void;
   onRepriceProduct: (productId: string, newPrice: number) => void;
+  onAddProduct?: (product: CanonicalProduct) => void;
+  onUpdateProduct?: (product: CanonicalProduct) => void;
 }
 
 const STORAGE_KEY = 'commerce_os_catalog_filters';
 
-// Helper to read initial filters from URL search params or fallback to localStorage
 function getInitialFilters() {
-  let urlParams: URLSearchParams | null = null;
   if (typeof window !== 'undefined') {
-    urlParams = new URLSearchParams(window.location.search);
-  }
-
-  // 1. Try URL parameters first
-  if (urlParams) {
+    const urlParams = new URLSearchParams(window.location.search);
     const q = urlParams.get('q');
     const status = urlParams.get('status') as 'ALL' | 'PUBLISHED' | 'KILL_LIST' | 'WINNERS' | null;
     const supplier = urlParams.get('supplier');
@@ -55,15 +51,16 @@ function getInitialFilters() {
     if (q !== null || status !== null || supplier !== null || sort !== null) {
       return {
         searchTerm: q || '',
-        statusFilter: (status === 'PUBLISHED' || status === 'KILL_LIST' || status === 'WINNERS') ? status : 'ALL',
+        statusFilter:
+          status === 'PUBLISHED' || status === 'KILL_LIST' || status === 'WINNERS' ? status : 'ALL',
         selectedSupplierId: supplier || 'ALL',
-        sortBy: (sort === 'WINNER_SCORE' || sort === 'MARGIN' || sort === 'PRICE_ASC' || sort === 'PRICE_DESC') ? sort : 'WINNER_SCORE',
+        sortBy:
+          sort === 'WINNER_SCORE' || sort === 'MARGIN' || sort === 'PRICE_ASC' || sort === 'PRICE_DESC'
+            ? sort
+            : 'WINNER_SCORE',
       };
     }
-  }
 
-  // 2. Fallback to localStorage
-  if (typeof window !== 'undefined') {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -75,18 +72,26 @@ function getInitialFilters() {
           sortBy: parsed.sortBy || 'WINNER_SCORE',
         };
       }
-    } catch (e) {
+    } catch {
       // ignore parse error
     }
   }
 
-  // 3. Default state
   return {
     searchTerm: '',
     statusFilter: 'ALL' as const,
     selectedSupplierId: 'ALL',
     sortBy: 'WINNER_SCORE' as const,
   };
+}
+
+function slugifyEn(input: string, fallback: string): string {
+  const cleaned = input
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-');
+  return cleaned || fallback;
 }
 
 export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
@@ -96,27 +101,70 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   onSwitchSupplierOffer,
   onToggleKillList,
   onRepriceProduct,
+  onAddProduct,
+  onUpdateProduct,
 }) => {
   const initial = useMemo(() => getInitialFilters(), []);
   const [searchTerm, setSearchTerm] = useState(initial.searchTerm);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'KILL_LIST' | 'WINNERS'>(initial.statusFilter);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'KILL_LIST' | 'WINNERS'>(
+    initial.statusFilter
+  );
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>(initial.selectedSupplierId);
-  const [sortBy, setSortBy] = useState<'WINNER_SCORE' | 'MARGIN' | 'PRICE_ASC' | 'PRICE_DESC'>(initial.sortBy);
+  const [sortBy, setSortBy] = useState<'WINNER_SCORE' | 'MARGIN' | 'PRICE_ASC' | 'PRICE_DESC'>(
+    initial.sortBy
+  );
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(products[0]?.id || null);
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'inventory' | 'honesty' | 'seo'>('general');
 
-  // Sync state to URL and LocalStorage
+  // Inline repricing state
+  const [isEditingPrice, setIsEditingPrice] = useState(false);
+  const [tempPrice, setTempPrice] = useState<number>(0);
+
+  // Full WooCommerce field editing draft for selected product
+  const [editDraft, setEditDraft] = useState<{
+    title: string;
+    category: string;
+    slug: string;
+    warranty: string;
+    description: string;
+    suitableFor: string;
+    notSuitableFor: string;
+    seoTitle: string;
+    seoDescription: string;
+    isFeatured: boolean;
+  } | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  // Add New Product Modal State
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newTitleEn, setNewTitleEn] = useState('');
+  const [newSku, setNewSku] = useState('');
+  const [newSlug, setNewSlug] = useState('');
+  const [newCategory, setNewCategory] = useState('کالای دیجیتال');
+  const [newRetailPrice, setNewRetailPrice] = useState(1450000);
+  const [newBaseCost, setNewBaseCost] = useState(980000);
+  const [newStock, setNewStock] = useState(25);
+  const [newSupplierName, setNewSupplierName] = useState('تأمین مرکزی تهران');
+  const [newImage, setNewImage] = useState('/assets/gordiyeh-logo.webp');
+  const [newDescription, setNewDescription] = useState('');
+  const [newNotSuitable, setNewNotSuitable] = useState('');
+  const [newSeoTitle, setNewSeoTitle] = useState('');
+  const [newSeoDesc, setNewSeoDesc] = useState('');
+  const [addError, setAddError] = useState<string | null>(null);
+
   useEffect(() => {
-    // 1. LocalStorage
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ searchTerm, statusFilter, selectedSupplierId, sortBy })
       );
-    } catch (e) {
+    } catch {
       // ignore storage quota errors
     }
 
-    // 2. URL Search Params (without page reload)
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       if (searchTerm) url.searchParams.set('q', searchTerm);
@@ -135,15 +183,14 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     }
   }, [searchTerm, statusFilter, selectedSupplierId, sortBy]);
 
-  // Repricing inline state
-  const [isEditingPrice, setIsEditingPrice] = useState(false);
-  const [tempPrice, setTempPrice] = useState<number>(0);
+  const categoriesList = useMemo(() => {
+    return Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
+  }, [products]);
 
-  // Extract list of all unique suppliers with product count
   const suppliersList = useMemo(() => {
     const map = new Map<string, { id: string; name: string; count: number }>();
-    products.forEach(p => {
-      p.supplierOffers.forEach(o => {
+    products.forEach((p) => {
+      p.supplierOffers.forEach((o) => {
         const existing = map.get(o.supplierId) || { id: o.supplierId, name: o.supplierName, count: 0 };
         existing.count += 1;
         map.set(o.supplierId, existing);
@@ -152,52 +199,79 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [products]);
 
-  // Comprehensive filtered and sorted products
   const filteredProducts = useMemo(() => {
-    return products.filter(p => {
-      // 1. Search term (Title, SKU, Category, Supplier Names)
-      const query = searchTerm.trim().toLowerCase();
-      if (query) {
-        const matchesTitle = p.title.toLowerCase().includes(query);
-        const matchesSku = p.sku.toLowerCase().includes(query);
-        const matchesCategory = p.category.toLowerCase().includes(query);
-        const matchesSupplier = p.supplierOffers.some(o => o.supplierName.toLowerCase().includes(query));
-        if (!matchesTitle && !matchesSku && !matchesCategory && !matchesSupplier) {
-          return false;
+    return products
+      .filter((p) => {
+        const query = searchTerm.trim().toLowerCase();
+        if (query) {
+          const matchesTitle = p.title.toLowerCase().includes(query);
+          const matchesSku = p.sku.toLowerCase().includes(query);
+          const matchesCategory = p.category.toLowerCase().includes(query);
+          const matchesSupplier = p.supplierOffers.some((o) =>
+            o.supplierName.toLowerCase().includes(query)
+          );
+          if (!matchesTitle && !matchesSku && !matchesCategory && !matchesSupplier) {
+            return false;
+          }
         }
-      }
 
-      // 2. Status Filter
-      if (statusFilter === 'PUBLISHED' && p.status !== 'PUBLISHED') return false;
-      if (statusFilter === 'KILL_LIST' && p.status !== 'KILL_LIST') return false;
-      if (statusFilter === 'WINNERS' && p.winnerScore <= 85) return false;
+        if (statusFilter === 'PUBLISHED' && p.status !== 'PUBLISHED') return false;
+        if (statusFilter === 'KILL_LIST' && p.status !== 'KILL_LIST') return false;
+        if (statusFilter === 'WINNERS' && p.winnerScore <= 85) return false;
 
-      // 3. Supplier Filter
-      if (selectedSupplierId !== 'ALL') {
-        const hasSupplierOffer = p.supplierOffers.some(o => o.supplierId === selectedSupplierId);
-        if (!hasSupplierOffer) return false;
-      }
+        if (categoryFilter !== 'ALL' && p.category !== categoryFilter) return false;
 
-      return true;
-    }).sort((a, b) => {
-      if (sortBy === 'WINNER_SCORE') return b.winnerScore - a.winnerScore;
-      if (sortBy === 'MARGIN') return b.dna.currentMarginPercent - a.dna.currentMarginPercent;
-      if (sortBy === 'PRICE_ASC') return a.retailPrice - b.retailPrice;
-      if (sortBy === 'PRICE_DESC') return b.retailPrice - a.retailPrice;
-      return 0;
-    });
-  }, [products, searchTerm, statusFilter, selectedSupplierId, sortBy]);
+        if (selectedSupplierId !== 'ALL') {
+          const hasSupplierOffer = p.supplierOffers.some((o) => o.supplierId === selectedSupplierId);
+          if (!hasSupplierOffer) return false;
+        }
 
-  // Synchronize selection safely so right pane never shows an out-of-filter item
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'WINNER_SCORE') return b.winnerScore - a.winnerScore;
+        if (sortBy === 'MARGIN') return b.dna.currentMarginPercent - a.dna.currentMarginPercent;
+        if (sortBy === 'PRICE_ASC') return a.retailPrice - b.retailPrice;
+        if (sortBy === 'PRICE_DESC') return b.retailPrice - a.retailPrice;
+        return 0;
+      });
+  }, [products, searchTerm, statusFilter, categoryFilter, selectedSupplierId, sortBy]);
+
   const selectedProduct = useMemo(() => {
-    return filteredProducts.find(p => p.id === selectedProductId) || filteredProducts[0] || null;
+    return filteredProducts.find((p) => p.id === selectedProductId) || filteredProducts[0] || null;
   }, [filteredProducts, selectedProductId]);
 
-  const hasActiveFilters = searchTerm !== '' || statusFilter !== 'ALL' || selectedSupplierId !== 'ALL' || sortBy !== 'WINNER_SCORE';
+  useEffect(() => {
+    if (!selectedProduct) {
+      setEditDraft(null);
+      return;
+    }
+    setIsEditingPrice(false);
+    setEditDraft({
+      title: selectedProduct.title || '',
+      category: selectedProduct.category || '',
+      slug: selectedProduct.slug || '',
+      warranty: selectedProduct.warranty || '',
+      description: selectedProduct.description || '',
+      suitableFor: selectedProduct.suitableFor || '',
+      notSuitableFor: selectedProduct.notSuitableFor || '',
+      seoTitle: selectedProduct.seoTitle || '',
+      seoDescription: selectedProduct.seoDescription || '',
+      isFeatured: Boolean(selectedProduct.isFeatured),
+    });
+  }, [selectedProduct?.id]);
+
+  const hasActiveFilters =
+    searchTerm !== '' ||
+    statusFilter !== 'ALL' ||
+    categoryFilter !== 'ALL' ||
+    selectedSupplierId !== 'ALL' ||
+    sortBy !== 'WINNER_SCORE';
 
   const handleResetFilters = () => {
     setSearchTerm('');
     setStatusFilter('ALL');
+    setCategoryFilter('ALL');
     setSelectedSupplierId('ALL');
     setSortBy('WINNER_SCORE');
   };
@@ -213,517 +287,1092 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     if (selectedProduct && tempPrice > 0) {
       onRepriceProduct(selectedProduct.id, tempPrice);
       setIsEditingPrice(false);
+      setSaveNotice('قیمت کالا بروزرسانی و ذخیره شد.');
+      setTimeout(() => setSaveNotice(null), 2500);
     }
   };
 
+  const handleSaveWooChanges = () => {
+    if (!selectedProduct || !editDraft) return;
+    const updated: CanonicalProduct = {
+      ...selectedProduct,
+      title: editDraft.title.trim() || selectedProduct.title,
+      category: editDraft.category.trim() || selectedProduct.category,
+      slug: editDraft.slug.trim() || selectedProduct.slug,
+      warranty: editDraft.warranty.trim(),
+      description: editDraft.description.trim(),
+      suitableFor: editDraft.suitableFor.trim(),
+      notSuitableFor: editDraft.notSuitableFor.trim(),
+      seoTitle: editDraft.seoTitle.trim(),
+      seoDescription: editDraft.seoDescription.trim(),
+      isFeatured: editDraft.isFeatured,
+      updatedAt: new Date().toISOString(),
+    };
+    onUpdateProduct?.(updated);
+    setSaveNotice('تغییرات ووکامرس و سئوی محصول ذخیره شد.');
+    setTimeout(() => setSaveNotice(null), 3000);
+  };
+
+  const handleCreateProductSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddError(null);
+    const cleanTitle = newTitle.trim();
+    if (cleanTitle.length < 3) {
+      setAddError('لطفاً نام محصول را حداقل با ۳ کاراکتر وارد کنید.');
+      return;
+    }
+    if (newRetailPrice <= 0 || newBaseCost <= 0) {
+      setAddError('قیمت فروش و قیمت خرید باید بزرگ‌تر از صفر باشند.');
+      return;
+    }
+
+    const id = `prod_${Date.now()}`;
+    const offerId = `off_${Date.now()}`;
+    const skuVal = (newSku.trim() || `GRD-${String(Date.now()).slice(-4)}`).toUpperCase();
+    const slugVal = slugifyEn(newSlug || newTitleEn, `product-${String(Date.now()).slice(-5)}`);
+    const marginPct = Math.round(((newRetailPrice - newBaseCost) / newRetailPrice) * 1000) / 10;
+
+    const created: CanonicalProduct = {
+      id,
+      slug: slugVal,
+      updatedAt: new Date().toISOString(),
+      title: cleanTitle,
+      titleEn: newTitleEn.trim() || slugVal.replace(/-/g, ' '),
+      description: newDescription.trim() || `${cleanTitle} با تضمین اصالت و تست سلامت پیش از ارسال`,
+      sku: skuVal,
+      category: newCategory.trim() || 'کالای دیجیتال',
+      image: newImage.trim() || '/assets/gordiyeh-logo.webp',
+      retailPrice: Number(newRetailPrice),
+      baseCost: Number(newBaseCost),
+      targetMargin: 28,
+      minMargin: 18,
+      status: 'PUBLISHED',
+      winnerScore: marginPct >= 25 ? 88 : 74,
+      confidenceScore: 84,
+      rating: 4.8,
+      ratingCount: 1,
+      warranty: '۷ روز مهلت تست فنی گُردیه',
+      seoTitle: newSeoTitle.trim() || `${cleanTitle} | گُردیه`,
+      seoDescription: newSeoDesc.trim() || `${cleanTitle} همراه با شفافیت کاربرد و ارسال سریع از فروشگاه گُردیه.`,
+      notSuitableFor: newNotSuitable.trim() || 'موارد غیرمرتبط با مشخصات استاندارد کالا',
+      keyFeatures: ['تست پیش از ارسال', 'شفافیت کامل مشخصات'],
+      evidence: ['افزوده‌شده از پنل ووکامرس محصولات'],
+      supplierOffers: [
+        {
+          id: offerId,
+          supplierId: 'sup_direct',
+          supplierName: newSupplierName.trim() || 'تأمین مرکزی تهران',
+          offerPrice: Number(newBaseCost),
+          stock: Math.max(0, Number(newStock)),
+          leadTimeHours: 24,
+          reliabilityScore: 92,
+          fulfillmentRate: 96,
+          dispatchTimeHours: 24,
+          returnRate: 1.5,
+          complaintRate: 0.8,
+          isActive: true,
+        },
+      ],
+      selectedOfferId: offerId,
+      dna: {
+        demandScore: 76,
+        competitionDensity: 'MEDIUM',
+        priceElasticity: -1.3,
+        currentMarginPercent: marginPct,
+        supplierReliability: 92,
+        returnRiskScore: 15,
+        deliveryQuality: 92,
+        seasonalityTrend: 'STABLE',
+        customerSegment: 'عمومی',
+        eventAffinity: { yalda: 55, nowruz: 65, blackFriday: 70, valentine: 45 },
+      },
+      isFeatured: false,
+      totalSold30d: 0,
+      marketMedianPrice: Math.round(Number(newRetailPrice) * 1.07),
+    };
+
+    onAddProduct?.(created);
+    setSelectedProductId(created.id);
+    setIsAddModalOpen(false);
+    setNewTitle('');
+    setNewTitleEn('');
+    setNewSku('');
+    setNewSlug('');
+    setNewDescription('');
+    setNewNotSuitable('');
+    setNewSeoTitle('');
+    setNewSeoDesc('');
+    setSaveNotice(`محصول «${created.title}» با موفقیت به کاتالوگ ووکامرس اضافه شد.`);
+    setTimeout(() => setSaveNotice(null), 3500);
+  };
+
   return (
-    <div className="space-y-6 text-right">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-4 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-sm">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Layers className="w-6 h-6 text-[var(--accent-text)] shrink-0" />
-            <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">هسته کاتالوگ و هوش محصول (Canonical Catalog & Product DNA)</h1>
+    <div className="space-y-4 text-right font-sans">
+      {/* WooCommerce Products Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
+        <div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">محصولات (ووکامرس)</h1>
+            {onAddProduct && (
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(true)}
+                className="px-3 py-1.5 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>افزودن محصول جدید</span>
+              </button>
+            )}
           </div>
-          <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-            هر محصول به عنوان هویت استاندارد (Canonical) با چند آفر از تأمین‌کنندگان مختلف و شناسنامه ژنتیکی مستقل پایش می‌شود.
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            مدیریت موجودی انبار، قیمت‌گذاری، سوئیچ بین آفر تأمین‌کنندگان و سئوی رنک مث در ساختار ووکامرس
           </p>
         </div>
 
-        {/* Quick Summary Badges */}
+        {/* View Toggle & Quick Metrics */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-muted)] font-mono">
-            کل کاتالوگ: <strong className="text-[var(--text-main)] font-bold">{products.length}</strong> کالا
-          </span>
-          <span className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-muted)] font-mono">
-            تأمین‌کنندگان فعال: <strong className="text-[var(--accent-text)] font-bold">{suppliersList.length}</strong> مرکز
-          </span>
+          <div className="flex items-center rounded border border-[var(--border-color)] bg-[var(--bg-surface)] p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                viewMode === 'table'
+                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>جدول ووکامرس</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                viewMode === 'cards'
+                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>نمای کارتی</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* SMART SEARCH & FILTER BAR (نوار هوشمند جستجو و فیلتر کاتالوگ) */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-sm space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          {/* 1. Main Search Input (Title, SKU, Category, Supplier) */}
-          <div className="md:col-span-5 relative">
-            <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-3.5" />
+      {saveNotice && (
+        <div className="px-4 py-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{saveNotice}</span>
+        </div>
+      )}
+
+      {/* WordPress/WooCommerce Inline Filter Strip + Search Toolbar */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
+            {[
+              { id: 'ALL' as const, label: 'همه', count: products.length },
+              {
+                id: 'PUBLISHED' as const,
+                label: 'منتشرشده',
+                count: products.filter((p) => p.status === 'PUBLISHED').length,
+              },
+              {
+                id: 'KILL_LIST' as const,
+                label: 'متوقف‌شده',
+                count: products.filter((p) => p.status === 'KILL_LIST').length,
+              },
+              {
+                id: 'WINNERS' as const,
+                label: 'وینر (پرفروش)',
+                count: products.filter((p) => p.winnerScore > 85).length,
+              },
+            ].map((item, idx) => (
+              <React.Fragment key={item.id}>
+                {idx > 0 && <span className="text-[var(--border-color)]">|</span>}
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter(item.id)}
+                  className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors whitespace-nowrap ${
+                    statusFilter === item.id
+                      ? 'font-bold text-[var(--text-main)] underline underline-offset-4'
+                      : 'hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  {item.label}{' '}
+                  <span className="font-mono tabular-nums text-[11px] opacity-80">({item.count})</span>
+                </button>
+              </React.Fragment>
+            ))}
+          </div>
+
+          <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+            نمایش <strong className="text-[var(--text-main)]">{filteredProducts.length}</strong> از {products.length} محصول
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center text-xs">
+          <div className="md:col-span-4 relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-3 top-2.5" />
             <input
               type="text"
-              placeholder="جستجو هوشمند بر اساس عنوان کالا، SKU، دسته یا تأمین‌کننده..."
+              placeholder="جستجو در نام محصول، کد SKU یا تأمین‌کننده..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl pr-10 pl-9 py-2.5 text-xs sm:text-sm text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--border-active)] transition-colors"
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded pr-9 pl-8 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--border-active)]"
             />
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute left-3 top-3 text-[var(--text-muted)] hover:text-[var(--text-main)] p-0.5 rounded-md hover:bg-[var(--bg-card)] transition-colors"
-                title="پاک‌کردن متن جستجو"
+                className="absolute left-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                aria-label="پاک کردن جستجو"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* 2. Status Filter Tabs */}
-          <div className="md:col-span-4 flex items-center bg-[var(--bg-main)] p-1 rounded-xl border border-[var(--border-color)] text-xs overflow-x-auto gap-1">
-            <button
-              onClick={() => setStatusFilter('ALL')}
-              className={`flex-1 min-w-[65px] py-1.5 px-2 rounded-lg text-center transition-all whitespace-nowrap ${
-                statusFilter === 'ALL'
-                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-              }`}
+          <div className="md:col-span-3">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded px-2.5 py-1.5 text-xs text-[var(--text-main)]"
             >
-              همه ({products.length})
-            </button>
-            <button
-              onClick={() => setStatusFilter('PUBLISHED')}
-              className={`flex-1 min-w-[70px] py-1.5 px-2 rounded-lg text-center transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-                statusFilter === 'PUBLISHED'
-                  ? 'bg-emerald-700 text-[#F7F3EA] font-bold shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-emerald-700 dark:hover:text-emerald-300'
-              }`}
-            >
-              <CheckCircle2 className="w-3 h-3" />
-              ویترین ({products.filter(p => p.status === 'PUBLISHED').length})
-            </button>
-            <button
-              onClick={() => setStatusFilter('KILL_LIST')}
-              className={`flex-1 min-w-[70px] py-1.5 px-2 rounded-lg text-center transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-                statusFilter === 'KILL_LIST'
-                  ? 'bg-rose-700 text-white font-bold shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-rose-700 dark:hover:text-rose-300'
-              }`}
-            >
-              <EyeOff className="w-3 h-3" />
-              لیست مرگ ({products.filter(p => p.status === 'KILL_LIST').length})
-            </button>
-            <button
-              onClick={() => setStatusFilter('WINNERS')}
-              className={`flex-1 min-w-[65px] py-1.5 px-2 rounded-lg text-center transition-all whitespace-nowrap flex items-center justify-center gap-1 ${
-                statusFilter === 'WINNERS'
-                  ? 'bg-amber-600 text-white font-bold shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-amber-700 dark:hover:text-amber-300'
-              }`}
-            >
-              <Sparkles className="w-3 h-3" />
-              وینر ({products.filter(p => p.winnerScore > 85).length})
-            </button>
+              <option value="ALL">همه دسته‌بندی‌ها ({categoriesList.length})</option>
+              {categoriesList.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* 3. Supplier Filter Dropdown */}
-          <div className="md:col-span-3 flex items-center gap-2">
-            <div className="relative flex-1">
-              <Building2 className="w-4 h-4 text-[var(--text-muted)] absolute right-3 top-3 pointer-events-none" />
-              <select
-                value={selectedSupplierId}
-                onChange={(e) => setSelectedSupplierId(e.target.value)}
-                className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl pr-9 pl-4 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)] appearance-none cursor-pointer"
-              >
-                <option value="ALL">همه تأمین‌کنندگان ({suppliersList.length})</option>
-                {suppliersList.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.count} کالا)
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Filter Details & Sorting Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-color)] text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[var(--text-muted)] font-medium">
-              نمایش <strong className="text-[var(--text-main)] font-bold font-mono">{filteredProducts.length}</strong> از{' '}
-              <span className="font-mono">{products.length}</span> کالا
-            </span>
-
-            {/* Active filters pills */}
-            {searchTerm && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-[11px]">
-                جستجو: «{searchTerm}»
-                <button onClick={() => setSearchTerm('')} className="hover:opacity-75">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {statusFilter !== 'ALL' && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px]">
-                وضعیت: {statusFilter === 'PUBLISHED' ? 'ویترین فعال' : statusFilter === 'KILL_LIST' ? 'لیست مرگ' : 'وینرها'}
-                <button onClick={() => setStatusFilter('ALL')} className="hover:opacity-75">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {selectedSupplierId !== 'ALL' && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px]">
-                تأمین‌کننده: {suppliersList.find(s => s.id === selectedSupplierId)?.name}
-                <button onClick={() => setSelectedSupplierId('ALL')} className="hover:opacity-75">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {hasActiveFilters && (
-              <button
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25 transition-colors text-[11px] font-bold"
-              >
-                <RotateCcw className="w-3 h-3" />
-                پاک‌سازی همه فیلترها
-              </button>
-            )}
+          <div className="md:col-span-3">
+            <select
+              value={selectedSupplierId}
+              onChange={(e) => setSelectedSupplierId(e.target.value)}
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded px-2.5 py-1.5 text-xs text-[var(--text-main)]"
+            >
+              <option value="ALL">همه تأمین‌کنندگان ({suppliersList.length})</option>
+              {suppliersList.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.count})
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Sort Selector */}
-          <div className="flex items-center gap-2">
-            <span className="text-[var(--text-muted)] flex items-center gap-1">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-              مرتب‌سازی:
-            </span>
+          <div className="md:col-span-2 flex items-center gap-1.5">
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-1 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)] cursor-pointer"
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded px-2 py-1.5 text-xs text-[var(--text-main)]"
             >
-              <option value="WINNER_SCORE">امتیاز وینر (بیشترین)</option>
-              <option value="MARGIN">حاشیه سود (بیشترین)</option>
-              <option value="PRICE_ASC">قیمت (ارزان‌ترین)</option>
-              <option value="PRICE_DESC">قیمت (گران‌ترین)</option>
+              <option value="WINNER_SCORE">امتیاز وینر</option>
+              <option value="MARGIN">حاشیه سود</option>
+              <option value="PRICE_ASC">ارزان‌ترین</option>
+              <option value="PRICE_DESC">گران‌ترین</option>
             </select>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="پاک‌سازی فیلترها"
+                className="p-1.5 rounded border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Main Grid: Products List & Detailed DNA / Supplier Switching Pane */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Product Selection Cards */}
-        <div className="lg:col-span-5 space-y-3">
-          <VirtualList<CanonicalProduct>
-            items={filteredProducts}
-            itemHeight={126}
-            containerHeight={720}
-            overscan={4}
-            className="pr-1"
-            emptyPlaceholder={
-              <div className="p-8 text-center bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl space-y-3">
-                <Search className="w-8 h-8 text-[var(--text-muted)] mx-auto" />
-                <p className="text-xs sm:text-sm font-semibold text-[var(--text-main)]">
-                  هیچ کالایی با فیلترهای انتخابی یافت نشد.
-                </p>
-                <button
-                  onClick={handleResetFilters}
-                  className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold transition-colors"
-                >
-                  بازنشانی فیلترها
-                </button>
+      {/* Main Split: WooCommerce List Table / Cards + Right Tabbed Product Inspector */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-7">
+          {viewMode === 'table' ? (
+            <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-right text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-color)] text-[11px] font-bold text-[var(--text-muted)]">
+                      <th className="py-2.5 px-3 w-12 text-center">تصویر</th>
+                      <th className="py-2.5 px-3">نام محصول</th>
+                      <th className="py-2.5 px-3">موجودی</th>
+                      <th className="py-2.5 px-3">قیمت</th>
+                      <th className="py-2.5 px-3">دسته</th>
+                      <th className="py-2.5 px-3">سود و تأمین</th>
+                      <th className="py-2.5 px-3 text-center">سئو</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-color)]">
+                    {filteredProducts.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-[var(--text-muted)]">
+                          هیچ محصولی مطابق این فیلتر یافت نشد.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredProducts.map((p) => {
+                        const isSelected = selectedProduct?.id === p.id;
+                        const activeOffer =
+                          p.supplierOffers.find((o) => o.id === p.selectedOfferId) || p.supplierOffers[0];
+                        const stockCount = activeOffer?.stock ?? 0;
+                        const rm = scoreRankMathProduct(p);
+                        const isKill = p.status === 'KILL_LIST';
+
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => setSelectedProductId(p.id)}
+                            className={`group cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-[var(--accent-soft)]/50'
+                                : 'hover:bg-[var(--bg-main)]'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 text-center align-top">
+                              <img
+                                src={p.image}
+                                alt={p.title}
+                                loading="lazy"
+                                className="w-10 h-10 rounded object-cover border border-[var(--border-color)] bg-[var(--bg-main)] mx-auto"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="font-bold text-[var(--text-main)] leading-snug">
+                                {p.title}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono">{p.sku}</span>
+                                {p.winnerScore > 85 && !isKill && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                                      وینر {p.winnerScore}
+                                    </span>
+                                  </>
+                                )}
+                                {isKill && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                                      متوقف‌شده
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {/* Classic WordPress row action links */}
+                              <div
+                                className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] opacity-85 group-hover:opacity-100"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedProductId(p.id);
+                                    setInspectorTab('general');
+                                  }}
+                                  className="text-[var(--accent-text)] hover:underline cursor-pointer"
+                                >
+                                  ویرایش
+                                </button>
+                                <span className="text-[var(--border-color)]">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onExplainProduct(p)}
+                                  className="text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                                >
+                                  منطق و آمار
+                                </button>
+                                <span className="text-[var(--border-color)]">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleKillList(p.id)}
+                                  className="text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                >
+                                  {isKill ? 'بازگردانی به ویترین' : 'توقف فروش'}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <span
+                                className={`font-semibold tabular-nums ${
+                                  stockCount <= 0
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : stockCount < 10
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {stockCount <= 0 ? 'ناموجود' : `موجود (${stockCount})`}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap font-bold tabular-nums text-[var(--text-main)]">
+                              {formatCurrency(p.retailPrice, currency)}
+                            </td>
+                            <td className="py-2.5 px-3 align-top text-[var(--text-secondary)]">
+                              {p.category}
+                            </td>
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                {formatPercent(p.dna.currentMarginPercent)}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[120px]">
+                                {activeOffer?.supplierName || '—'}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 align-top text-center">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded border font-mono text-[11px] font-bold tabular-nums ${
+                                  rm.score >= 80
+                                    ? 'border-emerald-500/35 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10'
+                                    : rm.score >= 55
+                                    ? 'border-amber-500/35 text-amber-700 dark:text-amber-300 bg-amber-500/10'
+                                    : 'border-rose-500/35 text-rose-700 dark:text-rose-300 bg-rose-500/10'
+                                }`}
+                              >
+                                {rm.score}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
-            }
-            renderItem={(p) => {
-              const isSelected = selectedProduct?.id === p.id;
-              const isKill = p.status === 'KILL_LIST';
-              const activeOffer = p.supplierOffers.find(o => o.id === p.selectedOfferId) || p.supplierOffers[0];
+            </div>
+          ) : (
+            <VirtualList<CanonicalProduct>
+              items={filteredProducts}
+              itemHeight={126}
+              containerHeight={680}
+              overscan={4}
+              className="pr-1"
+              emptyPlaceholder={
+                <div className="p-8 text-center bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg space-y-3">
+                  <Search className="w-8 h-8 text-[var(--text-muted)] mx-auto" />
+                  <p className="text-xs sm:text-sm font-semibold text-[var(--text-main)]">
+                    هیچ کالایی با فیلترهای انتخابی یافت نشد.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="px-4 py-2 rounded bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold"
+                  >
+                    بازنشانی فیلترها
+                  </button>
+                </div>
+              }
+              renderItem={(p) => {
+                const isSelected = selectedProduct?.id === p.id;
+                const isKill = p.status === 'KILL_LIST';
+                const activeOffer = p.supplierOffers.find((o) => o.id === p.selectedOfferId) || p.supplierOffers[0];
 
-              return (
-                <div
-                  key={p.id}
-                  onClick={() => setSelectedProductId(p.id)}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                    isSelected
-                      ? 'bg-[var(--accent-soft)]/50 border-[var(--border-active)] shadow-md ring-1 ring-[var(--border-active)]'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-color)] hover:border-[var(--border-active)]'
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <img
-                      src={p.image}
-                      alt={p.title}
-                      loading="lazy"
-                      className="w-14 h-14 rounded-lg object-cover bg-[var(--bg-card)] border border-[var(--border-color)] flex-shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-card)] text-[var(--text-main)] border border-[var(--border-color)]">
-                          {p.sku}
-                        </span>
-                        {p.winnerScore > 85 && !isKill && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 flex items-center gap-1 border border-amber-500/35">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            Winner {p.winnerScore}
+                return (
+                  <div
+                    key={p.id}
+                    onClick={() => setSelectedProductId(p.id)}
+                    className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
+                      isSelected
+                        ? 'bg-[var(--accent-soft)]/50 border-[var(--border-active)]'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-color)] hover:border-[var(--border-active)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <img
+                        src={p.image}
+                        alt={p.title}
+                        loading="lazy"
+                        className="w-12 h-12 rounded object-cover bg-[var(--bg-card)] border border-[var(--border-color)] shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span className="font-mono">{p.sku}</span>
+                          <span>{isKill ? 'متوقف‌شده' : p.winnerScore > 85 ? `وینر ${p.winnerScore}` : p.category}</span>
+                        </div>
+                        <h3 className="text-xs font-bold text-[var(--text-main)] line-clamp-1 mt-0.5">{p.title}</h3>
+                        <div className="flex items-center justify-between mt-2 text-xs tabular-nums">
+                          <span className="font-bold text-[var(--text-main)]">{formatCurrency(p.retailPrice, currency)}</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            مارجین {formatPercent(p.dna.currentMarginPercent)} · {activeOffer?.supplierName || '—'}
                           </span>
-                        )}
-                        {isKill && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35">
-                            Kill List
-                          </span>
-                        )}
-                      </div>
-
-                      <h3 className="text-xs font-bold text-[var(--text-main)] line-clamp-2">{p.title}</h3>
-
-                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--border-color)] text-xs">
-                        <span className="font-bold text-[var(--text-main)]">{formatCurrency(p.retailPrice, currency)}</span>
-                        <span className="text-emerald-700 dark:text-emerald-400 font-mono text-[11px] font-semibold">
-                          مارجین: {formatPercent(p.dna.currentMarginPercent)}
-                        </span>
-                      </div>
-
-                      {/* Current supplier indicator */}
-                      <div className="mt-1.5 text-[10px] text-[var(--text-muted)] flex items-center gap-1">
-                        <Truck className="w-3 h-3 text-[var(--text-muted)]" />
-                        <span className="truncate">تأمین‌کننده فعال: {activeOffer?.supplierName || 'تعیین‌نشده'}</span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            }}
-          />
+                );
+              }}
+            />
+          )}
         </div>
 
-        {/* Right Column: Deep Product DNA, Multi-Supplier Offers & Explainability */}
-        <div className="lg:col-span-7">
+        {/* Right Column: WooCommerce Tabbed Product Editor & DNA Panel */}
+        <div className="xl:col-span-5">
           {selectedProduct ? (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 sm:p-6 space-y-6 shadow-sm">
-              {/* Top Banner with "Why?" Button */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-5 border-b border-[var(--border-color)]">
+            <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] overflow-hidden">
+              {/* Product Editor Header */}
+              <div className="p-4 bg-[var(--bg-subtle)] border-b border-[var(--border-color)] flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 mb-1">
-                    <span className="text-xs font-mono text-[var(--accent-text)] font-bold">{selectedProduct.sku}</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)]">{selectedProduct.category}</span>
-                    <span className={`text-xs px-2 py-0.5 rounded font-bold border ${
-                      selectedProduct.status === 'PUBLISHED' 
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35' 
-                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
-                    }`}>
-                      {selectedProduct.status === 'PUBLISHED' ? 'منتشر در ویترین' : 'متوقف در لیست مرگ'}
+                  <div className="text-[11px] text-[var(--text-muted)] font-mono flex items-center gap-2 flex-wrap">
+                    <span>{selectedProduct.sku}</span>
+                    <span>·</span>
+                    <span>{selectedProduct.category}</span>
+                    <span>·</span>
+                    <span className={selectedProduct.status === 'PUBLISHED' ? 'text-emerald-700 dark:text-emerald-400 font-bold' : 'text-rose-600 dark:text-rose-400 font-bold'}>
+                      {selectedProduct.status === 'PUBLISHED' ? 'منتشرشده' : 'متوقف در Kill List'}
                     </span>
                   </div>
-                  <h2 className="text-base sm:text-lg font-bold text-[var(--text-main)]">{selectedProduct.title}</h2>
+                  <h2 className="text-sm font-bold text-[var(--text-main)] mt-1">{selectedProduct.title}</h2>
                 </div>
 
-                {/* Explainability "Why?" Button */}
                 <button
-                  id={`btn-explain-${selectedProduct.id}`}
+                  type="button"
                   onClick={() => onExplainProduct(selectedProduct)}
-                  className="px-3.5 py-2 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-active)] text-[var(--accent-text)] text-xs font-bold flex items-center gap-2 transition-all shrink-0"
-                  title="مشاهده شواهد و منطق تصمیمات الگوریتم برای این کالا"
+                  className="px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <HelpCircle className="w-4 h-4" />
-                  چرا؟ (Explain Decision)
+                  <HelpCircle className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>چرا؟</span>
                 </button>
               </div>
 
-              {/* Price & Contribution Margin Row with Quick Reprice Tool */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs text-[var(--text-muted)]">قیمت فروش فعلی:</span>
-                    <button
-                      onClick={handleStartRepricing}
-                      className="text-[var(--accent-text)] hover:opacity-80 p-0.5 rounded hover:bg-[var(--bg-surface)] transition-colors"
-                      title="ویرایش قیمت این کالا"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="text-sm font-bold text-[var(--text-main)]">{formatCurrency(selectedProduct.retailPrice, currency)}</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
-                  <span className="text-xs text-[var(--text-muted)] block mb-1">قیمت خرید (Cost):</span>
-                  <div className="text-sm font-bold text-[var(--text-main)]">{formatCurrency(selectedProduct.baseCost, currency)}</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
-                  <span className="text-xs text-[var(--text-muted)] block mb-1">میانه قیمت رقبا:</span>
-                  <div className="text-sm font-bold text-teal-700 dark:text-teal-300">{formatCurrency(selectedProduct.marketMedianPrice, currency)}</div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
-                  <span className="text-xs text-[var(--text-muted)] block mb-1">حاشیه سود ناخالص:</span>
-                  <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400">{formatPercent(selectedProduct.dna.currentMarginPercent)}</div>
-                </div>
+              {/* WooCommerce Product Data Tabs */}
+              <div className="grid grid-cols-4 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
+                {[
+                  { id: 'general' as const, label: 'همگانی و قیمت' },
+                  { id: 'inventory' as const, label: 'انبار و تأمین' },
+                  { id: 'honesty' as const, label: 'کاربرد و صداقت' },
+                  { id: 'seo' as const, label: 'سئو رنک مث' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setInspectorTab(t.id)}
+                    className={`py-2.5 px-1.5 text-center border-b-2 transition-colors cursor-pointer truncate ${
+                      inspectorTab === t.id
+                        ? 'border-[var(--accent-primary)] text-[var(--text-main)] bg-[var(--bg-surface)]'
+                        : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
 
-              {/* Inline Reprice Modal / Drawer */}
-              {isEditingPrice && (
-                <div className="p-4 rounded-xl bg-[var(--accent-soft)]/50 border border-[var(--border-active)] space-y-3 animate-fadeIn">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-[var(--accent-text)] flex items-center gap-1.5">
-                      <Edit3 className="w-4 h-4" />
-                      تغییر مستقیم قیمت و محاسبه آنی مارجین سود
-                    </h4>
-                    <button
-                      onClick={() => setIsEditingPrice(false)}
-                      className="text-[var(--text-muted)] hover:text-[var(--text-main)]"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+              {/* Tab Content */}
+              <div className="p-4 space-y-4 text-xs">
+                {inspectorTab === 'general' && editDraft && (
+                  <>
+                    {/* Price Metric Row */}
+                    <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+                      <div className="p-3 rounded bg-[var(--bg-main)] border border-[var(--border-color)]">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                          <span>قیمت فروش عادی</span>
+                          <button
+                            type="button"
+                            onClick={handleStartRepricing}
+                            className="text-[var(--accent-text)] hover:underline cursor-pointer flex items-center gap-0.5"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>ویرایش</span>
+                          </button>
+                        </div>
+                        <div className="text-sm font-bold text-[var(--text-main)] mt-1">
+                          {formatCurrency(selectedProduct.retailPrice, currency)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded bg-[var(--bg-main)] border border-[var(--border-color)]">
+                        <span className="text-[11px] text-[var(--text-muted)] block">خرید / حاشیه سود</span>
+                        <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mt-1">
+                          {formatPercent(selectedProduct.dna.currentMarginPercent)}
+                          <span className="text-[11px] text-[var(--text-muted)] font-normal mr-1">
+                            ({formatCurrency(selectedProduct.baseCost, currency)})
+                          </span>
+                        </div>
+                      </div>
+                    </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                    <div className="sm:col-span-2">
-                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">قیمت جدید ({currency}):</label>
-                      <input
-                        type="number"
-                        value={tempPrice}
-                        onChange={(e) => setTempPrice(Number(e.target.value))}
-                        className="w-full bg-[var(--bg-main)] border border-[var(--border-active)] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[var(--text-main)] focus:outline-none"
+                    {isEditingPrice && (
+                      <div className="p-3 rounded bg-[var(--accent-soft)]/50 border border-[var(--border-active)] space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[var(--accent-text)]">تغییر سریع قیمت فروش</span>
+                          <button type="button" onClick={() => setIsEditingPrice(false)} className="cursor-pointer">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            value={tempPrice}
+                            onChange={(e) => setTempPrice(Number(e.target.value))}
+                            className="flex-1 bg-[var(--bg-main)] border border-[var(--border-active)] rounded px-2.5 py-1.5 font-mono font-bold text-xs text-[var(--text-main)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSavePrice}
+                            className="px-3 py-1.5 rounded bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>ثبت قیمت</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">نام محصول در فروشگاه</label>
+                        <input
+                          type="text"
+                          value={editDraft.title}
+                          onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
+                          className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">دسته‌بندی</label>
+                          <input
+                            type="text"
+                            value={editDraft.category}
+                            onChange={(e) => setEditDraft({ ...editDraft, category: e.target.value })}
+                            className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">ضمانت / مهلت تست</label>
+                          <input
+                            type="text"
+                            value={editDraft.warranty}
+                            onChange={(e) => setEditDraft({ ...editDraft, warranty: e.target.value })}
+                            className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">معرفی کوتاه محصول</label>
+                        <textarea
+                          rows={2}
+                          value={editDraft.description}
+                          onChange={(e) => setEditDraft({ ...editDraft, description: e.target.value })}
+                          className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                        />
+                      </div>
+
+                      <label className="flex items-center gap-2 cursor-pointer text-xs">
+                        <input
+                          type="checkbox"
+                          checked={editDraft.isFeatured}
+                          onChange={(e) => setEditDraft({ ...editDraft, isFeatured: e.target.checked })}
+                        />
+                        <span>نمایش در جایگاه کالاهای ویژه صفحه اول</span>
+                      </label>
+                    </div>
+                  </>
+                )}
+
+                {inspectorTab === 'inventory' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                        <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                        تأمین‌کنندگان متصل ({selectedProduct.supplierOffers.length})
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">حداقل سود مجاز: {selectedProduct.minMargin}٪</span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {selectedProduct.supplierOffers.map((offer) => {
+                        const isSelectedOffer = selectedProduct.selectedOfferId === offer.id;
+                        return (
+                          <div
+                            key={offer.id}
+                            className={`p-3 rounded border ${
+                              isSelectedOffer
+                                ? 'bg-[var(--accent-soft)]/45 border-[var(--border-active)]'
+                                : 'bg-[var(--bg-main)] border-[var(--border-color)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[var(--text-main)]">{offer.supplierName}</span>
+                              {isSelectedOffer ? (
+                                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  تأمین‌کننده فعال
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onSwitchSupplierOffer(selectedProduct.id, offer.id)}
+                                  className="px-2.5 py-1 rounded bg-[var(--accent-primary)] text-[#F7F3EA] text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>سوئیچ آفر</span>
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-3 gap-2 mt-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+                              <div>خرید: <strong className="text-[var(--text-main)]">{formatCurrency(offer.offerPrice, currency)}</strong></div>
+                              <div>موجودی: <strong className="text-[var(--text-main)]">{offer.stock} عدد</strong></div>
+                              <div>ارسال: <strong className="text-[var(--text-main)]">{offer.dispatchTimeHours} ساعت</strong></div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="p-3 rounded bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2">
+                      <div className="font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-teal-600" />
+                        شاخص‌های تقاضا (Product DNA)
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+                        <div>تقاضا: <strong>{selectedProduct.dna.demandScore}/100</strong></div>
+                        <div>یلدا: <strong>{selectedProduct.dna.eventAffinity.yalda}٪</strong></div>
+                        <div>نوروز: <strong>{selectedProduct.dna.eventAffinity.nowruz}٪</strong></div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {inspectorTab === 'honesty' && editDraft && (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[var(--text-main)] mb-1">
+                        مناسب برای چه کسانی است؟ (Suitable For)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editDraft.suitableFor}
+                        onChange={(e) => setEditDraft({ ...editDraft, suitableFor: e.target.value })}
+                        placeholder="شرح دقیق موقعیت‌هایی که این گجت بهترین کارایی را دارد..."
+                        className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">مارجین تخمینی:</label>
-                      <div className="px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                        {tempPrice > selectedProduct.baseCost 
-                          ? `${formatPercent(((tempPrice - selectedProduct.baseCost) / tempPrice) * 100)}`
-                          : '⚠️ زیان‌ده'}
-                      </div>
+                      <label className="block text-[11px] font-bold text-[var(--text-main)] mb-1">
+                        برای چه کسی مناسب نیست؟ (محدودیت صادقانه)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editDraft.notSuitableFor}
+                        onChange={(e) => setEditDraft({ ...editDraft, notSuitableFor: e.target.value })}
+                        placeholder="برای مثال: برای فضاهای با نور مستقیم آفتاب مناسب نیست..."
+                        className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                      />
                     </div>
                   </div>
+                )}
 
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      onClick={() => setIsEditingPrice(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs text-[var(--text-muted)] hover:text-[var(--text-main)]"
-                    >
-                      انصراف
-                    </button>
-                    <button
-                      onClick={handleSavePrice}
-                      className="px-4 py-1.5 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 shadow-sm"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      ثبت و اعمال قیمت
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Multi-Supplier Offers & Live Switching (The core concept!) */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs sm:text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
-                    <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                    آفرهای تأمین‌کنندگان (Multi-Supplier Offers & Fallback)
-                  </h3>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {selectedProduct.supplierOffers.length} آفر متصل به این SKU
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {selectedProduct.supplierOffers.map((offer) => {
-                    const isSelectedOffer = selectedProduct.selectedOfferId === offer.id;
-
-                    return (
-                      <div
-                        key={offer.id}
-                        className={`p-4 rounded-xl border transition-all ${
-                          isSelectedOffer
-                            ? 'bg-[var(--accent-soft)]/45 border-[var(--border-active)] shadow-sm ring-1 ring-[var(--border-active)]'
-                            : 'bg-[var(--bg-card)]/60 border-[var(--border-color)]'
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 mb-1">
-                              <span className="text-xs font-bold text-[var(--text-main)]">{offer.supplierName}</span>
-                              {isSelectedOffer && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  تأمین‌کننده فعال (Active)
-                                </span>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-xs text-[var(--text-muted)] mt-2">
-                              <div>
-                                قیمت آفر: <span className="font-bold text-[var(--text-main)]">{formatCurrency(offer.offerPrice, currency)}</span>
-                              </div>
-                              <div>
-                                موجودی انبار: <span className={`font-bold ${offer.stock < 20 ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>{offer.stock} عدد</span>
-                              </div>
-                              <div>
-                                زمان ارسال: <span className="font-semibold text-[var(--text-main)]">{offer.dispatchTimeHours} ساعت</span>
-                              </div>
-                              <div>
-                                نرخ تعهد: <span className="font-semibold text-[var(--text-main)]">{offer.fulfillmentRate}٪</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {!isSelectedOffer && (
-                            <button
-                              onClick={() => onSwitchSupplierOffer(selectedProduct.id, offer.id)}
-                              className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm shrink-0"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                              سوئیچ به این آفر
-                            </button>
-                          )}
-                        </div>
+                {inspectorTab === 'seo' && editDraft && (() => {
+                  const rm = scoreRankMathProduct({
+                    ...selectedProduct,
+                    slug: editDraft.slug,
+                    seoTitle: editDraft.seoTitle,
+                    seoDescription: editDraft.seoDescription,
+                    notSuitableFor: editDraft.notSuitableFor,
+                  });
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between p-2.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)]">
+                        <span className="font-bold flex items-center gap-1.5">
+                          <TrendingUp className="w-4 h-4 text-[var(--accent-text)]" />
+                          امتیاز رنک مث محصول
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-sm">{rm.score} / ۱۰۰</span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">نامک یکتا (Slug انگلیسی)</label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={editDraft.slug}
+                          onChange={(e) => setEditDraft({ ...editDraft, slug: e.target.value })}
+                          className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-mono text-[var(--text-main)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">عنوان سئو (Title Tag)</label>
+                        <input
+                          type="text"
+                          value={editDraft.seoTitle}
+                          onChange={(e) => setEditDraft({ ...editDraft, seoTitle: e.target.value })}
+                          placeholder={editDraft.title}
+                          className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">توضیحات متا (Meta Description)</label>
+                        <textarea
+                          rows={2}
+                          value={editDraft.seoDescription}
+                          onChange={(e) => setEditDraft({ ...editDraft, seoDescription: e.target.value })}
+                          className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                        />
+                      </div>
+                      {rm.issues.length > 0 && (
+                        <ul className="space-y-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          {rm.issues.map((iss, i) => (
+                            <li key={i}>• {iss}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })()}
 
-              {/* Product DNA Snapshot */}
-              <div className="p-4 rounded-xl bg-[var(--bg-card)]/60 border border-[var(--border-color)] space-y-3">
-                <h4 className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-teal-700 dark:text-teal-300" />
-                  تحلیل هوشمند تقاضا و کشش مناسبتی (Product DNA)
-                </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]">
-                    <span className="text-[var(--text-muted)] block mb-1">تقاضای فعال بازار:</span>
-                    <span className="font-bold text-teal-700 dark:text-teal-300 text-sm">{selectedProduct.dna.demandScore} / ۱۰۰</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]">
-                    <span className="text-[var(--text-muted)] block mb-1">شدت رقابت:</span>
-                    <span className="font-bold text-[var(--text-main)] text-sm">{selectedProduct.dna.competitionDensity}</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]">
-                    <span className="text-[var(--text-muted)] block mb-1">قرابت یلدا:</span>
-                    <span className="font-bold text-rose-700 dark:text-rose-400 text-sm">{selectedProduct.dna.eventAffinity.yalda}٪</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]">
-                    <span className="text-[var(--text-muted)] block mb-1">قرابت نوروز:</span>
-                    <span className="font-bold text-emerald-700 dark:text-emerald-400 text-sm">{selectedProduct.dna.eventAffinity.nowruz}٪</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Actions (Reprice within rule / Kill list) */}
-              <div className="pt-3 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                  <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" />
-                  حداقل مارجین مجاز: {selectedProduct.minMargin}٪
-                </div>
-
-                <div className="flex items-center gap-2">
+                {/* Footer Save & Kill-List Controls */}
+                <div className="pt-3 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2">
                   <button
+                    type="button"
                     onClick={() => onToggleKillList(selectedProduct.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 ${
+                    className={`px-3 py-1.5 rounded border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       selectedProduct.status === 'KILL_LIST'
-                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25'
-                        : 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25'
+                        ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                        : 'border-rose-500/40 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     <EyeOff className="w-3.5 h-3.5" />
-                    {selectedProduct.status === 'KILL_LIST' ? 'خروج از لیست مرگ (بازگردانی به ویترین)' : 'توقف فروش و انتقال به Kill List'}
+                    <span>{selectedProduct.status === 'KILL_LIST' ? 'انتشار مجدد' : 'توقف فروش'}</span>
                   </button>
+
+                  {onUpdateProduct && editDraft && (
+                    <button
+                      type="button"
+                      onClick={handleSaveWooChanges}
+                      className="px-4 py-1.5 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>ذخیره محصول</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
           ) : (
-            <div className="text-center p-12 bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-color)] text-[var(--text-muted)]">
-              یک کالا را برای مشاهده هوش محصول و آفرها انتخاب کنید.
+            <div className="p-10 text-center bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg text-xs text-[var(--text-muted)]">
+              <Package className="w-8 h-8 mx-auto mb-2 opacity-60" />
+              یک محصول را از جدول انتخاب کنید تا جزئیات ووکامرس آن باز شود.
             </div>
           )}
         </div>
       </div>
+
+      {/* Add New WooCommerce Product Modal */}
+      {isAddModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 overflow-y-auto"
+          onClick={() => setIsAddModalOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateProductSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
+              <h3 className="text-sm font-bold text-[var(--text-main)]">افزودن محصول جدید (ووکامرس)</h3>
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {addError && (
+              <div className="p-2.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300 font-bold">
+                {addError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">نام محصول *</label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="مثلاً: اسپرسوساز همراه شارژی گُردیه مدل Compact"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">عنوان انگلیسی (اختیاری)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newTitleEn}
+                  onChange={(e) => setNewTitleEn(e.target.value)}
+                  placeholder="Portable Espresso Maker"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">نامک پیوند یکتا (Slug)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newSlug}
+                  onChange={(e) => setNewSlug(e.target.value)}
+                  placeholder="portable-espresso-maker"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">کد انبار (SKU)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newSku}
+                  onChange={(e) => setNewSku(e.target.value)}
+                  placeholder="GRD-ESP-01"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">دسته‌بندی</label>
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                >
+                  <option value="کالای دیجیتال">کالای دیجیتال</option>
+                  <option value="لوازم خانگی هوشمند">لوازم خانگی هوشمند</option>
+                  <option value="سفر و کمپینگ">سفر و کمپینگ</option>
+                  <option value="زیبایی و سلامت">زیبایی و سلامت</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">قیمت فروش (تومان) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1000}
+                  value={newRetailPrice}
+                  onChange={(e) => setNewRetailPrice(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">قیمت خرید عمده (تومان) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1000}
+                  value={newBaseCost}
+                  onChange={(e) => setNewBaseCost(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">موجودی اولیه انبار</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newStock}
+                  onChange={(e) => setNewStock(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">نام تأمین‌کننده اولیه</label>
+                <input
+                  type="text"
+                  value={newSupplierName}
+                  onChange={(e) => setNewSupplierName(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">آدرس تصویر محصول</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newImage}
+                  onChange={(e) => setNewImage(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">توضیح محصول</label>
+                <textarea
+                  rows={2}
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="توضیح روشن درباره کارکرد اصلی محصول..."
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">برای چه کسی مناسب نیست؟ (صداقت گُردیه)</label>
+                <input
+                  type="text"
+                  value={newNotSuitable}
+                  onChange={(e) => setNewNotSuitable(e.target.value)}
+                  placeholder="محدودیت کاربرد واقعی برای کاهش مرجوعی..."
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">عنوان سئو (Rank Math)</label>
+                <input
+                  type="text"
+                  value={newSeoTitle}
+                  onChange={(e) => setNewSeoTitle(e.target.value)}
+                  placeholder="اختیاری"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">توضیحات متا (Rank Math)</label>
+                <input
+                  type="text"
+                  value={newSeoDesc}
+                  onChange={(e) => setNewSeoDesc(e.target.value)}
+                  placeholder="اختیاری"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-color)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="px-4 py-2 rounded border border-[var(--border-color)] text-[var(--text-muted)] font-semibold cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>ثبت و انتشار محصول</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

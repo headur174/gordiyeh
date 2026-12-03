@@ -26,6 +26,7 @@ import {
 } from '../utils/iranianValidators';
 import { toPersianDigits } from '../utils/supportChatStore';
 import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettings';
+import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
 
@@ -403,6 +404,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           </a>
         </div>
       )}
+
+      {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
+      <MultiAiRouterPanel />
 
       {/* SECTION 1: CUSTOMER PROFILE FIELD CONTROLS */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4 shadow-sm">

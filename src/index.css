@@ -430,3 +430,86 @@
   will-change: transform;
 }
 
+/* ========================================================
+   Screen Reader, Keyboard & Low-Vision Accessibility (WCAG 2.1 AA)
+   ======================================================== */
+.gordiyeh-skip-link {
+  position: fixed;
+  top: -120px;
+  right: 16px;
+  z-index: 120;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background-color: #182B22;
+  color: #F7F3EA;
+  border: 2px solid #FACC15;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.gordiyeh-skip-link:focus {
+  top: 12px;
+  outline: none;
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--accent-primary, #1E4635);
+  outline-offset: 2px;
+}
+
+html[data-a11y-scale="large"] {
+  font-size: 19px;
+}
+
+html[data-a11y-scale="xlarge"] {
+  font-size: 22px;
+}
+
+html[data-a11y-spacing="relaxed"] body,
+html[data-a11y-spacing="relaxed"] p,
+html[data-a11y-spacing="relaxed"] li,
+html[data-a11y-spacing="relaxed"] span {
+  line-height: 2.1 !important;
+  word-spacing: 0.14em !important;
+}
+
+html[data-a11y-links="highlighted"] a,
+html[data-a11y-links="highlighted"] button {
+  text-decoration: underline !important;
+  text-underline-offset: 4px !important;
+  text-decoration-thickness: 2px !important;
+}
+
+html[data-a11y-contrast="high"] {
+  --bg-main: #000000 !important;
+  --bg-surface: #0A0A0A !important;
+  --bg-card: #121212 !important;
+  --bg-subtle: #1A1A1A !important;
+  --bg-card-hover: #222222 !important;
+  --text-main: #FFFFFF !important;
+  --text-secondary: #F3F4F6 !important;
+  --text-muted: #E5E7EB !important;
+  --accent-primary: #FACC15 !important;
+  --accent-secondary: #EAB308 !important;
+  --accent-text: #FACC15 !important;
+  --accent-soft: #1F1B00 !important;
+  --border-color: #FFFFFF !important;
+  --border-active: #FACC15 !important;
+}
+
+html[data-a11y-contrast="high"] :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #FACC15 !important;
+  outline-offset: 3px !important;
+}
+
+html[data-a11y-motion="reduced"] *,
+html[data-a11y-motion="reduced"] *::before,
+html[data-a11y-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+

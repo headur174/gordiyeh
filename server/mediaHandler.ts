@@ -25,7 +25,7 @@ const upload = multer({
 
 function resolveUploadsDir(): string {
   if (process.env.UPLOADS_DIR) return path.resolve(process.env.UPLOADS_DIR);
-  if (process.env.NODE_ENV === 'production' && process.env.COMMERCE_DB_PATH) {
+  if ((process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'test') && process.env.COMMERCE_DB_PATH) {
     return path.join(path.dirname(path.resolve(process.env.COMMERCE_DB_PATH)), 'uploads');
   }
   return path.resolve(process.cwd(), 'public', 'uploads');
@@ -35,6 +35,40 @@ export const uploadsDir = resolveUploadsDir();
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
+
+/**
+ * GET /api/admin/media
+ * Lists uploaded image assets stored in uploadsDir (admin-only)
+ */
+mediaRouter.get('/', requireAdminAuth, async (_req: Request, res: Response) => {
+  try {
+    if (!fs.existsSync(uploadsDir)) {
+      return res.json({ success: true, data: [], items: [] });
+    }
+    const entries = await fs.promises.readdir(uploadsDir, { withFileTypes: true });
+    const items: Array<{ filename: string; url: string; sizeBytes: number; updatedAt: string }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (!/\.(webp|png|jpe?g)$/i.test(entry.name)) continue;
+      const fullPath = path.join(uploadsDir, entry.name);
+      const stat = await fs.promises.stat(fullPath).catch(() => null);
+      if (!stat) continue;
+      items.push({
+        filename: entry.name,
+        url: `/uploads/${entry.name}`,
+        sizeBytes: stat.size,
+        updatedAt: stat.mtime.toISOString(),
+      });
+    }
+
+    items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return res.json({ success: true, data: items, items });
+  } catch (err: any) {
+    console.error('[Media:List] Error listing uploads:', err);
+    return res.status(500).json({ error: 'InternalServerError: Failed to list media assets' });
+  }
+});
 
 /**
  * POST /api/admin/media/upload

@@ -68,6 +68,12 @@ import {
   Award,
 } from 'lucide-react';
 import { formatCurrency } from '../utils';
+import {
+  applyAccessibilityPrefs,
+  loadAccessibilityPrefs,
+  speakPersianText,
+  A11Y_UPDATED_EVENT,
+} from '../utils/accessibility';
 
 interface StorefrontViewProps {
   products: CanonicalProduct[];
@@ -118,6 +124,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   // Footer newsletter state
   const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+
+  useEffect(() => {
+    applyAccessibilityPrefs(loadAccessibilityPrefs());
+    const syncA11y = () => applyAccessibilityPrefs(loadAccessibilityPrefs());
+    window.addEventListener(A11Y_UPDATED_EVENT, syncA11y);
+    return () => window.removeEventListener(A11Y_UPDATED_EVENT, syncA11y);
+  }, []);
+
+  const announceForScreenReader = (msg: string) => {
+    setLiveAnnouncement(msg);
+    if (loadAccessibilityPrefs().voiceReadout) {
+      speakPersianText(msg);
+    }
+  };
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
 
   // Horizontal product slider tracks
@@ -465,9 +486,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           setActiveStorePage('BLOG');
         } else if (path.startsWith('/help') || path.startsWith('/faq')) {
           setActiveStorePage('HELP_CENTER');
-        } else if (path.startsWith('/account') || path.startsWith('/dashboard')) {
+        } else if (
+          path.startsWith('/account') ||
+          path.startsWith('/dashboard') ||
+          path.startsWith('/profile') ||
+          path.startsWith('/login') ||
+          path.startsWith('/orders')
+        ) {
           setActiveStorePage('USER_DASHBOARD');
-        } else if (path === '/catalog') {
+        } else if (path === '/catalog' || path === '/search') {
           setActiveStorePage('CATALOG');
         } else if (path === '/' || path === '') {
           setActiveStorePage('HOME');
@@ -537,6 +564,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         ];
       }
     });
+    announceForScreenReader(`محصول ${product.title} به سبد خرید اضافه شد.`);
   };
 
   const handleUpdateCartQuantity = (productId: string, delta: number, selectedColor?: string) => {
@@ -987,6 +1015,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[var(--bg-main)] gordiyeh-dark-bg text-[var(--text-main)] flex flex-col font-sans transition-colors" dir="rtl">
+      <div className="sr-only focus-within:not-sr-only">
+        <a href="#main-content" className="gordiyeh-skip-link">
+          پرش به محتوای اصلی (Alt+R برای خوانش صوتی)
+        </a>
+        <button
+          type="button"
+          onClick={() => setIsCartOpen(true)}
+          className="gordiyeh-skip-link"
+          style={{ right: '260px' }}
+        >
+          باز کردن سریع سبد خرید
+        </button>
+      </div>
+      <div id="gordiyeh-a11y-live-region" role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveAnnouncement}
+      </div>
+
       {/* 0. TOP ANNOUNCEMENT BANNER */}
       <div className="gordiyeh-announcement-bar px-4 py-2 text-center text-xs font-medium leading-[1.6] flex items-center justify-center gap-2">
         <ShieldCheck className="w-3.5 h-3.5 shrink-0 opacity-90" aria-hidden="true" />
@@ -1028,7 +1073,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       />
 
       {/* 2. MAIN CONTENT AREA */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+      <main id="main-content" tabIndex={-1} className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 focus:outline-none">
         {paymentReturnBanner && (
           <div
             className={`mb-5 rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm ${
@@ -1789,6 +1834,72 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 })}
               </div>
             </section>
+
+            {/* 7B. DYNAMIC ADMIN-ADDED CUSTOM SECTIONS */}
+            {(siteConfig?.customSections || [])
+              .filter((sec) => sec.enabled)
+              .map((sec) => (
+                <section
+                  key={sec.id}
+                  aria-label={sec.title}
+                  className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-6 sm:p-7 space-y-5 shadow-sm"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1 text-right">
+                      <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+                        {sec.title}
+                      </h2>
+                      {sec.subtitle && (
+                        <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.8]">
+                          {sec.subtitle}
+                        </p>
+                      )}
+                    </div>
+                    {sec.ctaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => navigatePage('CATALOG')}
+                        className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
+                      >
+                        <span>{sec.ctaLabel}</span>
+                        <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  {sec.items && sec.items.length > 0 && (
+                    <div
+                      className={
+                        sec.kind === 'cards'
+                          ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+                          : 'space-y-2.5'
+                      }
+                    >
+                      {sec.items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-1 text-right"
+                        >
+                          <div className="text-xs sm:text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
+                            {sec.kind === 'checklist' && (
+                              <CheckCircle2
+                                className="w-4 h-4 text-[var(--accent-text)] shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{item.title}</span>
+                          </div>
+                          {item.text && (
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              {item.text}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))}
 
             {/* 8. FOUR TRUST PILLARS — Clean Architectural Cards Matching Gordiyeh Minimal Gadget Brand */}
             <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

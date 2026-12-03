@@ -14,6 +14,9 @@ import {
   Moon,
   ChevronDown,
   Sparkles,
+  Accessibility,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Currency } from '../../types';
 import { formatCurrency } from '../../utils';
@@ -26,6 +29,18 @@ import {
   isDarkTheme,
   getThemeMeta,
 } from '../../utils/themeManager';
+import {
+  AccessibilityPrefs,
+  A11yTextScale,
+  A11Y_SPEECH_STATUS_EVENT,
+  DEFAULT_A11Y_PREFS,
+  loadAccessibilityPrefs,
+  saveAccessibilityPrefs,
+  applyAccessibilityPrefs,
+  numberToPersianWords,
+  speakPersianText,
+  stopSpeaking,
+} from '../../utils/accessibility';
 
 export type StorefrontPage =
   | 'HOME'
@@ -72,12 +87,102 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
   isHomeView = false,
 }) => {
   const [showUserDropdown, setShowUserDropdown] = useState(false);
+  const [showA11yMenu, setShowA11yMenu] = useState(false);
+  const [a11yPrefs, setA11yPrefs] = useState<AccessibilityPrefs>(() => loadAccessibilityPrefs());
+  const [speechState, setSpeechState] = useState<{ status: 'idle' | 'loading' | 'speaking' | 'error'; message?: string }>({ status: 'idle' });
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<GordiyehTheme>(getInitialTheme());
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const a11yMenuRef = useRef<HTMLDivElement>(null);
   const searchPanelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    applyAccessibilityPrefs(a11yPrefs);
+  }, [a11yPrefs]);
+
+  useEffect(() => {
+    const onSpeechStatus = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.status) {
+        setSpeechState(detail);
+      }
+    };
+    window.addEventListener(A11Y_SPEECH_STATUS_EVENT, onSpeechStatus);
+    return () => window.removeEventListener(A11Y_SPEECH_STATUS_EVENT, onSpeechStatus);
+  }, []);
+
+  const handleReadCurrentPage = () => {
+    const mainEl = document.getElementById('main-content');
+    const h1 = mainEl?.querySelector('h1')?.textContent?.trim() || storeName;
+    const leadP = mainEl?.querySelector('p')?.textContent?.trim() || '';
+    const cartCountWords = numberToPersianWords(cartCount);
+    const cartTotalWords = cartCount > 0 ? `، به مبلغ ${numberToPersianWords(cartTotal)} تومان` : '';
+    const cartSentence =
+      cartCount === 0
+        ? 'سبد خرید شما در حال حاضر خالی است'
+        : `تعداد اقلام سبد خرید: ${cartCountWords} کالا${cartTotalWords}`;
+    const summaryText = `شما در ${storeName} هستید. بخش فعلی: ${h1}. ${leadP ? leadP.slice(0, 140) + '. ' : ''}${cartSentence}.`;
+    speakPersianText(summaryText);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'a' || e.key === 'A' || e.key === 'ش')) {
+        e.preventDefault();
+        setShowA11yMenu((v) => !v);
+      } else if (e.altKey && (e.key === 'r' || e.key === 'R' || e.key === 'ق')) {
+        e.preventDefault();
+        handleReadCurrentPage();
+      } else if (e.altKey && (e.key === 's' || e.key === 'S' || e.key === 'س')) {
+        e.preventDefault();
+        stopSpeaking();
+      } else if (e.altKey && (e.key === 'k' || e.key === 'K' || e.key === 'ن')) {
+        e.preventDefault();
+        setA11yPrefs((prev) => {
+          const next = { ...prev, highContrast: !prev.highContrast };
+          saveAccessibilityPrefs(next);
+          return next;
+        });
+      } else if (e.key === 'Escape') {
+        setShowA11yMenu(false);
+        setShowUserDropdown(false);
+        setIsSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [storeName, cartCount, cartTotal]);
+
+  const updateA11yPref = (key: 'highContrast' | 'reduceMotion' | 'voiceReadout' | 'highlightLinks' | 'readableSpacing') => {
+    const next: AccessibilityPrefs = { ...a11yPrefs, [key]: !a11yPrefs[key] };
+    setA11yPrefs(next);
+    saveAccessibilityPrefs(next);
+    if (key === 'voiceReadout') {
+      if (next.voiceReadout) {
+        speakPersianText('خوانش صوتی فروشگاه گُردیه فعال شد.');
+      } else {
+        stopSpeaking();
+      }
+    }
+  };
+
+  const updateTextScale = (scale: A11yTextScale) => {
+    const next: AccessibilityPrefs = {
+      ...a11yPrefs,
+      textScale: scale,
+      largeText: scale !== 'normal',
+    };
+    setA11yPrefs(next);
+    saveAccessibilityPrefs(next);
+  };
+
+  const resetA11yPrefs = () => {
+    stopSpeaking();
+    setA11yPrefs(DEFAULT_A11Y_PREFS);
+    saveAccessibilityPrefs(DEFAULT_A11Y_PREFS);
+  };
 
   const handleSelectTheme = (themeId: GordiyehTheme) => {
     setCurrentTheme(themeId);
@@ -111,6 +216,9 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     const handleClickOutside = (e: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
         setShowUserDropdown(false);
+      }
+      if (a11yMenuRef.current && !a11yMenuRef.current.contains(e.target as Node)) {
+        setShowA11yMenu(false);
       }
       if (searchPanelRef.current && !searchPanelRef.current.contains(e.target as Node)) {
         setIsSearchOpen(false);
@@ -290,6 +398,152 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             </span>
           </button>
 
+          {/* Accessibility & Blind/Low-Vision Menu (Alt + A) */}
+          <div ref={a11yMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowA11yMenu((v) => !v)}
+              aria-expanded={showA11yMenu}
+              aria-label="تنظیمات دسترس‌پذیری ویژه نابینایان و کم‌بینایان (کلید میانبر Alt+A)"
+              title="دسترس‌پذیری و خوانش صوتی (Alt+A)"
+              className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+                a11yPrefs.highContrast || a11yPrefs.largeText || a11yPrefs.voiceReadout
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-active)]'
+                  : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
+              }`}
+            >
+              <Accessibility className="w-[19px] h-[19px]" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            {showA11yMenu && (
+              <div
+                role="dialog"
+                aria-label="تنظیمات دسترس‌پذیری نابینایان و کم‌بینایان"
+                className="absolute left-0 mt-2 w-80 sm:w-96 max-h-[82vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-2xl z-50 space-y-3 text-right"
+              >
+                <div className="pb-2.5 border-b border-[var(--border-color)] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-[var(--text-main)]">
+                      دسترس‌پذیری ویژه نابینایان و کم‌بینایان
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      سازگار با NVDA، VoiceOver، TalkBack و صفحه‌کلید
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={resetA11yPrefs}
+                    className="text-[11px] px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-main)] hover:bg-[var(--bg-card)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  >
+                    بازنشانی
+                  </button>
+                </div>
+
+                {/* Audio Reader Bar */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleReadCurrentPage}
+                      disabled={speechState.status === 'loading'}
+                      className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-65 text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {speechState.status === 'loading'
+                          ? 'در حال تولید صدای فارسی...'
+                          : speechState.status === 'speaking'
+                          ? 'پخش مجدد خلاصه صفحه'
+                          : 'خواندن خلاصه صفحه (Alt+R)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopSpeaking()}
+                      aria-label="توقف خواندن صوتی (Alt+S)"
+                      className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-main)] hover:bg-[var(--bg-card)] cursor-pointer"
+                      title="توقف صدا (Alt+S)"
+                    >
+                      <VolumeX className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {speechState.message && speechState.status !== 'idle' && (
+                    <div className="text-[11px] text-[var(--accent-primary)] font-semibold px-1">
+                      {speechState.message}
+                    </div>
+                  )}
+                </div>
+
+                {/* Font Size 3-Step Control */}
+                <div className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-2">
+                  <div className="text-xs font-semibold text-[var(--text-main)]">اندازه نوشته‌ها و دکمه‌ها</div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                    {[
+                      { id: 'normal' as const, label: 'عادی ۱۰۰٪' },
+                      { id: 'large' as const, label: 'بزرگ ۱۲۰٪' },
+                      { id: 'xlarge' as const, label: 'درشت ۱۴۰٪' },
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => updateTextScale(s.id)}
+                        className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer transition-colors ${
+                          a11yPrefs.textScale === s.id
+                            ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Toggle Controls */}
+                <div className="space-y-1.5">
+                  {[
+                    { key: 'voiceReadout' as const, label: 'اعلام صوتی خودکار فارسی هنگام افزودن به سبد' },
+                    { key: 'highContrast' as const, label: 'حالت کنتراست بالا سیاه و زرد (Alt+K)' },
+                    { key: 'highlightLinks' as const, label: 'برجسته‌سازی و خط زیر همه‌ی لینک‌ها و دکمه‌ها' },
+                    { key: 'readableSpacing' as const, label: 'افزایش فاصله خطوط و واژه‌ها برای خوانایی بهتر' },
+                    { key: 'reduceMotion' as const, label: 'حذف کامل انیمیشن‌ها و جابجایی‌ها' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="switch"
+                      aria-checked={a11yPrefs[opt.key]}
+                      onClick={() => updateA11yPref(opt.key)}
+                      className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] hover:bg-[var(--bg-card)] flex items-center justify-between gap-2 text-xs text-[var(--text-main)] cursor-pointer text-right"
+                    >
+                      <span>{opt.label}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${
+                          a11yPrefs[opt.key]
+                            ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                            : 'bg-[var(--bg-card)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {a11yPrefs[opt.key] ? 'روشن' : 'خاموش'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Keyboard Shortcuts Guide */}
+                <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[11px] text-[var(--text-secondary)] space-y-1">
+                  <div className="font-bold text-[var(--text-main)]">کلیدهای میانبر صفحه‌کلید:</div>
+                  <div className="grid grid-cols-2 gap-1 font-mono text-[10px]" dir="ltr">
+                    <span>Alt + A: منوی دسترس‌پذیری</span>
+                    <span>Alt + R: خوانش صوتی صفحه</span>
+                    <span>Alt + S: توقف فوری صدا</span>
+                    <span>Alt + K: کنتراست بالا</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* User Account Dropdown */}
           <div ref={userMenuRef} className="relative">
             <button
@@ -334,9 +588,9 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             onClick={onOpenCart}
             className="relative p-2 sm:px-3 sm:py-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[40px] min-w-[40px] flex items-center gap-2 cursor-pointer"
             title={cartCount > 0 ? `سبد خرید (${formatCurrency(cartTotal, currency)})` : 'سبد خرید'}
-            aria-label="سبد خرید"
+            aria-label={cartCount > 0 ? `سبد خرید، ${cartCount} کالا، مجموع ${formatCurrency(cartTotal, currency)}` : 'سبد خرید، خالی'}
           >
-            <ShoppingBag className="w-[19px] h-[19px]" strokeWidth={1.75} />
+            <ShoppingBag className="w-[19px] h-[19px]" strokeWidth={1.75} aria-hidden="true" />
             {cartCount > 0 && (
               <span className="w-5 h-5 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {cartCount}

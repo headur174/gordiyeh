@@ -13,6 +13,8 @@ const LIMITS: readonly Limit[] = [
   { id: "otp-send", method: "POST", pattern: /^\/auth\/otp\/send$/i, max: 5, windowMs: TEN_MIN },
   { id: "otp-verify", method: "POST", pattern: /^\/auth\/otp\/verify$/i, max: 10, windowMs: TEN_MIN },
   { id: "ai", method: "POST", pattern: /^\/(support\/chat|companion\/recommend)$/i, max: 40, windowMs: TEN_MIN },
+  { id: "a11y-tts", method: "POST", pattern: /^\/a11y\/tts$/i, max: 60, windowMs: TEN_MIN },
+  { id: "discover-media", method: "POST", pattern: /^\/products\/[^/]+\/discover-media$/i, max: 20, windowMs: TEN_MIN },
   { id: "orders", method: "POST", pattern: /^\/orders$/i, max: 20, windowMs: TEN_MIN },
   { id: "pay-init", method: "POST", pattern: /^\/payment\/initiate$/i, max: 20, windowMs: TEN_MIN },
   { id: "pay-verify", method: "POST", pattern: /^\/payment\/verify$/i, max: 30, windowMs: TEN_MIN },

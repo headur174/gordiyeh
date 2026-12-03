@@ -192,8 +192,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             type="button"
             onClick={() => handleSelect(product)}
             className="absolute top-2.5 left-2.5 w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all cursor-pointer"
-            title="مشاهده محصول"
-            aria-label="مشاهده محصول"
+            title={`مشاهده ${product.title}`}
+            aria-label={`مشاهده جزئیات ${product.title}`}
           >
             <Eye className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -284,6 +284,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           type="button"
           onClick={() => onAddToCart(product)}
           disabled={isOutOfStock}
+          aria-label={
+            isOutOfStock
+              ? `${product.title} در حال حاضر ناموجود است`
+              : `افزودن ${product.title} به سبد خرید با قیمت ${formatCurrency(product.retailPrice, currency)}`
+          }
           className={`w-full min-h-[40px] py-2 px-3 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
             isOutOfStock
               ? 'bg-[var(--bg-card)] text-[var(--text-muted)] cursor-not-allowed border border-[var(--border-color)]'

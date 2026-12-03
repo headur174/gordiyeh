@@ -22,7 +22,9 @@ import {
   Check,
   Calculator,
   Percent,
-  ShieldCheck
+  ShieldCheck,
+  Plus,
+  X,
 } from 'lucide-react';
 import { DropshippingSlipModal } from './DropshippingSlipModal';
 import { SOURCED_SUPPLIERS_DATA, SourcedSupplierOffer } from '../data/procurementSuppliers';
@@ -30,17 +32,29 @@ import { SOURCED_SUPPLIERS_DATA, SourcedSupplierOffer } from '../data/procuremen
 interface SuppliersViewProps {
   suppliers: Supplier[];
   onToggleSupplierStatus: (supplierId: string, newStatus: Supplier['status']) => void;
+  onAddSupplier?: (supplier: Supplier) => Promise<void> | void;
 }
 
 export const SuppliersView: React.FC<SuppliersViewProps> = ({
   suppliers,
   onToggleSupplierStatus,
+  onAddSupplier,
 }) => {
   const [activeTab, setActiveTab] = useState<'matrix' | 'scorecards'>('matrix');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProductFilter, setSelectedProductFilter] = useState<string>('ALL');
   const [isSlipModalOpen, setIsSlipModalOpen] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
+  const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
+  const [supName, setSupName] = useState('');
+  const [supCode, setSupCode] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supWebsite, setSupWebsite] = useState('');
+  const [supCategories, setSupCategories] = useState('کالای دیجیتال، لوازم هوشمند');
+  const [supDispatchHours, setSupDispatchHours] = useState(24);
+  const [supFulfillment, setSupFulfillment] = useState(95);
+  const [supNotes, setSupNotes] = useState('');
+  const [supSaveMsg, setSupSaveMsg] = useState<string | null>(null);
 
   // Extract unique products for matrix filter
   const uniqueProducts = Array.from(new Set(SOURCED_SUPPLIERS_DATA.map(item => item.productName)));
@@ -87,11 +101,22 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+          {onAddSupplier && (
+            <button
+              type="button"
+              onClick={() => setIsAddSupplierOpen(true)}
+              className="px-3.5 py-2.5 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>افزودن تأمین‌کننده جدید</span>
+            </button>
+          )}
+
           {/* Dispatch Slip Button */}
           <button
             onClick={() => setIsSlipModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--text-main)] font-semibold text-xs flex items-center gap-2 transition-all cursor-pointer"
+            className="px-4 py-2.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--text-main)] font-semibold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>صدور حواله ارسال وایت‌لیبل</span>
@@ -110,6 +135,13 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           </div>
         </div>
       </div>
+
+      {supSaveMsg && (
+        <div className="px-4 py-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{supSaveMsg}</span>
+        </div>
+      )}
 
       {/* Primary Tab Switcher: Procurement Matrix vs Scorecards */}
       <div className="flex flex-wrap items-center justify-between border-b border-[var(--border-color)] pb-3 gap-3">
@@ -351,14 +383,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       <h3 className="text-sm font-bold text-[var(--text-main)]">{s.name}</h3>
                     </div>
 
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                       s.status === 'ACTIVE'
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
                         : s.status === 'LIMITED'
                         ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35'
                         : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35'
                     }`}>
-                      {s.status === 'ACTIVE' ? '🟢 فعال' : s.status === 'LIMITED' ? '🟡 محدود شده' : '🔴 لیست سیاه'}
+                      {s.status === 'ACTIVE' ? 'فعال' : s.status === 'LIMITED' ? 'محدود شده' : 'لیست سیاه'}
                     </span>
                   </div>
 
@@ -450,6 +482,169 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         isOpen={isSlipModalOpen}
         onClose={() => setIsSlipModalOpen(false)}
       />
+
+      {/* Add New Supplier Modal */}
+      {isAddSupplierOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 overflow-y-auto"
+          onClick={() => setIsAddSupplierOpen(false)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!supName.trim()) return;
+              const created: Supplier = {
+                id: `sup_${Date.now()}`,
+                name: supName.trim(),
+                code: supCode.trim() || `SUP-${String(Date.now()).slice(-4)}`,
+                rating: 4.8,
+                fulfillmentRate: Math.min(100, Math.max(10, Number(supFulfillment) || 95)),
+                stockAccuracy: 95,
+                avgDispatchHours: Math.max(1, Number(supDispatchHours) || 24),
+                returnRate: 1.8,
+                complaintRate: 0.9,
+                priceCompetitiveness: 88,
+                status: 'ACTIVE',
+                categories: supCategories
+                  .split(/[،,]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+                failureRate: 2.0,
+                phone: supPhone.trim() || undefined,
+                website: supWebsite.trim() || undefined,
+                notes: supNotes.trim() || undefined,
+              };
+              await onAddSupplier?.(created);
+              setIsAddSupplierOpen(false);
+              setSupName('');
+              setSupCode('');
+              setSupPhone('');
+              setSupWebsite('');
+              setSupNotes('');
+              setActiveTab('scorecards');
+              setSupSaveMsg(`تأمین‌کننده «${created.name}» با موفقیت ثبت شد.`);
+              setTimeout(() => setSupSaveMsg(null), 3500);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl my-auto"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
+              <h3 className="text-sm font-bold text-[var(--text-main)]">افزودن تأمین‌کننده جدید</h3>
+              <button
+                type="button"
+                onClick={() => setIsAddSupplierOpen(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold mb-1">نام شرکت / مرکز تأمین *</label>
+                <input
+                  type="text"
+                  required
+                  value={supName}
+                  onChange={(e) => setSupName(e.target.value)}
+                  placeholder="مثلاً: پخش گجت سپهر تهران"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">کد تأمین‌کننده</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={supCode}
+                  onChange={(e) => setSupCode(e.target.value)}
+                  placeholder="SUP-TEH-09"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">تلفن تماس مستقیم</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={supPhone}
+                  onChange={(e) => setSupPhone(e.target.value)}
+                  placeholder="02188901234"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">وب‌سایت (اختیاری)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={supWebsite}
+                  onChange={(e) => setSupWebsite(e.target.value)}
+                  placeholder="https://example.ir"
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">میانگین زمان ارسال (ساعت)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={supDispatchHours}
+                  onChange={(e) => setSupDispatchHours(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">نرخ تعهد تحویل (٪)</label>
+                <input
+                  type="number"
+                  min={50}
+                  max={100}
+                  value={supFulfillment}
+                  onChange={(e) => setSupFulfillment(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono tabular-nums text-[var(--text-main)]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">دسته‌بندی‌ها (با ویرگول جدا کنید)</label>
+                <input
+                  type="text"
+                  value={supCategories}
+                  onChange={(e) => setSupCategories(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold mb-1">یادداشت قرارداد و ارسال</label>
+                <textarea
+                  rows={2}
+                  value={supNotes}
+                  onChange={(e) => setSupNotes(e.target.value)}
+                  placeholder="نحوه تسویه، ساعت تحویل باربری یا پیک..."
+                  className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-color)] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddSupplierOpen(false)}
+                className="px-4 py-2 rounded border border-[var(--border-color)] text-[var(--text-muted)] font-semibold cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>ثبت تأمین‌کننده</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

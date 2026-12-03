@@ -69,6 +69,22 @@ function getGenAI() {
   return genAIClient;
 }
 
+let ttsGenAIClient: GoogleGenAI | null = null;
+function getTtsGenAI() {
+  if (!ttsGenAIClient && process.env.GEMINI_API_KEY) {
+    ttsGenAIClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
+  }
+  return ttsGenAIClient;
+}
+
 export const v1Router = express.Router();
 
 // ============================================================================
@@ -432,19 +448,381 @@ v1Router.post("/products", async (req, res) => {
   }
 });
 
+interface DiscoveredVideoItem {
+  id: string;
+  platform: "YOUTUBE" | "APARAT" | "WEB";
+  title: string;
+  channelName: string;
+  publishedDate: string;
+  videoType: "REVIEW" | "UNBOXING" | "COMPARISON";
+  embedUrl?: string;
+  externalUrl: string;
+  duration?: string;
+  summaryPoints?: string[];
+}
+
+interface DiscoveredExternalReview {
+  id: string;
+  region: "IRAN" | "INTERNATIONAL";
+  sourceName: string;
+  sourceDomain?: string;
+  author?: string;
+  rating?: string;
+  sentiment: "POSITIVE" | "MIXED" | "NEGATIVE";
+  summary: string;
+  pros?: string[];
+  cons?: string[];
+  sourceUrl?: string;
+  publishedDate?: string;
+}
+
+interface ProductMediaCachePayload {
+  videos: DiscoveredVideoItem[];
+  externalReviews: DiscoveredExternalReview[];
+  groundingSources: Array<{ title: string; url: string }>;
+  overallVerdict?: string;
+  discoveredAt: string;
+}
+
+function buildSafeVideoEmbedUrl(rawUrl?: string): { platform: "YOUTUBE" | "APARAT" | "WEB"; embedUrl?: string } {
+  if (!rawUrl || typeof rawUrl !== "string") return { platform: "WEB" };
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host.includes("youtube.com")) {
+      const vid = parsed.searchParams.get("v");
+      if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
+        return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${vid}` };
+      }
+      if (parsed.pathname.startsWith("/shorts/")) {
+        const sid = parsed.pathname.split("/")[2];
+        if (sid && /^[a-zA-Z0-9_-]{6,20}$/.test(sid)) {
+          return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${sid}` };
+        }
+      }
+      return { platform: "YOUTUBE" };
+    }
+    if (host === "youtu.be") {
+      const vid = parsed.pathname.replace(/^\//, "").split("/")[0];
+      if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
+        return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${vid}` };
+      }
+      return { platform: "YOUTUBE" };
+    }
+    if (host.includes("aparat.com")) {
+      const m = parsed.pathname.match(/\/v\/([a-zA-Z0-9_-]+)/);
+      if (m && m[1]) {
+        return { platform: "APARAT", embedUrl: `https://www.aparat.com/video/video/embed/videohash/${m[1]}/vt/frame` };
+      }
+      return { platform: "APARAT" };
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return { platform: "WEB" };
+}
+
+function extractDomainLabel(rawUrl?: string): string {
+  if (!rawUrl) return "";
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
 v1Router.get("/products/:id/videos", async (req, res) => {
   try {
     const { id } = req.params;
-    const product = await commerceRepo.products.getProductById(id);
-    const productVideos = (product as any)?.videos || [];
+    const allProducts = await commerceRepo.products.getProducts();
+    const product =
+      allProducts.find((p: any) => p.id === id || p.slug === id) ||
+      (await commerceRepo.products.getProductById(id));
+    const resolvedId = product?.id || id;
+    const kvKey = `gordiyeh_product_media_v1_${resolvedId}`;
+    const cached = CommerceDB.getKvJson(kvKey, null) as ProductMediaCachePayload | null;
+    const staticVideos = Array.isArray((product as any)?.videos) ? (product as any).videos : [];
+
+    const videos = cached?.videos?.length ? cached.videos : staticVideos;
     return res.json({
       success: true,
-      productId: id,
-      productTitle: product?.title || 'محصول',
-      videos: productVideos
+      productId: resolvedId,
+      productTitle: product?.title || "محصول",
+      videos,
+      externalReviews: cached?.externalReviews || [],
+      groundingSources: cached?.groundingSources || [],
+      overallVerdict: cached?.overallVerdict || "",
+      discoveredAt: cached?.discoveredAt || null,
+      cached: Boolean(cached),
     });
   } catch (err: any) {
-    return res.status(500).json({ error: "خطا در دریافت ویدیوها" });
+    return res.status(500).json({ error: "خطا در دریافت ویدیوها و نقدهای محصول" });
+  }
+});
+
+v1Router.post("/products/:id/discover-media", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const allProducts = await commerceRepo.products.getProducts();
+    const product =
+      allProducts.find((p: any) => p.id === id || p.slug === id) ||
+      (await commerceRepo.products.getProductById(id));
+
+    if (!product) {
+      return res.status(404).json({ error: "محصول مورد نظر پیدا نشد." });
+    }
+
+    const client = getGenAI();
+    if (!client) {
+      return res.status(503).json({
+        error: "کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در سرور پیکربندی نشده است.",
+      });
+    }
+
+    const kvKey = `gordiyeh_product_media_v1_${product.id}`;
+    const searchSubject = [product.title, product.titleEn, product.brandFa || product.brand]
+      .filter(Boolean)
+      .join(" | ");
+
+    const prompt = `با استفاده از جستجوی گوگل (Google Search)، درباره محصول زیر در سایت‌های ایرانی و بین‌المللی جستجو کن:
+نام محصول: ${searchSubject}
+دسته‌بندی: ${product.category}
+
+وظیفه تو:
+1. ویدیوهای بررسی یا آنباکسینگ مرتبط با این محصول را در آپارات (aparat.com) و یوتیوب (youtube.com) پیدا کن.
+2. نقدها، بررسی‌های تخصصی و بازخورد خریداران واقعی این محصول را در سایت‌های ایرانی (مثل دیجی‌کالا، زومیت، دیجیاتو، ترب، مجلات تکنولوژی فارسی) و سایت‌های بین‌المللی (مثل YouTube, Amazon, Reddit, RTINGS, TechRadar) پیدا کن.
+3. فقط لینک‌ها و منابعی را بگو که واقعاً در نتایج جستجو دیدی؛ هرگز لینک حدسی نساز.
+
+خروجی را دقیقاً به صورت یک بلوک JSON معتبر با ساختار زیر برگردان:
+\`\`\`json
+{
+  "overallVerdict": "جمع‌بندی کوتاه ۳ جمله‌ای به فارسی درباره نظر کاربران ایرانی و جهانی درباره این کالا",
+  "videos": [
+    {
+      "platform": "APARAT یا YOUTUBE یا WEB",
+      "title": "عنوان فارسی ویدیو",
+      "channelName": "نام کانال یا سایت",
+      "videoType": "REVIEW یا UNBOXING یا COMPARISON",
+      "externalUrl": "آدرس واقعی صفحه ویدیو از نتایج جستجو",
+      "duration": "مثلاً 08:20 یا نامشخص",
+      "summaryPoints": ["نکته کلیدی ۱ به فارسی", "نکته کلیدی ۲ به فارسی"]
+    }
+  ],
+  "externalReviews": [
+    {
+      "region": "IRAN یا INTERNATIONAL",
+      "sourceName": "نام سایت (مثلاً دیجی‌کالا، زومیت، Amazon، Reddit)",
+      "rating": "مثلاً 4.2 از 5 یا نظر کاربران",
+      "sentiment": "POSITIVE یا MIXED یا NEGATIVE",
+      "summary": "خلاصه واقعی بازخورد خریداران یا بررسی تخصصی به فارسی روان (۲ تا ۳ جمله)",
+      "pros": ["مزیت واقعی ۱", "مزیت واقعی ۲"],
+      "cons": ["نقطه ضعف یا محدودیت گزارش‌شده ۱"],
+      "sourceUrl": "آدرس صفحه منبع از نتایج جستجو"
+    }
+  ]
+}
+\`\`\``;
+
+    const response = await client.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        tools: [{ googleSearch: {} }],
+      },
+    });
+
+    const rawText = response.text || "";
+    const groundingChunks: any[] =
+      (response as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+
+    const groundingSources: Array<{ title: string; url: string }> = [];
+    const seenUrls = new Set<string>();
+    for (const chunk of groundingChunks) {
+      const uri = chunk?.web?.uri;
+      if (typeof uri === "string" && uri.startsWith("http") && !seenUrls.has(uri)) {
+        seenUrls.add(uri);
+        groundingSources.push({
+          title: String(chunk?.web?.title || extractDomainLabel(uri) || "منبع وب"),
+          url: uri,
+        });
+      }
+    }
+
+    let parsedJson: any = {};
+    try {
+      const fenced = rawText.match(/```json\s*([\s\S]*?)\s*```/i) || rawText.match(/(\{[\s\S]*\})/);
+      const candidate = fenced ? fenced[1] : rawText;
+      parsedJson = JSON.parse(candidate);
+    } catch {
+      parsedJson = {};
+    }
+
+    const rawVideos: any[] = Array.isArray(parsedJson?.videos) ? parsedJson.videos : [];
+    const videos: DiscoveredVideoItem[] = rawVideos
+      .filter((v) => v && typeof v.title === "string" && typeof v.externalUrl === "string" && v.externalUrl.startsWith("http"))
+      .slice(0, 8)
+      .map((v, idx) => {
+        const resolved = buildSafeVideoEmbedUrl(v.externalUrl);
+        return {
+          id: `vid_${product.id}_${idx}`,
+          platform: v.platform === "APARAT" || v.platform === "YOUTUBE" ? v.platform : resolved.platform,
+          title: String(v.title).trim(),
+          channelName: String(v.channelName || extractDomainLabel(v.externalUrl) || "بررسی ویدیویی"),
+          publishedDate: "جستجوی وب",
+          videoType:
+            v.videoType === "UNBOXING" || v.videoType === "COMPARISON" ? v.videoType : "REVIEW",
+          embedUrl: resolved.embedUrl,
+          externalUrl: String(v.externalUrl).trim(),
+          duration: v.duration ? String(v.duration) : undefined,
+          summaryPoints: Array.isArray(v.summaryPoints)
+            ? v.summaryPoints.map((s: any) => String(s)).slice(0, 4)
+            : [],
+        };
+      });
+
+    // Attach grounded YouTube/Aparat links discovered via Search Grounding if model didn't populate them directly
+    for (const src of groundingSources) {
+      if (videos.some((v) => v.externalUrl === src.url)) continue;
+      const lower = src.url.toLowerCase();
+      if (lower.includes("youtube.com/watch") || lower.includes("youtu.be/") || lower.includes("aparat.com/v/")) {
+        const resolved = buildSafeVideoEmbedUrl(src.url);
+        videos.push({
+          id: `vid_ground_${product.id}_${videos.length}`,
+          platform: resolved.platform,
+          title: src.title,
+          channelName: extractDomainLabel(src.url) || "ویدیوی بررسی",
+          publishedDate: "جستجوی وب",
+          videoType: "REVIEW",
+          embedUrl: resolved.embedUrl,
+          externalUrl: src.url,
+          summaryPoints: [],
+        });
+      }
+    }
+
+    const rawReviews: any[] = Array.isArray(parsedJson?.externalReviews) ? parsedJson.externalReviews : [];
+    const externalReviews: DiscoveredExternalReview[] = rawReviews
+      .filter((r) => r && typeof r.summary === "string" && r.summary.trim().length > 0)
+      .slice(0, 10)
+      .map((r, idx) => {
+        const url = typeof r.sourceUrl === "string" && r.sourceUrl.startsWith("http") ? r.sourceUrl : undefined;
+        return {
+          id: `rev_${product.id}_${idx}`,
+          region: r.region === "INTERNATIONAL" ? "INTERNATIONAL" : "IRAN",
+          sourceName: String(r.sourceName || extractDomainLabel(url) || "بررسی وب"),
+          sourceDomain: extractDomainLabel(url),
+          rating: r.rating ? String(r.rating) : undefined,
+          sentiment:
+            r.sentiment === "NEGATIVE" || r.sentiment === "MIXED" ? r.sentiment : "POSITIVE",
+          summary: String(r.summary).trim(),
+          pros: Array.isArray(r.pros) ? r.pros.map((x: any) => String(x)).slice(0, 4) : [],
+          cons: Array.isArray(r.cons) ? r.cons.map((x: any) => String(x)).slice(0, 4) : [],
+          sourceUrl: url,
+        };
+      });
+
+    // If model returned plain narrative without JSON structure, surface narrative + grounded sources honestly
+    if (externalReviews.length === 0 && rawText.trim().length > 20) {
+      externalReviews.push({
+        id: `rev_${product.id}_summary`,
+        region: "INTERNATIONAL",
+        sourceName: "خلاصه نتایج جستجوی وب",
+        sentiment: "MIXED",
+        summary: rawText.replace(/```[\s\S]*?```/g, "").trim().slice(0, 700),
+        sourceUrl: groundingSources[0]?.url,
+      });
+    }
+
+    const payload: ProductMediaCachePayload = {
+      videos,
+      externalReviews,
+      groundingSources,
+      overallVerdict:
+        typeof parsedJson?.overallVerdict === "string" && parsedJson.overallVerdict.trim()
+          ? parsedJson.overallVerdict.trim()
+          : undefined,
+      discoveredAt: new Date().toISOString(),
+    };
+
+    CommerceDB.setKvJson(kvKey, payload);
+
+    return res.json({
+      success: true,
+      productId: product.id,
+      productTitle: product.title,
+      ...payload,
+    });
+  } catch (err: any) {
+    console.error("[discover-media] Gemini Search Grounding error:", err?.message || err);
+    return res.status(502).json({
+      error: "خطا در جستجوی هوشمند نقدها و ویدیوها از وب. لطفاً چند لحظه بعد دوباره تلاش کنید.",
+      details: err?.message,
+    });
+  }
+});
+
+v1Router.post("/a11y/tts", async (req, res) => {
+  try {
+    const rawText = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!rawText) {
+      return res.status(400).json({ error: "متن برای خوانش صوتی الزامی است." });
+    }
+    if (rawText.length > 1800) {
+      return res.status(400).json({ error: "طول متن ارسالی بیش از حد مجاز (۱۸۰۰ کاراکتر) است." });
+    }
+
+    const ttsClient = getTtsGenAI();
+    if (!ttsClient) {
+      return res.status(503).json({
+        error: "کلید سرویس صوتی هوش مصنوعی (GEMINI_API_KEY) در سرور تنظیم نشده است.",
+      });
+    }
+
+    const response = await ttsClient.models.generateContent({
+      model: "gemini-3.8-flash-lite-tts",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `متن زیر را با لحنی گرم، شمرده و کاملاً فارسی و روان (مناسب کاربر نابینا) بخوان:\n\n${rawText}`,
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: "Aoede",
+            },
+          },
+        },
+      },
+    });
+
+    const inlineAudio = (response as any)?.candidates?.[0]?.content?.parts?.find(
+      (p: any) => p?.inlineData?.data
+    )?.inlineData;
+
+    if (!inlineAudio?.data) {
+      return res.status(502).json({
+        error: "پاسخ صوتی از مدل دریافت نشد.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      mimeType: inlineAudio.mimeType || "audio/wav",
+      audioBase64: inlineAudio.data,
+    });
+  } catch (err: any) {
+    console.error("[a11y/tts] Gemini TTS error:", err?.message || err);
+    return res.status(502).json({
+      error: "خطا در تولید صدای فارسی از سرویس هوشمند.",
+      details: err?.message,
+    });
   }
 });
 
@@ -1863,10 +2241,7 @@ v1Router.post("/ask-commerce", async (req, res) => {
       return res.status(400).json({ error: "Query is required" });
     }
 
-    const client = getGenAI();
-    if (client && networkMode !== 'INTRANET' && networkMode !== 'AIRGAP_OFFLINE') {
-      try {
-        const prompt = `You are a specialized autonomous commerce analyst operating under role "${persona}" for a high-performance eCommerce business running on "Commerce OS".
+    const prompt = `You are a specialized autonomous commerce analyst operating under role "${persona}" for a high-performance eCommerce business running on "Commerce OS".
 The user asked: "${query}"
 
 Here is the current operational state of Commerce OS:
@@ -1888,22 +2263,127 @@ Core Principles:
 4. Answer in fluent, authoritative, professional Persian (فارسی روان و مدیریتی).
 Structure with clear headings, bullet points, and specific numbers.`;
 
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 5000));
-        const response: any = await Promise.race([
-          client.models.generateContent({
-            model: "gemini-4-hydrogen",
-            contents: prompt,
-          }),
-          timeoutPromise
-        ]);
+    const { config: aiConfig } = getAiRoutingSnapshot();
+    const enabledSet = new Set(aiConfig.enabledProviderIds);
+    const taskChain = aiConfig.taskRouting.chat.filter((id) => enabledSet.has(id));
+    const orderedCandidates = Array.from(
+      new Set([...taskChain, ...aiConfig.priorityOrder.filter((id) => enabledSet.has(id))])
+    );
 
-        return res.json({
-          reply: response.text || "تحلیل انجام شد.",
-          source: "gemini-4-hydrogen",
-          persona,
-        });
-      } catch (geminiErr: any) {
-        console.warn("Gemini call timed out or failed, falling back to sovereign heuristic:", geminiErr?.message);
+    for (const providerId of orderedCandidates) {
+      // In Sovereign Intranet or Airgap Offline modes, only local_openai is permitted
+      if ((networkMode === "INTRANET" || networkMode === "AIRGAP_OFFLINE") && providerId !== "local_openai") {
+        continue;
+      }
+
+      const modelName = aiConfig.selectedModels[providerId];
+
+      if (providerId === "gemini") {
+        const client = getGenAI();
+        if (!client) continue;
+        try {
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Network timeout")), 5500));
+          const response: any = await Promise.race([
+            client.models.generateContent({
+              model: modelName || "gemini-4-hydrogen",
+              contents: prompt,
+            }),
+            timeoutPromise,
+          ]);
+          if (response?.text) {
+            return res.json({ reply: response.text, source: `gemini:${modelName || "gemini-4-hydrogen"}`, persona });
+          }
+        } catch (err: any) {
+          console.warn("[MultiAI] Gemini failed, trying next provider:", err?.message);
+        }
+      } else if (providerId === "openai" && process.env.OPENAI_API_KEY) {
+        try {
+          const apiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+            },
+            body: JSON.stringify({
+              model: modelName || "gpt-4o-mini",
+              messages: [{ role: "user", content: prompt }],
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          const data: any = await apiRes.json().catch(() => ({}));
+          const text = data?.choices?.[0]?.message?.content;
+          if (apiRes.ok && text) {
+            return res.json({ reply: text, source: `openai:${modelName || "gpt-4o-mini"}`, persona });
+          }
+        } catch (err: any) {
+          console.warn("[MultiAI] OpenAI failed, trying next provider:", err?.message);
+        }
+      } else if (providerId === "openrouter" && process.env.OPENROUTER_API_KEY) {
+        try {
+          const apiRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+            },
+            body: JSON.stringify({
+              model: modelName || "google/gemini-2.5-flash",
+              messages: [{ role: "user", content: prompt }],
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          const data: any = await apiRes.json().catch(() => ({}));
+          const text = data?.choices?.[0]?.message?.content;
+          if (apiRes.ok && text) {
+            return res.json({ reply: text, source: `openrouter:${modelName || "google/gemini-2.5-flash"}`, persona });
+          }
+        } catch (err: any) {
+          console.warn("[MultiAI] OpenRouter failed, trying next provider:", err?.message);
+        }
+      } else if (providerId === "anthropic" && process.env.ANTHROPIC_API_KEY) {
+        try {
+          const apiRes = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": process.env.ANTHROPIC_API_KEY,
+              "anthropic-version": "2023-06-01",
+            },
+            body: JSON.stringify({
+              model: modelName || "claude-3-7-sonnet-latest",
+              max_tokens: 1024,
+              messages: [{ role: "user", content: prompt }],
+            }),
+            signal: AbortSignal.timeout(6000),
+          });
+          const data: any = await apiRes.json().catch(() => ({}));
+          const text = data?.content?.[0]?.text;
+          if (apiRes.ok && text) {
+            return res.json({ reply: text, source: `anthropic:${modelName || "claude-3-7-sonnet-latest"}`, persona });
+          }
+        } catch (err: any) {
+          console.warn("[MultiAI] Anthropic failed, trying next provider:", err?.message);
+        }
+      } else if (providerId === "local_openai" && process.env.LOCAL_AI_BASE_URL) {
+        try {
+          const base = new URL(process.env.LOCAL_AI_BASE_URL).toString().replace(/\/+$/, "");
+          const apiRes = await fetch(`${base}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: modelName || "qwen2.5:14b",
+              messages: [{ role: "user", content: prompt }],
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          const data: any = await apiRes.json().catch(() => ({}));
+          const text = data?.choices?.[0]?.message?.content;
+          if (apiRes.ok && text) {
+            return res.json({ reply: text, source: `local_ai:${modelName || "qwen2.5:14b"}`, persona });
+          }
+        } catch (err: any) {
+          console.warn("[MultiAI] Local AI failed, trying next provider:", err?.message);
+        }
       }
     }
 
@@ -3248,4 +3728,858 @@ v1Router.post("/supervisor/products/:id/stock-adjust", async (req, res) => {
     return res.status(500).json({ error: "خطا در به‌روزرسانی موجودی تأمین‌کننده" });
   }
 });
+
+// =========================================================================
+// ADMIN SECTION & CODE STUDIO ROUTES (Protected by apiAccessGuard)
+// =========================================================================
+interface CodeStudioRequestRecord {
+  id: string;
+  targetArea: string;
+  actionType: "ADD" | "REMOVE" | "MODIFY";
+  prompt: string;
+  summaryFa: string;
+  affectedFiles: string[];
+  implementationSteps: string[];
+  codeSnippet: string;
+  liveSectionProposal?: {
+    title: string;
+    subtitle: string;
+    kind: "callout" | "cards" | "checklist";
+    ctaLabel?: string;
+    ctaUrl?: string;
+    items: Array<{ title: string; text: string }>;
+  } | null;
+  status: "OPEN" | "APPLIED";
+  source: string;
+  createdAt: string;
+}
+
+const CODE_STUDIO_KV_KEY = "gordiyeh_code_studio_requests_v1";
+
+v1Router.get("/admin/code-studio/requests", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const items = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
+  return res.json({ requests: items });
+});
+
+v1Router.delete("/admin/code-studio/requests/:id", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const id = String(req.params.id || "").trim();
+  const existing = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
+  const next = existing.filter((r) => r.id !== id);
+  CommerceDB.setKvJson(CODE_STUDIO_KV_KEY, next);
+  return res.json({ success: true, requests: next });
+});
+
+v1Router.patch("/admin/code-studio/requests/:id", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const id = String(req.params.id || "").trim();
+  const status = req.body?.status === "APPLIED" ? "APPLIED" : "OPEN";
+  const existing = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
+  const next = existing.map((r) => (r.id === id ? { ...r, status } : r));
+  CommerceDB.setKvJson(CODE_STUDIO_KV_KEY, next);
+  return res.json({ success: true, requests: next });
+});
+
+v1Router.post("/admin/code-studio/generate", async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+
+  const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
+  const targetArea = typeof req.body?.targetArea === "string" ? req.body.targetArea.trim().slice(0, 80) : "storefront";
+  const actionType =
+    req.body?.actionType === "REMOVE" || req.body?.actionType === "MODIFY"
+      ? (req.body.actionType as "REMOVE" | "MODIFY")
+      : ("ADD" as const);
+
+  if (rawPrompt.length < 5 || rawPrompt.length > 3000) {
+    return res.status(400).json({ error: "لطفاً توضیح تغییر یا بخش مورد نظر را بین ۵ تا ۳۰۰۰ کاراکتر بنویسید." });
+  }
+
+  const areaFileMap: Record<string, string[]> = {
+    storefront: ["src/components/StorefrontView.tsx", "src/components/storefront/StorefrontHeader.tsx", "src/utils/cmsStore.ts"],
+    product: ["src/components/storefront/ProductDetailPage.tsx", "src/components/storefront/ProductCard.tsx"],
+    checkout: ["src/components/storefront/CartAndCheckoutModal.tsx", "server/routes/v1Router.ts"],
+    campaigns: ["src/components/CampaignSimulatorView.tsx", "src/mockData.ts"],
+    suppliers: ["src/components/SuppliersView.tsx", "src/data/procurementSuppliers.ts"],
+    cms: ["src/components/admin/VisualCmsStudio.tsx", "server/cmsApi.ts"],
+    admin: ["src/components/Navigation.tsx", "src/App.tsx", "src/components/DailyBriefing.tsx"],
+  };
+
+  const suggestedFiles = areaFileMap[targetArea] || ["src/components/StorefrontView.tsx"];
+  const client = getGenAI();
+
+  let generated: Omit<CodeStudioRequestRecord, "id" | "targetArea" | "actionType" | "prompt" | "status" | "createdAt"> | null = null;
+
+  if (client) {
+    const sysInstruction = `شما معمار ارشد React + TypeScript + Express فروشگاه اینترنتی گُردیه (GORDIYEH) هستید.
+ساختار فایل‌های اصلی پروژه:
+- ویترین فروشگاه: src/components/StorefrontView.tsx, src/components/storefront/StorefrontHeader.tsx, src/components/storefront/ProductCard.tsx
+- صفحه محصول و سبد خرید: src/components/storefront/ProductDetailPage.tsx, src/components/storefront/CartAndCheckoutModal.tsx
+- پنل مدیریت وردپرسی (/admin): src/components/Navigation.tsx, src/App.tsx, src/components/DailyBriefing.tsx, src/components/admin/VisualCmsStudio.tsx
+- بخش‌های عملیات: src/components/CampaignSimulatorView.tsx, src/components/SuppliersView.tsx, src/components/CatalogBrainView.tsx
+- استایل و تم: src/index.css (توکن‌های --bg-main, --bg-surface, --bg-card, --text-main, --text-muted, --accent-primary, --border-color و Tailwind v4 RTL)
+- بک‌اند: server/routes/v1Router.ts, server/cmsApi.ts
+
+کاربر مدیر فروشگاه توضیح داده که چه چیزی باید به سایت یا پنل «اضافه»، «کم/حذف» یا «اصلاح» شود.
+باید:
+1) یک خلاصه فنی دقیق و شفاف به فارسی (summaryFa) بدهی.
+2) فایل‌های مرتبط (affectedFiles) و مراحل پیاده‌سازی (implementationSteps) را لیست کنی.
+3) یک قطعه کد تمیز و واقعی React/TypeScript (codeSnippet) منطبق بر توکن‌های CSS گُردیه، RTL و دسترس‌پذیری (ARIA) تولید کنی.
+4) اگر درخواست مربوط به افزودن/تغییر یک بخش دیداری در ویترین فروشگاه است، در فیلد liveSectionProposal یک ساختار آماده (title, subtitle, kind از بین callout|cards|checklist و items با 2 تا 4 مورد) برگردان تا مدیر بتواند بدون کدنویسی و با یک کلیک آن را زنده روی سایت منتشر کند (وگرنه liveSectionProposal را null بگذار).`;
+
+    for (const modelName of ["gemini-4-hydrogen", "gemini-3.1-flash-lite"]) {
+      try {
+        const aiRes = await client.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `ناحیه هدف: ${targetArea}\nنوع اقدام: ${actionType}\nدرخواست مدیر:\n${rawPrompt}`,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction: sysInstruction,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summaryFa: { type: Type.STRING },
+                affectedFiles: { type: Type.ARRAY, items: { type: Type.STRING } },
+                implementationSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                codeSnippet: { type: Type.STRING },
+                hasLiveSectionProposal: { type: Type.BOOLEAN },
+                liveSectionTitle: { type: Type.STRING },
+                liveSectionSubtitle: { type: Type.STRING },
+                liveSectionKind: { type: Type.STRING },
+                liveSectionCtaLabel: { type: Type.STRING },
+                liveSectionItems: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      title: { type: Type.STRING },
+                      text: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+              required: ["summaryFa", "affectedFiles", "implementationSteps", "codeSnippet"],
+            },
+          },
+        });
+
+        const parsed = JSON.parse(aiRes.text || "{}");
+        const kindVal =
+          parsed.liveSectionKind === "cards" || parsed.liveSectionKind === "checklist"
+            ? parsed.liveSectionKind
+            : "callout";
+
+        const liveProposal =
+          parsed.hasLiveSectionProposal && parsed.liveSectionTitle
+            ? {
+                title: String(parsed.liveSectionTitle).slice(0, 120),
+                subtitle: String(parsed.liveSectionSubtitle || "").slice(0, 240),
+                kind: kindVal as "callout" | "cards" | "checklist",
+                ctaLabel: parsed.liveSectionCtaLabel ? String(parsed.liveSectionCtaLabel).slice(0, 60) : undefined,
+                ctaUrl: "/catalog",
+                items: Array.isArray(parsed.liveSectionItems)
+                  ? parsed.liveSectionItems.slice(0, 6).map((it: any) => ({
+                      title: String(it?.title || "مورد"),
+                      text: String(it?.text || ""),
+                    }))
+                  : [],
+              }
+            : null;
+
+        generated = {
+          summaryFa: String(parsed.summaryFa || "طرح پیاده‌سازی آماده شد."),
+          affectedFiles: Array.isArray(parsed.affectedFiles) && parsed.affectedFiles.length
+            ? parsed.affectedFiles.map(String).slice(0, 8)
+            : suggestedFiles,
+          implementationSteps: Array.isArray(parsed.implementationSteps)
+            ? parsed.implementationSteps.map(String).slice(0, 8)
+            : [],
+          codeSnippet: String(parsed.codeSnippet || ""),
+          liveSectionProposal: liveProposal,
+          source: modelName,
+        };
+        break;
+      } catch (err: any) {
+        console.warn(`[CodeStudio] Model ${modelName} failed:`, err?.message || err);
+      }
+    }
+  }
+
+  // Deterministic fallback if GEMINI_API_KEY is missing or offline
+  if (!generated) {
+    const cleanTitle = rawPrompt.split(/[\n.،]/)[0].trim().slice(0, 70) || "بخش سفارشی جدید";
+    generated = {
+      summaryFa: `طرح ${actionType === "REMOVE" ? "حذف/ساده‌سازی" : actionType === "MODIFY" ? "اصلاح" : "افزودن"} بخش برای ناحیه «${targetArea}» آماده شد. اگر تغییر مربوط به نمایش در ویترین است می‌توانید مستقیماً با دکمه «انتشار زنده روی ویترین» فعالش کنید، یا کد آماده را برای اعمال دائمی در سورس استفاده نمایید.`,
+      affectedFiles: suggestedFiles,
+      implementationSteps: [
+        `بررسی و ویرایش ${suggestedFiles[0]} بر اساس نیاز بیان‌شده`,
+        "رعایت متغیرهای رنگی (--bg-surface, --text-main, --accent-primary) و برچسب‌های ARIA برای دسترس‌پذیری",
+        "بررسی بیلد (npm run build) و تایپ‌اسکریپت (npm run lint)",
+      ],
+      codeSnippet: `// نمونه بخش استاندارد گُردیه (RTL + دسترس‌پذیر)\nexport function CustomFeatureSection() {\n  return (\n    <section\n      aria-label="${cleanTitle.replace(/"/g, "'")}"\n      className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-6 space-y-3 text-right"\n    >\n      <h2 className="text-lg font-bold text-[var(--text-main)]">${cleanTitle}</h2>\n      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">\n        ${rawPrompt.slice(0, 220).replace(/\n/g, " ")}\n      </p>\n    </section>\n  );\n}`,
+      liveSectionProposal:
+        targetArea === "storefront" && actionType !== "REMOVE"
+          ? {
+              title: cleanTitle,
+              subtitle: rawPrompt.slice(0, 180),
+              kind: "callout",
+              ctaLabel: "مشاهده محصولات",
+              ctaUrl: "/catalog",
+              items: [
+                { title: "توضیح شفاف", text: rawPrompt.slice(0, 140) },
+              ],
+            }
+          : null,
+      source: "sovereign-blueprint",
+    };
+  }
+
+  const record: CodeStudioRequestRecord = {
+    id: `req_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+    targetArea,
+    actionType,
+    prompt: rawPrompt,
+    status: "OPEN",
+    createdAt: new Date().toISOString(),
+    ...generated,
+  };
+
+  const existing = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
+  const updatedList = [record, ...existing].slice(0, 40);
+  CommerceDB.setKvJson(CODE_STUDIO_KV_KEY, updatedList);
+
+  return res.json({ request: record, requests: updatedList });
+});
+
+// ============================================================================
+// 15. WORDPRESS PLUGINS REGISTRY (/api/admin/plugins)
+// ============================================================================
+interface WpPluginRecord {
+  id: string;
+  name: string;
+  nameFa: string;
+  category: "STORE" | "BUILDER" | "SEO" | "AI" | "MARKETPLACE" | "ACCESSIBILITY" | "OPERATIONS";
+  version: string;
+  author: string;
+  descriptionFa: string;
+  enabled: boolean;
+  requiredEnvVars?: string[];
+  settingsTab?: string;
+}
+
+const PLUGINS_KV_KEY = "gordiyeh_wp_plugins_v1";
+
+const DEFAULT_WP_PLUGINS: WpPluginRecord[] = [
+  {
+    id: "woocommerce-core",
+    name: "WooCommerce Store Engine",
+    nameFa: "فروشگاه ووکامرس گُردیه (مدیریت کالا و انبار)",
+    category: "STORE",
+    version: "9.4.0",
+    author: "تیم هسته گُردیه",
+    descriptionFa: "مدیریت یکپارچه محصولات، قیمت‌گذاری، موجودی، لیست توقف فروش (Kill List) و آفرهای چندتأمین‌کننده با ساختار ووکامرس.",
+    enabled: true,
+    settingsTab: "catalog",
+  },
+  {
+    id: "elementor-builder",
+    name: "Elementor Live Visual Builder",
+    nameFa: "صفحه‌ساز دیداری المنتور",
+    category: "BUILDER",
+    version: "3.25.0",
+    author: "تیم طراحی گُردیه",
+    descriptionFa: "ویرایشگر کشیدن و چیدن ویجت‌ها با پیش‌نمایش زنده موبایل، تبلت و دسکتاپ و انتشار مستقیم در ویترین فروشگاه.",
+    enabled: true,
+    settingsTab: "elementor",
+  },
+  {
+    id: "rank-math-seo",
+    name: "Rank Math SEO Pro",
+    nameFa: "افزونه سئو رنک مث (Rank Math)",
+    category: "SEO",
+    version: "1.0.232",
+    author: "تیم سئو گُردیه",
+    descriptionFa: "تحلیل لحظه‌ای ۱۰۰ امتیازی سئو، اسکیما (Product/Article/FAQ)، نقشه سایت XML، تغییرمسیر ۳۰۱ و پیش‌نمایش SERP گوگل.",
+    enabled: true,
+    settingsTab: "rank_math",
+  },
+  {
+    id: "blind-accessibility",
+    name: "Gordiyeh Blind & Screen-Reader A11y",
+    nameFa: "دسترس‌پذیری نابینایان و کم‌بینایان (WCAG 2.1 + خوانشگر صوتی)",
+    category: "ACCESSIBILITY",
+    version: "2.1.0",
+    author: "تیم دسترس‌پذیری گُردیه",
+    descriptionFa: "ناوبری صفحه‌کلید (Alt+A)، حالت کنتراست بالا، درشت‌نمایی متن، برچسب‌های کامل صفحه‌خوان و خوانشگر صوتی فارسی.",
+    enabled: true,
+    settingsTab: "cms_appearance",
+  },
+  {
+    id: "multi-ai-router",
+    name: "Multi-Provider AI Router",
+    nameFa: "روتر هوش مصنوعی چندگانه (Gemini / OpenAI / Claude / OpenRouter / Local)",
+    category: "AI",
+    version: "2.0.0",
+    author: "هسته هوشمند گُردیه",
+    descriptionFa: "انتخاب هم‌زمان چند موتور هوش مصنوعی، تعیین اولویت پشتیبان (Fallback) و تخصیص موتور مجزا برای گفتگو، سئو و تولید کد.",
+    enabled: true,
+    settingsTab: "settings",
+  },
+  {
+    id: "autopilot-engine",
+    name: "Autopilot & Policy Guardrails",
+    nameFa: "موتور اتوپایلوت و گاردریل قوانین",
+    category: "OPERATIONS",
+    version: "3.1.0",
+    author: "Commerce OS Core",
+    descriptionFa: "اجرای خودکار تصمیم‌های کم‌ریسک (تغییر قیمت در محدوده مجاز، مسیریابی انبار، سوئیچ تأمین‌کننده پشتیبان) با توقف خودکار موارد پرریسک در صف ناظر.",
+    enabled: true,
+    settingsTab: "rules",
+  },
+  {
+    id: "digikala-seller",
+    name: "Digikala Seller Center Bridge",
+    nameFa: "اتصال پنل فروشندگان دیجی‌کالا",
+    category: "MARKETPLACE",
+    version: "1.4.2",
+    author: "گُردیه مارکت‌پلیس",
+    descriptionFa: "همگام‌سازی موجودی، نگاشت تنوع کالا (Variant Mapping) و دریافت سفارش‌های دیجی‌کالا.",
+    enabled: true,
+    requiredEnvVars: ["DIGIKALA_SELLER_API_KEY"],
+    settingsTab: "settings",
+  },
+  {
+    id: "torob-emalls-feed",
+    name: "Torob & Emalls Price Feed",
+    nameFa: "خوراک قیمت زنده ترب و ایمالز",
+    category: "MARKETPLACE",
+    version: "1.8.0",
+    author: "گُردیه مارکت‌پلیس",
+    descriptionFa: "تولید خوراک استاندارد محصولات و پایش اختلاف قیمت با میانه بازار ترب.",
+    enabled: true,
+    settingsTab: "settings",
+  },
+  {
+    id: "sms-gateway",
+    name: "Iranian SMS OTP Gateway",
+    nameFa: "درگاه پیامک احراز هویت (SMS.ir / کاوه‌نگار / ملی‌پیامک)",
+    category: "OPERATIONS",
+    version: "2.3.0",
+    author: "هسته ارتباطات گُردیه",
+    descriptionFa: "ارسال کد تایید ورود، اطلاع‌رسانی وضعیت سفارش و پیامک‌های بازیابی سبد خرید.",
+    enabled: true,
+    requiredEnvVars: ["SMSIR_API_KEY"],
+    settingsTab: "settings",
+  },
+  {
+    id: "payment-gateway",
+    name: "Shaparak Payment Gateway",
+    nameFa: "درگاه پرداخت شاپرکی (زرین‌پال / زیبال / آیدی‌پی)",
+    category: "STORE",
+    version: "2.6.0",
+    author: "هسته مالی گُردیه",
+    descriptionFa: "تایید امن پرداخت‌های بانکی با بررسی امضای سرور و کلید یکتای جلوگیری از تراکنش تکراری.",
+    enabled: true,
+    requiredEnvVars: ["ZARINPAL_MERCHANT_ID"],
+    settingsTab: "settings",
+  },
+  {
+    id: "social-autopublish",
+    name: "Social Channels Auto-Publisher",
+    nameFa: "انتشار خودکار در تلگرام، بله، ایتا و اینستاگرام",
+    category: "MARKETPLACE",
+    version: "1.5.0",
+    author: "تیم محتوا گُردیه",
+    descriptionFa: "زمان‌بندی و ارسال خودکار نوشته‌های تازه و معرفی محصولات به کانال‌های پیام‌رسان.",
+    enabled: true,
+    settingsTab: "settings",
+  },
+];
+
+function getPluginsWithServerFlags(): WpPluginRecord[] {
+  const saved = CommerceDB.getKvJson(PLUGINS_KV_KEY, []) as Partial<WpPluginRecord>[];
+  const savedMap = new Map(saved.map((p) => [p.id, Boolean(p.enabled)]));
+  return DEFAULT_WP_PLUGINS.map((def) => ({
+    ...def,
+    enabled: savedMap.has(def.id) ? Boolean(savedMap.get(def.id)) : def.enabled,
+  }));
+}
+
+v1Router.get("/admin/plugins", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const plugins = getPluginsWithServerFlags().map((p) => ({
+    ...p,
+    envConfigured: p.requiredEnvVars
+      ? p.requiredEnvVars.every((key) => Boolean(process.env[key] && String(process.env[key]).trim()))
+      : true,
+  }));
+  return res.json({ plugins });
+});
+
+v1Router.put("/admin/plugins", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const current = getPluginsWithServerFlags();
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  const bulkList = Array.isArray(req.body?.plugins) ? req.body.plugins : null;
+
+  let next = current;
+  if (bulkList) {
+    const map = new Map<string, boolean>();
+    for (const item of bulkList) {
+      if (item && typeof item.id === "string") {
+        map.set(item.id, Boolean(item.enabled));
+      }
+    }
+    next = current.map((p) => (map.has(p.id) ? { ...p, enabled: Boolean(map.get(p.id)) } : p));
+  } else if (id) {
+    const enabled = Boolean(req.body?.enabled);
+    next = current.map((p) => (p.id === id ? { ...p, enabled } : p));
+  }
+
+  CommerceDB.setKvJson(
+    PLUGINS_KV_KEY,
+    next.map((p) => ({ id: p.id, enabled: p.enabled }))
+  );
+
+  return res.json({
+    success: true,
+    plugins: next.map((p) => ({
+      ...p,
+      envConfigured: p.requiredEnvVars
+        ? p.requiredEnvVars.every((key) => Boolean(process.env[key] && String(process.env[key]).trim()))
+        : true,
+    })),
+  });
+});
+
+// ============================================================================
+// 16. MULTI-PROVIDER AI ROUTER (/api/admin/ai-providers)
+// ============================================================================
+interface AiRoutingConfig {
+  enabledProviderIds: string[];
+  priorityOrder: string[];
+  selectedModels: Record<string, string>;
+  taskRouting: Record<"chat" | "content" | "seo" | "code_studio", string[]>;
+  fallbackToLocalHeuristic: boolean;
+}
+
+const AI_PROVIDERS_KV_KEY = "gordiyeh_ai_providers_v1";
+
+const AI_PROVIDER_CATALOG = [
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    nameFa: "گوگل جمینای (Gemini)",
+    envVarName: "GEMINI_API_KEY",
+    models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-2.5-flash"],
+    defaultModel: "gemini-4-hydrogen",
+    regionNote: "سریع برای تحلیل فارسی، تولید کد و JSON ساختاریافته (نیازمند اینترنت بین‌الملل)",
+  },
+  {
+    id: "openai",
+    name: "OpenAI GPT",
+    nameFa: "اوپن‌ای‌آی (GPT-4o / GPT-4.1)",
+    envVarName: "OPENAI_API_KEY",
+    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+    defaultModel: "gpt-4o-mini",
+    regionNote: "مناسب نگارش محصول، بازاریابی و استدلال چندمرحله‌ای",
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic Claude",
+    nameFa: "کلود (Claude Sonnet / Haiku)",
+    envVarName: "ANTHROPIC_API_KEY",
+    models: ["claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
+    defaultModel: "claude-3-7-sonnet-latest",
+    regionNote: "لحن طبیعی فارسی و ویرایش دقیق کدهای React/TypeScript",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter Hub",
+    nameFa: "اوپن‌روتر (دسترسی یکجا به چند مدل)",
+    envVarName: "OPENROUTER_API_KEY",
+    models: ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet"],
+    defaultModel: "google/gemini-2.5-flash",
+    regionNote: "مسیر پشتیبان برای دسترسی به صدها مدل با یک کلید سروری",
+  },
+  {
+    id: "local_openai",
+    name: "Local / National AI (Ollama / vLLM)",
+    nameFa: "مدل محلی / شبکه ملی (Ollama / سرور داخلی)",
+    envVarName: "LOCAL_AI_BASE_URL",
+    models: ["qwen2.5:14b", "llama3.3", "gemma3:12b"],
+    defaultModel: "qwen2.5:14b",
+    regionNote: "اجرای ۱۰۰٪ درون شبکه ملی یا سرور شخصی بدون وابستگی به اینترنت بین‌الملل",
+  },
+];
+
+const DEFAULT_AI_ROUTING: AiRoutingConfig = {
+  enabledProviderIds: ["gemini", "openai", "local_openai"],
+  priorityOrder: ["gemini", "openai", "anthropic", "openrouter", "local_openai"],
+  selectedModels: {
+    gemini: "gemini-4-hydrogen",
+    openai: "gpt-4o-mini",
+    anthropic: "claude-3-7-sonnet-latest",
+    openrouter: "google/gemini-2.5-flash",
+    local_openai: "qwen2.5:14b",
+  },
+  taskRouting: {
+    chat: ["gemini", "openai", "local_openai"],
+    content: ["gemini", "anthropic", "openai"],
+    seo: ["gemini", "openai"],
+    code_studio: ["gemini", "anthropic", "openai"],
+  },
+  fallbackToLocalHeuristic: true,
+};
+
+function getAiRoutingSnapshot() {
+  const validIds = new Set(AI_PROVIDER_CATALOG.map((p) => p.id));
+  const saved = CommerceDB.getKvJson(AI_PROVIDERS_KV_KEY, DEFAULT_AI_ROUTING) as Partial<AiRoutingConfig>;
+
+  const priorityOrder = Array.isArray(saved.priorityOrder)
+    ? [
+        ...saved.priorityOrder.filter((id) => validIds.has(id)),
+        ...AI_PROVIDER_CATALOG.map((p) => p.id).filter((id) => !saved.priorityOrder?.includes(id)),
+      ]
+    : DEFAULT_AI_ROUTING.priorityOrder;
+
+  const enabledProviderIds = Array.isArray(saved.enabledProviderIds)
+    ? saved.enabledProviderIds.filter((id) => validIds.has(id))
+    : DEFAULT_AI_ROUTING.enabledProviderIds;
+
+  const selectedModels: Record<string, string> = { ...DEFAULT_AI_ROUTING.selectedModels };
+  if (saved.selectedModels && typeof saved.selectedModels === "object") {
+    for (const def of AI_PROVIDER_CATALOG) {
+      const m = (saved.selectedModels as Record<string, unknown>)[def.id];
+      if (typeof m === "string" && def.models.includes(m)) {
+        selectedModels[def.id] = m;
+      }
+    }
+  }
+
+  const normalizeTaskList = (raw: unknown, fallback: string[]) =>
+    Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string" && validIds.has(id)) : fallback;
+
+  const config: AiRoutingConfig = {
+    enabledProviderIds,
+    priorityOrder,
+    selectedModels,
+    taskRouting: {
+      chat: normalizeTaskList(saved.taskRouting?.chat, DEFAULT_AI_ROUTING.taskRouting.chat),
+      content: normalizeTaskList(saved.taskRouting?.content, DEFAULT_AI_ROUTING.taskRouting.content),
+      seo: normalizeTaskList(saved.taskRouting?.seo, DEFAULT_AI_ROUTING.taskRouting.seo),
+      code_studio: normalizeTaskList(saved.taskRouting?.code_studio, DEFAULT_AI_ROUTING.taskRouting.code_studio),
+    },
+    fallbackToLocalHeuristic:
+      typeof saved.fallbackToLocalHeuristic === "boolean"
+        ? saved.fallbackToLocalHeuristic
+        : DEFAULT_AI_ROUTING.fallbackToLocalHeuristic,
+  };
+
+  const providers = priorityOrder.map((id) => {
+    const def = AI_PROVIDER_CATALOG.find((p) => p.id === id)!;
+    const configured = Boolean(process.env[def.envVarName] && String(process.env[def.envVarName]).trim());
+    return {
+      ...def,
+      configured,
+      enabled: config.enabledProviderIds.includes(def.id),
+      selectedModel: config.selectedModels[def.id] || def.defaultModel,
+    };
+  });
+
+  return { config, providers };
+}
+
+v1Router.get("/admin/ai-providers", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  return res.json(getAiRoutingSnapshot());
+});
+
+v1Router.put("/admin/ai-providers", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const validIds = new Set(AI_PROVIDER_CATALOG.map((p) => p.id));
+  const body = req.body || {};
+
+  const enabledProviderIds: string[] = Array.isArray(body.enabledProviderIds)
+    ? Array.from(
+        new Set<string>(
+          body.enabledProviderIds.filter((id: unknown): id is string => typeof id === "string" && validIds.has(id))
+        )
+      )
+    : DEFAULT_AI_ROUTING.enabledProviderIds;
+
+  const rawPriority: string[] = Array.isArray(body.priorityOrder)
+    ? body.priorityOrder.filter((id: unknown): id is string => typeof id === "string" && validIds.has(id))
+    : DEFAULT_AI_ROUTING.priorityOrder;
+  const priorityOrder: string[] = Array.from(
+    new Set<string>([...rawPriority, ...AI_PROVIDER_CATALOG.map((p) => p.id)])
+  );
+
+  const selectedModels: Record<string, string> = { ...DEFAULT_AI_ROUTING.selectedModels };
+  if (body.selectedModels && typeof body.selectedModels === "object") {
+    for (const def of AI_PROVIDER_CATALOG) {
+      const m = body.selectedModels[def.id];
+      if (typeof m === "string" && def.models.includes(m)) {
+        selectedModels[def.id] = m;
+      }
+    }
+  }
+
+  const normalizeTaskList = (raw: unknown, fallback: string[]) =>
+    Array.isArray(raw)
+      ? Array.from(new Set(raw.filter((id): id is string => typeof id === "string" && validIds.has(id))))
+      : fallback;
+
+  const nextConfig: AiRoutingConfig = {
+    enabledProviderIds,
+    priorityOrder,
+    selectedModels,
+    taskRouting: {
+      chat: normalizeTaskList(body.taskRouting?.chat, DEFAULT_AI_ROUTING.taskRouting.chat),
+      content: normalizeTaskList(body.taskRouting?.content, DEFAULT_AI_ROUTING.taskRouting.content),
+      seo: normalizeTaskList(body.taskRouting?.seo, DEFAULT_AI_ROUTING.taskRouting.seo),
+      code_studio: normalizeTaskList(body.taskRouting?.code_studio, DEFAULT_AI_ROUTING.taskRouting.code_studio),
+    },
+    fallbackToLocalHeuristic:
+      typeof body.fallbackToLocalHeuristic === "boolean" ? body.fallbackToLocalHeuristic : true,
+  };
+
+  CommerceDB.setKvJson(AI_PROVIDERS_KV_KEY, nextConfig);
+  return res.json({ success: true, ...getAiRoutingSnapshot() });
+});
+
+// ============================================================================
+// 17. RANK MATH SEO SUITE (/api/admin/rank-math)
+// ============================================================================
+interface RankMathRedirectRule {
+  id: string;
+  source: string;
+  target: string;
+  statusCode: 301 | 302 | 307;
+  enabled: boolean;
+  hits: number;
+}
+
+interface RankMathConfig {
+  modules: {
+    sitemap: boolean;
+    productSchema: boolean;
+    articleSchema: boolean;
+    redirections: boolean;
+    imageSeo: boolean;
+    instantIndexing: boolean;
+    breadcrumbs: boolean;
+    monitor404: boolean;
+  };
+  titlesMeta: {
+    separator: string;
+    siteTitle: string;
+    homepageSeoTitle: string;
+    homepageMetaDescription: string;
+    defaultNoindexArchives: boolean;
+    addTrailingSlash: boolean;
+    autoAltFromTitle: boolean;
+  };
+  redirects: RankMathRedirectRule[];
+}
+
+const RANK_MATH_KV_KEY = "gordiyeh_rank_math_v1";
+
+const DEFAULT_RANK_MATH_CONFIG: RankMathConfig = {
+  modules: {
+    sitemap: true,
+    productSchema: true,
+    articleSchema: true,
+    redirections: true,
+    imageSeo: true,
+    instantIndexing: true,
+    breadcrumbs: true,
+    monitor404: true,
+  },
+  titlesMeta: {
+    separator: "|",
+    siteTitle: "گُردیه",
+    homepageSeoTitle: "گُردیه | فروشگاه گجت‌های کاربردی برای خانه، سفر و باشگاه",
+    homepageMetaDescription:
+      "فروشگاه گجت‌های کاربردی با توضیح صادقانه، جدول محدودیت کاربرد و شرایط شفاف تست و تعویض برای هر محصول.",
+    defaultNoindexArchives: true,
+    addTrailingSlash: false,
+    autoAltFromTitle: true,
+  },
+  redirects: [
+    {
+      id: "rm_redir_1",
+      source: "/shop",
+      target: "/catalog",
+      statusCode: 301,
+      enabled: true,
+      hits: 42,
+    },
+    {
+      id: "rm_redir_2",
+      source: "/mag",
+      target: "/blog",
+      statusCode: 301,
+      enabled: true,
+      hits: 19,
+    },
+  ],
+};
+
+v1Router.get("/admin/rank-math", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const saved = CommerceDB.getKvJson(RANK_MATH_KV_KEY, DEFAULT_RANK_MATH_CONFIG) as Partial<RankMathConfig>;
+  const config: RankMathConfig = {
+    modules: { ...DEFAULT_RANK_MATH_CONFIG.modules, ...(saved.modules || {}) },
+    titlesMeta: { ...DEFAULT_RANK_MATH_CONFIG.titlesMeta, ...(saved.titlesMeta || {}) },
+    redirects: Array.isArray(saved.redirects) ? saved.redirects : DEFAULT_RANK_MATH_CONFIG.redirects,
+  };
+  return res.json({ config });
+});
+
+v1Router.put("/admin/rank-math", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const current = CommerceDB.getKvJson(RANK_MATH_KV_KEY, DEFAULT_RANK_MATH_CONFIG) as Partial<RankMathConfig>;
+  const body = req.body || {};
+
+  const next: RankMathConfig = {
+    modules: {
+      ...DEFAULT_RANK_MATH_CONFIG.modules,
+      ...(current.modules || {}),
+      ...(body.modules && typeof body.modules === "object" ? body.modules : {}),
+    },
+    titlesMeta: {
+      ...DEFAULT_RANK_MATH_CONFIG.titlesMeta,
+      ...(current.titlesMeta || {}),
+      ...(body.titlesMeta && typeof body.titlesMeta === "object" ? body.titlesMeta : {}),
+    },
+    redirects: Array.isArray(body.redirects)
+      ? body.redirects
+          .filter((r: any) => r && typeof r.source === "string" && typeof r.target === "string")
+          .slice(0, 100)
+          .map((r: any) => ({
+            id: String(r.id || `rm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`),
+            source: r.source.startsWith("/") ? r.source.trim() : `/${r.source.trim()}`,
+            target: r.target.startsWith("/") || r.target.startsWith("https://") ? r.target.trim() : `/${r.target.trim()}`,
+            statusCode: (r.statusCode === 302 || r.statusCode === 307 ? r.statusCode : 301) as 301 | 302 | 307,
+            enabled: Boolean(r.enabled ?? true),
+            hits: Number(r.hits || 0),
+          }))
+      : Array.isArray(current.redirects)
+      ? current.redirects
+      : DEFAULT_RANK_MATH_CONFIG.redirects,
+  };
+
+  CommerceDB.setKvJson(RANK_MATH_KV_KEY, next);
+  return res.json({ success: true, config: next });
+});
+
+// ============================================================================
+// 18. SUPPLIERS & CAMPAIGN EVENTS CREATE / UPDATE ROUTES
+// ============================================================================
+v1Router.post("/admin/suppliers", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const body = req.body || {};
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (name.length < 2) {
+    return res.status(400).json({ error: "نام تأمین‌کننده باید حداقل ۲ کاراکتر باشد." });
+  }
+  const supplier = {
+    id: typeof body.id === "string" && body.id.trim() ? body.id.trim() : `sup_${Date.now()}`,
+    name,
+    code: typeof body.code === "string" && body.code.trim() ? body.code.trim().toUpperCase() : `SUP-${Math.floor(100 + Math.random() * 900)}`,
+    rating: Number(body.rating) || 4.5,
+    fulfillmentRate: Number(body.fulfillmentRate) || 95,
+    stockAccuracy: Number(body.stockAccuracy) || 94,
+    avgDispatchHours: Number(body.avgDispatchHours) || 12,
+    returnRate: Number(body.returnRate) || 2,
+    complaintRate: Number(body.complaintRate) || 1,
+    priceCompetitiveness: Number(body.priceCompetitiveness) || 85,
+    status: (body.status === "LIMITED" || body.status === "BLACK_LISTED" ? body.status : "ACTIVE") as "ACTIVE" | "LIMITED" | "BLACK_LISTED",
+    categories: Array.isArray(body.categories) ? body.categories.map(String) : ["عمومی"],
+    failureRate: Number(body.failureRate) || 2,
+    phone: typeof body.phone === "string" ? body.phone.trim() : "",
+    website: typeof body.website === "string" ? body.website.trim() : "",
+    notes: typeof body.notes === "string" ? body.notes.trim() : "",
+  };
+  CommerceDB.saveSupplier(supplier);
+  return res.status(201).json({ success: true, supplier, suppliers: CommerceDB.getSuppliers() });
+});
+
+v1Router.put("/admin/suppliers/:id", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const existing = CommerceDB.getSuppliers().find((s) => s.id === req.params.id);
+  if (!existing) {
+    return res.status(404).json({ error: "تأمین‌کننده یافت نشد." });
+  }
+  const updated = { ...existing, ...req.body, id: existing.id };
+  CommerceDB.saveSupplier(updated);
+  return res.json({ success: true, supplier: updated });
+});
+
+v1Router.post("/admin/campaigns", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const body = req.body || {};
+  const nameFa = typeof body.nameFa === "string" ? body.nameFa.trim() : "";
+  if (nameFa.length < 2) {
+    return res.status(400).json({ error: "عنوان کمپین یا رویداد الزامی است." });
+  }
+  const event = {
+    id: typeof body.id === "string" && body.id.trim() ? body.id.trim() : `evt_${Date.now()}`,
+    name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : nameFa,
+    nameFa,
+    dateStr: typeof body.dateStr === "string" && body.dateStr.trim() ? body.dateStr.trim() : "۱۴۰۵/۱۰/۰۱",
+    daysRemaining: Number.isFinite(Number(body.daysRemaining)) ? Number(body.daysRemaining) : 14,
+    icon: typeof body.icon === "string" && body.icon.trim() ? body.icon.trim() : "★",
+    readinessScore: Math.min(100, Math.max(0, Number(body.readinessScore) || 70)),
+    missingItems: Array.isArray(body.missingItems)
+      ? body.missingItems.map(String).filter(Boolean)
+      : ["بررسی موجودی کالاهای برنده پیش از شروع کمپین"],
+    activeCampaignsCount: Number(body.activeCampaignsCount) || 1,
+    targetRevenue: Number(body.targetRevenue) || 50000000,
+    suggestedAction:
+      typeof body.suggestedAction === "string" && body.suggestedAction.trim()
+        ? body.suggestedAction.trim()
+        : "اجرای تخفیف پله‌ای یا باندل هوشمند با حفظ کف مارجین ۱۸٪",
+  };
+  CommerceDB.saveCalendarEvent(event);
+  return res.status(201).json({ success: true, event, events: CommerceDB.getCalendarEvents() });
+});
+
+
 

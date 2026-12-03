@@ -14,12 +14,15 @@ import {
   Layers,
   ShoppingBag,
   ExternalLink,
-  Plus
+  Plus,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import { BlogPost } from '../../utils/cmsStore';
 import { CanonicalProduct } from '../../types';
 import { BlockRenderer } from '../cms/BlockRenderer';
 import { ContentBlock, UnifiedDocument } from '../../types/cms';
+import { speakPersianText, stopSpeaking } from '../../utils/accessibility';
 
 interface BlogViewProps {
   posts: BlogPost[];
@@ -281,6 +284,34 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 زمان خواندن: {selectedPost.readingTimeMinutes} دقیقه
               </span>
+
+              <div className="flex items-center gap-2 mr-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const plainBlocks = Array.isArray(selectedPost.blocks)
+                      ? selectedPost.blocks
+                          .map((b: any) => b?.text || b?.title || '')
+                          .filter(Boolean)
+                          .join(' ')
+                      : '';
+                    const body = plainBlocks || selectedPost.content || selectedPost.excerpt;
+                    speakPersianText(`${selectedPost.title}. ${body}`);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>شنیدن متن مقاله</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopSpeaking()}
+                  aria-label="توقف خواندن مقاله"
+                  className="p-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-main)] hover:bg-[var(--bg-card-hover)] cursor-pointer"
+                >
+                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
 

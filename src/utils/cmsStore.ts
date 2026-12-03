@@ -56,6 +56,19 @@ export interface SiteConfig {
     unionTitle?: string;
     unionUrl?: string;
   };
+  customSections?: CustomStorefrontSection[];
+}
+
+export interface CustomStorefrontSection {
+  id: string;
+  title: string;
+  subtitle?: string;
+  kind: 'callout' | 'cards' | 'checklist';
+  ctaLabel?: string;
+  ctaUrl?: string;
+  items: Array<{ title: string; text: string }>;
+  enabled: boolean;
+  createdAt: string;
 }
 
 export interface BlogPost {
@@ -157,7 +170,8 @@ export const INITIAL_SITE_CONFIG: SiteConfig = {
     samandehiUrl: '',
     unionTitle: '',
     unionUrl: '',
-  }
+  },
+  customSections: [],
 };
 
 export const SITE_CONFIG_STORAGE_KEY = 'commerce_os_site_config';
@@ -180,6 +194,7 @@ export function loadSiteConfig(): SiteConfig {
         ...INITIAL_SITE_CONFIG.trustLicenses,
         ...(parsed.trustLicenses || {}),
       },
+      customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
     };
   } catch {
     return INITIAL_SITE_CONFIG;

@@ -14,10 +14,12 @@ import {
   FileText, 
   Sparkles,
   Video,
-  ArrowRight
+  ArrowRight,
+  Volume2
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
+import { numberToPersianWords, speakPersianText } from '../../utils/accessibility';
 import { ProductVideoIntelligence } from './ProductVideoIntelligence';
 import { FAQEngine } from './FAQEngine';
 
@@ -201,6 +203,31 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 {product.description}
               </p>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const spokenPrice = numberToPersianWords(product.retailPrice);
+                const availabilityText = isOutOfStock
+                  ? 'فعلاً ناموجود است'
+                  : 'موجود در انبار';
+                const parts = [
+                  `محصول: ${product.title}.`,
+                  `قیمت: ${spokenPrice} تومان. وضعیت: ${availabilityText}.`,
+                  product.description ? `توضیح: ${product.description}.` : '',
+                  product.suitableFor ? `برای چه کسی مناسب است: ${product.suitableFor}.` : '',
+                  product.notSuitableFor ? `محدودیت‌ها: ${product.notSuitableFor}.` : '',
+                  product.testExchangeBox?.testWindow
+                    ? `مهلت تست: ${product.testExchangeBox.testWindow}.`
+                    : '',
+                ].filter(Boolean);
+                speakPersianText(parts.join(' '));
+              }}
+              className="mt-3 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-xs font-bold text-[var(--text-main)] cursor-pointer transition-colors"
+            >
+              <Volume2 className="w-4 h-4 text-[var(--accent-primary)]" aria-hidden="true" />
+              <span>شنیدن معرفی، قیمت و نکات مهم محصول</span>
+            </button>
           </div>
 
           {/* Color Selection */}
@@ -410,7 +437,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <Video className="w-4 h-4" />
-            <span>ویدیوها</span>
+            <span>ویدیوها و نقدهای وب (ایران و جهان)</span>
           </button>
         </div>
 

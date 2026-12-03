@@ -1725,6 +1725,38 @@ export const CommerceDB = {
       ok: true,
       account: this.getCustomerAccountByPhone(normalizedPhone),
     };
+  },
+
+  // Suppliers & Calendar Campaigns CRUD
+  getSuppliers(): Supplier[] {
+    const rows = db.prepare("SELECT data FROM suppliers").all() as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data));
+  },
+
+  saveSupplier(sup: Supplier) {
+    db.prepare(`
+      INSERT INTO suppliers (id, name, code, data)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        code = excluded.code,
+        data = excluded.data
+    `).run(sup.id, sup.name, sup.code, JSON.stringify(sup));
+  },
+
+  getCalendarEvents(): CalendarEvent[] {
+    const rows = db.prepare("SELECT data FROM calendar_events").all() as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data));
+  },
+
+  saveCalendarEvent(ev: CalendarEvent) {
+    db.prepare(`
+      INSERT INTO calendar_events (id, date, data)
+      VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        date = excluded.date,
+        data = excluded.data
+    `).run(ev.id, ev.dateStr || '', JSON.stringify(ev));
   }
 };
 

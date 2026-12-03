@@ -558,7 +558,50 @@ export async function renderStorefrontSeoPageAsync(
 
     // Check signed preview token
     const isPreview = Boolean(query.preview_token) && query.preview_token === getDraftPreviewToken();
-    const document = await getDocumentBySlug(slug, docKind, isPreview);
+    let document = await getDocumentBySlug(slug, docKind, isPreview);
+
+    if (!document) {
+      if (isBlog) {
+        const seedArt = ARTICLE_BY_SLUG.get(slug);
+        if (seedArt) {
+          document = {
+            id: `art_${seedArt.slug}`,
+            kind: "article",
+            slug: seedArt.slug,
+            title: seedArt.title,
+            seoTitle: seedArt.seoTitle || seedArt.title,
+            seoDescription: seedArt.description,
+            derivedPlainText: seedArt.description,
+            author: seedArt.author || "تیم گُردیه",
+            coverImage: seedArt.coverImage || "",
+            status: "PUBLISHED",
+            noindex: false,
+            updatedAt: seedArt.updatedAt || new Date().toISOString(),
+            publishedAt: seedArt.updatedAt || new Date().toISOString(),
+            blocks: [{ id: "seed_p1", type: "paragraph", text: seedArt.description }],
+          } as any;
+        }
+      } else {
+        const seedPage = STATIC_PAGE_BY_SLUG.get(slug);
+        if (seedPage) {
+          document = {
+            id: `page_${seedPage.slug}`,
+            kind: "page",
+            slug: seedPage.slug,
+            title: seedPage.title,
+            seoTitle: seedPage.title,
+            seoDescription: seedPage.description,
+            derivedPlainText: seedPage.description,
+            author: "تیم گُردیه",
+            status: "PUBLISHED",
+            noindex: false,
+            updatedAt: seedPage.updatedAt || new Date().toISOString(),
+            publishedAt: seedPage.updatedAt || new Date().toISOString(),
+            blocks: [{ id: "seed_p1", type: "paragraph", text: seedPage.description }],
+          } as any;
+        }
+      }
+    }
 
     if (!document) {
       statusCode = 404;
@@ -640,12 +683,30 @@ export async function renderStorefrontSeoPageAsync(
       const initialPayload = JSON.stringify({ document, products: productMap }).replace(/</g, "\\u003c");
       initialDataScript = `<script>window.__INITIAL_DATA__ = ${initialPayload};</script>`;
     }
+  } else if (cleanPath === "/catalog") {
+    canonicalUrl = `${cleanBase}/catalog`;
+    title = "آرشیو و فهرست کامل محصولات | گُردیه";
+    description = "مشاهده و فیلتر همه گجت‌های کاربردی فروشگاه گُردیه با مشخصات واقعی و شرایط تست و تعویض.";
+    h1Text = "همه‌ی محصول‌های گُردیه";
+    bodyContent = `<h1>${h1Text}</h1><p>${description}</p>`;
+  } else if (
+    cleanPath === "/help" ||
+    cleanPath === "/faq"
+  ) {
+    canonicalUrl = `${cleanBase}${cleanPath}`;
+    title = "راهنما و پشتیبانی مشتریان | گُردیه";
+    description = "پاسخ سوالات متداول، پیگیری سفارش و راهنمای شرایط تست و تعویض کالا در گُردیه.";
+    h1Text = "مرکز راهنما و پشتیبانی گُردیه";
+    bodyContent = `<h1>${h1Text}</h1><p>${description}</p>`;
   } else if (
     cleanPath === "/cart" ||
     cleanPath === "/checkout" ||
     cleanPath === "/receipt" ||
     cleanPath === "/login" ||
     cleanPath === "/orders" ||
+    cleanPath === "/account" ||
+    cleanPath === "/dashboard" ||
+    cleanPath === "/profile" ||
     cleanPath === "/invoice" ||
     cleanPath === "/privacy-hub" ||
     cleanPath === "/tasks" ||
@@ -655,8 +716,10 @@ export async function renderStorefrontSeoPageAsync(
     cleanPath === "/compare"
   ) {
     isNoindex = true;
-    title = "فروشگاه گُردیه";
-    h1Text = "فروشگاه گُردیه";
+    title = cleanPath === "/account" || cleanPath === "/orders" || cleanPath === "/login"
+      ? "حساب کاربری و سفارش‌های من | گُردیه"
+      : "فروشگاه گُردیه";
+    h1Text = title;
     bodyContent = `<h1>${h1Text}</h1>`;
   } else {
     statusCode = 404;
