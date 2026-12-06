@@ -1,8 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import { CanonicalProduct, Currency } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
 import { VirtualList } from './VirtualList';
 import { scoreRankMathProduct } from './admin/WpRankMathPanel';
+import { MediaPickerModal } from './admin/cms/MediaPickerModal';
 import {
   Sparkles,
   HelpCircle,
@@ -25,6 +27,13 @@ import {
   Table2,
   LayoutGrid,
   TrendingUp,
+  FileSpreadsheet,
+  Download,
+  Upload,
+  Image as ImageIcon,
+  Film,
+  Trash2,
+  Star,
 } from 'lucide-react';
 
 interface CatalogBrainViewProps {
@@ -36,6 +45,7 @@ interface CatalogBrainViewProps {
   onRepriceProduct: (productId: string, newPrice: number) => void;
   onAddProduct?: (product: CanonicalProduct) => void;
   onUpdateProduct?: (product: CanonicalProduct) => void;
+  onBulkImportProducts?: (imported: CanonicalProduct[]) => void;
 }
 
 const STORAGE_KEY = 'commerce_os_catalog_filters';
@@ -103,6 +113,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   onRepriceProduct,
   onAddProduct,
   onUpdateProduct,
+  onBulkImportProducts,
 }) => {
   const initial = useMemo(() => getInitialFilters(), []);
   const [searchTerm, setSearchTerm] = useState(initial.searchTerm);
@@ -116,7 +127,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   );
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(products[0]?.id || null);
-  const [inspectorTab, setInspectorTab] = useState<'general' | 'inventory' | 'honesty' | 'seo'>('general');
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'media' | 'inventory' | 'honesty' | 'seo'>('general');
 
   // Inline repricing state
   const [isEditingPrice, setIsEditingPrice] = useState(false);
@@ -134,8 +145,29 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     seoTitle: string;
     seoDescription: string;
     isFeatured: boolean;
+    image: string;
+    gallery: string[];
+    videoUrls: string[];
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [manualVideoInput, setManualVideoInput] = useState('');
+
+  // WordPress Media Picker Modal State
+  const [mediaPickerState, setMediaPickerState] = useState<{
+    open: boolean;
+    target: 'edit_primary' | 'edit_gallery' | 'edit_videos' | 'new_primary' | 'new_gallery' | 'new_videos';
+    mode: 'single' | 'multi';
+    mediaFilter: 'image' | 'video';
+  } | null>(null);
+
+  // Excel Import State
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const [excelImportPreview, setExcelImportPreview] = useState<{
+    filename: string;
+    rows: Record<string, any>[];
+  } | null>(null);
+  const [excelImporting, setExcelImporting] = useState(false);
+  const [excelError, setExcelError] = useState<string | null>(null);
 
   // Add New Product Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -149,6 +181,9 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   const [newStock, setNewStock] = useState(25);
   const [newSupplierName, setNewSupplierName] = useState('تأمین مرکزی تهران');
   const [newImage, setNewImage] = useState('/assets/gordiyeh-logo.webp');
+  const [newGallery, setNewGallery] = useState<string[]>([]);
+  const [newVideoUrls, setNewVideoUrls] = useState<string[]>([]);
+  const [newVideoDraft, setNewVideoDraft] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newNotSuitable, setNewNotSuitable] = useState('');
   const [newSeoTitle, setNewSeoTitle] = useState('');
@@ -258,6 +293,9 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       seoTitle: selectedProduct.seoTitle || '',
       seoDescription: selectedProduct.seoDescription || '',
       isFeatured: Boolean(selectedProduct.isFeatured),
+      image: selectedProduct.image || '',
+      gallery: Array.isArray(selectedProduct.gallery) ? selectedProduct.gallery : [],
+      videoUrls: Array.isArray(selectedProduct.videoUrls) ? selectedProduct.videoUrls : [],
     });
   }, [selectedProduct?.id]);
 
@@ -306,11 +344,131 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       seoTitle: editDraft.seoTitle.trim(),
       seoDescription: editDraft.seoDescription.trim(),
       isFeatured: editDraft.isFeatured,
+      image: editDraft.image.trim() || selectedProduct.image,
+      gallery: editDraft.gallery.filter(Boolean),
+      videoUrls: editDraft.videoUrls.filter(Boolean),
       updatedAt: new Date().toISOString(),
     };
     onUpdateProduct?.(updated);
-    setSaveNotice('تغییرات ووکامرس و سئوی محصول ذخیره شد.');
+    setSaveNotice('تغییرات، گالری تصاویر/ویدیو و سئوی محصول ذخیره شد.');
     setTimeout(() => setSaveNotice(null), 3000);
+  };
+
+  const handleExportExcel = () => {
+    const rows = filteredProducts.map((p) => {
+      const activeOffer = p.supplierOffers.find((o) => o.id === p.selectedOfferId) || p.supplierOffers[0];
+      return {
+        id: p.id,
+        'کد کالا': p.sku,
+        'عنوان': p.title,
+        'عنوان انگلیسی': p.titleEn,
+        'اسلاگ': p.slug || '',
+        'دسته': p.category,
+        'برند': p.brandFa || p.brand || '',
+        'قیمت فروش': p.retailPrice,
+        'قیمت خرید': p.baseCost,
+        'قیمت خط‌خورده': p.originalPrice || '',
+        'موجودی': activeOffer?.stock ?? 0,
+        'وضعیت': p.status,
+        'ضمانت': p.warranty || '',
+        'تصویر اصلی': p.image,
+        'گالری تصاویر': (p.gallery || []).join(' | '),
+        'ویدیوها': (p.videoUrls || []).join(' | '),
+        'مناسب برای': p.suitableFor || '',
+        'نامناسب برای': p.notSuitableFor || '',
+        'توضیحات': p.description || '',
+      };
+    });
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Products');
+    XLSX.writeFile(workbook, `gordiyeh-catalog-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    setSaveNotice(`${rows.length} محصول در فایل اکسل دانلود شد.`);
+    setTimeout(() => setSaveNotice(null), 3000);
+  };
+
+  const handleDownloadExcelTemplate = () => {
+    const sample = [
+      {
+        'کد کالا': 'GRD-SAMPLE-01',
+        'عنوان': 'پاوربانک مگ‌سیف ۱۰ هزار میلی‌آمپر نمونه',
+        'عنوان انگلیسی': 'MagSafe PowerBank 10000mAh',
+        'اسلاگ': 'magsafe-powerbank-sample',
+        'دسته': 'کالای دیجیتال',
+        'برند': 'گُردیه',
+        'قیمت فروش': 1680000,
+        'قیمت خرید': 1180000,
+        'قیمت خط‌خورده': 1950000,
+        'موجودی': 20,
+        'وضعیت': 'PUBLISHED',
+        'ضمانت': '۷ روز مهلت تست و تعویض شفاف گُردیه',
+        'تصویر اصلی': '/assets/gordiyeh-logo.webp',
+        'گالری تصاویر': '',
+        'ویدیوها': '',
+        'مناسب برای': 'شارژ سریع بی‌سیم گوشی در سفر و مسیر روزانه',
+        'نامناسب برای': 'افرادی که به خروجی لپ‌تاپ بالای ۶۵ وات نیاز دارند',
+        'توضیحات': 'توضیح صادقانه محصول برای ثبت سریع با اکسل.',
+      },
+    ];
+    const worksheet = XLSX.utils.json_to_sheet(sample);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Template');
+    XLSX.writeFile(workbook, 'gordiyeh-products-template.xlsx');
+  };
+
+  const handleExcelFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setExcelError(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = workbook.SheetNames[0];
+      if (!firstSheet) {
+        setExcelError('فایل اکسل هیچ شیت معتبری ندارد.');
+        return;
+      }
+      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(workbook.Sheets[firstSheet], { defval: '' });
+      if (!rows.length) {
+        setExcelError('فایل انتخاب‌شده خالی است.');
+        return;
+      }
+      setExcelImportPreview({ filename: file.name, rows });
+    } catch {
+      setExcelError('خواندن فایل اکسل ناموفق بود؛ لطفاً فرمت .xlsx یا .csv استاندارد انتخاب کنید.');
+    } finally {
+      if (excelInputRef.current) excelInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmExcelImport = async () => {
+    if (!excelImportPreview || excelImportPreview.rows.length === 0) return;
+    setExcelImporting(true);
+    setExcelError(null);
+    try {
+      const res = await fetch('/api/v1/admin/products/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: excelImportPreview.rows }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setExcelError(data.error || 'ورود محصولات با خطا مواجه شد.');
+        return;
+      }
+      if (Array.isArray(data.products)) {
+        onBulkImportProducts?.(data.products);
+      }
+      setExcelImportPreview(null);
+      setSaveNotice(
+        `ورود اکسل انجام شد: ${data.createdCount || 0} محصول جدید و ${data.updatedCount || 0} محصول به‌روزرسانی شد.`
+      );
+      setTimeout(() => setSaveNotice(null), 4000);
+    } catch {
+      setExcelError('ارتباط با سرور برای ذخیره اکسل برقرار نشد.');
+    } finally {
+      setExcelImporting(false);
+    }
   };
 
   const handleCreateProductSubmit = (e: React.FormEvent) => {
@@ -342,6 +500,8 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       sku: skuVal,
       category: newCategory.trim() || 'کالای دیجیتال',
       image: newImage.trim() || '/assets/gordiyeh-logo.webp',
+      gallery: newGallery.filter(Boolean),
+      videoUrls: newVideoUrls.filter(Boolean),
       retailPrice: Number(newRetailPrice),
       baseCost: Number(newBaseCost),
       targetMargin: 28,
@@ -398,6 +558,9 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     setNewTitleEn('');
     setNewSku('');
     setNewSlug('');
+    setNewGallery([]);
+    setNewVideoUrls([]);
+    setNewVideoDraft('');
     setNewDescription('');
     setNewNotSuitable('');
     setNewSeoTitle('');
@@ -408,10 +571,18 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
 
   return (
     <div className="space-y-4 text-right font-sans">
+      <input
+        ref={excelInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        onChange={handleExcelFilePicked}
+        className="hidden"
+      />
+
       {/* WooCommerce Products Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">محصولات (ووکامرس)</h1>
             {onAddProduct && (
               <button
@@ -423,9 +594,33 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                 <span>افزودن محصول جدید</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="px-2.5 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-xs font-semibold text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>خروجی اکسل (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => excelInputRef.current?.click()}
+              className="px-2.5 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-xs font-semibold text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              <span>ورودی اکسل (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadExcelTemplate}
+              className="px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>فایل نمونه</span>
+            </button>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            مدیریت موجودی انبار، قیمت‌گذاری، سوئیچ بین آفر تأمین‌کنندگان و سئوی رنک مث در ساختار ووکامرس
+            مدیریت موجودی انبار، گالری تصاویر و ویدیو، ورود/خروج گروهی اکسل و سئوی رنک مث
           </p>
         </div>
 
@@ -459,6 +654,15 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
           </div>
         </div>
       </div>
+
+      {excelError && (
+        <div className="px-4 py-2.5 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center justify-between gap-2">
+          <span>{excelError}</span>
+          <button type="button" onClick={() => setExcelError(null)} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {saveNotice && (
         <div className="px-4 py-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
@@ -840,18 +1044,19 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
               </div>
 
               {/* WooCommerce Product Data Tabs */}
-              <div className="grid grid-cols-4 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
+              <div className="grid grid-cols-5 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
                 {[
-                  { id: 'general' as const, label: 'همگانی و قیمت' },
+                  { id: 'general' as const, label: 'قیمت و شرح' },
+                  { id: 'media' as const, label: 'گالری و ویدیو' },
                   { id: 'inventory' as const, label: 'انبار و تأمین' },
-                  { id: 'honesty' as const, label: 'کاربرد و صداقت' },
-                  { id: 'seo' as const, label: 'سئو رنک مث' },
+                  { id: 'honesty' as const, label: 'صداقت' },
+                  { id: 'seo' as const, label: 'سئو' },
                 ].map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setInspectorTab(t.id)}
-                    className={`py-2.5 px-1.5 text-center border-b-2 transition-colors cursor-pointer truncate ${
+                    className={`py-2.5 px-1 text-center border-b-2 transition-colors cursor-pointer truncate ${
                       inspectorTab === t.id
                         ? 'border-[var(--accent-primary)] text-[var(--text-main)] bg-[var(--bg-surface)]'
                         : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -974,6 +1179,202 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                       </label>
                     </div>
                   </>
+                )}
+
+                {inspectorTab === 'media' && editDraft && (
+                  <div className="space-y-4">
+                    {/* Primary Image */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                          <ImageIcon className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                          <span>تصویر شاخص (اصلی)</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMediaPickerState({
+                              open: true,
+                              target: 'edit_primary',
+                              mode: 'single',
+                              mediaFilter: 'image',
+                            })
+                          }
+                          className="px-2.5 py-1 rounded bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                        >
+                          انتخاب از کتابخانه رسانه
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={editDraft.image || '/assets/gordiyeh-logo.webp'}
+                          alt={editDraft.title}
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 rounded-lg object-cover border border-[var(--border-color)] bg-[var(--bg-main)] shrink-0"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={editDraft.image}
+                          onChange={(e) => setEditDraft({ ...editDraft, image: e.target.value })}
+                          placeholder="https://... یا /uploads/..."
+                          className="flex-1 px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--text-main)]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Multi-Image Gallery */}
+                    <div className="pt-3 border-t border-[var(--border-color)] space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[var(--text-main)]">
+                          گالری تصاویر محصول ({editDraft.gallery.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMediaPickerState({
+                              open: true,
+                              target: 'edit_gallery',
+                              mode: 'multi',
+                              mediaFilter: 'image',
+                            })
+                          }
+                          className="px-2.5 py-1 rounded bg-[var(--accent-primary)] text-[#F7F3EA] font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>افزودن چند تصویر</span>
+                        </button>
+                      </div>
+
+                      {editDraft.gallery.length === 0 ? (
+                        <p className="text-[11px] text-[var(--text-muted)] p-3 rounded bg-[var(--bg-main)] border border-dashed border-[var(--border-color)]">
+                          هنوز تصویر اضافه‌ای برای گالری این محصول ثبت نشده است.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-2">
+                          {editDraft.gallery.map((gUrl, idx) => (
+                            <div
+                              key={`${gUrl}-${idx}`}
+                              className="relative group rounded-lg overflow-hidden border border-[var(--border-color)] bg-[var(--bg-main)] aspect-square"
+                            >
+                              <img
+                                src={gUrl}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
+                                <button
+                                  type="button"
+                                  title="تنظیم به عنوان تصویر اصلی"
+                                  onClick={() =>
+                                    setEditDraft({
+                                      ...editDraft,
+                                      image: gUrl,
+                                    })
+                                  }
+                                  className="p-1 rounded bg-black/70 text-[#F7F3EA] hover:bg-[var(--accent-primary)] cursor-pointer"
+                                >
+                                  <Star className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="حذف از گالری"
+                                  onClick={() =>
+                                    setEditDraft({
+                                      ...editDraft,
+                                      gallery: editDraft.gallery.filter((_, i) => i !== idx),
+                                    })
+                                  }
+                                  className="p-1 rounded bg-rose-600/90 text-white hover:bg-rose-700 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Multi-Video Section */}
+                    <div className="pt-3 border-t border-[var(--border-color)] space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                          <Film className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                          <span>ویدیوهای معرفی و تست ({editDraft.videoUrls.length})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMediaPickerState({
+                              open: true,
+                              target: 'edit_videos',
+                              mode: 'multi',
+                              mediaFilter: 'video',
+                            })
+                          }
+                          className="px-2.5 py-1 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>انتخاب / آپلود ویدیو</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="url"
+                          dir="ltr"
+                          value={manualVideoInput}
+                          onChange={(e) => setManualVideoInput(e.target.value)}
+                          placeholder="لینک MP4، آپارات یا یوتیوب..."
+                          className="flex-1 px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--text-main)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = manualVideoInput.trim();
+                            if (!val) return;
+                            setEditDraft({
+                              ...editDraft,
+                              videoUrls: Array.from(new Set([...editDraft.videoUrls, val])),
+                            });
+                            setManualVideoInput('');
+                          }}
+                          className="px-2.5 py-1.5 rounded bg-[var(--accent-primary)] text-[#F7F3EA] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          افزودن
+                        </button>
+                      </div>
+
+                      {editDraft.videoUrls.length > 0 && (
+                        <div className="space-y-1.5">
+                          {editDraft.videoUrls.map((vUrl, idx) => (
+                            <div
+                              key={`${vUrl}-${idx}`}
+                              className="p-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <span dir="ltr" className="font-mono truncate text-[var(--text-main)]">
+                                {vUrl}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    videoUrls: editDraft.videoUrls.filter((_, i) => i !== idx),
+                                  })
+                                }
+                                className="text-rose-600 dark:text-rose-400 hover:underline shrink-0 cursor-pointer"
+                              >
+                                حذف
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
 
                 {inspectorTab === 'inventory' && (
@@ -1298,8 +1699,24 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block font-bold mb-1">آدرس تصویر محصول</label>
+              <div className="sm:col-span-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold">تصویر اصلی محصول</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMediaPickerState({
+                        open: true,
+                        target: 'new_primary',
+                        mode: 'single',
+                        mediaFilter: 'image',
+                      })
+                    }
+                    className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    انتخاب از کتابخانه رسانه
+                  </button>
+                </div>
                 <input
                   type="text"
                   dir="ltr"
@@ -1307,6 +1724,89 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                   onChange={(e) => setNewImage(e.target.value)}
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
                 />
+              </div>
+
+              <div className="sm:col-span-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold">گالری تصاویر ({newGallery.length})</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMediaPickerState({
+                        open: true,
+                        target: 'new_gallery',
+                        mode: 'multi',
+                        mediaFilter: 'image',
+                      })
+                    }
+                    className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    + افزودن چند تصویر
+                  </button>
+                </div>
+                {newGallery.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {newGallery.map((g, idx) => (
+                      <div key={idx} className="relative w-12 h-12 rounded border border-[var(--border-color)] overflow-hidden">
+                        <img src={g} alt="" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setNewGallery((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-0 right-0 bg-rose-600 text-white p-0.5 text-[9px]"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:col-span-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold">ویدیوهای محصول ({newVideoUrls.length})</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMediaPickerState({
+                        open: true,
+                        target: 'new_videos',
+                        mode: 'multi',
+                        mediaFilter: 'video',
+                      })
+                    }
+                    className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    + انتخاب / آپلود ویدیو
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={newVideoDraft}
+                    onChange={(e) => setNewVideoDraft(e.target.value)}
+                    placeholder="لینک MP4، آپارات یا یوتیوب..."
+                    className="flex-1 px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = newVideoDraft.trim();
+                      if (!v) return;
+                      setNewVideoUrls((prev) => Array.from(new Set([...prev, v])));
+                      setNewVideoDraft('');
+                    }}
+                    className="px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-bold cursor-pointer"
+                  >
+                    افزودن
+                  </button>
+                </div>
+                {newVideoUrls.length > 0 && (
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {newVideoUrls.length} ویدیو متصل شد
+                  </div>
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -1372,6 +1872,136 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Excel Import Preview Modal */}
+      {excelImportPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 overflow-y-auto"
+          onClick={() => !excelImporting && setExcelImportPreview(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="text-sm font-bold text-[var(--text-main)]">
+                  پیش‌نمایش ورود اکسل: {excelImportPreview.filename}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={excelImporting}
+                onClick={() => setExcelImportPreview(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[var(--text-secondary)]">
+              تعداد <strong className="text-[var(--text-main)] tabular-nums">{excelImportPreview.rows.length}</strong> ردیف از فایل اکسل خوانده شد. محصولات دارای ID یا SKU یکسان به‌روزرسانی و موارد جدید اضافه می‌شوند.
+            </p>
+
+            <div className="overflow-x-auto max-h-64 rounded-lg border border-[var(--border-color)]">
+              <table className="w-full text-right text-[11px] border-collapse">
+                <thead className="bg-[var(--bg-subtle)] text-[var(--text-muted)] sticky top-0">
+                  <tr>
+                    <th className="py-2 px-2.5">ردیف</th>
+                    <th className="py-2 px-2.5">کد SKU</th>
+                    <th className="py-2 px-2.5">عنوان</th>
+                    <th className="py-2 px-2.5">دسته</th>
+                    <th className="py-2 px-2.5">قیمت فروش</th>
+                    <th className="py-2 px-2.5">موجودی</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-color)]">
+                  {excelImportPreview.rows.slice(0, 12).map((row, i) => (
+                    <tr key={i} className="bg-[var(--bg-main)]">
+                      <td className="py-2 px-2.5 tabular-nums">{i + 1}</td>
+                      <td className="py-2 px-2.5 font-mono">{row.sku || row['کد کالا'] || 'خودکار'}</td>
+                      <td className="py-2 px-2.5 font-bold text-[var(--text-main)]">
+                        {row.title || row['عنوان'] || <span className="text-rose-500">بدون عنوان</span>}
+                      </td>
+                      <td className="py-2 px-2.5">{row.category || row['دسته'] || 'کالای دیجیتال'}</td>
+                      <td className="py-2 px-2.5 tabular-nums">{row.retailPrice ?? row['قیمت فروش'] ?? 0}</td>
+                      <td className="py-2 px-2.5 tabular-nums">{row.stock ?? row['موجودی'] ?? 10}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-color)]">
+              <button
+                type="button"
+                disabled={excelImporting}
+                onClick={() => setExcelImportPreview(null)}
+                className="px-4 py-2 rounded-lg border border-[var(--border-color)] text-[var(--text-main)] cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={excelImporting}
+                onClick={handleConfirmExcelImport}
+                className="px-5 py-2 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {excelImporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                <span>{excelImporting ? 'در حال ثبت در کاتالوگ...' : 'تایید و ثبت نهایی'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WordPress-style Media Picker Modal */}
+      {mediaPickerState?.open && (
+        <MediaPickerModal
+          isOpen={mediaPickerState.open}
+          onClose={() => setMediaPickerState(null)}
+          mode={mediaPickerState.mode}
+          mediaFilter={mediaPickerState.mediaFilter}
+          initialSelected={
+            mediaPickerState.target === 'edit_primary' && editDraft?.image
+              ? [editDraft.image]
+              : mediaPickerState.target === 'edit_gallery' && editDraft
+              ? editDraft.gallery
+              : mediaPickerState.target === 'edit_videos' && editDraft
+              ? editDraft.videoUrls
+              : mediaPickerState.target === 'new_primary' && newImage
+              ? [newImage]
+              : mediaPickerState.target === 'new_gallery'
+              ? newGallery
+              : mediaPickerState.target === 'new_videos'
+              ? newVideoUrls
+              : []
+          }
+          onSelect={(urls) => {
+            if (!urls.length) return;
+            if (mediaPickerState.target === 'edit_primary' && editDraft) {
+              setEditDraft({ ...editDraft, image: urls[0] });
+            } else if (mediaPickerState.target === 'edit_gallery' && editDraft) {
+              setEditDraft({
+                ...editDraft,
+                gallery: Array.from(new Set([...editDraft.gallery, ...urls])),
+              });
+            } else if (mediaPickerState.target === 'edit_videos' && editDraft) {
+              setEditDraft({
+                ...editDraft,
+                videoUrls: Array.from(new Set([...editDraft.videoUrls, ...urls])),
+              });
+            } else if (mediaPickerState.target === 'new_primary') {
+              setNewImage(urls[0]);
+            } else if (mediaPickerState.target === 'new_gallery') {
+              setNewGallery((prev) => Array.from(new Set([...prev, ...urls])));
+            } else if (mediaPickerState.target === 'new_videos') {
+              setNewVideoUrls((prev) => Array.from(new Set([...prev, ...urls])));
+            }
+          }}
+        />
       )}
     </div>
   );

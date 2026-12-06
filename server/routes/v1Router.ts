@@ -1,9 +1,12 @@
 import express from "express";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { commerceRepo } from "../core/repository";
 import { eventBus } from "../core/eventBus";
 import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
+import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
 import { validateWebhookUrl } from "../utils/ssrfGuard";
 import { verifyDatabaseIntegrity, getDatabaseConfig } from "../dbConfig";
@@ -886,7 +889,12 @@ v1Router.post("/orders", async (req, res) => {
     if (customer.email && !isValidEmail(String(customer.email))) {
       return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
     }
-    if (customer.nationalId && !isValidIranianNationalId(String(customer.nationalId))) {
+    const features = CommerceDB.getStoreFeatureSettings();
+    const trimmedNid = customer.nationalId ? normalizeDigits(String(customer.nationalId)).replace(/[\s\-]/g, "") : "";
+    if (features.enableNationalId && features.requireNationalId && !trimmedNid) {
+      return res.status(400).json({ error: "تکمیل فیلد کد ملی ۱۰ رقمی الزامی است." });
+    }
+    if (trimmedNid && !isValidIranianNationalId(trimmedNid)) {
       return res.status(400).json({ error: "کد ملی ۱۰ رقمی واردشده معتبر نیست." });
     }
     if (customer.postalCode && !isValidIranianPostalCode(String(customer.postalCode))) {
@@ -2976,7 +2984,7 @@ v1Router.post("/auth/otp/verify", (req, res) => {
       success: true,
       account: verification.account,
       sessionToken,
-      message: "حساب کاربری شما با نام کاربری شماره موبایل با موفقیت تایید و ساخته شد.",
+      message: "شماره موبایل شما با موفقیت تایید شد.",
     });
   } catch {
     return res.status(500).json({ error: "خطا در تایید کد پیامکی" });
@@ -4580,6 +4588,620 @@ v1Router.post("/admin/campaigns", (req, res) => {
   CommerceDB.saveCalendarEvent(event);
   return res.status(201).json({ success: true, event, events: CommerceDB.getCalendarEvents() });
 });
+
+// ============================================================================
+// PUBLIC NEWSLETTER, SUPPORT TICKETS & CUSTOMER ORDERS
+// ============================================================================
+v1Router.get("/customer/orders", async (req, res) => {
+  try {
+    const rawPhone = String(req.query.phone || "").trim();
+    const phone = normalizeSupportPhone(rawPhone);
+    if (!phone) {
+      return res.status(400).json({ error: "شماره موبایل معتبر الزامی است." });
+    }
+    const isAdmin = isAdminRequest(req);
+    if (!isAdmin) {
+      const access = checkPhoneAccess(req, phone);
+      if (!access.allowed) {
+        return res.status(401).json({
+          error: "برای مشاهده سفارش‌های این شماره، ابتدا وارد حساب خود شوید.",
+          code: "CUSTOMER_AUTH_REQUIRED",
+        });
+      }
+    }
+    const allOrders = await commerceRepo.orders.getOrders();
+    const isVerified = isAdmin || isVerifiedCustomerAuthorized(req, phone);
+    const matching = allOrders
+      .filter((o: any) => normalizeSupportPhone(String(o.phone || "")) === phone)
+      .map((o: any) => (isAdmin ? o : sanitizeOrderForPublic(o, isVerified)));
+    return res.json({ success: true, orders: matching });
+  } catch {
+    return res.status(500).json({ error: "خطا در دریافت لیست سفارش‌ها" });
+  }
+});
+
+v1Router.post("/newsletter/subscribe", (req, res) => {
+  try {
+    const rawEmail = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    if (!rawEmail || !isValidEmail(rawEmail)) {
+      return res.status(400).json({ error: "لطفاً یک نشانی ایمیل معتبر وارد کنید." });
+    }
+    const list = CommerceDB.getKvJson("newsletter_subscribers_v1", []) as Array<{ email: string; subscribedAt: string }>;
+    const exists = Array.isArray(list) && list.some((entry) => entry.email === rawEmail);
+    if (!exists) {
+      const next = [
+        ...(Array.isArray(list) ? list : []).slice(-999),
+        { email: rawEmail, subscribedAt: new Date().toISOString() },
+      ];
+      CommerceDB.setKvJson("newsletter_subscribers_v1", next);
+    }
+    return res.status(201).json({
+      success: true,
+      alreadySubscribed: exists,
+      message: exists
+        ? "ایمیل شما پیش‌تر در خبرنامه گُردیه ثبت شده است."
+        : "ایمیل شما با موفقیت در خبرنامه گُردیه ثبت شد.",
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت ایمیل خبرنامه" });
+  }
+});
+
+v1Router.post("/contact", (req, res) => {
+  try {
+    const body = req.body || {};
+    const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 120) : "";
+    const department = typeof body.department === "string" ? body.department.trim().slice(0, 40) : "general";
+    const message = typeof body.message === "string" ? body.message.trim().slice(0, 2000) : "";
+    const contact = typeof body.contact === "string" ? body.contact.trim().slice(0, 120) : "";
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+
+    if (subject.length < 2) {
+      return res.status(400).json({ error: "موضوع پیام باید حداقل ۲ کاراکتر باشد." });
+    }
+    if (message.length < 5) {
+      return res.status(400).json({ error: "متن پیام بسیار کوتاه است؛ لطفاً جزئیات بیشتری بنویسید." });
+    }
+    if (containsProfanityOrAbuse(`${subject} ${message} ${name}`)) {
+      return res.status(400).json({ error: "متن واردشده حاوی عبارات غیرمجاز است." });
+    }
+    if (contact && contact.includes("@") && !isValidEmail(contact)) {
+      return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
+    }
+
+    const ticketNumber = `TKT-${Math.floor(10000 + Math.random() * 90000)}`;
+    const ticket = {
+      id: `tkt_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+      ticketNumber,
+      department,
+      subject,
+      message,
+      contact: contact || undefined,
+      name: name || undefined,
+      status: "OPEN",
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
+    const next = [ticket, ...(Array.isArray(existing) ? existing : [])].slice(0, 500);
+    CommerceDB.setKvJson("contact_tickets_v1", next);
+
+    return res.status(201).json({
+      success: true,
+      ticketNumber,
+      ticket,
+      message: `پیام شما با کد پیگیری ${ticketNumber} ثبت شد و در ساعات کاری بررسی می‌شود.`,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت پیام پشتیبانی" });
+  }
+});
+
+v1Router.get("/admin/tickets", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const tickets = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
+  return res.json({ success: true, tickets: Array.isArray(tickets) ? tickets : [] });
+});
+
+v1Router.patch("/admin/tickets/:id", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const ticketId = String(req.params.id || "").trim();
+  const body = req.body || {};
+  const allowedStatuses = new Set(["OPEN", "IN_PROGRESS", "RESOLVED"]);
+  const nextStatus = typeof body.status === "string" && allowedStatuses.has(body.status) ? body.status : undefined;
+  const adminReply = typeof body.adminReply === "string" ? body.adminReply.trim().slice(0, 1500) : undefined;
+
+  const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
+  const list = Array.isArray(existing) ? existing : [];
+  const idx = list.findIndex((t: any) => t.id === ticketId || t.ticketNumber === ticketId);
+  if (idx === -1) {
+    return res.status(404).json({ error: "تیکت مورد نظر پیدا نشد." });
+  }
+  const updated = {
+    ...list[idx],
+    ...(nextStatus ? { status: nextStatus } : {}),
+    ...(adminReply !== undefined ? { adminReply, repliedAt: new Date().toISOString() } : {}),
+  };
+  const nextList = [...list];
+  nextList[idx] = updated;
+  CommerceDB.setKvJson("contact_tickets_v1", nextList);
+  return res.json({ success: true, ticket: updated });
+});
+
+v1Router.get("/contact/track/:ticketNumber", (req, res) => {
+  const code = String(req.params.ticketNumber || "").trim().toUpperCase();
+  if (!code) {
+    return res.status(400).json({ error: "کد پیگیری معتبر نیست." });
+  }
+  const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
+  const found = Array.isArray(existing)
+    ? existing.find((t: any) => String(t.ticketNumber || "").toUpperCase() === code)
+    : null;
+  if (!found) {
+    return res.status(404).json({ error: "تیکتی با این کد پیگیری ثبت نشده است." });
+  }
+  return res.json({
+    success: true,
+    ticket: {
+      ticketNumber: found.ticketNumber,
+      department: found.department,
+      subject: found.subject,
+      status: found.status || "OPEN",
+      adminReply: found.adminReply || null,
+      repliedAt: found.repliedAt || null,
+      createdAt: found.createdAt,
+    },
+  });
+});
+
+v1Router.get("/admin/newsletter", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const list = CommerceDB.getKvJson("newsletter_subscribers_v1", []) as Array<{ email: string; subscribedAt: string }>;
+  return res.json({ success: true, subscribers: Array.isArray(list) ? list : [] });
+});
+
+v1Router.get("/products/:id/reviews", (req, res) => {
+  const productId = String(req.params.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!productId) {
+    return res.status(400).json({ error: "شناسه کالا معتبر نیست." });
+  }
+  const key = `product_reviews_v1_${productId}`;
+  const raw = CommerceDB.getKvJson(key, []) as Array<{
+    id: string;
+    authorName: string;
+    rating: number;
+    comment: string;
+    recommended: boolean;
+    createdAt: string;
+  }>;
+  const reviews = Array.isArray(raw) ? raw : [];
+  const count = reviews.length;
+  const averageRating = count > 0
+    ? Number((reviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / count).toFixed(1))
+    : 0;
+  return res.json({ success: true, reviews, averageRating, count });
+});
+
+v1Router.post("/products/:id/reviews", (req, res) => {
+  try {
+    const productId = String(req.params.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!productId) {
+      return res.status(400).json({ error: "شناسه کالا معتبر نیست." });
+    }
+    const body = req.body || {};
+    const authorName = typeof body.authorName === "string" ? body.authorName.trim().slice(0, 60) : "";
+    const comment = typeof body.comment === "string" ? body.comment.trim().slice(0, 1000) : "";
+    const ratingNum = Math.min(5, Math.max(1, Math.round(Number(body.rating) || 5)));
+    const recommended = body.recommended !== false;
+
+    if (authorName.length < 2) {
+      return res.status(400).json({ error: "لطفاً نام خود را (حداقل ۲ حرف) وارد کنید." });
+    }
+    if (comment.length < 5) {
+      return res.status(400).json({ error: "متن دیدگاه باید حداقل ۵ کاراکتر باشد." });
+    }
+    if (containsProfanityOrAbuse(`${authorName} ${comment}`)) {
+      return res.status(400).json({ error: "متن دیدگاه حاوی عبارات غیرمجاز است." });
+    }
+
+    const key = `product_reviews_v1_${productId}`;
+    const existing = CommerceDB.getKvJson(key, []) as any[];
+    const list = Array.isArray(existing) ? existing : [];
+    const newReview = {
+      id: `rev_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+      authorName,
+      rating: ratingNum,
+      comment,
+      recommended,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [newReview, ...list].slice(0, 200);
+    CommerceDB.setKvJson(key, next);
+    const count = next.length;
+    const averageRating = Number((next.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / count).toFixed(1));
+    return res.status(201).json({
+      success: true,
+      review: newReview,
+      reviews: next,
+      averageRating,
+      count,
+      message: "دیدگاه شما با موفقیت ثبت و منتشر شد.",
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت دیدگاه محصول" });
+  }
+});
+
+// ============================================================================
+// EXCEL BULK PRODUCT IMPORT & ARTICLE PODCAST STUDIO ENDPOINTS
+// ============================================================================
+
+v1Router.post("/admin/products/import", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز: نشست مدیریت معتبر نیست." });
+  }
+  try {
+    const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (rawRows.length === 0) {
+      return res.status(400).json({ error: "هیچ ردیف محصولی برای ورود ارسال نشده است." });
+    }
+    if (rawRows.length > 500) {
+      return res.status(400).json({ error: "حداکثر ۵۰۰ محصول در هر مرحله قابل ورود است." });
+    }
+
+    const existingList = CommerceDB.getProducts() as Record<string, any>[];
+    const byId = new Map<string, Record<string, any>>(existingList.map((p) => [String(p.id), p]));
+    const bySku = new Map<string, Record<string, any>>(existingList.map((p) => [String(p.sku || "").trim().toUpperCase(), p]));
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const processedProducts: any[] = [];
+    const errors: string[] = [];
+
+    const parsePipeOrCommaList = (val: unknown): string[] => {
+      if (Array.isArray(val)) return val.map((x) => String(x || "").trim()).filter(Boolean);
+      if (typeof val !== "string") return [];
+      return val
+        .split(/[|،,\n]+/)
+        .map((s) => s.trim())
+        .filter((s) => Boolean(s) && (s.startsWith("/") || s.startsWith("https://") || s.startsWith("http://")));
+    };
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const r = rawRows[i] || {};
+      const title = String(r.title || r["عنوان"] || "").trim().slice(0, 200);
+      if (title.length < 2) {
+        errors.push(`ردیف ${i + 1}: عنوان محصول الزامی است.`);
+        continue;
+      }
+
+      const rawId = String(r.id || "").trim();
+      const rawSku = String(r.sku || r["کد کالا"] || "").trim();
+      const existing =
+        (rawId && byId.get(rawId)) ||
+        (rawSku && bySku.get(rawSku.toUpperCase())) ||
+        undefined;
+
+      const sku = (rawSku || existing?.sku || `GRD-${Date.now().toString().slice(-4)}-${i + 1}`).slice(0, 60);
+      const id =
+        existing?.id ||
+        (rawId && /^[a-zA-Z0-9_-]{3,80}$/.test(rawId) ? rawId : `prod_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`);
+
+      const retailPrice = Math.max(0, Math.round(Number(r.retailPrice ?? r["قیمت فروش"] ?? existing?.retailPrice ?? 0) || 0));
+      const baseCost = Math.max(0, Math.round(Number(r.baseCost ?? r["قیمت خرید"] ?? existing?.baseCost ?? Math.round(retailPrice * 0.72)) || 0));
+      const originalPriceRaw = Number(r.originalPrice ?? r["قیمت خط‌خورده"] ?? existing?.originalPrice ?? 0) || 0;
+      const stockNum = Math.max(0, Math.round(Number(r.stock ?? r["موجودی"] ?? (existing?.supplierOffers?.[0]?.stock ?? 10)) || 0));
+
+      const imageInput = String(r.image || r["تصویر اصلی"] || existing?.image || "").trim();
+      const safeImage =
+        imageInput.startsWith("/") || imageInput.startsWith("https://") || imageInput.startsWith("http://")
+          ? imageInput
+          : "https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?auto=format&fit=crop&w=800&q=75&fm=webp";
+
+      const parsedGallery = parsePipeOrCommaList(r.gallery ?? r["گالری تصاویر"]);
+      const gallery = parsedGallery.length > 0 ? parsedGallery : existing?.gallery || [];
+
+      const parsedVideos = parsePipeOrCommaList(r.videoUrls ?? r["ویدیوها"]);
+      const videoUrls = parsedVideos.length > 0 ? parsedVideos : existing?.videoUrls || [];
+
+      const category = String(r.category || r["دسته"] || existing?.category || "کالای دیجیتال").trim().slice(0, 80);
+      const brandFa = String(r.brandFa || r["برند"] || existing?.brandFa || existing?.brand || "متفرقه").trim().slice(0, 60);
+      const titleEn = String(r.titleEn || r["عنوان انگلیسی"] || existing?.titleEn || title).trim().slice(0, 160);
+      const slugInput = String(r.slug || r["اسلاگ"] || existing?.slug || `product-${sku.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "");
+
+      const targetMargin = retailPrice > 0 ? Number((((retailPrice - baseCost) / retailPrice) * 100).toFixed(1)) : 20;
+      const existingOffers = Array.isArray(existing?.supplierOffers) && existing!.supplierOffers.length > 0
+        ? existing!.supplierOffers.map((off, idx) =>
+            idx === 0 ? { ...off, offerPrice: retailPrice, costPrice: baseCost, stock: stockNum, isActive: stockNum > 0 } : off
+          )
+        : [
+            {
+              id: `off_imp_${id}`,
+              supplierId: "sup_default",
+              supplierName: "تأمین‌کننده مستقیم گُردیه",
+              offerPrice: retailPrice,
+              costPrice: baseCost,
+              stock: stockNum,
+              leadTimeHours: 24,
+              reliabilityScore: 95,
+              fulfillmentRate: 98,
+              dispatchTimeHours: 24,
+              returnRate: 0.5,
+              complaintRate: 0.2,
+              isActive: stockNum > 0,
+            },
+          ];
+
+      const statusRaw = String(r.status || existing?.status || (stockNum > 0 ? "PUBLISHED" : "OUT_OF_STOCK")).toUpperCase();
+      const status = ["PUBLISHED", "UNPUBLISHED", "OUT_OF_STOCK", "KILL_LIST"].includes(statusRaw)
+        ? (statusRaw as any)
+        : stockNum > 0
+          ? "PUBLISHED"
+          : "OUT_OF_STOCK";
+
+      const mergedProduct = {
+        ...(existing || {}),
+        id,
+        sku,
+        slug: slugInput || id,
+        title,
+        titleEn,
+        category,
+        brand: String(r.brand || existing?.brand || brandFa).trim().slice(0, 60),
+        brandFa,
+        image: safeImage,
+        gallery,
+        videoUrls,
+        retailPrice,
+        originalPrice: originalPriceRaw > retailPrice ? Math.round(originalPriceRaw) : existing?.originalPrice,
+        baseCost,
+        targetMargin,
+        minMargin: existing?.minMargin ?? 12,
+        status,
+        warranty: String(r.warranty || r["ضمانت"] || existing?.warranty || "۷ روز مهلت تست و تعویض شفاف گُردیه").trim().slice(0, 120),
+        suitableFor: String(r.suitableFor || r["مناسب برای"] || existing?.suitableFor || "").trim().slice(0, 400) || undefined,
+        notSuitableFor: String(r.notSuitableFor || r["نامناسب برای"] || existing?.notSuitableFor || "").trim().slice(0, 400) || undefined,
+        description: String(r.description || r["توضیحات"] || existing?.description || "").trim().slice(0, 2000) || undefined,
+        winnerScore: existing?.winnerScore ?? 85,
+        confidenceScore: existing?.confidenceScore ?? 88,
+        rating: existing?.rating ?? 4.7,
+        ratingCount: existing?.ratingCount ?? 1,
+        evidence: existing?.evidence || ["واردشده از فایل اکسل کاتالوگ"],
+        supplierOffers: existingOffers,
+        selectedOfferId: existing?.selectedOfferId || existingOffers[0].id,
+        dna: existing?.dna || {
+          demandScore: 80,
+          competitionDensity: "LOW",
+          priceElasticity: -1.1,
+          currentMarginPercent: targetMargin,
+          supplierReliability: 95,
+          returnRiskScore: 10,
+          deliveryQuality: 96,
+          seasonalityTrend: "STABLE",
+          customerSegment: category,
+          eventAffinity: { yalda: 50, nowruz: 50, blackFriday: 50, valentine: 50 },
+        },
+        isFeatured: existing?.isFeatured ?? false,
+        totalSold30d: existing?.totalSold30d ?? 0,
+        marketMedianPrice: existing?.marketMedianPrice || retailPrice,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (existing) updatedCount++;
+      else createdCount++;
+      processedProducts.push(mergedProduct);
+    }
+
+    if (processedProducts.length === 0) {
+      return res.status(400).json({ error: errors[0] || "هیچ محصول معتبری در فایل یافت نشد.", details: errors });
+    }
+
+    CommerceDB.saveProductsBatch(processedProducts);
+
+    return res.json({
+      success: true,
+      importedCount: processedProducts.length,
+      createdCount,
+      updatedCount,
+      skippedErrors: errors,
+      products: processedProducts,
+    });
+  } catch (err: any) {
+    console.error("[Catalog:ExcelImport] Error:", err);
+    return res.status(500).json({ error: "خطا در ذخیره‌سازی گروهی محصولات اکسل." });
+  }
+});
+
+const ALLOWED_TTS_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
+
+v1Router.post("/admin/cms/podcast/script", async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const ai = getGenAI();
+  if (!ai) {
+    return res.status(503).json({ error: "کلید Gemini روی سرور تنظیم نشده است." });
+  }
+
+  try {
+    const title = String(req.body?.title || "").trim().slice(0, 250);
+    const plainText = String(req.body?.plainText || req.body?.content || "").trim().slice(0, 12000);
+    const speakerMode = req.body?.speakerMode === "dual" ? "dual" : "single";
+    const stylePrompt = String(req.body?.stylePrompt || "لحن صمیمی، صادقانه و روان مثل رادیوی تخصصی تکنولوژی").trim().slice(0, 300);
+
+    if (!title && !plainText) {
+      return res.status(400).json({ error: "عنوان یا متن مقاله برای تنظیم متن پادکست الزامی است." });
+    }
+
+    const promptText = speakerMode === "dual"
+      ? `تو نویسنده‌ی پادکست مجله‌ی «گُردیه» هستی. بر اساس مقاله‌ی زیر، یک گفتگوی دو‌نفره و طبیعی به فارسی محاوره‌ایِ مؤدبانه بین «مهرسا» (مجری و راهنمای خرید) و «کیان» (تحلیلگر فنی گجت) بنویس.
+هر نوبت صحبت دقیقاً با نام گوینده شروع شود: «مهرسا: ...» و در خط بعدی «کیان: ...».
+طول گفتگو حدود ۲۲۰ تا ۳۰۰ کلمه (حدود ۱.۵ تا ۲ دقیقه صدا) باشد، محدودیت‌ها و کاربرد واقعی کالا صادقانه بیان شود، بدون اغراق تبلیغاتی. لحن: ${stylePrompt}.
+
+عنوان مقاله: ${title}
+متن مقاله:
+${plainText}`
+      : `تو گوینده‌ی پادکست مجله‌ی «گُردیه» هستی. بر اساس مقاله‌ی زیر، یک متن روان و شنیدنی تک‌نفره برای خواندن صوتی به فارسی طبیعی بنویس (حدود ۱۸۰ تا ۲۶۰ کلمه، بدون تیتر یا نشانه‌ی مارک‌داون). نکات عملی، صادقانه و محدودیت‌ها واضح گفته شوند. لحن: ${stylePrompt}.
+
+عنوان مقاله: ${title}
+متن مقاله:
+${plainText}`;
+
+    const result = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: promptText,
+    });
+
+    const script = (result.text || "").trim();
+    if (!script) {
+      return res.status(502).json({ error: "خروجی متن از مدل دریافت نشد." });
+    }
+    return res.json({ success: true, script });
+  } catch (err: any) {
+    console.error("[Podcast:Script] Error:", err);
+    return res.status(500).json({ error: "خطا در تولید خودکار متن پادکست." });
+  }
+});
+
+v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  const ttsClient = getTtsGenAI();
+  if (!ttsClient) {
+    return res.status(503).json({ error: "سرویس ساخت صدای Gemini روی سرور تنظیم نشده است." });
+  }
+
+  try {
+    const body = req.body || {};
+    const speakerMode = body.speakerMode === "dual" ? "dual" : "single";
+    const voiceName = ALLOWED_TTS_VOICES.has(String(body.voiceName)) ? String(body.voiceName) : "Kore";
+    const secondaryVoiceName = ALLOWED_TTS_VOICES.has(String(body.secondaryVoiceName)) ? String(body.secondaryVoiceName) : "Puck";
+    const stylePrompt = String(body.stylePrompt || "گوینده مجله تکنولوژی، گرم، شفاف و صادقانه به زبان فارسی").trim().slice(0, 350);
+    const secondStylePrompt = String(body.secondStylePrompt || "تحلیلگر کنجکاو و دقیق به زبان فارسی").trim().slice(0, 350);
+    const pace = body.pace === "slow" ? "آرام و شمرده" : body.pace === "fast" ? "کمی سریع و پرانرژی" : "ریتم طبیعی";
+    const rawScript = String(body.script || "").trim();
+    const rawSlug = String(body.slug || "article").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "article";
+
+    if (rawScript.length < 10) {
+      return res.status(400).json({ error: "متن پادکست باید حداقل ۱۰ کاراکتر باشد." });
+    }
+    if (rawScript.length > 15000) {
+      return res.status(400).json({ error: "طول متن پادکست نباید بیشتر از ۱۵٬۰۰۰ کاراکتر باشد." });
+    }
+
+    let response: any;
+
+    if (speakerMode === "dual") {
+      const speaker1 = "Mehrsa";
+      const speaker2 = "Kian";
+      const lines = rawScript.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const parts: Array<{ text: string; speechMetadata: { speaker: string; style: string } }> = [];
+
+      for (let idx = 0; idx < lines.length; idx++) {
+        const line = lines[idx];
+        const cleanLine = line.replace(/^(مهرسا|گوینده\s*۱|Host\s*1|Mehrsa)\s*[:：]\s*/i, "").replace(/^(کیان|گوینده\s*۲|Host\s*2|Kian)\s*[:：]\s*/i, "");
+        const isSecond = /^(کیان|گوینده\s*۲|Host\s*2|Kian)\s*[:：]/i.test(line) ||
+          (!/^(مهرسا|گوینده\s*۱|Host\s*1|Mehrsa)\s*[:：]/i.test(line) && idx % 2 === 1);
+        const speaker = isSecond ? speaker2 : speaker1;
+        const style = `${isSecond ? secondStylePrompt : stylePrompt} (${pace})`;
+        if (cleanLine) {
+          parts.push({
+            text: `${speaker}: ${cleanLine}`,
+            speechMetadata: { speaker, style },
+          });
+        }
+      }
+
+      if (parts.length < 2) {
+        parts.push({
+          text: `${speaker2}: سلام و درود به همه‌ی همراهان مجله گُردیه!`,
+          speechMetadata: { speaker: speaker2, style: `${secondStylePrompt} (${pace})` },
+        });
+      }
+
+      response = await ttsClient.models.generateContent({
+        model: "gemini-3.8-flash-tts",
+        contents: [{ role: "user", parts }],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            multiSpeakerVoiceConfig: {
+              speakerVoiceConfigs: [
+                { speaker: speaker1, voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+                { speaker: speaker2, voiceConfig: { prebuiltVoiceConfig: { voiceName: secondaryVoiceName } } },
+              ],
+            },
+          },
+        },
+      });
+    } else {
+      response = await ttsClient.models.generateContent({
+        model: "gemini-3.8-flash-lite-tts",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: rawScript,
+                speechMetadata: {
+                  style: `${stylePrompt} (${pace})`,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+    }
+
+    const base64Audio = response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio || typeof base64Audio !== "string") {
+      return res.status(502).json({ error: "مدل خروجی صوتی بازنگرداند. لطفاً دوباره تلاش کنید." });
+    }
+
+    if (!fs.existsSync(podcastsDir)) {
+      fs.mkdirSync(podcastsDir, { recursive: true });
+    }
+    const filename = `podcast_${rawSlug}_${Date.now()}.wav`;
+    const baseResolved = path.resolve(podcastsDir);
+    const targetPath = path.resolve(baseResolved, filename);
+    if (!targetPath.startsWith(baseResolved + path.sep)) {
+      return res.status(400).json({ error: "مسیر فایل صوتی نامعتبر است." });
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, "base64");
+    await fs.promises.writeFile(targetPath, wavBuffer);
+
+    return res.status(201).json({
+      success: true,
+      audioUrl: `/uploads/podcasts/${filename}`,
+      sizeBytes: wavBuffer.length,
+    });
+  } catch (err: any) {
+    console.error("[Podcast:Generate] TTS Error:", err);
+    return res.status(500).json({ error: err?.message || "خطا در ساخت فایل صوتی پادکست." });
+  }
+});
+
+
+
 
 
 

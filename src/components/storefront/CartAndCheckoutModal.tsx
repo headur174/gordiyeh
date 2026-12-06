@@ -608,7 +608,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <label className="text-xs font-bold text-[var(--text-main)]">نام و نام خانوادگی تحویل‌گیرنده:</label>
                 <input
                   type="text"
-                  placeholder="مثلاً: علیرضا محمدی"
+                  placeholder="نام و نام خانوادگی تحویل‌گیرنده"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none placeholder-[var(--text-muted)]"
@@ -617,7 +617,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-[var(--text-main)]">
-                  شماره موبایل (نام کاربری و ارسال کد پیگیری):
+                  شماره موبایل (جهت ارسال کد پیگیری):
                 </label>
                 <input
                   type="tel"
@@ -681,7 +681,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       type="text"
                       dir="ltr"
                       maxLength={10}
-                      placeholder="0012345678"
+                      placeholder="کد ملی ۱۰ رقمی (بدون خط تیره)"
                       value={nationalId}
                       onChange={(e) => setNationalId(e.target.value)}
                       className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none tabular-nums placeholder-[var(--text-muted)] ${

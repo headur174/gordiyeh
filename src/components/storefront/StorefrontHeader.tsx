@@ -265,7 +265,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
           <button
             type="button"
             onClick={() => onNavigateStorePage('HOME')}
-            className="flex items-center gap-2.5 cursor-pointer group shrink-0 text-right"
+            className="flex items-end gap-2.5 cursor-pointer group shrink-0 text-center"
           >
             <img
               src={GORDIYEH_BRAND.logoAsset}
@@ -276,11 +276,14 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
               decoding="async"
               className="h-11 sm:h-12 w-auto object-contain gordiyeh-adaptive-logo transition-transform group-hover:scale-105"
             />
-            <div className="flex flex-col leading-none">
-              <span className="text-lg sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap">
+            <div className="flex flex-col items-center text-center leading-none pb-0.5 sm:pb-1">
+              <span className="text-lg sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap text-center">
                 {GORDIYEH_BRAND.nameFa}
               </span>
-              <span className="text-[10px] font-mono tracking-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap">
+              <span
+                dir="ltr"
+                className="text-[10px] font-mono tracking-[0.22em] pl-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap text-center"
+              >
                 GORDIYEH
               </span>
             </div>

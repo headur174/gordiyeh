@@ -17,6 +17,7 @@ import {
   Wallet,
   Eye,
   Lock,
+  RefreshCw,
 } from 'lucide-react';
 import {
   DEFAULT_STORE_FEATURE_SETTINGS,
@@ -154,16 +155,37 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [paymentSaveFeedback, setPaymentSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
 
+  // Admin Contact Tickets & Newsletter Inbox
+  const [supportTickets, setSupportTickets] = useState<Array<{
+    id: string;
+    ticketNumber: string;
+    department: string;
+    subject: string;
+    message: string;
+    contact?: string;
+    name?: string;
+    status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+    adminReply?: string;
+    createdAt: string;
+  }>>([]);
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<string, string>>({});
+  const [savingTicketId, setSavingTicketId] = useState<string | null>(null);
+  const [newsletterSubscribers, setNewsletterSubscribers] = useState<Array<{ email: string; subscribedAt: string }>>([]);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxNotice, setInboxNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
   useEffect(() => {
     void loadAllSettings();
   }, []);
 
   const loadAllSettings = async () => {
     try {
-      const [featRes, smsRes, payRes] = await Promise.all([
+      const [featRes, smsRes, payRes, tktRes, nlRes] = await Promise.all([
         fetch('/api/v1/settings/store-features'),
         fetch('/api/v1/admin/integrations/sms'),
         fetch('/api/v1/admin/integrations/payment'),
+        fetch('/api/v1/admin/tickets'),
+        fetch('/api/v1/admin/newsletter'),
       ]);
       if (smsRes.status === 401 || smsRes.status === 403 || payRes.status === 401 || payRes.status === 403) {
         setAuthRequired(true);
@@ -200,7 +222,72 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           setPaymentEnabled(Boolean(pCfg.enabled));
         }
       }
+      if (tktRes.ok) {
+        const tData = await tktRes.json().catch(() => null);
+        if (Array.isArray(tData?.tickets)) {
+          setSupportTickets(tData.tickets);
+        }
+      }
+      if (nlRes.ok) {
+        const nData = await nlRes.json().catch(() => null);
+        if (Array.isArray(nData?.subscribers)) {
+          setNewsletterSubscribers(nData.subscribers);
+        }
+      }
     } catch {}
+  };
+
+  const handleRefreshInbox = async () => {
+    setInboxLoading(true);
+    setInboxNotice(null);
+    try {
+      const [tktRes, nlRes] = await Promise.all([
+        fetch('/api/v1/admin/tickets'),
+        fetch('/api/v1/admin/newsletter'),
+      ]);
+      if (tktRes.ok) {
+        const tData = await tktRes.json().catch(() => null);
+        if (Array.isArray(tData?.tickets)) setSupportTickets(tData.tickets);
+      }
+      if (nlRes.ok) {
+        const nData = await nlRes.json().catch(() => null);
+        if (Array.isArray(nData?.subscribers)) setNewsletterSubscribers(nData.subscribers);
+      }
+    } catch {
+      setInboxNotice({ ok: false, text: 'خطا در به‌روزرسانی صندوق تیکت‌ها.' });
+    } finally {
+      setInboxLoading(false);
+    }
+  };
+
+  const handleUpdateTicket = async (
+    ticketId: string,
+    status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED',
+    replyText?: string
+  ) => {
+    setSavingTicketId(ticketId);
+    setInboxNotice(null);
+    try {
+      const res = await fetch(`/api/v1/admin/tickets/${encodeURIComponent(ticketId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status,
+          ...(replyText !== undefined ? { adminReply: replyText } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ticket) {
+        setInboxNotice({ ok: false, text: json?.error || 'خطا در ثبت پاسخ تیکت.' });
+        return;
+      }
+      setSupportTickets((prev) => prev.map((t) => (t.id === json.ticket.id ? json.ticket : t)));
+      setInboxNotice({ ok: true, text: `تیکت ${json.ticket.ticketNumber} با موفقیت به‌روزرسانی شد.` });
+    } catch {
+      setInboxNotice({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setSavingTicketId(null);
+    }
   };
 
   const handleSaveFeatures = async (nextFeatures: StoreFeatureSettings) => {
@@ -801,14 +888,6 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
               قرار دهید تا بدون ذخیره در دیتابیس نیز فعال شود.
             </li>
           </ol>
-
-          <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-1">
-            <div className="font-bold text-[var(--text-main)]">رفتار هوشمند چت‌بات بدون درگاه پیامک:</div>
-            <p className="text-[11px] text-[var(--text-muted)] leading-[1.8]">
-              تا زمانی که درگاه پیامک متصل نشده باشد، هیچ کد ساختگی تولید نمی‌شود؛ چت‌بات نام کاربری (شماره موبایل) و اسم دلخواه مشتری را به‌صورت مهمان تا{' '}
-              <strong className="text-[var(--text-main)]">یک سال (۳۶۵ روز)</strong> محفوظ نگه می‌دارد.
-            </p>
-          </div>
         </div>
       </div>
 
@@ -1006,6 +1085,150 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
       {/* SECTION 5–7: MARKETPLACES (TOROB, EMALLS, DIGIKALA) & SOCIAL AUTO-PUBLISH */}
       <MarketplaceAndSocialSettings onAuthRequired={() => setAuthRequired(true)} />
+
+      {/* SECTION 8: LIVE SUPPORT TICKETS INBOX & NEWSLETTER SUBSCRIBERS */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-bold text-[var(--text-main)]">
+                صندوق تیکت‌ها و پیام‌های تماس با ما ({toPersianDigits(supportTickets.length)})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRefreshInbox()}
+              disabled={inboxLoading}
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-xs font-bold text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${inboxLoading ? 'animate-spin' : ''}`} />
+              <span>به‌روزرسانی</span>
+            </button>
+          </div>
+
+          {inboxNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold ${
+                inboxNotice.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+              }`}
+            >
+              {inboxNotice.text}
+            </div>
+          )}
+
+          {supportTickets.length === 0 ? (
+            <div className="p-6 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-center text-xs text-[var(--text-muted)]">
+              هنوز تیکت یا پیام پشتیبانی از سمت کاربران ثبت نشده است.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {supportTickets.map((tkt) => {
+                const draft = ticketReplyDrafts[tkt.id] ?? tkt.adminReply ?? '';
+                const isSaving = savingTicketId === tkt.id;
+                return (
+                  <div
+                    key={tkt.id}
+                    className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-[var(--accent-text)]">{tkt.ticketNumber}</span>
+                        <span className="font-bold text-[var(--text-main)]">{tkt.subject}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={tkt.status}
+                          disabled={isSaving}
+                          onChange={(e) =>
+                            void handleUpdateTicket(
+                              tkt.id,
+                              e.target.value as 'OPEN' | 'IN_PROGRESS' | 'RESOLVED',
+                              draft
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px] font-bold text-[var(--text-main)]"
+                        >
+                          <option value="OPEN">باز</option>
+                          <option value="IN_PROGRESS">در دست بررسی</option>
+                          <option value="RESOLVED">پاسخ داده‌شده</option>
+                        </select>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {new Date(tkt.createdAt).toLocaleDateString('fa-IR')}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-[var(--text-secondary)] leading-[1.8]">{tkt.message}</p>
+
+                    {(tkt.name || tkt.contact) && (
+                      <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap gap-3">
+                        {tkt.name && <span>فرستنده: {tkt.name}</span>}
+                        {tkt.contact && <span dir="ltr">راه تماس: {tkt.contact}</span>}
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={draft}
+                        onChange={(e) =>
+                          setTicketReplyDrafts((prev) => ({ ...prev, [tkt.id]: e.target.value }))
+                        }
+                        placeholder="پاسخ کارشناس برای نمایش در استعلام کد تیکت..."
+                        className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-main)] focus:border-[var(--accent-primary)] outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void handleUpdateTicket(tkt.id, 'RESOLVED', draft)}
+                        className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] font-bold cursor-pointer shrink-0"
+                      >
+                        {isSaving ? 'در حال ثبت...' : 'ثبت پاسخ'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
+            <div className="flex items-center gap-2">
+              <Mail className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-bold text-[var(--text-main)]">
+                مشترکین خبرنامه ({toPersianDigits(newsletterSubscribers.length)})
+              </h3>
+            </div>
+          </div>
+
+          {newsletterSubscribers.length === 0 ? (
+            <div className="p-5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-center text-xs text-[var(--text-muted)]">
+              هنوز ایمیلی از خبرنامه فوتر ثبت نشده است.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-[340px] overflow-y-auto">
+              {newsletterSubscribers.map((sub) => (
+                <div
+                  key={sub.email}
+                  className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-mono text-[var(--text-main)] truncate" dir="ltr">
+                    {sub.email}
+                  </span>
+                  <span className="text-[10px] text-[var(--text-muted)] tabular-nums shrink-0">
+                    {new Date(sub.subscribedAt).toLocaleDateString('fa-IR')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };

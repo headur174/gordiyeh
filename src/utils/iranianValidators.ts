@@ -26,7 +26,7 @@ export interface StoreFeatureSettings {
 
 export const DEFAULT_STORE_FEATURE_SETTINGS: StoreFeatureSettings = {
   enableNationalId: true,
-  requireNationalId: false,
+  requireNationalId: true,
   enableEmail: true,
   enablePostalCode: true,
   requirePostalCode: true,

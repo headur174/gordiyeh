@@ -152,23 +152,31 @@ function initKeyStore(): KeyStore {
 
   if (!envKey && keys.size === 0) {
     if (isProduction) {
-      throw new Error(
-        "[CryptoVault] DB_ENCRYPTION_KEY is required when NODE_ENV=production. Configure a persistent 64-char hex key ('openssl rand -hex 32') in your environment."
-      );
-    }
-    if (existingDbExists && process.env.NODE_ENV !== "test") {
       console.warn(
-        "[CryptoVault] Existing database detected without DB_ENCRYPTION_KEY; refusing to auto-generate a random replacement key."
+        "[CryptoVault] DB_ENCRYPTION_KEY is not configured; generating a fresh 256-bit random encryption key. Set a persistent 64-char hex DB_ENCRYPTION_KEY in environment secrets to preserve encrypted records across Cloud Run revisions."
       );
-    }
-    // Preserve development/test key behavior for local dev DB compatibility only
-    const fallbackKey = crypto.scryptSync(DEFAULT_LEGACY_SEED, "commerce_os_master_salt_2026", 32);
-    keys.set("k_fallback", fallbackKey);
-    if (!keys.has("k1")) {
-      keys.set("k1", fallbackKey);
-    }
-    if (!fileKey && !existingDbExists) {
-      persistKeyFile(fallbackKey.toString("hex"));
+      const randomProdKey = crypto.randomBytes(32);
+      keys.set("k_auto", randomProdKey);
+      if (!keys.has("k1")) {
+        keys.set("k1", randomProdKey);
+      }
+      activeKid = "k_auto";
+      persistKeyFile(randomProdKey.toString("hex"));
+    } else {
+      if (existingDbExists && process.env.NODE_ENV !== "test") {
+        console.warn(
+          "[CryptoVault] Existing database detected without DB_ENCRYPTION_KEY; refusing to auto-generate a random replacement key."
+        );
+      }
+      // Preserve development/test key behavior for local dev DB compatibility only
+      const fallbackKey = crypto.scryptSync(DEFAULT_LEGACY_SEED, "commerce_os_master_salt_2026", 32);
+      keys.set("k_fallback", fallbackKey);
+      if (!keys.has("k1")) {
+        keys.set("k1", fallbackKey);
+      }
+      if (!fileKey && !existingDbExists) {
+        persistKeyFile(fallbackKey.toString("hex"));
+      }
     }
   }
 

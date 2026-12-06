@@ -26,6 +26,9 @@ import { WpDocumentTable } from './cms/WpDocumentTable';
 import { WpMediaLibraryPanel } from './cms/WpMediaLibraryPanel';
 import { WpAppearancePanel } from './cms/WpAppearancePanel';
 import { WpGutenbergEditor } from './cms/WpGutenbergEditor';
+import { CoverDesignGeneratorModal } from './cms/CoverDesignGeneratorModal';
+import { CoverDesignStudio } from './cms/CoverDesignStudio';
+import { ArticleAudioStudioModal } from './cms/ArticleAudioStudioModal';
 import {
   LayoutDashboard,
   FileText,
@@ -44,6 +47,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Layers,
 } from 'lucide-react';
 import { SiteConfig, loadSiteConfig } from '../../utils/cmsStore';
 
@@ -52,6 +56,7 @@ export type WpSection = 'dashboard' | 'posts' | 'pages' | 'media' | 'appearance'
 interface VisualCmsStudioProps {
   products: CanonicalProduct[];
   onSelectProductDetails?: (product: CanonicalProduct) => void;
+  onUpdateProduct?: (product: CanonicalProduct) => void;
   headlessShell?: boolean;
   activeSection?: WpSection;
   onSectionChange?: (section: WpSection) => void;
@@ -69,6 +74,7 @@ function mapCategoryToGuidelineSlug(category?: string): ProductInfoCard['categor
 
 export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
   products,
+  onUpdateProduct,
   headlessShell = false,
   activeSection,
   onSectionChange,
@@ -105,6 +111,13 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
     errors: ContentValidationIssue[];
     warnings: ContentValidationIssue[];
   } | null>(null);
+
+  // Batch Cover Design Generator & Article Audio Studio modal targets
+  const [coverStudioModal, setCoverStudioModal] = useState<{
+    open: boolean;
+    initialDocId?: string;
+  }>({ open: false });
+  const [audioStudioDoc, setAudioStudioDoc] = useState<UnifiedDocument | null>(null);
 
   // Content Tools & Prompt Builder State
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -581,14 +594,52 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
     }
   };
 
+  const handleApplyAudioFromTableStudio = async (
+    targetDoc: UnifiedDocument,
+    patch: { podcastAudioUrl?: string; podcastConfig: UnifiedDocument['podcastConfig'] }
+  ) => {
+    const nextDoc: UnifiedDocument = {
+      ...targetDoc,
+      podcastAudioUrl: patch.podcastAudioUrl,
+      podcastConfig: patch.podcastConfig,
+    };
+    setAudioStudioDoc(nextDoc);
+    try {
+      const res = await fetch(`/api/admin/documents/${encodeURIComponent(targetDoc.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextDoc),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const saved: UnifiedDocument = json.document || json.data || nextDoc;
+        setDocuments((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+        setAudioStudioDoc(saved);
+        showBanner('success', 'پادکست و تنظیمات صدای مقاله روی نوشته ذخیره شد.');
+      }
+    } catch {
+      showBanner('error', 'خطا در ذخیره تنظیمات پادکست روی سرور.');
+    }
+  };
+
   // WordPress Playbook & Writing Tools View
   const renderWritingToolsView = () => (
     <div className="space-y-5 text-right font-sans">
-      <div>
-        <h2 className="text-lg font-bold text-[var(--text-main)]">ابزارهای نگارش و دستورالعمل محتوا</h2>
-        <p className="text-xs text-[var(--text-muted)] mt-0.5">
-          پایشگر لحن گُردیه، ساخت پرامپت استاندارد از کارت محصول، الگوهای آماده و بانک سؤالات خریدار
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-[var(--text-main)]">ابزارهای نگارش و دستورالعمل محتوا</h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            پایشگر لحن گُردیه، ساخت پرامپت استاندارد از کارت محصول، الگوهای آماده و طراحی کاور گروهی
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCoverStudioModal({ open: true })}
+          className="px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Layers className="w-4 h-4" />
+          <span>ابزار طراحی کاور گروهی</span>
+        </button>
       </div>
 
       {/* 1. Automated 11-Point Lint Report */}
@@ -806,6 +857,19 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
           ))}
         </div>
       </div>
+
+      {/* 5. Embedded Batch Cover Design Studio */}
+      <CoverDesignStudio
+        embedded
+        documents={documents}
+        products={products}
+        onDocumentUpdated={(updated) =>
+          setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+        }
+        onProductUpdated={onUpdateProduct}
+        onBatchComplete={() => void fetchDocuments()}
+        onNotify={showBanner}
+      />
     </div>
   );
 
@@ -843,6 +907,8 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
         feedbackBanner={feedbackBanner}
         initialViewMode={editorInitialView}
         onNotify={showBanner}
+        allDocuments={documents}
+        onRefreshDocuments={() => void fetchDocuments()}
       />
     );
   }
@@ -910,6 +976,10 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
             setEditorInitialView(tab || 'editor');
           }}
           onCreateNew={(kind) => handleCreateNew(kind)}
+          onOpenBatchCoverStudio={(doc) =>
+            setCoverStudioModal({ open: true, initialDocId: doc?.id })
+          }
+          onOpenAudioStudio={(doc) => setAudioStudioDoc(doc)}
         />
       )}
 
@@ -945,6 +1015,30 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
       )}
 
       {wpSection === 'tools' && renderWritingToolsView()}
+
+      <CoverDesignGeneratorModal
+        isOpen={coverStudioModal.open}
+        onClose={() => setCoverStudioModal({ open: false })}
+        documents={documents}
+        products={products}
+        initialDocumentId={coverStudioModal.initialDocId}
+        onDocumentUpdated={(updated) =>
+          setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+        }
+        onProductUpdated={onUpdateProduct}
+        onBatchComplete={() => void fetchDocuments()}
+        onNotify={showBanner}
+      />
+
+      {audioStudioDoc && (
+        <ArticleAudioStudioModal
+          isOpen={true}
+          onClose={() => setAudioStudioDoc(null)}
+          document={audioStudioDoc}
+          onApplyAudioToDocument={(patch) => void handleApplyAudioFromTableStudio(audioStudioDoc, patch)}
+          onNotify={showBanner}
+        />
+      )}
     </div>
   );
 

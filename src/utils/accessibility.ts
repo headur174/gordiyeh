@@ -224,7 +224,7 @@ export function stopSpeaking(): void {
   dispatchSpeechStatus('idle');
 }
 
-function tryNativeBrowserPersianVoice(spokenText: string): boolean {
+function tryNativeBrowserPersianVoice(spokenText: string, rate = 0.96): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   try {
     const voices = window.speechSynthesis.getVoices();
@@ -237,7 +237,7 @@ function tryNativeBrowserPersianVoice(spokenText: string): boolean {
     const utterance = new SpeechSynthesisUtterance(spokenText);
     utterance.voice = persianVoice;
     utterance.lang = 'fa-IR';
-    utterance.rate = 0.96;
+    utterance.rate = Math.max(0.7, Math.min(1.6, rate));
     utterance.onend = () => dispatchSpeechStatus('idle');
     utterance.onerror = () => dispatchSpeechStatus('idle');
     dispatchSpeechStatus('speaking', 'خوانش صوتی با صدای فارسی سیستم');
@@ -248,10 +248,11 @@ function tryNativeBrowserPersianVoice(spokenText: string): boolean {
   }
 }
 
-export async function speakPersianText(rawText: string): Promise<boolean> {
+export async function speakPersianText(rawText: string, rate = 1): Promise<boolean> {
   const trimmed = rawText.trim();
   if (!trimmed || typeof window === 'undefined') return false;
 
+  const normalizedRate = Math.max(0.7, Math.min(1.6, rate));
   const spokenText = preparePersianSpeechText(trimmed).slice(0, 1750);
   stopSpeaking();
   announceViaLiveRegion(spokenText);
@@ -274,6 +275,7 @@ export async function speakPersianText(rawText: string): Promise<boolean> {
     if (resp.ok && data?.success && data?.audioBase64) {
       const mimeType = data.mimeType || 'audio/wav';
       const audio = new Audio(`data:${mimeType};base64,${data.audioBase64}`);
+      audio.playbackRate = normalizedRate;
       activeAudioEl = audio;
       audio.onplay = () => dispatchSpeechStatus('speaking', 'در حال پخش صدای فارسی...');
       audio.onended = () => {
@@ -282,7 +284,7 @@ export async function speakPersianText(rawText: string): Promise<boolean> {
       };
       audio.onerror = () => {
         activeAudioEl = null;
-        if (!tryNativeBrowserPersianVoice(spokenText)) {
+        if (!tryNativeBrowserPersianVoice(spokenText, normalizedRate)) {
           dispatchSpeechStatus('error', 'پخش فایل صوتی با خطا روبرو شد.');
         }
       };
@@ -294,7 +296,7 @@ export async function speakPersianText(rawText: string): Promise<boolean> {
   }
 
   // Only try OS WebSpeech if an authentic Persian voice is installed (no English fallback saying "zero")
-  if (tryNativeBrowserPersianVoice(spokenText)) {
+  if (tryNativeBrowserPersianVoice(spokenText, normalizedRate)) {
     return true;
   }
 

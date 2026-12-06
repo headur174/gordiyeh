@@ -32,6 +32,13 @@ import {
   Monitor,
   Smartphone,
   RotateCcw,
+  Mic,
+  Sparkles,
+  Download,
+  Volume2,
+  Library,
+  Layers,
+  Headphones,
 } from 'lucide-react';
 import {
   UnifiedDocument,
@@ -40,10 +47,23 @@ import {
   DocumentRevision,
   ContentBlock,
   TextColorToken,
+  PodcastConfig,
+  PodcastBackgroundSpace,
   derivePlainTextFromBlocks,
 } from '../../../types/cms';
 import { CanonicalProduct } from '../../../types';
 import { BlockRenderer } from '../../cms/BlockRenderer';
+import {
+  GordiyehCoverFrame,
+  exportCoverWithFrameToPng,
+  CoverFrameVariant,
+  COVER_FRAME_STYLES,
+  COVER_THEME_PRESETS,
+} from '../../cms/GordiyehCoverFrame';
+import { MediaPickerModal } from './MediaPickerModal';
+import { CoverDesignGeneratorModal } from './CoverDesignGeneratorModal';
+import { ArticleAudioStudioModal } from './ArticleAudioStudioModal';
+import { BACKGROUND_SPACES, SYNTHETIC_SOUND_PROFILES } from '../../../utils/podcastAudioMixer';
 import { ContentValidationIssue } from '../../../hooks/useGordiyehContentValidator';
 import { scoreRankMathDocument } from '../WpRankMathPanel';
 
@@ -82,6 +102,8 @@ interface WpGutenbergEditorProps {
   feedbackBanner: { type: 'success' | 'error' | 'info'; text: string } | null;
   initialViewMode?: 'editor' | 'preview';
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
+  allDocuments?: UnifiedDocument[];
+  onRefreshDocuments?: () => void;
 }
 
 const BLOCK_CATALOG: Array<{
@@ -118,6 +140,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
   feedbackBanner,
   initialViewMode = 'editor',
   onNotify,
+  allDocuments,
+  onRefreshDocuments,
 }) => {
   const [canvasMode, setCanvasMode] = useState<'editor' | 'preview'>(initialViewMode);
   const [showSidebar, setShowSidebar] = useState(true);
@@ -138,7 +162,17 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
   );
   const [ogTitle, setOgTitle] = useState<string>('');
   const [ogDescription, setOgDescription] = useState<string>('');
-  const [openAccordion, setOpenAccordion] = useState<'status' | 'slug' | 'featured' | 'revisions' | 'lint'>('status');
+  const [openAccordion, setOpenAccordion] = useState<'status' | 'slug' | 'featured' | 'podcast' | 'revisions' | 'lint'>('status');
+
+  // WordPress Media Picker & Dedicated Studio Modals State
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<'featured' | string | null>(null);
+  const [showCoverStudioModal, setShowCoverStudioModal] = useState(false);
+  const [showAudioStudioModal, setShowAudioStudioModal] = useState(false);
+
+  // Podcast Studio State
+  const [podcastScriptLoading, setPodcastScriptLoading] = useState(false);
+  const [podcastAudioLoading, setPodcastAudioLoading] = useState(false);
+  const [exportingCover, setExportingCover] = useState(false);
 
   // Revisions state (from real backend /api/admin/documents/:id/revisions)
   const [revisions, setRevisions] = useState<DocumentRevision[]>([]);
@@ -151,6 +185,110 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
   // File upload target: 'featured' | blockId
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadTarget, setUploadTarget] = useState<string | null>(null);
+
+  const currentPodcastConfig: PodcastConfig = editingDoc.podcastConfig || {
+    speakerMode: 'single',
+    voiceName: 'Kore',
+    secondaryVoiceName: 'Puck',
+    stylePrompt: 'گوینده مجله تخصصی گجت، لحن گرم، متین و صادقانه',
+    secondStylePrompt: 'تحلیلگر فنی کنجکاو و دقیق',
+    pace: 'normal',
+    script: '',
+  };
+
+  const updatePodcastConfig = (patch: Partial<PodcastConfig>) => {
+    onChangeDocument({
+      ...editingDoc,
+      podcastConfig: {
+        ...currentPodcastConfig,
+        ...patch,
+      },
+    });
+  };
+
+  const handleGeneratePodcastScript = async () => {
+    setPodcastScriptLoading(true);
+    try {
+      const plainText = derivePlainTextFromBlocks(editingDoc.blocks);
+      const res = await fetch('/api/v1/admin/cms/podcast/script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editingDoc.title,
+          plainText,
+          speakerMode: currentPodcastConfig.speakerMode,
+          stylePrompt: currentPodcastConfig.stylePrompt,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify('error', json.error || 'تنظیم خودکار متن پادکست ناموفق بود.');
+        return;
+      }
+      updatePodcastConfig({ script: json.script || '' });
+      onNotify('success', 'متن پادکست آماده شد؛ پیش از تولید صدا می‌توانید ویرایش کنید.');
+    } catch {
+      onNotify('error', 'خطا در ارتباط با سرویس تنظیم متن پادکست.');
+    } finally {
+      setPodcastScriptLoading(false);
+    }
+  };
+
+  const handleGeneratePodcastAudio = async () => {
+    const scriptText = (currentPodcastConfig.script || derivePlainTextFromBlocks(editingDoc.blocks)).trim();
+    if (scriptText.length < 10) {
+      onNotify('error', 'ابتدا متن پادکست را بنویسید یا از دکمه‌ی تنظیم خودکار استفاده کنید.');
+      return;
+    }
+    setPodcastAudioLoading(true);
+    try {
+      const res = await fetch('/api/v1/admin/cms/podcast/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...currentPodcastConfig,
+          script: scriptText,
+          slug: editingDoc.slug,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify('error', json.error || 'تولید فایل صوتی پادکست ناموفق بود.');
+        return;
+      }
+      onChangeDocument({
+        ...editingDoc,
+        podcastAudioUrl: json.audioUrl,
+        podcastConfig: { ...currentPodcastConfig, script: scriptText },
+      });
+      onNotify('success', 'فایل صوتی پادکست ساخته شد! برای انتشار در مجله سند را ذخیره/به‌روزرسانی کنید.');
+    } catch {
+      onNotify('error', 'خطا در ساخت فایل صوتی پادکست.');
+    } finally {
+      setPodcastAudioLoading(false);
+    }
+  };
+
+  const handleExportCoverPng = async () => {
+    if (!editingDoc.coverImage) {
+      onNotify('error', 'ابتدا تصویر شاخص را انتخاب کنید.');
+      return;
+    }
+    setExportingCover(true);
+    const result = await exportCoverWithFrameToPng({
+      imageUrl: editingDoc.coverImage,
+      category: editingDoc.kind === 'article' ? 'مجله گُردیه' : 'گُردیه',
+      title: editingDoc.title,
+      variant: editingDoc.coverFrameVariant || 'editorial',
+      themePreset: editingDoc.coverThemePreset || 'emerald-studio',
+    });
+    setExportingCover(false);
+    if (result.ok) {
+      onNotify('success', 'تصویر کاور با قالب ثابت گُردیه دانلود شد.');
+    } else if (result.error) {
+      onNotify('error', result.error);
+    }
+  };
 
   useEffect(() => {
     setCanvasMode(initialViewMode);
@@ -1577,27 +1715,30 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                     )}
                   </div>
 
-                  {/* Accordion 3: Featured Image */}
+                  {/* Accordion 3: Featured Image + Fixed Branded Cover Frame */}
                   <div>
                     <button
                       type="button"
-                      onClick={() => setOpenAccordion('featured')}
+                      onClick={() => setOpenAccordion(openAccordion === 'featured' ? 'status' : 'featured')}
                       className="w-full px-4 py-3 flex items-center justify-between font-bold text-[var(--text-main)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                     >
-                      <span>تصویر شاخص (og:image)</span>
+                      <span>تصویر شاخص و قالب ثابت کاور</span>
                       <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
                     </button>
                     {openAccordion === 'featured' && (
-                      <div className="px-4 pb-4 space-y-2.5">
+                      <div className="px-4 pb-4 space-y-3">
                         {editingDoc.coverImage && (
-                          <div className="aspect-video rounded border border-[var(--border-color)] overflow-hidden bg-[var(--bg-main)]">
-                            <img
-                              src={editingDoc.coverImage}
-                              alt={editingDoc.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
+                          <GordiyehCoverFrame
+                            imageUrl={editingDoc.coverImage}
+                            alt={editingDoc.title}
+                            category={editingDoc.kind === 'article' ? 'راهنمای خرید' : 'گُردیه'}
+                            title={editingDoc.title}
+                            enabled={editingDoc.coverFrameEnabled ?? true}
+                            variant={editingDoc.coverFrameVariant || 'editorial'}
+                            themePreset={editingDoc.coverThemePreset || 'emerald-studio'}
+                            compact
+                            aspectClassName="aspect-video"
+                          />
                         )}
                         <input
                           type="text"
@@ -1607,15 +1748,360 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           placeholder="https://... یا /uploads/..."
                           className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--text-main)]"
                         />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setMediaPickerTarget('featured')}
+                            className="py-1.5 px-2.5 rounded bg-[var(--accent-primary)] text-[#F7F3EA] text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Library className="w-3.5 h-3.5" />
+                            <span>کتابخانه رسانه</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadLoading}
+                            onClick={() => triggerUpload('featured')}
+                            className="py-1.5 px-2.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[11px] font-medium text-[var(--text-main)] flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{uploadLoading ? 'در حال آپلود...' : 'آپلود مستقیم'}</span>
+                          </button>
+                        </div>
+
+                        <div className="pt-2 border-t border-[var(--border-color)] space-y-2">
+                          <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-[var(--text-main)] cursor-pointer">
+                            <span>قالب ثابت برند گُردیه روی کاور</span>
+                            <input
+                              type="checkbox"
+                              checked={editingDoc.coverFrameEnabled ?? true}
+                              onChange={(e) =>
+                                onChangeDocument({ ...editingDoc, coverFrameEnabled: e.target.checked })
+                              }
+                            />
+                          </label>
+
+                          {(editingDoc.coverFrameEnabled ?? true) && (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-2 gap-1">
+                                {COVER_FRAME_STYLES.map((v) => (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() =>
+                                      onChangeDocument({ ...editingDoc, coverFrameVariant: v.id })
+                                    }
+                                    className={`py-1 px-1.5 rounded text-[11px] font-semibold cursor-pointer ${
+                                      (editingDoc.coverFrameVariant || 'editorial') === v.id
+                                        ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                                        : 'bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]'
+                                    }`}
+                                  >
+                                    {v.name}
+                                  </button>
+                                ))}
+                              </div>
+                              <div>
+                                <span className="block text-[10px] text-[var(--text-muted)] mb-1">
+                                  المان تزئینی تم روی کاور:
+                                </span>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {COVER_THEME_PRESETS.map((tp) => (
+                                    <button
+                                      key={tp.id}
+                                      type="button"
+                                      onClick={() =>
+                                        onChangeDocument({ ...editingDoc, coverThemePreset: tp.id })
+                                      }
+                                      className={`py-1 px-1.5 rounded text-[10px] font-semibold flex items-center gap-1.5 cursor-pointer ${
+                                        (editingDoc.coverThemePreset || 'emerald-studio') === tp.id
+                                          ? 'bg-[var(--accent-soft)] border border-[var(--accent-primary)] text-[var(--accent-text)] font-bold'
+                                          : 'bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: tp.swatchAccent }}
+                                      />
+                                      <span className="truncate">{tp.name}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setShowCoverStudioModal(true)}
+                            className="w-full py-1.5 px-3 rounded bg-[var(--accent-soft)] border border-[var(--border-active)]/40 text-[11px] font-bold text-[var(--accent-text)] flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>استودیوی طراحی کاور و پردازش گروهی</span>
+                          </button>
+
+                          {editingDoc.coverImage && (
+                            <button
+                              type="button"
+                              disabled={exportingCover}
+                              onClick={handleExportCoverPng}
+                              className="w-full py-1.5 px-3 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[11px] font-semibold text-[var(--text-main)] flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                              <span>{exportingCover ? 'در حال رندر PNG...' : 'دانلود کاور قاب‌شده (PNG)'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Accordion 3.5: Article Podcast Studio + Voice Customization */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenAccordion(openAccordion === 'podcast' ? 'status' : 'podcast')}
+                      className="w-full px-4 py-3 flex items-center justify-between font-bold text-[var(--text-main)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Mic className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>استودیوی پادکست مقاله</span>
+                      </span>
+                      {editingDoc.podcastAudioUrl && (
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      )}
+                    </button>
+                    {openAccordion === 'podcast' && (
+                      <div className="px-4 pb-4 space-y-3">
+                        {/* Mode Toggle */}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {[
+                            { id: 'single' as const, label: 'تک‌گوینده' },
+                            { id: 'dual' as const, label: 'گفتگوی دو‌نفره' },
+                          ].map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => updatePodcastConfig({ speakerMode: m.id })}
+                              className={`py-1.5 px-2 rounded text-[11px] font-bold cursor-pointer ${
+                                currentPodcastConfig.speakerMode === m.id
+                                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                                  : 'bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Synthetic Sound Profile Presets */}
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                            پروفایل صدای ترکیبی
+                          </label>
+                          <div className="flex flex-wrap gap-1">
+                            {SYNTHETIC_SOUND_PROFILES.map((pr) => (
+                              <button
+                                key={pr.id}
+                                type="button"
+                                onClick={() =>
+                                  updatePodcastConfig({
+                                    syntheticSoundProfile: pr.id,
+                                    voiceName: pr.defaultVoice,
+                                    secondaryVoiceName: pr.secondaryVoice,
+                                    stylePrompt: pr.stylePrompt,
+                                    secondStylePrompt: pr.secondStylePrompt,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
+                                  (currentPodcastConfig.syntheticSoundProfile || 'editorial') === pr.id
+                                    ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                                    : 'bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]'
+                                }`}
+                              >
+                                {pr.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Voice Persona Selection */}
+                        <div className="space-y-2">
+                          <div>
+                            <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                              {currentPodcastConfig.speakerMode === 'dual' ? 'صدای گوینده اول (مهرسا)' : 'انتخاب صدای گوینده'}
+                            </label>
+                            <select
+                              value={currentPodcastConfig.voiceName}
+                              onChange={(e) => updatePodcastConfig({ voiceName: e.target.value })}
+                              className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                            >
+                              <option value="Kore">Kore — گرم، متین و تحریریه</option>
+                              <option value="Zephyr">Zephyr — روشن، روان و ملایم</option>
+                              <option value="Puck">Puck — صمیمی و پرانرژی</option>
+                              <option value="Charon">Charon — عمیق و مستند</option>
+                              <option value="Fenrir">Fenrir — جدی و خبری</option>
+                            </select>
+                          </div>
+
+                          {currentPodcastConfig.speakerMode === 'dual' && (
+                            <div>
+                              <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                                صدای گوینده دوم (کیان)
+                              </label>
+                              <select
+                                value={currentPodcastConfig.secondaryVoiceName || 'Puck'}
+                                onChange={(e) => updatePodcastConfig({ secondaryVoiceName: e.target.value })}
+                                className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                              >
+                                <option value="Puck">Puck — صمیمی و پرانرژی</option>
+                                <option value="Charon">Charon — عمیق و مستند</option>
+                                <option value="Fenrir">Fenrir — جدی و تحلیلگر</option>
+                                <option value="Kore">Kore — گرم و متین</option>
+                                <option value="Zephyr">Zephyr — روشن و روان</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Pace & Style Presets */}
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-muted)] mb-1">لحن و بیان صدا</label>
+                          <div className="flex flex-wrap gap-1 mb-1.5">
+                            {[
+                              { label: 'تحریریه شفاف', style: 'لحن حرفه‌ای مجله تخصصی تکنولوژی، شفاف و صادقانه' },
+                              { label: 'دوستانه', style: 'لحن گرم، صمیمی و رادیویی' },
+                              { label: 'مستند فنی', style: 'لحن آرام، مستند و تحلیلی' },
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => updatePodcastConfig({ stylePrompt: preset.style })}
+                                className="px-2 py-0.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[10px] text-[var(--text-main)] cursor-pointer"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            value={currentPodcastConfig.stylePrompt}
+                            onChange={(e) => updatePodcastConfig({ stylePrompt: e.target.value })}
+                            placeholder="توضیح لحن دلخواه گوینده..."
+                            className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] text-[var(--text-main)]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-muted)] mb-1">سرعت بیان و فضای پس‌زمینه</label>
+                          <div className="grid grid-cols-3 gap-1 mb-2">
+                            {[
+                              { id: 'slow' as const, label: 'شمرده' },
+                              { id: 'normal' as const, label: 'طبیعی' },
+                              { id: 'fast' as const, label: 'تند' },
+                            ].map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => updatePodcastConfig({ pace: p.id })}
+                                className={`py-1 rounded text-[11px] cursor-pointer ${
+                                  (currentPodcastConfig.pace || 'normal') === p.id
+                                    ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold'
+                                    : 'bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]'
+                                }`}
+                              >
+                                {p.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <select
+                            value={currentPodcastConfig.backgroundSpace || 'warm-lounge'}
+                            onChange={(e) =>
+                              updatePodcastConfig({
+                                backgroundSpace: e.target.value as PodcastBackgroundSpace,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] text-[var(--text-main)] mb-1.5"
+                          >
+                            {BACKGROUND_SPACES.map((sp) => (
+                              <option key={sp.id} value={sp.id}>
+                                {sp.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => setShowAudioStudioModal(true)}
+                            className="w-full py-1.5 px-2.5 rounded bg-[var(--accent-soft)] border border-[var(--border-active)]/40 text-[11px] font-bold text-[var(--accent-text)] flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Headphones className="w-3.5 h-3.5" />
+                            <span>باز کردن استودیوی پیشرفته صدا و فضای پس‌زمینه</span>
+                          </button>
+                        </div>
+
+                        {/* Auto-Draft Script + Script Textarea */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-bold text-[var(--text-main)]">متن پادکست</label>
+                            <button
+                              type="button"
+                              disabled={podcastScriptLoading}
+                              onClick={handleGeneratePodcastScript}
+                              className="px-2 py-1 rounded bg-[var(--accent-soft)] text-[var(--accent-text)] text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {podcastScriptLoading ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3 h-3" />
+                              )}
+                              <span>تنظیم خودکار از مقاله</span>
+                            </button>
+                          </div>
+                          <textarea
+                            rows={5}
+                            value={currentPodcastConfig.script}
+                            onChange={(e) => updatePodcastConfig({ script: e.target.value })}
+                            placeholder={
+                              currentPodcastConfig.speakerMode === 'dual'
+                                ? 'مهرسا: سلام به همه...\nکیان: سلام، امروز درباره...'
+                                : 'متن پادکست مقاله را اینجا بنویسید یا دکمه تنظیم خودکار را بزنید...'
+                            }
+                            className="w-full px-2.5 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] leading-relaxed text-[var(--text-main)]"
+                          />
+                        </div>
+
                         <button
                           type="button"
-                          disabled={uploadLoading}
-                          onClick={() => triggerUpload('featured')}
-                          className="w-full py-1.5 px-3 rounded bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-xs font-medium text-[var(--text-main)] flex items-center justify-center gap-1.5 cursor-pointer"
+                          disabled={podcastAudioLoading}
+                          onClick={handleGeneratePodcastAudio}
+                          className="w-full py-2 px-3 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>{uploadLoading ? 'در حال آپلود...' : 'تنظیم تصویر شاخص (WebP)'}</span>
+                          {podcastAudioLoading ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5" />
+                          )}
+                          <span>{podcastAudioLoading ? 'در حال ساخت صدای پادکست...' : 'تولید فایل صوتی پادکست'}</span>
                         </button>
+
+                        {editingDoc.podcastAudioUrl && (
+                          <div className="p-2.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                پادکست آماده پخش
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onChangeDocument({ ...editingDoc, podcastAudioUrl: '' })}
+                                className="text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                              >
+                                حذف صدا
+                              </button>
+                            </div>
+                            <audio controls src={editingDoc.podcastAudioUrl} className="w-full h-8" />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1820,7 +2306,16 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                       {selectedBlock.type === 'image' && (
                         <div className="space-y-3">
                           <div>
-                            <label className="block font-medium text-[var(--text-muted)] mb-1">نشانی تصویر</label>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="font-medium text-[var(--text-muted)]">نشانی تصویر</label>
+                              <button
+                                type="button"
+                                onClick={() => setMediaPickerTarget(selectedBlock.id)}
+                                className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                              >
+                                انتخاب از گالری رسانه
+                              </button>
+                            </div>
                             <input
                               type="text"
                               dir="ltr"
@@ -1943,6 +2438,70 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
           </aside>
         )}
       </div>
+
+      {/* WordPress Media Library Picker Modal */}
+      {mediaPickerTarget && (
+        <MediaPickerModal
+          isOpen={Boolean(mediaPickerTarget)}
+          onClose={() => setMediaPickerTarget(null)}
+          mode="single"
+          mediaFilter="image"
+          initialSelected={
+            mediaPickerTarget === 'featured' && editingDoc.coverImage
+              ? [editingDoc.coverImage]
+              : []
+          }
+          onSelect={(urls) => {
+            const url = urls[0];
+            if (!url) return;
+            if (mediaPickerTarget === 'featured') {
+              onChangeDocument({ ...editingDoc, coverImage: url });
+            } else {
+              const idx = editingDoc.blocks.findIndex((b) => b.id === mediaPickerTarget);
+              if (idx !== -1 && editingDoc.blocks[idx].type === 'image') {
+                const blk = editingDoc.blocks[idx] as Extract<ContentBlock, { type: 'image' }>;
+                updateBlockAt(idx, { ...blk, url });
+              }
+            }
+          }}
+        />
+      )}
+
+      {/* Cover Design Generator & Batch Processing Modal */}
+      <CoverDesignGeneratorModal
+        isOpen={showCoverStudioModal}
+        onClose={() => setShowCoverStudioModal(false)}
+        documents={
+          allDocuments && allDocuments.some((d) => d.id === editingDoc.id)
+            ? allDocuments.map((d) => (d.id === editingDoc.id ? editingDoc : d))
+            : [editingDoc, ...(allDocuments || [])]
+        }
+        products={products}
+        initialDocumentId={editingDoc.id}
+        onDocumentUpdated={(updated) => {
+          if (updated.id === editingDoc.id) {
+            onChangeDocument(updated);
+          }
+          onRefreshDocuments?.();
+        }}
+        onBatchComplete={() => onRefreshDocuments?.()}
+        onNotify={onNotify}
+      />
+
+      {/* AI Article-to-Audio Customization Studio Modal */}
+      <ArticleAudioStudioModal
+        isOpen={showAudioStudioModal}
+        onClose={() => setShowAudioStudioModal(false)}
+        document={editingDoc}
+        onApplyAudioToDocument={(patch) =>
+          onChangeDocument({
+            ...editingDoc,
+            podcastAudioUrl: patch.podcastAudioUrl,
+            podcastConfig: patch.podcastConfig,
+          })
+        }
+        onNotify={onNotify}
+      />
     </div>
   );
 };

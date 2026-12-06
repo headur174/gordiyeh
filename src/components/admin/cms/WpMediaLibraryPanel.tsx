@@ -5,6 +5,8 @@ import {
   Copy,
   Check,
   Image as ImageIcon,
+  Film,
+  Volume2,
   RefreshCw,
 } from 'lucide-react';
 import { UnifiedDocument } from '../../../types/cms';
@@ -13,6 +15,7 @@ import { CanonicalProduct } from '../../../types';
 interface UploadedMediaItem {
   filename: string;
   url: string;
+  kind: 'image' | 'video' | 'audio';
   sizeBytes?: number;
   updatedAt?: string;
   source: 'upload' | 'product' | 'document';
@@ -35,11 +38,19 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
   const [serverUploads, setServerUploads] = useState<UploadedMediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
-  const [filterSource, setFilterSource] = useState<'all' | 'upload' | 'product' | 'document'>('all');
+  const [filterSource, setFilterSource] = useState<'all' | 'upload' | 'product' | 'document' | 'video' | 'audio'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedItem, setSelectedItem] = useState<UploadedMediaItem | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const inferKind = (url: string, explicit?: string): 'image' | 'video' | 'audio' => {
+    if (explicit === 'video' || explicit === 'audio' || explicit === 'image') return explicit;
+    const lower = url.toLowerCase();
+    if (/\.(mp4|webm|mov)(\?|$)/.test(lower) || lower.includes('aparat.com') || lower.includes('youtube.com')) return 'video';
+    if (/\.(wav|mp3|ogg|m4a)(\?|$)/.test(lower)) return 'audio';
+    return 'image';
+  };
 
   const fetchMediaList = async () => {
     setLoading(true);
@@ -56,6 +67,7 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
           rows.map((item: any) => ({
             filename: item.filename,
             url: item.url,
+            kind: inferKind(item.url, item.kind),
             sizeBytes: item.sizeBytes,
             updatedAt: item.updatedAt,
             source: 'upload' as const,
@@ -84,8 +96,18 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
         map.set(doc.coverImage, {
           filename: doc.coverImage.split('/').pop() || doc.slug,
           url: doc.coverImage,
+          kind: 'image',
           source: 'document',
           label: `شاخص: ${doc.title}`,
+        });
+      }
+      if (doc.podcastAudioUrl && !map.has(doc.podcastAudioUrl)) {
+        map.set(doc.podcastAudioUrl, {
+          filename: doc.podcastAudioUrl.split('/').pop() || doc.slug,
+          url: doc.podcastAudioUrl,
+          kind: 'audio',
+          source: 'document',
+          label: `پادکست: ${doc.title}`,
         });
       }
       for (const blk of doc.blocks) {
@@ -93,6 +115,7 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
           map.set(blk.url, {
             filename: blk.url.split('/').pop() || blk.id,
             url: blk.url,
+            kind: 'image',
             source: 'document',
             label: blk.alt || doc.title,
           });
@@ -104,9 +127,32 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
         map.set(prod.image, {
           filename: prod.sku || prod.id,
           url: prod.image,
+          kind: 'image',
           source: 'product',
           label: prod.title,
         });
+      }
+      for (const gUrl of prod.gallery || []) {
+        if (gUrl && !map.has(gUrl)) {
+          map.set(gUrl, {
+            filename: `${prod.sku}-gallery`,
+            url: gUrl,
+            kind: 'image',
+            source: 'product',
+            label: `گالری: ${prod.title}`,
+          });
+        }
+      }
+      for (const vUrl of prod.videoUrls || []) {
+        if (vUrl && !map.has(vUrl)) {
+          map.set(vUrl, {
+            filename: `${prod.sku}-video`,
+            url: vUrl,
+            kind: 'video',
+            source: 'product',
+            label: `ویدیو: ${prod.title}`,
+          });
+        }
       }
     }
     return Array.from(map.values());
@@ -114,7 +160,9 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
 
   const filteredItems = useMemo(() => {
     return allItems.filter((item) => {
-      if (filterSource !== 'all' && item.source !== filterSource) return false;
+      if (filterSource === 'video' && item.kind !== 'video') return false;
+      if (filterSource === 'audio' && item.kind !== 'audio') return false;
+      if (['upload', 'product', 'document'].includes(filterSource) && item.source !== filterSource) return false;
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
         return item.label.toLowerCase().includes(q) || item.url.toLowerCase().includes(q);
@@ -143,18 +191,25 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
       if (res.ok) {
         const json = await res.json();
         const uploaded = json.data || json;
-        onNotify?.('success', `تصویر به فرمت WebP (${uploaded.width}×${uploaded.height}) در کتابخانه ذخیره شد.`);
+        const kind = inferKind(uploaded.url, uploaded.kind);
+        onNotify?.(
+          'success',
+          kind === 'video'
+            ? 'ویدیو با موفقیت در کتابخانه رسانه ذخیره شد.'
+            : `تصویر به فرمت WebP (${uploaded.width}×${uploaded.height}) در کتابخانه ذخیره شد.`
+        );
         await fetchMediaList();
         setSelectedItem({
           filename: uploaded.url.split('/').pop() || file.name,
           url: uploaded.url,
+          kind,
           sizeBytes: uploaded.sizeBytes,
           source: 'upload',
           label: file.name,
         });
       } else {
         const err = await res.json().catch(() => ({}));
-        onNotify?.('error', err.error || 'آپلود تصویر با خطا مواجه شد.');
+        onNotify?.('error', err.error || 'آپلود فایل با خطا مواجه شد.');
       }
     } catch {
       onNotify?.('error', 'ارتباط با سرویس آپلود برقرار نشد.');
@@ -179,7 +234,7 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
         onChange={handleUploadFile}
         className="hidden"
       />
@@ -195,7 +250,7 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
             className="px-3.5 py-1.5 min-h-[38px] rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
             {uploading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            <span>{uploading ? 'در حال تبدیل به WebP...' : 'افزودن پرونده تازه'}</span>
+            <span>{uploading ? 'در حال آپلود...' : 'افزودن عکس یا ویدیو'}</span>
           </button>
         </div>
 
@@ -213,19 +268,21 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 text-[var(--text-muted)]">
+        <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
           {[
             { id: 'all' as const, label: 'همه پرونده‌ها' },
             { id: 'upload' as const, label: 'آپلودهای سرور' },
-            { id: 'document' as const, label: 'تصاویر نوشته‌ها' },
-            { id: 'product' as const, label: 'تصاویر محصولات' },
+            { id: 'video' as const, label: 'ویدیوها' },
+            { id: 'audio' as const, label: 'پادکست‌ها' },
+            { id: 'document' as const, label: 'رسانه‌های نوشته‌ها' },
+            { id: 'product' as const, label: 'رسانه‌های محصولات' },
           ].map((tab, idx) => (
             <React.Fragment key={tab.id}>
               {idx > 0 && <span aria-hidden="true">|</span>}
               <button
                 type="button"
                 onClick={() => setFilterSource(tab.id)}
-                className={`cursor-pointer ${
+                className={`cursor-pointer whitespace-nowrap ${
                   filterSource === tab.id ? 'font-bold text-[var(--text-main)]' : 'text-[var(--accent-text)] hover:underline'
                 }`}
               >
@@ -270,19 +327,35 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
                     }`}
                   >
                     <div className="aspect-[4/3] bg-[var(--bg-subtle)] relative flex items-center justify-center overflow-hidden">
-                      <img
-                        src={item.url}
-                        alt={item.label}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                      {item.kind === 'video' ? (
+                        <div className="flex flex-col items-center gap-1.5 text-[var(--accent-text)] p-3">
+                          <Film className="w-7 h-7" />
+                          <span className="text-[10px] font-bold">ویدیو</span>
+                        </div>
+                      ) : item.kind === 'audio' ? (
+                        <div className="flex flex-col items-center gap-1.5 text-[var(--accent-text)] p-3">
+                          <Volume2 className="w-7 h-7" />
+                          <span className="text-[10px] font-bold">پادکست صوتی</span>
+                        </div>
+                      ) : (
+                        <img
+                          src={item.url}
+                          alt={item.label}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
                     </div>
                     <div className="p-2 border-t border-[var(--border-color)] space-y-0.5">
                       <div className="text-[11px] font-medium text-[var(--text-main)] truncate">
                         {item.label}
                       </div>
                       <div className="text-[10px] text-[var(--text-muted)] tabular-nums">
-                        {item.source === 'upload'
+                        {item.kind === 'video'
+                          ? 'ویدیو'
+                          : item.kind === 'audio'
+                          ? 'فایل صوتی WAV'
+                          : item.source === 'upload'
                           ? item.sizeBytes
                             ? `آپلود WebP · ${Math.max(1, Math.round(item.sizeBytes / 1024))} KB`
                             : 'آپلود سرور'
@@ -312,13 +385,21 @@ export const WpMediaLibraryPanel: React.FC<WpMediaLibraryPanelProps> = ({
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
-              <div className="aspect-video rounded border border-[var(--border-color)] bg-[var(--bg-subtle)] overflow-hidden">
-                <img
-                  src={selectedItem.url}
-                  alt={selectedItem.label}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
+              <div className="aspect-video rounded border border-[var(--border-color)] bg-[var(--bg-subtle)] overflow-hidden flex items-center justify-center">
+                {selectedItem.kind === 'video' ? (
+                  <video src={selectedItem.url} controls className="w-full h-full object-contain" />
+                ) : selectedItem.kind === 'audio' ? (
+                  <div className="w-full p-4">
+                    <audio src={selectedItem.url} controls className="w-full" />
+                  </div>
+                ) : (
+                  <img
+                    src={selectedItem.url}
+                    alt={selectedItem.label}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                )}
               </div>
 
               <div className="space-y-1">

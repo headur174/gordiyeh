@@ -37,14 +37,58 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
 
   // Ticket form
   const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketContact, setTicketContact] = useState('');
   const [ticketDept, setTicketDept] = useState('orders');
   const [ticketMessage, setTicketMessage] = useState('');
+  const [ticketSubmitting, setTicketSubmitting] = useState(false);
+  const [ticketError, setTicketError] = useState<string | null>(null);
+  const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [ticketSuccess, setTicketSuccess] = useState(false);
 
   const handleTrackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCode = trackingCode.trim();
     if (!cleanCode) return;
+
+    if (/^TKT-/i.test(cleanCode)) {
+      try {
+        const res = await fetch(`/api/v1/contact/track/${encodeURIComponent(cleanCode.toUpperCase())}`);
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.ticket) {
+          const statusMap: Record<string, string> = {
+            OPEN: 'ثبت‌شده و در صف پاسخ‌گویی',
+            IN_PROGRESS: 'در دست پیگیری کارشناس',
+            RESOLVED: 'پاسخ داده‌شده',
+          };
+          setTrackingResult({
+            isTicket: true,
+            code: data.ticket.ticketNumber,
+            subject: data.ticket.subject,
+            status: statusMap[data.ticket.status] || 'ثبت‌شده',
+            adminReply: data.ticket.adminReply || null,
+            repliedAt: data.ticket.repliedAt || null,
+            createdAt: data.ticket.createdAt,
+          });
+        } else {
+          setTrackingResult({
+            isTicket: true,
+            isNotFound: true,
+            code: cleanCode.toUpperCase(),
+            status: 'تیکتی با این کد پیگیری پیدا نشد.',
+            message: 'کد تیکت را بررسی کنید یا پیام جدیدی در بخش پایین همین صفحه ثبت کنید.',
+          });
+        }
+      } catch {
+        setTrackingResult({
+          isTicket: true,
+          isNotFound: true,
+          code: cleanCode.toUpperCase(),
+          status: 'خطا در استعلام وضعیت تیکت.',
+          message: 'لطفاً چند لحظه بعد دوباره امتحان کنید.',
+        });
+      }
+      return;
+    }
 
     let matchedOrder: any = null;
     try {
@@ -114,15 +158,40 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
     }
   };
 
-  const handleTicketSubmit = (e: React.FormEvent) => {
+  const handleTicketSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ticketSubject || !ticketMessage) return;
-    setTicketSuccess(true);
-    setTimeout(() => {
+    if (!ticketSubject.trim() || !ticketMessage.trim()) return;
+    setTicketSubmitting(true);
+    setTicketError(null);
+    try {
+      const res = await fetch('/api/v1/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: ticketSubject.trim(),
+          department: ticketDept,
+          message: ticketMessage.trim(),
+          contact: ticketContact.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTicketError(json?.error || 'خطا در ارسال پیام پشتیبانی. لطفاً دوباره تلاش کنید.');
+        return;
+      }
+      setTicketNumber(json?.ticketNumber || null);
+      setTicketSuccess(true);
       setTicketSubject('');
       setTicketMessage('');
-      setTicketSuccess(false);
-    }, 4000);
+      setTimeout(() => {
+        setTicketSuccess(false);
+        setTicketNumber(null);
+      }, 6000);
+    } catch {
+      setTicketError('خطا در برقراری ارتباط با سرور.');
+    } finally {
+      setTicketSubmitting(false);
+    }
   };
 
   const handleCopyText = (id: string, text: string) => {
@@ -155,7 +224,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
       },
       {
         q: 'اگه پول کم شد ولی سفارش ثبت نشد چی کار کنم؟',
-        a: 'مبلغ معمولاً ظرف ۷۲ ساعت کاری توسط بانک برگردونده می‌شه. اگر برنگشت، کد پیگیری تراکنش رو به ایمیل support@gordiyeh.ir یا تلگرام پشتیبانی بفرستید.'
+        a: 'مبلغ معمولاً ظرف ۷۲ ساعت کاری توسط بانک برگردونده می‌شه. اگر برنگشت، کد پیگیری تراکنش رو به ایمیل support@gordiyeh.ir یا از طریق فرم ارسال پیام همین صفحه بفرستید.'
       }
     ],
     shipping: [
@@ -214,7 +283,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
             <PackageCheck className="w-4 h-4 text-[var(--text-muted)] absolute right-4 top-3.5" />
             <input
               type="text"
-              placeholder="شماره سفارش یا کد پیگیری (مثلاً ORD-90214)..."
+              placeholder="شماره سفارش یا کد تیکت (مثلاً ORD-90214 یا TKT-12345)..."
               value={trackingCode}
               onChange={(e) => setTrackingCode(e.target.value)}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-full pr-10 pl-4 py-3 text-xs sm:text-[13px] text-[var(--text-main)] placeholder-[var(--text-muted)] tabular-nums focus:outline-none focus:border-[var(--accent-primary)]"
@@ -249,6 +318,25 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
             <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-amber-500/30 text-xs text-[var(--text-main)] space-y-1">
               <p className="font-semibold text-amber-500">{trackingResult.message}</p>
               <p className="text-[11px] text-[var(--text-secondary)]">پشتیبانی شنبه تا چهارشنبه ۹ تا ۱۹ و پنج‌شنبه ۹ تا ۱۴ پاسخ‌گوست.</p>
+            </div>
+          ) : trackingResult.isTicket ? (
+            <div className="space-y-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2">
+                <span>موضوع تیکت: <strong>{trackingResult.subject}</strong></span>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  تاریخ ثبت: {trackingResult.createdAt ? new Date(trackingResult.createdAt).toLocaleDateString('fa-IR') : 'ثبت‌شده'}
+                </span>
+              </div>
+              {trackingResult.adminReply ? (
+                <div className="p-4 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)] space-y-1.5">
+                  <div className="font-bold text-[var(--accent-text)]">پاسخ کارشناس پشتیبانی:</div>
+                  <p className="text-[var(--text-main)] leading-[1.85]">{trackingResult.adminReply}</p>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-secondary)]">
+                  پیام شما در صف بررسی کارشناسان گُردیه است و پس از ثبت پاسخ همین‌جا نمایش داده می‌شود.
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -514,16 +602,38 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
             شنبه تا چهارشنبه ۹ تا ۱۹ و پنج‌شنبه ۹ تا ۱۴ پاسخ‌گوی شما هستیم. پیام‌های بعد از ساعت کاری صبح روز کاری بعد پیگیری می‌شن.
           </p>
 
-          <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-2 text-xs">
-            <div className="flex justify-between items-center">
+          <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-2.5 text-xs">
+            <div className="flex justify-between items-center gap-2">
+              <span className="text-[var(--text-muted)]">تلفن پشتیبانی:</span>
+              <a
+                href="tel:0998106210"
+                className="font-mono font-bold text-[var(--accent-primary)] hover:underline dir-ltr"
+              >
+                ۰۹۹۸۱۰۶۲۱۰
+              </a>
+            </div>
+            <div className="flex justify-between items-center gap-2">
               <span className="text-[var(--text-muted)]">ایمیل پشتیبانی:</span>
-              <span className="font-mono font-bold text-[var(--text-main)] dir-ltr">support@gordiyeh.ir</span>
+              <a
+                href="mailto:support@gordiyeh.ir"
+                className="font-mono font-bold text-[var(--text-main)] hover:underline dir-ltr"
+              >
+                support@gordiyeh.ir
+              </a>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[var(--text-muted)]">تلگرام:</span>
-              <span className="font-mono font-bold text-[var(--accent-primary)] dir-ltr">@gordiyeh_gadgets</span>
+            <div className="flex justify-between items-start gap-2">
+              <span className="text-[var(--text-muted)] shrink-0">نشانی دفتر:</span>
+              <span className="text-[var(--text-main)] font-semibold text-left">
+                تهران، بلوار کشاورز، خیابان وصال شیرازی
+              </span>
             </div>
-            <div className="text-[11px] text-[var(--text-muted)] pt-1">ارسال سفارش‌ها از تهران به سراسر ایران با پیک یا پست پیشتاز</div>
+            <div className="flex justify-between items-center gap-2">
+              <span className="text-[var(--text-muted)]">شبکه‌های اجتماعی:</span>
+              <span className="font-bold text-[var(--accent-primary)]">به‌زودی (Coming Soon)</span>
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-color)]/60">
+              ارسال سفارش‌ها از تهران به سراسر ایران با پیک یا پست پیشتاز
+            </div>
           </div>
         </div>
 
@@ -537,11 +647,17 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
           {ticketSuccess ? (
             <div className="p-6 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/40 text-center space-y-2 text-[var(--accent-primary)] text-xs font-bold animate-in fade-in">
               <CheckCircle2 className="w-8 h-8 text-[var(--accent-primary)] mx-auto" />
-              <div>پیامتون ثبت شد.</div>
+              <div>پیامتون ثبت شد{ticketNumber ? ` (کد پیگیری: ${ticketNumber})` : ''}.</div>
               <div className="text-[11px] text-[var(--text-muted)] font-normal">تیم پشتیبانی در ساعات کاری پیگیری می‌کنه.</div>
             </div>
           ) : (
             <form onSubmit={handleTicketSubmit} className="space-y-3">
+              {ticketError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[11px] font-bold">
+                  {ticketError}
+                </div>
+              )}
+
               <div>
                 <label className="text-[11px] text-[var(--text-muted)] block mb-1">موضوع:</label>
                 <input
@@ -554,18 +670,31 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
                 />
               </div>
 
-              <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">موضوع کلی:</label>
-                <select
-                  value={ticketDept}
-                  onChange={(e) => setTicketDept(e.target.value)}
-                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-primary)]"
-                >
-                  <option value="orders">پیگیری سفارش و ارسال</option>
-                  <option value="returns">تست و تعویض محصول</option>
-                  <option value="warranty">سؤال قبل از خرید</option>
-                  <option value="management">انتقاد و پیشنهاد</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">موضوع کلی:</label>
+                  <select
+                    value={ticketDept}
+                    onChange={(e) => setTicketDept(e.target.value)}
+                    className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-primary)]"
+                  >
+                    <option value="orders">پیگیری سفارش و ارسال</option>
+                    <option value="returns">تست و تعویض محصول</option>
+                    <option value="warranty">سؤال قبل از خرید</option>
+                    <option value="management">انتقاد و پیشنهاد</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">شماره تماس یا ایمیل (جهت پاسخ):</label>
+                  <input
+                    type="text"
+                    dir="auto"
+                    placeholder="09123456789 یا name@example.com"
+                    value={ticketContact}
+                    onChange={(e) => setTicketContact(e.target.value)}
+                    className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-primary)]"
+                  />
+                </div>
               </div>
 
               <div>
@@ -582,9 +711,10 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold transition-all shadow-sm cursor-pointer"
+                disabled={ticketSubmitting}
+                className="w-full py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
-                ارسال پیام
+                {ticketSubmitting ? 'در حال ارسال...' : 'ارسال پیام'}
               </button>
             </form>
           )}

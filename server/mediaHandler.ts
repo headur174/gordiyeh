@@ -4,21 +4,26 @@ import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
 import { requireAdminAuth } from './cmsApi';
+import { validateWebhookUrlAsync } from './utils/ssrfGuard';
 
 export const mediaRouter = Router();
+
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
 
 // Memory storage for inspection, conversion, and validation
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: MAX_VIDEO_BYTES,
   },
   fileFilter: (_req, file, cb) => {
-    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (allowedMimes.includes(file.mimetype)) {
+    if (IMAGE_MIMES.has(file.mimetype) || VIDEO_MIMES.has(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('InvalidFileType: Only JPEG, PNG, and WebP images are permitted'));
+      cb(new Error('InvalidFileType: Only JPEG, PNG, WebP images or MP4, WebM, MOV videos are permitted'));
     }
   },
 });
@@ -35,31 +40,150 @@ export const uploadsDir = resolveUploadsDir();
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
+export const podcastsDir = path.join(uploadsDir, 'podcasts');
+if (!fs.existsSync(podcastsDir)) {
+  fs.mkdirSync(podcastsDir, { recursive: true });
+}
+
+function getVideoExtension(mimetype: string): string {
+  if (mimetype === 'video/webm') return '.webm';
+  if (mimetype === 'video/quicktime') return '.mov';
+  return '.mp4';
+}
+
+export interface MediaAssetItem {
+  filename: string;
+  url: string;
+  kind: 'image' | 'video' | 'audio';
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+/**
+ * Safely fetches an external reference-site image with strict SSRF validation on every hop,
+ * streaming size enforcement, and sharp decoding.
+ */
+async function safeFetchReferenceImageBuffer(rawUrl: string): Promise<Buffer> {
+  let currentUrl = rawUrl.trim();
+  const maxHops = 3;
+
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const ssrf = await validateWebhookUrlAsync(currentUrl);
+    if (!ssrf.isSafe) {
+      throw new Error(`SSRF_BLOCKED:${ssrf.reason || 'آدرس تصویر خارجی مسدود یا نامعتبر است.'}`);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    let response: globalThis.Response;
+    try {
+      response = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; GordiyehMediaBot/1.0)',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const loc = response.headers.get('location');
+      if (!loc || hop >= maxHops) {
+        throw new Error('TOO_MANY_REDIRECTS:تغییر مسیر تصویر خارجی بیش از حد مجاز است.');
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      throw new Error(`UPSTREAM_HTTP_${response.status}:دریافت تصویر از سایت مرجع ناموفق بود (${response.status}).`);
+    }
+
+    const contentLength = Number(response.headers.get('content-length') || '0');
+    if (contentLength > MAX_IMAGE_BYTES) {
+      throw new Error('IMAGE_TOO_LARGE:حجم تصویر مرجع بیشتر از ۵ مگابایت است.');
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const ab = await response.arrayBuffer();
+      if (ab.byteLength > MAX_IMAGE_BYTES) {
+        throw new Error('IMAGE_TOO_LARGE:حجم تصویر مرجع بیشتر از ۵ مگابایت است.');
+      }
+      return Buffer.from(ab);
+    }
+
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        received += value.byteLength;
+        if (received > MAX_IMAGE_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('IMAGE_TOO_LARGE:حجم تصویر مرجع بیشتر از ۵ مگابایت است.');
+        }
+        chunks.push(value);
+      }
+    }
+    return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+  }
+
+  throw new Error('FETCH_FAILED:خطا در دریافت تصویر مرجع.');
+}
 
 /**
  * GET /api/admin/media
- * Lists uploaded image assets stored in uploadsDir (admin-only)
+ * Lists uploaded image, video, and podcast audio assets (admin-only)
  */
 mediaRouter.get('/', requireAdminAuth, async (_req: Request, res: Response) => {
   try {
-    if (!fs.existsSync(uploadsDir)) {
-      return res.json({ success: true, data: [], items: [] });
-    }
-    const entries = await fs.promises.readdir(uploadsDir, { withFileTypes: true });
-    const items: Array<{ filename: string; url: string; sizeBytes: number; updatedAt: string }> = [];
+    const items: MediaAssetItem[] = [];
 
-    for (const entry of entries) {
-      if (!entry.isFile()) continue;
-      if (!/\.(webp|png|jpe?g)$/i.test(entry.name)) continue;
-      const fullPath = path.join(uploadsDir, entry.name);
-      const stat = await fs.promises.stat(fullPath).catch(() => null);
-      if (!stat) continue;
-      items.push({
-        filename: entry.name,
-        url: `/uploads/${entry.name}`,
-        sizeBytes: stat.size,
-        updatedAt: stat.mtime.toISOString(),
-      });
+    if (fs.existsSync(uploadsDir)) {
+      const entries = await fs.promises.readdir(uploadsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const lower = entry.name.toLowerCase();
+        let kind: 'image' | 'video' | null = null;
+        if (/\.(webp|png|jpe?g)$/.test(lower)) kind = 'image';
+        else if (/\.(mp4|webm|mov)$/.test(lower)) kind = 'video';
+        if (!kind) continue;
+
+        const fullPath = path.join(uploadsDir, entry.name);
+        const stat = await fs.promises.stat(fullPath).catch(() => null);
+        if (!stat) continue;
+        items.push({
+          filename: entry.name,
+          url: `/uploads/${entry.name}`,
+          kind,
+          sizeBytes: stat.size,
+          updatedAt: stat.mtime.toISOString(),
+        });
+      }
+    }
+
+    if (fs.existsSync(podcastsDir)) {
+      const podcastEntries = await fs.promises.readdir(podcastsDir, { withFileTypes: true });
+      for (const entry of podcastEntries) {
+        if (!entry.isFile()) continue;
+        if (!/\.(wav|mp3|ogg|m4a)$/i.test(entry.name)) continue;
+        const fullPath = path.join(podcastsDir, entry.name);
+        const stat = await fs.promises.stat(fullPath).catch(() => null);
+        if (!stat) continue;
+        items.push({
+          filename: entry.name,
+          url: `/uploads/podcasts/${entry.name}`,
+          kind: 'audio',
+          sizeBytes: stat.size,
+          updatedAt: stat.mtime.toISOString(),
+        });
+      }
     }
 
     items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -71,8 +195,77 @@ mediaRouter.get('/', requireAdminAuth, async (_req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/admin/media/fetch-reference
+ * SSRF-safe server proxy & importer for external product-reference-site images.
+ * Decodes via sharp to strip untrusted metadata/payloads and returns a clean CORS-free PNG Data URI
+ * (or saves directly to /uploads/*.webp when saveToLibrary=true).
+ */
+mediaRouter.post('/fetch-reference', requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const rawUrl = String(req.body?.url || '').trim();
+    const saveToLibrary = Boolean(req.body?.saveToLibrary);
+
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'آدرس تصویر مرجع الزامی است.' });
+    }
+
+    const rawBuffer = await safeFetchReferenceImageBuffer(rawUrl);
+    const decoded = sharp(rawBuffer).rotate();
+    const meta = await decoded.metadata();
+
+    if (!meta.width || !meta.height) {
+      return res.status(400).json({ error: 'فایل دریافتی از سایت مرجع یک تصویر معتبر نیست.' });
+    }
+
+    // Limit extreme dimensions safely while keeping full cover quality
+    const resized =
+      meta.width > 2000 || meta.height > 2000
+        ? decoded.resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true })
+        : decoded;
+
+    if (saveToLibrary) {
+      const filename = `ref_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.webp`;
+      const resolvedTarget = path.resolve(uploadsDir, filename);
+      if (!resolvedTarget.startsWith(path.resolve(uploadsDir) + path.sep)) {
+        return res.status(400).json({ error: 'Invalid target path' });
+      }
+      const webpBuffer = await resized.webp({ quality: 88 }).toBuffer();
+      await fs.promises.writeFile(resolvedTarget, webpBuffer);
+      const outMeta = await sharp(webpBuffer).metadata();
+      return res.status(201).json({
+        success: true,
+        url: `/uploads/${filename}`,
+        width: outMeta.width || meta.width,
+        height: outMeta.height || meta.height,
+        sizeBytes: webpBuffer.length,
+      });
+    }
+
+    const pngBuffer = await resized.png({ compressionLevel: 7 }).toBuffer();
+    const outMeta = await sharp(pngBuffer).metadata();
+    return res.json({
+      success: true,
+      dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+      width: outMeta.width || meta.width,
+      height: outMeta.height || meta.height,
+      sizeBytes: pngBuffer.length,
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || 'خطا در دریافت تصویر از سایت مرجع.');
+    if (msg.startsWith('SSRF_BLOCKED:')) {
+      return res.status(400).json({ error: msg.replace('SSRF_BLOCKED:', '') });
+    }
+    if (msg.startsWith('IMAGE_TOO_LARGE:') || msg.startsWith('TOO_MANY_REDIRECTS:') || msg.startsWith('UPSTREAM_HTTP_')) {
+      return res.status(400).json({ error: msg.split(':').slice(1).join(':') });
+    }
+    console.error('[Media:FetchReference] Error:', err);
+    return res.status(400).json({ error: 'تصویر این سایت مرجع قابل دریافت یا رمزگشایی نبود.' });
+  }
+});
+
+/**
  * POST /api/admin/media/upload
- * Requires Admin Role; Converts to WebP; Extracts exact width/height via sharp
+ * Requires Admin Role; Converts images to WebP (<=5MB) or writes safe MP4/WebM/MOV videos (<=50MB)
  */
 mediaRouter.post(
   '/upload',
@@ -81,7 +274,7 @@ mediaRouter.post(
     upload.any()(req, res, (err: any) => {
       if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
-          return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed image size is 5MB' });
+          return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed upload size is 50MB for video / 5MB for images' });
         }
         return res.status(400).json({ error: `UploadError: ${err.message}` });
       } else if (err) {
@@ -98,45 +291,114 @@ mediaRouter.post(
     try {
       const file = req.file;
       if (!file) {
-        return res.status(400).json({ error: 'BadRequest: No image file provided' });
+        return res.status(400).json({ error: 'BadRequest: No media file provided' });
       }
 
-      // Process image using sharp: convert to webp and extract geometry
-      const imageInstance = sharp(file.buffer);
-      const metadata = await imageInstance.metadata();
+      if (IMAGE_MIMES.has(file.mimetype)) {
+        if (file.size > MAX_IMAGE_BYTES) {
+          return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed image size is 5MB' });
+        }
 
-      const width = metadata.width || 800;
-      const height = metadata.height || 600;
+        const imageInstance = sharp(file.buffer);
+        const metadata = await imageInstance.metadata();
 
-      const filename = `media_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.webp`;
-      const targetPath = path.join(uploadsDir, filename);
+        const width = metadata.width || 800;
+        const height = metadata.height || 600;
 
-      await imageInstance
-        .webp({ quality: 85 })
-        .toFile(targetPath);
+        const filename = `media_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.webp`;
+        const resolvedTarget = path.resolve(uploadsDir, filename);
+        if (!resolvedTarget.startsWith(path.resolve(uploadsDir) + path.sep)) {
+          return res.status(400).json({ error: 'Invalid target path' });
+        }
 
-      const publicUrl = `/uploads/${filename}`;
+        await imageInstance.webp({ quality: 85 }).toFile(resolvedTarget);
+        const publicUrl = `/uploads/${filename}`;
 
-      return res.status(201).json({
-        success: true,
-        data: {
+        return res.status(201).json({
+          success: true,
+          kind: 'image',
+          data: {
+            url: publicUrl,
+            kind: 'image',
+            width,
+            height,
+            format: 'webp',
+            sizeBytes: file.size,
+          },
           url: publicUrl,
           width,
           height,
           format: 'webp',
           sizeBytes: file.size,
-        },
-        url: publicUrl,
-        width,
-        height,
-        format: 'webp',
-        sizeBytes: file.size,
-      });
+        });
+      }
+
+      if (VIDEO_MIMES.has(file.mimetype)) {
+        const ext = getVideoExtension(file.mimetype);
+        const filename = `video_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
+        const resolvedTarget = path.resolve(uploadsDir, filename);
+        if (!resolvedTarget.startsWith(path.resolve(uploadsDir) + path.sep)) {
+          return res.status(400).json({ error: 'Invalid target path' });
+        }
+
+        await fs.promises.writeFile(resolvedTarget, file.buffer);
+        const publicUrl = `/uploads/${filename}`;
+
+        return res.status(201).json({
+          success: true,
+          kind: 'video',
+          data: {
+            url: publicUrl,
+            kind: 'video',
+            width: 1280,
+            height: 720,
+            format: ext.replace('.', ''),
+            sizeBytes: file.size,
+          },
+          url: publicUrl,
+          width: 1280,
+          height: 720,
+          format: ext.replace('.', ''),
+          sizeBytes: file.size,
+        });
+      }
+
+      return res.status(400).json({ error: 'InvalidFileType: Unsupported file type' });
     } catch (err: any) {
-      console.error('[Media:Upload] Error processing image:', err);
+      console.error('[Media:Upload] Error processing upload:', err);
       return res.status(500).json({
-        error: 'InternalServerError: Failed to process and convert image asset',
+        error: 'InternalServerError: Failed to process media asset',
       });
     }
   }
 );
+
+/**
+ * DELETE /api/admin/media/:filename
+ * Safely removes an uploaded asset from uploadsDir or podcastsDir
+ */
+mediaRouter.delete('/:filename', requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const rawName = String(req.params.filename || '').trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(rawName) || rawName.includes('..')) {
+      return res.status(400).json({ error: 'Invalid filename' });
+    }
+
+    const scope = req.query.kind === 'audio' ? podcastsDir : uploadsDir;
+    const baseDir = path.resolve(scope);
+    const targetPath = path.resolve(baseDir, rawName);
+    if (!targetPath.startsWith(baseDir + path.sep)) {
+      return res.status(400).json({ error: 'Invalid target path' });
+    }
+
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'Media asset not found' });
+    }
+
+    await fs.promises.unlink(targetPath);
+    return res.json({ success: true, deleted: rawName });
+  } catch (err: any) {
+    console.error('[Media:Delete] Error deleting upload:', err);
+    return res.status(500).json({ error: 'InternalServerError: Failed to delete media asset' });
+  }
+});

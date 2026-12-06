@@ -12,6 +12,7 @@ import {
 import { CanonicalProduct } from '../../types';
 import { formatCurrency } from '../../utils';
 import { toCanonicalProductUrl } from '../../gordiyehKit';
+import { GordiyehCoverFrame } from './GordiyehCoverFrame';
 import { Info, AlertTriangle, Lightbulb, ShoppingBag, ExternalLink } from 'lucide-react';
 
 export interface BlockRendererProps {
@@ -101,18 +102,16 @@ export const BlockRenderer: React.FC<BlockRendererProps> = ({
   const renderImage = (block: ImageBlock) => {
     return (
       <figure key={block.id} className="my-6 space-y-2">
-        <div className="relative rounded-2xl overflow-hidden border border-[var(--border-color)] bg-[var(--bg-card)]">
-          <img
-            src={block.url}
-            alt={block.alt}
-            width={block.width}
-            height={block.height}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="w-full h-auto object-cover max-h-[550px] transition-transform duration-300"
-          />
-        </div>
+        <GordiyehCoverFrame
+          imageUrl={block.url}
+          alt={block.alt}
+          variant="editorial"
+          themePreset="emerald-studio"
+          showTitleOverlay={false}
+          aspectClassName=""
+          className="rounded-2xl border border-[var(--border-color)]"
+          imageClassName="h-auto max-h-[560px] object-cover transition-transform duration-300"
+        />
         {block.caption && (
           <figcaption className="text-center text-xs text-[var(--text-muted)] italic pt-1">
             {block.caption}
@@ -145,16 +144,18 @@ export const BlockRenderer: React.FC<BlockRendererProps> = ({
               onOpenProduct(product);
             }
           }}
-          className="w-32 h-32 sm:w-36 sm:h-36 rounded-xl overflow-hidden bg-[var(--bg-main)] border border-[var(--border-color)] shrink-0 block cursor-pointer"
+          className="w-32 h-32 sm:w-36 sm:h-36 rounded-xl overflow-hidden shrink-0 block cursor-pointer"
         >
-          <img
-            src={product.image}
+          <GordiyehCoverFrame
+            imageUrl={product.image}
             alt={product.title}
-            width={144}
-            height={144}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+            variant="minimal"
+            themePreset="emerald-studio"
+            compact
+            showTitleOverlay={false}
+            aspectClassName="w-full h-full"
+            className="rounded-xl border border-[var(--border-color)]"
+            imageClassName="hover:scale-105 transition-transform duration-300"
           />
         </a>
 

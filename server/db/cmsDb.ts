@@ -130,6 +130,8 @@ export async function initCmsDatabase(): Promise<void> {
 
         CREATE INDEX IF NOT EXISTS idx_documents_kind_status ON documents(kind, status);
         CREATE INDEX IF NOT EXISTS idx_revisions_doc ON document_revisions(document_id, version DESC);
+
+        ALTER TABLE documents ADD COLUMN IF NOT EXISTS meta_json TEXT;
       `);
       console.log('[CMS:DB] PostgreSQL tables verified and indexed');
     } catch (err) {
@@ -154,8 +156,8 @@ export async function initCmsDatabase(): Promise<void> {
  */
 async function seedInitialDocuments(): Promise<void> {
   const existingDocs = await listAllDocuments('all', true, { allowUnconnectedSeed: true });
-  const v3CutoffIso = '2026-11-13T00:00:00.000Z';
-  const now = '2026-11-13T12:00:00.000Z';
+  const v3CutoffIso = '2026-12-04T20:00:00.000Z';
+  const now = '2026-12-04T20:05:00.000Z';
 
   const initialDocs: UnifiedDocument[] = [
     // 1. Article: Mini Projector
@@ -170,6 +172,22 @@ async function seedInitialDocuments(): Promise<void> {
       seoTitle: 'راهنمای خرید مینی پروژکتور: لومن واقعی ANSI چیه؟',
       seoDescription: 'چرا عددهای روی جعبه‌ی پروژکتورها با هم مقایسه نمی‌شن، تفاوت ANSI و LED لومن چیه و چه کسی پروژکتور پرتابل نخره.',
       coverImage: 'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?auto=format&fit=crop&w=800&q=75&fm=webp',
+      coverFrameEnabled: true,
+      coverFrameVariant: 'emerald-badge',
+      coverThemePreset: 'emerald-studio',
+      podcastConfig: {
+        speakerMode: 'dual',
+        voiceName: 'Kore',
+        secondaryVoiceName: 'Puck',
+        syntheticSoundProfile: 'editorial',
+        backgroundSpace: 'deep-tech',
+        ambientVolume: 0.16,
+        playbackRate: 1,
+        pace: 'normal',
+        stylePrompt: 'گوینده مجله تخصصی گجت گُردیه، لحن متین، شفاف و صادقانه',
+        secondStylePrompt: 'تحلیلگر فنی کنجکاو و دقیق',
+        script: '',
+      },
       noindex: false,
       publishedAt: '2026-11-13T10:00:00.000Z',
       updatedAt: now,
@@ -279,6 +297,20 @@ async function seedInitialDocuments(): Promise<void> {
       seoTitle: 'میز کار مرتب‌تر: کاهش کابل و انتخاب نور و صدا',
       seoDescription: 'کی دستگاه چندکاره روی میز به کار می‌آد، شارژ بی‌سیم چه چیزی رو ساده می‌کنه و نور میز برای کار و استراحت چطور باشه.',
       coverImage: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=800&q=75&fm=webp',
+      coverFrameEnabled: true,
+      coverFrameVariant: 'split-banner',
+      coverThemePreset: 'botanical-dark',
+      podcastConfig: {
+        speakerMode: 'single',
+        voiceName: 'Zephyr',
+        syntheticSoundProfile: 'warm-radio',
+        backgroundSpace: 'ambient-lofi',
+        ambientVolume: 0.18,
+        playbackRate: 1,
+        pace: 'normal',
+        stylePrompt: 'مجری پادکست با لحن گرم، صمیمی و بیان محاوره‌ای مؤدبانه',
+        script: '',
+      },
       noindex: false,
       publishedAt: '2026-11-13T09:00:00.000Z',
       updatedAt: now,
@@ -355,6 +387,20 @@ async function seedInitialDocuments(): Promise<void> {
       seoTitle: 'باورهای غلط درباره باتری گجت‌های شارژی',
       seoDescription: 'آیا باید اولین بار ۸ ساعت شارژ کرد، تا صفر خالی کرد یا تا ۱۰۰٪ نگه داشت؟ نکته‌های عملی برای نگهداری از باتری لیتیوم‌یون.',
       coverImage: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=800&q=75&fm=webp',
+      coverFrameEnabled: true,
+      coverFrameVariant: 'spotlight',
+      coverThemePreset: 'botanical-gold',
+      podcastConfig: {
+        speakerMode: 'single',
+        voiceName: 'Charon',
+        syntheticSoundProfile: 'storyteller',
+        backgroundSpace: 'warm-lounge',
+        ambientVolume: 0.15,
+        playbackRate: 1,
+        pace: 'normal',
+        stylePrompt: 'راوی مستند فناوری با صدای بم، آرام و عمق بیان',
+        script: '',
+      },
       noindex: false,
       publishedAt: '2026-11-13T08:00:00.000Z',
       updatedAt: now,
@@ -523,17 +569,17 @@ async function seedInitialDocuments(): Promise<void> {
       ]
     },
 
-    // 5. Static Page: Terms
+    // 5. Merged Static Page: Terms, Purchase Policy & FAQ
     {
-      id: 'doc_page_terms',
+      id: 'doc_page_faq',
       kind: 'page',
-      slug: 'terms',
-      title: 'قوانین و شرایط خرید',
+      slug: 'faq',
+      title: 'قوانین خرید و پرسش‌های متداول',
       status: 'PUBLISHED',
       version: 1,
       author: 'تیم گُردیه',
-      seoTitle: 'قوانین و شرایط خرید | تست و تعویض گُردیه',
-      seoDescription: 'مهلت و شرایط تست هر محصول جدا نوشته شده. جزئیات ارسال، پرداخت شاپرکی و انصراف قبل از ارسال.',
+      seoTitle: 'قوانین، شرایط خرید و پرسش‌های متداول | گُردیه',
+      seoDescription: 'قوانین تست و تعویض کالا، حقوق خریدار بر اساس قانون تجارت الکترونیک (مواد ۳۳، ۳۷، ۳۸ و ۴۲)، ارسال پیک و پست پیشتاز و پرسش‌های متداول گُردیه.',
       noindex: false,
       updatedAt: now,
       contentModifiedAt: now,
@@ -544,7 +590,7 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۱. تست و تعویض'
+          text: '۱. قوانین تست و تعویض'
         },
         {
           id: 'blk_t2',
@@ -554,17 +600,35 @@ async function seedInitialDocuments(): Promise<void> {
           colorToken: 'default'
         },
         {
+          id: 'blk_te1',
+          schemaVersion: 1,
+          type: 'heading',
+          level: 2,
+          text: '۲. حقوق مصرف‌کننده مطابق قانون تجارت الکترونیک ایران (مصوب ۱۳۸۲)'
+        },
+        {
+          id: 'blk_te2',
+          schemaVersion: 1,
+          type: 'list',
+          ordered: false,
+          items: [
+            'شفافیت پیش از معامله (مواد ۳۳ و ۳۴): مشخصات فنی، محدودیت‌ها، قیمت نهایی و هزینه‌ی ارسال پیش از ثبت سفارش در صفحه‌ی محصول اعلام می‌شود.',
+            'حق انصراف ۷ روزه (مواد ۳۷ و ۳۸): در خریدهای غیرحضوری، مصرف‌کننده از زمان تحویل کالا تا ۷ روز کاری حق انصراف قانونی دارد و پس از بازگشت کالا با بسته‌بندی سالم، مبلغ عودت داده می‌شود.',
+            'موارد استثنای قانونی (ماده ۴۲): کالاهای شخصی‌سازی‌شده یا اقلام بهداشتی و مراقبتی پلمپ‌شده که پس از تحویل باز شده باشند، مشمول استثنای قانونی حق انصراف هستند.'
+          ]
+        },
+        {
           id: 'blk_t3',
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۲. ارسال'
+          text: '۳. شرایط ارسال و زمان تحویل'
         },
         {
           id: 'blk_t4',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'سفارش‌های تهران با هماهنگی قبلی و با پیک تحویل داده می‌شن. سفارش‌های شهرستان با پست پیشتاز و کد رهگیری الکترونیکی ارسال می‌شن. بسته‌بندی چندلایه و ضربه‌گیر داره.',
+          html: 'سفارش‌های تهران اگه تا ساعت ۱۵ ثبت بشن، همون روز یا حداکثر روز کاری بعد با هماهنگی و پیک تحویل داده می‌شن. سفارش‌های شهرستان ظرف ۲۴ ساعت کاری با بسته‌بندی چندلایه به پست پیشتاز تحویل می‌شن و کد رهگیری پیامک می‌شه (معمولاً ۲ تا ۴ روز کاری بعد می‌رسن).',
           colorToken: 'default'
         },
         {
@@ -572,7 +636,7 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۳. پرداخت'
+          text: '۴. پرداخت شاپرکی و امنیت تراکنش'
         },
         {
           id: 'blk_t6',
@@ -586,7 +650,7 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۴. انصراف قبل از ارسال'
+          text: '۵. انصراف قبل از ارسال'
         },
         {
           id: 'blk_t8',
@@ -594,60 +658,13 @@ async function seedInitialDocuments(): Promise<void> {
           type: 'paragraph',
           html: 'اگه قبل از خروج بسته از انبار منصرف بشید، کل مبلغ حداکثر ۲۴ ساعت کاری بعد به شماره‌ی شبای مبدأ برمی‌گرده.',
           colorToken: 'default'
-        }
-      ]
-    },
-
-    // 6. Static Page: FAQ
-    {
-      id: 'doc_page_faq',
-      kind: 'page',
-      slug: 'faq',
-      title: 'پرسش‌های متداول',
-      status: 'PUBLISHED',
-      version: 1,
-      author: 'تیم گُردیه',
-      seoTitle: 'پرسش‌های متداول گُردیه | ارسال، تست و پرداخت',
-      seoDescription: 'جواب کوتاه به رایج‌ترین سؤال‌ها درباره ارسال، تست و تعویض، پروژکتور و تماس با پشتیبانی.',
-      noindex: false,
-      updatedAt: now,
-      contentModifiedAt: now,
-      derivedPlainText: '',
-      blocks: [
-        {
-          id: 'blk_f1',
-          schemaVersion: 1,
-          type: 'heading',
-          level: 2,
-          text: 'سفارشم کی می‌رسه؟'
-        },
-        {
-          id: 'blk_f1b',
-          schemaVersion: 1,
-          type: 'paragraph',
-          html: 'سفارش‌های تهران اگه تا ساعت ۱۵ ثبت بشن، همون روز یا حداکثر روز کاری بعد تحویل داده می‌شن. بقیه‌ی شهرها ظرف ۲۴ ساعت کاری به پست پیشتاز تحویل می‌شن و معمولاً ۲ تا ۴ روز کاری بعد می‌رسن.',
-          colorToken: 'default'
-        },
-        {
-          id: 'blk_f2',
-          schemaVersion: 1,
-          type: 'heading',
-          level: 2,
-          text: 'تست و تعویض چطوره؟'
-        },
-        {
-          id: 'blk_f2b',
-          schemaVersion: 1,
-          type: 'paragraph',
-          html: 'مهلت و شرایطش برای هر محصول فرق می‌کنه و توی صفحه‌ی همون محصول نوشته شده. تست، سلامت فنی دستگاه رو پوشش می‌ده: عملکرد موتور (شیکر و ماساژور)، شارژدهی باتری، وضوح تصویر پروژکتور، اتصال بلوتوث و وای‌فای و پد شارژ بی‌سیم. آسیب ناشی از ضربه‌ی شدید، سقوط در آب یا آداپتور فست‌شارژ غیراستاندارد شامل نمی‌شه.',
-          colorToken: 'default'
         },
         {
           id: 'blk_f3',
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: 'پروژکتور به رایانه نیاز داره؟'
+          text: '۶. پروژکتور پرتابل به رایانه نیاز داره؟'
         },
         {
           id: 'blk_f3b',
@@ -661,20 +678,20 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: 'اگه مشکل داشتم با کی تماس بگیرم؟'
+          text: '۷. تماس با پشتیبانی و نشانی دفتر'
         },
         {
           id: 'blk_f4b',
           schemaVersion: 1,
           type: 'callout',
           intent: 'tip',
-          title: 'تماس با پشتیبانی',
-          text: 'با شماره‌ی ۰۲۱-۸۸۲۹۹۰۴۰ (شنبه تا چهارشنبه ۹ تا ۱۹، پنج‌شنبه ۹ تا ۱۴) تماس بگیرید یا به support@gordiyeh.ir پیام بدید.'
+          title: 'پشتیبانی مستقیم گُردیه',
+          text: 'تلفن پشتیبانی: ۰۹۹۸۱۰۶۲۱۰ (شنبه تا چهارشنبه ۹ تا ۱۹، پنج‌شنبه ۹ تا ۱۴) | ایمیل: support@gordiyeh.ir | نشانی: تهران، بلوار کشاورز، خیابان وصال شیرازی'
         }
       ]
     },
 
-    // 7. Static Page: Contact
+    // 6. Static Page: Contact
     {
       id: 'doc_page_contact',
       kind: 'page',
@@ -683,8 +700,8 @@ async function seedInitialDocuments(): Promise<void> {
       status: 'PUBLISHED',
       version: 1,
       author: 'تیم گُردیه',
-      seoTitle: 'تماس با پشتیبانی گُردیه | تلفن، ایمیل و شبکه‌های اجتماعی',
-      seoDescription: 'راه‌های ارتباط با پشتیبانی گُردیه برای سؤال قبل از خرید، پیگیری سفارش و مشکل بعد از تحویل.',
+      seoTitle: 'تماس با پشتیبانی گُردیه | تلفن، نشانی و ارسال پیام',
+      seoDescription: 'تلفن تماس ۰۹۹۸۱۰۶۲۱۰، نشانی دفتر تهران (بلوار کشاورز، خیابان وصال شیرازی)، ایمیل و فرم تماس مستقیم با پشتیبانی گُردیه.',
       noindex: false,
       updatedAt: now,
       contentModifiedAt: now,
@@ -694,7 +711,7 @@ async function seedInitialDocuments(): Promise<void> {
           id: 'blk_c1',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'سؤال قبل از خرید دارید، سفارشتون رو پیگیری می‌کنید یا بعد از تحویل مشکلی پیش اومده؟ از این راه‌ها پیام بدید:',
+          html: 'سؤال قبل از خرید دارید، سفارشتون رو پیگیری می‌کنید یا بعد از تحویل مشکلی پیش اومده؟ از راه‌های زیر مستقیماً با ما در ارتباط باشید:',
           colorToken: 'default'
         },
         {
@@ -703,9 +720,10 @@ async function seedInitialDocuments(): Promise<void> {
           type: 'list',
           ordered: false,
           items: [
-            'تلفن: ۰۲۱-۸۸۲۹۹۰۴۰ (شنبه تا چهارشنبه ۹ تا ۱۹، پنج‌شنبه ۹ تا ۱۴)',
+            'تلفن پشتیبانی: ۰۹۹۸۱۰۶۲۱۰ (شنبه تا چهارشنبه ۹ تا ۱۹، پنج‌شنبه ۹ تا ۱۴)',
+            'نشانی دفتر: تهران، بلوار کشاورز، خیابان وصال شیرازی',
             'ایمیل: support@gordiyeh.ir',
-            'شبکه‌های اجتماعی: اینستاگرام و تلگرام @gordiyeh_gadgets | ایتا @gordiyeh'
+            'شبکه‌های اجتماعی (اینستاگرام، تلگرام و ایتا): به‌زودی (Coming Soon)'
           ]
         }
       ]
@@ -721,7 +739,7 @@ async function seedInitialDocuments(): Promise<void> {
       version: 1,
       author: 'تیم گُردیه',
       seoTitle: 'حریم خصوصی و امنیت اطلاعات کاربران | گُردیه',
-      seoDescription: 'فقط اطلاعات لازم برای ارسال رو نگه می‌داریم، ردیاب تبلیغاتی نداریم و اطلاعات شما رو به کسی نمی‌دیم.',
+      seoDescription: 'سیاست حفاظت از داده‌های شخصی کاربران گُردیه بر مبنای شفافیت کامل، حداقل‌سازی داده و الزامات قانون تجارت الکترونیک ایران (مصوب ۱۳۸۲).',
       noindex: false,
       updatedAt: now,
       contentModifiedAt: now,
@@ -732,13 +750,13 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۱. بدون ردیابی تبلیغاتی'
+          text: '۱. اصول کلی و اطلاعات مورد نیاز برای پردازش سفارش'
         },
         {
           id: 'blk_pr2',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'از اسکریپت یا پیکسل ردیاب شخص ثالث استفاده نمی‌کنیم و رفتار شما رو توی سایت‌های دیگه دنبال نمی‌کنیم.',
+          html: 'گُردیه با تأکید بر احترامی که برای حریم شخصی کاربران قائل است، برای خرید، ثبت دیدگاه یا استفاده از امکانات حساب کاربری تنها اطلاعاتی را دریافت می‌کند که برای پردازش ایمن، صدور فاکتور رسمی و ارسال سفارش ضروری است. درج نام، کد ملی، نشانی دقیق، شماره تماس و ایمیل معتبر مطابق با الزامات قانونی تجارت الکترونیک و جلوگیری از ثبت سفارش‌های غیرواقعی الزامی است و تمام مکاتبات رسمی و اطلاع‌رسانی وضع سفارش صرفاً از طریق همین شماره تلفن و ایمیل ثبت‌شده در پروفایل شما انجام می‌شود.',
           colorToken: 'default'
         },
         {
@@ -746,13 +764,13 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۲. نشست‌های ورود'
+          text: '۲. ثبت سفارش برای تحویل به شخص دیگر'
         },
         {
           id: 'blk_pr4',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'توکن‌های ورود تاریخ انقضا دارن و با خروج از حساب باطل می‌شن.',
+          html: 'درج آدرس، ایمیل و شماره تماس‌های همراه و ثابت توسط کاربر به منزله‌ی تأیید صحت آن‌هاست. همچنین کاربران می‌توانند نام، نشانی و شماره‌ی شخص دیگری را صرفاً به‌عنوان گیرنده‌ی مرسوله ثبت کنند و گُردیه از آن اطلاعات تنها برای تحویل همان سفارش استفاده خواهد کرد.',
           colorToken: 'default'
         },
         {
@@ -760,27 +778,31 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۳. حداقل اطلاعات'
+          text: '۳. انطباق با قانون تجارت الکترونیک ایران (مصوب ۱۳۸۲)'
         },
         {
           id: 'blk_pr6',
           schemaVersion: 1,
-          type: 'paragraph',
-          html: 'فقط نام گیرنده، شماره‌ی تماس برای هماهنگی ارسال و نشانی پستی رو نگه می‌داریم.',
-          colorToken: 'default'
+          type: 'list',
+          ordered: false,
+          items: [
+            'شفافیت پیش از معامله (مواد ۳۳ و ۳۴): مشخصات هویتی فروشگاه (۰۹۹۸۱۰۶۲۱۰ | تهران، بلوار کشاورز، خیابان وصال شیرازی | support@gordiyeh.ir)، قیمت نهایی و شرایط تست کالا پیش از تأیید سفارش اعلام می‌شود.',
+            'محرمانگی داده‌ها و عدم واگذاری (مواد ۵۸ و ۵۹): اطلاعات هویتی و سوابق سفارش شما به هیچ شخص یا شرکت ثالثی، شبکه‌های تبلیغاتی یا پنل‌های پیامک انبوه فروخته یا واگذار نمی‌شود؛ مگر به حکم مرجع صالح قضایی.',
+            'پشتیبانی حق انصراف قانونی (مواد ۳۷، ۳۸ و ۴۲): اطلاعات تراکنش و تحویل برای تضمین حق انصراف ۷ روزه (به‌جز استثنائات قانونی ماده ۴۲ نظیر کالاهای شخصی‌سازی‌شده یا پلمپ بهداشتی بازشده) و خدمات پس از فروش نگهداری می‌شود.'
+          ]
         },
         {
           id: 'blk_pr7',
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۴. بدون اشتراک‌گذاری'
+          text: '۴. داده‌های فنی، بدون ردیابی تبلیغاتی و نشست‌های امن'
         },
         {
           id: 'blk_pr8',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'اطلاعات و شماره‌ی تماس شما به شرکت‌های بازاریابی، سامانه‌های پیامک تبلیغاتی یا هیچ شخص ثالثی داده نمی‌شه.',
+          html: 'از اسکریپت یا پیکسل ردیاب تبلیغاتی شخص ثالث استفاده نمی‌کنیم و رفتار شما را در وب‌سایت‌های دیگر دنبال نمی‌کنیم. اطلاعات فنی حداقلی (مانند گزارش خطا و تنظیمات نمایش) تنها برای بهبود پایداری سایت کاربرد دارد و توکن‌های ورود پس از انقضا یا خروج باطل می‌شوند.',
           colorToken: 'default'
         },
         {
@@ -788,13 +810,13 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۵. پرداخت'
+          text: '۵. امنیت پرداخت بانکی (شاپرک) و عدم ذخیره اطلاعات کارت'
         },
         {
           id: 'blk_pr10',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'پرداخت مستقیم توی درگاه شاپرکی انجام می‌شه. ما رمز دوم، CVV2 و شماره‌ی کارت شما رو دریافت یا ذخیره نمی‌کنیم.',
+          html: 'پرداخت‌های آنلاین مستقیماً از طریق درگاه‌های شاپرکی با رمزنگاری SSL/TLS انجام می‌شود. گُردیه رمز دوم، CVV2، تاریخ انقضا یا شماره‌ی کامل کارت بانکی شما را دریافت یا ذخیره نمی‌کند.',
           colorToken: 'default'
         },
         {
@@ -802,13 +824,13 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۶. حذف سوابق'
+          text: '۶. حقوق کاربر: اصلاح و درخواست حذف سوابق'
         },
         {
           id: 'blk_pr12',
           schemaVersion: 1,
           type: 'paragraph',
-          html: 'هر زمان بخواید می‌تونید از تنظیمات حساب یا با تماس با پشتیبانی، درخواست حذف آدرس و شماره‌های تماستون رو ثبت کنید.',
+          html: 'هر زمان می‌توانید از پنل کاربری اطلاعات تماس و آدرس‌های خود را ویرایش یا حذف کنید یا از طریق پشتیبانی گُردیه (۰۹۹۸۱۰۶۲۱۰ | support@gordiyeh.ir) درخواست حذف سوابق ارتباطی غیرالزامی را ثبت نمایید.',
           colorToken: 'default'
         }
       ]
@@ -884,19 +906,27 @@ async function seedInitialDocuments(): Promise<void> {
         memoryDocuments.set(doc.id, doc);
         upgradedCount++;
         if (pool && isPgConnected) {
+          const seedMetaJson = JSON.stringify({
+            podcastAudioUrl: doc.podcastAudioUrl,
+            podcastConfig: doc.podcastConfig,
+            coverFrameEnabled: doc.coverFrameEnabled,
+            coverFrameVariant: doc.coverFrameVariant,
+            coverThemePreset: doc.coverThemePreset,
+          });
           try {
             await pool.query(`
               INSERT INTO documents (
                 id, kind, slug, title, status, version, blocks_json, derived_plain_text,
                 seo_title, seo_description, author, cover_image, canonical_url, noindex,
-                published_at, updated_at, content_modified_at
-              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                published_at, updated_at, content_modified_at, meta_json
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
               ON CONFLICT (id) DO NOTHING;
             `, [
               doc.id, doc.kind, doc.slug, doc.title, doc.status, doc.version,
               JSON.stringify(doc.blocks), doc.derivedPlainText, doc.seoTitle,
               doc.seoDescription, doc.author, doc.coverImage, doc.canonicalUrl,
-              doc.noindex, doc.publishedAt, doc.updatedAt, doc.contentModifiedAt
+              doc.noindex, doc.publishedAt, doc.updatedAt, doc.contentModifiedAt,
+              seedMetaJson
             ]);
           } catch (err) {
             console.warn(`[CMS:DB] Failed to insert missing seed doc ${doc.slug}:`, err);
@@ -906,6 +936,13 @@ async function seedInitialDocuments(): Promise<void> {
         memoryDocuments.set(doc.id, doc);
         upgradedCount++;
         if (pool && isPgConnected) {
+          const seedMetaJson = JSON.stringify({
+            podcastAudioUrl: doc.podcastAudioUrl,
+            podcastConfig: doc.podcastConfig,
+            coverFrameEnabled: doc.coverFrameEnabled,
+            coverFrameVariant: doc.coverFrameVariant,
+            coverThemePreset: doc.coverThemePreset,
+          });
           try {
             await pool.query(`
               UPDATE documents SET
@@ -919,13 +956,14 @@ async function seedInitialDocuments(): Promise<void> {
                 cover_image = $9,
                 published_at = $10,
                 updated_at = $11,
-                content_modified_at = $12
+                content_modified_at = $12,
+                meta_json = $13
               WHERE id = $1 AND version = 1;
             `, [
               doc.id, doc.slug, doc.title, JSON.stringify(doc.blocks),
               doc.derivedPlainText, doc.seoTitle, doc.seoDescription,
               doc.author, doc.coverImage || null, doc.publishedAt || null,
-              doc.updatedAt, doc.contentModifiedAt
+              doc.updatedAt, doc.contentModifiedAt, seedMetaJson
             ]);
           } catch (err) {
             console.warn(`[CMS:DB] Failed v3 seed upgrade for ${doc.slug}:`, err);
@@ -950,19 +988,27 @@ async function seedInitialDocuments(): Promise<void> {
     memoryDocuments.set(doc.id, doc);
 
     if (pool && isPgConnected) {
+      const seedMetaJson = JSON.stringify({
+        podcastAudioUrl: doc.podcastAudioUrl,
+        podcastConfig: doc.podcastConfig,
+        coverFrameEnabled: doc.coverFrameEnabled,
+        coverFrameVariant: doc.coverFrameVariant,
+        coverThemePreset: doc.coverThemePreset,
+      });
       try {
         await pool.query(`
           INSERT INTO documents (
             id, kind, slug, title, status, version, blocks_json, derived_plain_text,
             seo_title, seo_description, author, cover_image, canonical_url, noindex,
-            published_at, updated_at, content_modified_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            published_at, updated_at, content_modified_at, meta_json
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
           ON CONFLICT (id) DO NOTHING;
         `, [
           doc.id, doc.kind, doc.slug, doc.title, doc.status, doc.version,
           JSON.stringify(doc.blocks), doc.derivedPlainText, doc.seoTitle,
           doc.seoDescription, doc.author, doc.coverImage, doc.canonicalUrl,
-          doc.noindex, doc.publishedAt, doc.updatedAt, doc.contentModifiedAt
+          doc.noindex, doc.publishedAt, doc.updatedAt, doc.contentModifiedAt,
+          seedMetaJson
         ]);
       } catch (err) {
         console.warn(`[CMS:DB] Failed to seed doc ${doc.slug} to PG:`, err);
@@ -974,6 +1020,7 @@ async function seedInitialDocuments(): Promise<void> {
   const initialHistory = [
     { oldSlug: 'mechanical-keyboard-buying-guide', documentId: 'doc_art_projector' },
     { oldSlug: 'anc-headphones-noise-cancelling-science', documentId: 'doc_art_glamp' },
+    { oldSlug: 'terms', documentId: 'doc_page_faq' },
   ];
 
   for (const h of initialHistory) {
@@ -1194,6 +1241,14 @@ export async function saveUnifiedDocument(
   const derivedText = derivePlainTextFromBlocks(blocks);
   const newVersion = (existing?.version || 0) + 1;
 
+  const metaJson = JSON.stringify({
+    podcastAudioUrl: doc.podcastAudioUrl !== undefined ? doc.podcastAudioUrl : existing?.podcastAudioUrl,
+    podcastConfig: doc.podcastConfig !== undefined ? doc.podcastConfig : existing?.podcastConfig,
+    coverFrameEnabled: doc.coverFrameEnabled !== undefined ? doc.coverFrameEnabled : existing?.coverFrameEnabled,
+    coverFrameVariant: doc.coverFrameVariant !== undefined ? doc.coverFrameVariant : existing?.coverFrameVariant,
+    coverThemePreset: doc.coverThemePreset !== undefined ? doc.coverThemePreset : existing?.coverThemePreset,
+  });
+
   const savedDoc: UnifiedDocument = {
     id: docId,
     kind: docKind,
@@ -1206,12 +1261,17 @@ export async function saveUnifiedDocument(
     seoTitle: doc.seoTitle || existing?.seoTitle || normalizedTitle,
     seoDescription: doc.seoDescription || existing?.seoDescription || derivedText.substring(0, 160),
     author: doc.author || existing?.author || 'گُردیه',
-    coverImage: doc.coverImage || existing?.coverImage,
-    canonicalUrl: doc.canonicalUrl || existing?.canonicalUrl,
+    coverImage: doc.coverImage !== undefined ? doc.coverImage : existing?.coverImage,
+    canonicalUrl: doc.canonicalUrl !== undefined ? doc.canonicalUrl : existing?.canonicalUrl,
     noindex: doc.noindex ?? existing?.noindex ?? false,
     publishedAt: docStatus === 'PUBLISHED' ? (existing?.publishedAt || now) : undefined,
     updatedAt: now,
     contentModifiedAt: now,
+    podcastAudioUrl: doc.podcastAudioUrl !== undefined ? (doc.podcastAudioUrl || undefined) : existing?.podcastAudioUrl,
+    podcastConfig: doc.podcastConfig !== undefined ? doc.podcastConfig : existing?.podcastConfig,
+    coverFrameEnabled: doc.coverFrameEnabled !== undefined ? doc.coverFrameEnabled : existing?.coverFrameEnabled,
+    coverFrameVariant: doc.coverFrameVariant !== undefined ? doc.coverFrameVariant : existing?.coverFrameVariant,
+    coverThemePreset: doc.coverThemePreset !== undefined ? doc.coverThemePreset : existing?.coverThemePreset,
   };
 
   const revisionId = `rev_${docId}_${newVersion}`;
@@ -1242,8 +1302,8 @@ export async function saveUnifiedDocument(
         INSERT INTO documents (
           id, kind, slug, title, status, version, blocks_json, derived_plain_text,
           seo_title, seo_description, author, cover_image, canonical_url, noindex,
-          published_at, updated_at, content_modified_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          published_at, updated_at, content_modified_at, meta_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         ON CONFLICT (id) DO UPDATE SET
           slug = $3,
           title = $4,
@@ -1259,13 +1319,14 @@ export async function saveUnifiedDocument(
           noindex = $14,
           published_at = $15,
           updated_at = $16,
-          content_modified_at = $17;
+          content_modified_at = $17,
+          meta_json = $18;
       `, [
         savedDoc.id, savedDoc.kind, savedDoc.slug, savedDoc.title, savedDoc.status,
         savedDoc.version, JSON.stringify(savedDoc.blocks), savedDoc.derivedPlainText,
         savedDoc.seoTitle, savedDoc.seoDescription, savedDoc.author, savedDoc.coverImage,
         savedDoc.canonicalUrl, savedDoc.noindex, savedDoc.publishedAt, savedDoc.updatedAt,
-        savedDoc.contentModifiedAt
+        savedDoc.contentModifiedAt, metaJson
       ]);
 
       await client.query(`
@@ -1397,6 +1458,13 @@ function mapRowToDocument(row: any): UnifiedDocument {
     blocks = typeof row.blocks_json === 'string' ? JSON.parse(row.blocks_json) : (row.blocks_json || []);
   } catch (err) {}
 
+  let meta: any = {};
+  try {
+    if (row.meta_json && typeof row.meta_json === 'string') {
+      meta = JSON.parse(row.meta_json) || {};
+    }
+  } catch (err) {}
+
   return {
     id: row.id,
     kind: row.kind,
@@ -1415,5 +1483,10 @@ function mapRowToDocument(row: any): UnifiedDocument {
     publishedAt: row.published_at ? new Date(row.published_at).toISOString() : undefined,
     updatedAt: new Date(row.updated_at).toISOString(),
     contentModifiedAt: new Date(row.content_modified_at).toISOString(),
+    podcastAudioUrl: meta.podcastAudioUrl || undefined,
+    podcastConfig: meta.podcastConfig || undefined,
+    coverFrameEnabled: typeof meta.coverFrameEnabled === 'boolean' ? meta.coverFrameEnabled : undefined,
+    coverFrameVariant: meta.coverFrameVariant || undefined,
+    coverThemePreset: meta.coverThemePreset || undefined,
   };
 }

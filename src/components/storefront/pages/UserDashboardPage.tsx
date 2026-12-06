@@ -22,6 +22,8 @@ import {
   Star,
   Edit3,
   AlertCircle,
+  Home,
+  RotateCcw,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../../types';
 import { formatCurrency } from '../../../utils';
@@ -45,8 +47,8 @@ import {
   createFreshSession,
   fetchAndMergeSessions,
   fetchStoreFeatureSettings,
-  formatPersianDate,
   getCachedCustomerAccount,
+  getCustomerAuthHeaders,
   getLocalSessionsForPhone,
   getSavedSupportPhone,
   identifyCustomerAccount,
@@ -68,7 +70,7 @@ interface UserDashboardPageProps {
   onSelectProduct: (product: CanonicalProduct) => void;
   onAddToCart: (product: CanonicalProduct) => void;
   onBackToHome: () => void;
-  initialTab?: 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy';
+  initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy';
 }
 
 export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
@@ -77,9 +79,9 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   onSelectProduct,
   onAddToCart,
   onBackToHome,
-  initialTab = 'orders',
+  initialTab = 'overview',
 }) => {
-  const [activeTab, setActiveTab] = useState<'orders' | 'chats' | 'profile' | 'addresses' | 'privacy'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy'>(
     initialTab
   );
   const [orderSubFilter, setOrderSubFilter] = useState<'all' | 'processing' | 'delivered' | 'cancelled'>('all');
@@ -185,11 +187,29 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     if (!isValidIranianPhone(phone)) return;
     setIsLoadingChats(true);
     try {
-      const [{ account }, merged] = await Promise.all([
+      const [{ account }, merged, ordersRes] = await Promise.all([
         identifyCustomerAccount(phone),
         fetchAndMergeSessions(phone),
+        fetch(`/api/v1/customer/orders?phone=${encodeURIComponent(phone)}`, {
+          headers: getCustomerAuthHeaders(),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
       ]);
       syncAccountToLocalForm(account);
+      if (ordersRes?.success && Array.isArray(ordersRes.orders) && ordersRes.orders.length > 0) {
+        setOrders(
+          ordersRes.orders.map((o: any) => ({
+            id: o.id || o.orderNumber,
+            orderNumber: o.orderNumber || o.id,
+            date: o.createdAt ? String(o.createdAt) : 'ثبت‌شده',
+            status: o.status || 'PROCESSING',
+            trackingCode: o.trackingNumber || o.trackingCode || 'TRK-PENDING',
+            totalAmount: Number(o.totalAmount || 0),
+            items: Array.isArray(o.items) ? o.items : [],
+          }))
+        );
+      }
       if (merged.length > 0) {
         setSupportSessions(merged);
         setActiveChatSessionId((prev) =>
@@ -279,7 +299,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           ok: false,
           text:
             res.error ||
-            'درگاه ارسال پیامک از پنل مدیریت پیکربندی نشده است؛ اطلاعات شما تا یک سال محفوظ می‌ماند.',
+            'درگاه ارسال پیامک در حال حاضر پیکربندی نشده است؛ لطفاً با پشتیبانی ۰۹۹۸۱۰۶۲۱۰ تماس بگیرید.',
         });
       }
     } finally {
@@ -303,7 +323,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         setOtpPanelOpen(false);
         setOtpRequested(false);
         setOtpCodeInput('');
-        showToast('حساب کاربری دائمی شما با نام کاربری شماره موبایل تایید و فعال شد.');
+        showToast('حساب کاربری شما با موفقیت تایید شد.');
       } else {
         setOtpFeedback({ ok: false, text: res.error || 'کد تایید نادرست یا منقضی است.' });
       }
@@ -315,7 +335,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const handleSaveProfile = async () => {
     const targetPhone = supportPhone || '';
     if (!isValidIranianPhone(targetPhone)) {
-      showToast('ابتدا شماره موبایل (نام کاربری) خود را ثبت کنید.');
+      showToast('ابتدا شماره موبایل خود را ثبت کنید.');
       return;
     }
     setProfileError('');
@@ -338,7 +358,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
 
     const cleanEmail = emailInput.trim();
     if (featureSettings.enableEmail && cleanEmail.length > 0 && !isValidEmail(cleanEmail)) {
-      setProfileError('فرمت آدرس ایمیل واردشده معتبر نیست (مثال: ali@example.com).');
+      setProfileError('فرمت آدرس ایمیل واردشده معتبر نیست (مثال: name@example.com).');
       return;
     }
 
@@ -557,6 +577,12 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const processingOrdersCount = orders.filter(
+    (o) => o.status === 'PROCESSING' || o.status === 'SHIPPED'
+  ).length;
+  const deliveredOrdersCount = orders.filter((o) => o.status === 'DELIVERED').length;
+  const cancelledOrdersCount = orders.filter((o) => o.status === 'CANCELLED').length;
+
   const filteredOrders = orders.filter(o => {
     if (orderSubFilter === 'processing') return o.status === 'PROCESSING' || o.status === 'SHIPPED';
     if (orderSubFilter === 'delivered') return o.status === 'DELIVERED';
@@ -590,224 +616,441 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         </div>
       )}
 
-      {/* User Header Profile Card */}
-      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 space-y-4 shadow-md">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center text-[var(--accent-primary)]">
-              <User className="w-8 h-8" />
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                  {customerAccount?.preferredName
-                    ? `سلام ${customerAccount.preferredName} عزیز!`
-                    : 'حساب کاربری و سفارش‌های شما'}
-                </h1>
-                {supportPhone && (
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                      customerAccount?.isVerified
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                    }`}
-                  >
-                    {customerAccount?.isVerified
-                      ? 'حساب دائمی تاییدشده با پیامک'
-                      : `حساب موقت • محفوظ تا یک سال (${formatPersianDate(customerAccount?.expiresAt)})`}
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                {supportPhone
-                  ? `نام کاربری شما: ${toPersianDigits(supportPhone)} — تمام گفتگوها، آدرس‌ها و سفارش‌ها با استانداردهای حفاظتی ذخیره می‌شن.`
-                  : 'شماره موبایل شما به‌عنوان نام کاربری ثبت شده و گفتگوها و نشانی‌ها با امنیت کامل نگهداری می‌شن.'}
-              </div>
-            </div>
+      {/* Phone Authentication Gate (Strict: required before viewing ANY dashboard tab) */}
+      {!supportPhone || !isValidIranianPhone(supportPhone) || isEditingSupportPhone ? (
+        <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-10 max-w-md mx-auto w-full space-y-5 text-center shadow-lg my-6">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
+            <Phone className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-base sm:text-lg font-bold text-[var(--text-main)]">
+              ورود به حساب کاربری با شماره موبایل
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
+              برای دسترسی به سفارش‌ها، آدرس‌ها، مشخصات کاربری و تاریخچه گفتگوهای پشتیبانی، شماره موبایل خود را وارد کنید.
+            </p>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
-            {supportPhone && !customerAccount?.isVerified && (
+          <div className="space-y-3 text-right">
+            <label className="text-xs font-bold text-[var(--text-main)] block">
+              شماره موبایل:
+            </label>
+            <input
+              type="tel"
+              dir="ltr"
+              value={supportPhoneInput}
+              onChange={(e) => {
+                setSupportPhoneInput(e.target.value);
+                if (supportPhoneError) setSupportPhoneError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleVerifySupportPhone(supportPhoneInput);
+                }
+              }}
+              placeholder="09123456789"
+              className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
+            />
+            {supportPhoneError && (
+              <div className="text-[11px] text-rose-500 font-bold">{supportPhoneError}</div>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleVerifySupportPhone(supportPhoneInput)}
+              className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
+            >
+              ورود و مشاهده حساب کاربری
+            </button>
+            {isEditingSupportPhone && supportPhone && (
               <button
                 type="button"
-                onClick={() => setOtpPanelOpen((prev) => !prev)}
-                className="px-4 py-2.5 rounded-2xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-2 shadow-sm cursor-pointer transition-colors"
+                onClick={() => {
+                  setIsEditingSupportPhone(false);
+                  setSupportPhoneError('');
+                }}
+                className="w-full py-2 text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>تایید پیامکی و ساخت حساب دائمی</span>
+                انصراف
               </button>
             )}
-
-            {/* Quick Order Stats */}
-            <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] min-w-[140px]">
-              <div className="text-[11px] text-[var(--text-muted)]">سفارش‌های ثبت‌شده:</div>
-              <div className="text-sm font-bold text-[var(--accent-primary)] tabular-nums mt-0.5">
-                {toPersianDigits(orders.length)} سفارش
-              </div>
-            </div>
           </div>
         </div>
-
-        {/* Inline OTP Upgrade Box */}
-        {otpPanelOpen && supportPhone && !customerAccount?.isVerified && (
-          <div className="p-4 rounded-2xl bg-[var(--bg-main)] border border-[var(--accent-primary)]/40 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-bold text-[var(--text-main)]">
-                ارسال کد تایید پیامکی برای نام کاربری{' '}
-                <span className="font-mono tabular-nums" dir="ltr">
-                  {toPersianDigits(supportPhone)}
-                </span>
-              </div>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                بدون تایید پیامکی، اطلاعات اسم و شماره شما تا یک سال محفوظ می‌ماند.
-              </span>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <button
-                type="button"
-                disabled={otpSending}
-                onClick={() => void handleSendOtpForAccount()}
-                className="px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer shrink-0"
-              >
-                {otpSending ? 'در حال ارسال...' : otpRequested ? 'ارسال مجدد کد' : 'ارسال کد پیامکی'}
-              </button>
-
-              {otpRequested && (
-                <>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    maxLength={8}
-                    value={otpCodeInput}
-                    onChange={(e) => setOtpCodeInput(e.target.value)}
-                    placeholder="کد ۶ رقمی"
-                    className="sm:w-44 px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
-                  />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Sticky Right Sidebar: Customer Card & Vertical Nav (Digikala RTL Profile Structure in Gordiyeh Theme) */}
+          <aside className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-24 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl overflow-hidden shadow-sm">
+              {/* Customer Identity Header */}
+              <div className="p-5 border-b border-[var(--border-color)] space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)]/40 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                      <User className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[var(--text-main)] truncate">
+                        {customerAccount?.preferredName || customerAccount?.fullName || 'کاربر گُردیه'}
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)] font-mono tabular-nums mt-0.5" dir="ltr">
+                        {toPersianDigits(supportPhone)}
+                      </div>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    disabled={otpVerifying}
-                    onClick={() => void handleVerifyAccountOtp()}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                    onClick={() => {
+                      setActiveTab('profile');
+                      setSelectedOrderDetail(null);
+                    }}
+                    title="ویرایش مشخصات کاربری"
+                    className="p-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--accent-primary)] cursor-pointer transition-colors shrink-0"
                   >
-                    {otpVerifying ? 'در حال بررسی...' : 'تایید و ساخت حساب دائمی'}
+                    <Edit3 className="w-4 h-4" />
                   </button>
-                </>
-              )}
-            </div>
+                </div>
 
-            {otpFeedback && (
-              <div
-                className={`text-xs font-medium ${
-                  otpFeedback.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
-                }`}
-              >
-                {otpFeedback.text}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                      customerAccount?.isVerified
+                        ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+                        : 'bg-[var(--badge-bg)] text-[var(--accent-primary)] border-[var(--border-color)]'
+                    }`}
+                  >
+                    {customerAccount?.isVerified ? 'احراز هویت پیامکی تاییدشده' : 'ثبت‌شده با شماره موبایل'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingSupportPhone(true);
+                      setSupportPhoneInput('');
+                    }}
+                    className="text-[11px] font-bold text-[var(--text-muted)] hover:text-rose-500 cursor-pointer transition-colors"
+                  >
+                    تغییر شماره / خروج
+                  </button>
+                </div>
+              </div>
+
+              {/* Navigation Menu with Right Accent Indicator */}
+              <nav className="p-2 space-y-1">
+                {[
+                  { id: 'overview' as const, label: 'خلاصه فعالیت‌ها', icon: Home },
+                  { id: 'orders' as const, label: 'سفارش‌های من', icon: Package, badge: orders.length },
+                  { id: 'chats' as const, label: 'چت‌ها و پشتیبانی', icon: MessageSquare, badge: supportSessions.length },
+                  { id: 'addresses' as const, label: 'دفترچه آدرس‌ها و کد پستی', icon: MapPin, badge: addresses.length },
+                  { id: 'profile' as const, label: 'مشخصات حساب کاربری', icon: User },
+                  { id: 'privacy' as const, label: 'حفاظت از داده‌ها و حریم خصوصی', icon: ShieldCheck },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setSelectedOrderDetail(null);
+                      }}
+                      className={`relative w-full px-3.5 py-3 rounded-2xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-0 top-2 bottom-2 w-1 rounded-l-full bg-[var(--accent-primary)]"
+                        />
+                      )}
+                      <div className="flex items-center gap-2.5">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </div>
+                      {item.badge !== undefined && (
+                        <span className="tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)]">
+                          {toPersianDigits(item.badge)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </aside>
+
+          {/* Left Main Content Area (8/9 cols) */}
+          <div className="lg:col-span-8 xl:col-span-9 space-y-5">
+            {/* Top Verification / National ID Completeness Banner */}
+            {(!customerAccount?.isVerified || !customerAccount?.nationalId || !customerAccount?.fullName) && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-2.5 text-xs">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5 sm:mt-0" />
+                  <span className="text-[var(--text-main)] font-medium leading-[1.7]">
+                    {!customerAccount?.nationalId || !customerAccount?.fullName
+                      ? 'برای صدور فاکتور رسمی و ارسال سریع‌تر سفارش‌ها، نام و نام خانوادگی و کد ملی ۱۰ رقمی خود را تکمیل کنید.'
+                      : 'برای افزایش امنیت حساب کاربری، می‌توانید شماره موبایل خود را با کد پیامکی تایید کنید.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {(!customerAccount?.nationalId || !customerAccount?.fullName) && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('profile')}
+                      className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      تکمیل مشخصات و کد ملی
+                    </button>
+                  )}
+                  {!customerAccount?.isVerified && (
+                    <button
+                      type="button"
+                      onClick={() => setOtpPanelOpen((prev) => !prev)}
+                      className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] text-[var(--text-main)] text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      تایید پیامکی شماره
+                    </button>
+                  )}
+                </div>
               </div>
             )}
-          </div>
-        )}
-      </div>
 
-      {/* Main Layout: 3-column Sidebar & 9-column Content Area */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Navigation Sidebar (3 cols) */}
-        <div className="lg:col-span-3 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-3 space-y-1 h-fit shadow-md">
-          <button
-            onClick={() => {
-              setActiveTab('orders');
-              setSelectedOrderDetail(null);
-            }}
-            className={`w-full p-3 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-              activeTab === 'orders'
-                ? 'bg-[var(--accent-primary)] text-white shadow'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <Package className="w-4 h-4" />
-              <span>سفارش‌های من</span>
-            </div>
-            <span className="tabular-nums text-[11px] opacity-80">{toPersianDigits(orders.length)}</span>
-          </button>
+            {/* Inline OTP Verification Box */}
+            {otpPanelOpen && !customerAccount?.isVerified && (
+              <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 space-y-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[var(--text-main)]">
+                    تایید شماره موبایل{' '}
+                    <span className="font-mono tabular-nums" dir="ltr">
+                      {toPersianDigits(supportPhone)}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    کد پیامکی ارسال‌شده را وارد کنید.
+                  </span>
+                </div>
 
-          <button
-            onClick={() => {
-              setActiveTab('chats');
-              setSelectedOrderDetail(null);
-            }}
-            className={`w-full p-3 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-              activeTab === 'chats'
-                ? 'bg-[var(--accent-primary)] text-white shadow'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <MessageSquare className="w-4 h-4" />
-              <span>چت‌ها و تاریخچه پشتیبانی</span>
-            </div>
-            <span className="tabular-nums text-[11px] opacity-80">
-              {toPersianDigits(supportSessions.length)}
-            </span>
-          </button>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={otpSending}
+                    onClick={() => void handleSendOtpForAccount()}
+                    className="px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    {otpSending ? 'در حال ارسال...' : otpRequested ? 'ارسال مجدد کد' : 'ارسال کد پیامکی'}
+                  </button>
 
-          <button
-            onClick={() => {
-              setActiveTab('addresses');
-              setSelectedOrderDetail(null);
-            }}
-            className={`w-full p-3 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-              activeTab === 'addresses'
-                ? 'bg-[var(--accent-primary)] text-white shadow'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <MapPin className="w-4 h-4" />
-              <span>دفترچه آدرس‌ها و کد پستی</span>
-            </div>
-            <span className="tabular-nums text-[11px] opacity-80">
-              {toPersianDigits(addresses.length)}
-            </span>
-          </button>
+                  {otpRequested && (
+                    <>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        maxLength={8}
+                        value={otpCodeInput}
+                        onChange={(e) => setOtpCodeInput(e.target.value)}
+                        placeholder="کد ۶ رقمی"
+                        className="sm:w-44 px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={otpVerifying}
+                        onClick={() => void handleVerifyAccountOtp()}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        {otpVerifying ? 'در حال بررسی...' : 'تایید نهایی شماره'}
+                      </button>
+                    </>
+                  )}
+                </div>
 
-          <button
-            onClick={() => {
-              setActiveTab('profile');
-              setSelectedOrderDetail(null);
-            }}
-            className={`w-full p-3 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-              activeTab === 'profile'
-                ? 'bg-[var(--accent-primary)] text-white shadow'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <User className="w-4 h-4" />
-              <span>مشخصات حساب کاربری</span>
-            </div>
-          </button>
+                {otpFeedback && (
+                  <div
+                    className={`text-xs font-medium ${
+                      otpFeedback.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+                    }`}
+                  >
+                    {otpFeedback.text}
+                  </div>
+                )}
+              </div>
+            )}
 
-          <button
-            onClick={() => {
-              setActiveTab('privacy');
-              setSelectedOrderDetail(null);
-            }}
-            className={`w-full p-3 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-              activeTab === 'privacy'
-                ? 'bg-[var(--accent-primary)] text-white shadow'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-card-hover)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4" />
-              <span>حفاظت از داده‌ها و حریم خصوصی</span>
-            </div>
-          </button>
-        </div>
+            {/* TAB 0: OVERVIEW SUMMARY (سفارش‌های من KPI Strip + خلاصه فعالیت‌ها) */}
+            {activeTab === 'overview' && !selectedOrderDetail && (
+              <div className="space-y-5">
+                {/* 3-Status Orders KPI Strip Card */}
+                <section className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 sm:p-6 space-y-5 shadow-sm">
+                  <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
+                    <h2 className="text-sm sm:text-base font-bold text-[var(--text-main)]">سفارش‌های من</h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSubFilter('all');
+                        setActiveTab('orders');
+                      }}
+                      className="text-xs font-bold text-[var(--accent-primary)] hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>مشاهده همه</span>
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                  </div>
 
-        {/* Content Area (9 cols) */}
-        <div className="lg:col-span-9 space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-[var(--border-color)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSubFilter('processing');
+                        setActiveTab('orders');
+                      }}
+                      className="flex items-center gap-4 p-3 rounded-2xl hover:bg-[var(--bg-card)] transition-colors text-right cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/20 text-sky-500 flex items-center justify-center shrink-0">
+                        <Clock className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[var(--text-main)] tabular-nums">
+                          {toPersianDigits(processingOrdersCount)} سفارش
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5">جاری و در حال ارسال</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSubFilter('delivered');
+                        setActiveTab('orders');
+                      }}
+                      className="flex items-center gap-4 p-3 sm:pr-5 rounded-2xl hover:bg-[var(--bg-card)] transition-colors text-right cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 flex items-center justify-center shrink-0">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[var(--text-main)] tabular-nums">
+                          {toPersianDigits(deliveredOrdersCount)} سفارش
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5">تحویل‌شده</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSubFilter('cancelled');
+                        setActiveTab('orders');
+                      }}
+                      className="flex items-center gap-4 p-3 sm:pr-5 rounded-2xl hover:bg-[var(--bg-card)] transition-colors text-right cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
+                        <RotateCcw className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[var(--text-main)] tabular-nums">
+                          {toPersianDigits(cancelledOrdersCount)} سفارش
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5">مرجوع یا لغوشده</div>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                {/* Quick Summary Cards: Support Chats & Saved Default Address */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 space-y-3 shadow-sm flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
+                          <MapPin className="w-4 h-4 text-[var(--accent-primary)]" />
+                          <span>نشانی تحویل پیش‌فرض</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('addresses')}
+                          className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                        >
+                          مدیریت آدرس‌ها
+                        </button>
+                      </div>
+                      {addresses.length > 0 ? (
+                        (() => {
+                          const defAddr = addresses.find((a) => a.isDefault) || addresses[0];
+                          return (
+                            <div className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
+                              <div className="font-bold text-[var(--text-main)]">
+                                {defAddr.label} — {defAddr.city}
+                              </div>
+                              <p className="text-[var(--text-secondary)] leading-[1.7] line-clamp-2">
+                                {defAddr.province}، {defAddr.addressLine}
+                              </p>
+                              <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                                کد پستی: {toPersianDigits(defAddr.postalCode)}
+                              </div>
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
+                          هنوز آدرسی ثبت نشده است. با ثبت آدرس و کد پستی ۱۰ رقمی، تسویه حساب سریع‌تر انجام می‌شود.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('addresses');
+                        if (addresses.length === 0) openNewAddressForm();
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] cursor-pointer transition-colors"
+                    >
+                      {addresses.length > 0 ? 'مشاهده و ویرایش آدرس‌ها' : 'افزودن اولین آدرس تحویل'}
+                    </button>
+                  </div>
+
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 space-y-3 shadow-sm flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
+                          <MessageSquare className="w-4 h-4 text-[var(--accent-primary)]" />
+                          <span>گفتگوهای پشتیبانی گُردیه</span>
+                        </span>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {toPersianDigits(supportSessions.length)} گفتگو
+                        </span>
+                      </div>
+                      {supportSessions.length > 0 ? (
+                        <div className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
+                          <div className="font-bold text-[var(--text-main)] truncate">
+                            {supportSessions[0].title}
+                          </div>
+                          {supportSessions[0].messages.length > 0 && (
+                            <p className="text-[var(--text-secondary)] line-clamp-2 leading-[1.7]">
+                              {stripChatMarkdown(
+                                supportSessions[0].messages[supportSessions[0].messages.length - 1].text
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
+                          سوابق مشاوره خرید و پیگیری سفارش شما در اینجا ذخیره می‌شود تا همیشه به آن دسترسی داشته باشید.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('chats')}
+                      className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      {supportSessions.length > 0 ? 'ادامه گفتگوهای پشتیبانی' : 'شروع گفتگو با پشتیبانی'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
           {/* TAB 1: ORDERS */}
           {activeTab === 'orders' && !selectedOrderDetail && (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-6 shadow-sm">
@@ -960,7 +1203,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     <h3 className="text-sm font-bold text-[var(--text-main)]">چت‌ها و تاریخچه پشتیبانی</h3>
                     <div className="text-[11px] text-[var(--text-muted)]">
                       {supportPhone && !isEditingSupportPhone
-                        ? `متصل به شماره ${toPersianDigits(supportPhone)} • ذخیره دائمی و ادامه مستقیم چت`
+                        ? `متصل به شماره ${toPersianDigits(supportPhone)}`
                         : 'شماره موبایل خود را وارد کنید تا تاریخچه گفتگوها نمایش داده شود'}
                     </div>
                   </div>
@@ -1151,7 +1394,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 </div>
                 {supportPhone && (
                   <span className="text-xs text-[var(--text-muted)]">
-                    نام کاربری:{' '}
+                    شماره موبایل:{' '}
                     <span className="font-mono font-bold text-[var(--text-main)] tabular-nums" dir="ltr">
                       {toPersianDigits(supportPhone)}
                     </span>
@@ -1164,7 +1407,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-[var(--text-main)] block font-bold">
-                      نام دلخواه در گفتگوها (چی صداتون کنیم؟)
+                      نام دلخواه در گفتگوها
                     </label>
                     {preferredNameInput.trim().length > 0 && (
                       <span
@@ -1187,7 +1430,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       setPreferredNameInput(e.target.value);
                       if (profileError) setProfileError('');
                     }}
-                    placeholder="مثلاً: علی، سارا یا جناب رضایی"
+                    placeholder="نام دلخواه شما"
                     className={`w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border text-xs font-bold text-[var(--text-main)] outline-none ${
                       preferredNameInput.trim().length > 0 &&
                       !validateSafePreferredName(preferredNameInput).ok
@@ -1214,7 +1457,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       setFullNameInput(e.target.value);
                       if (profileError) setProfileError('');
                     }}
-                    placeholder="مثلاً: علیرضا محمدی"
+                    placeholder="نام و نام خانوادگی خریدار"
                     className={`w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border text-xs font-bold text-[var(--text-main)] outline-none ${
                       fullNameInput.trim().length > 0 && containsProfanityOrAbuse(fullNameInput)
                         ? 'border-rose-500'
@@ -1229,7 +1472,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-[var(--text-main)] font-bold flex items-center gap-1.5">
                         <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                        <span>ایمیل (با صحت‌سنجی فرمت)</span>
+                        <span>ایمیل</span>
                       </label>
                       {emailInput.trim().length > 0 && (
                         <span
@@ -1292,7 +1535,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                         setNationalIdInput(e.target.value);
                         if (profileError) setProfileError('');
                       }}
-                      placeholder="0012345678"
+                      placeholder="کد ملی ۱۰ رقمی (بدون خط تیره)"
                       className={`w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border text-xs font-bold tabular-nums text-[var(--text-main)] outline-none ${
                         nationalIdInput.trim().length > 0 &&
                         !isValidIranianNationalId(nationalIdInput)
@@ -1303,11 +1546,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   </div>
                 )}
 
-                {/* Username & Account Retention Status */}
                 <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-1">
-                  <span className="text-[var(--text-muted)]">نام کاربری (شماره موبایل):</span>
+                  <span className="text-[var(--text-muted)]">شماره موبایل:</span>
                   <div className="text-[var(--text-main)] tabular-nums font-bold" dir="ltr">
-                    {supportPhone ? toPersianDigits(supportPhone) : 'ثبت‌نشده'}
+                    {toPersianDigits(supportPhone)}
                   </div>
                 </div>
 
@@ -1315,8 +1557,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   <span className="text-[var(--text-muted)]">وضعیت حساب کاربری:</span>
                   <div className="text-[var(--text-main)] font-bold">
                     {customerAccount?.isVerified
-                      ? 'دائمی (احراز هویت پیامکی انجام شده)'
-                      : `موقت (نگهداری اسم و شماره تا ${formatPersianDate(customerAccount?.expiresAt)})`}
+                      ? 'احراز هویت پیامکی تاییدشده'
+                      : 'حساب فعال (ثبت‌شده با شماره موبایل)'}
                   </div>
                 </div>
               </div>
@@ -1650,20 +1892,49 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   <span>حاکمیت کاربر بر داده‌های شخصی</span>
                 </div>
                 <p className="leading-relaxed text-[var(--text-muted)]">
-                  شماره موبایل، نشانی، کد ملی و گفتگوهای شما با استاندارد امنیتی AES-256 رمزنگاری و نگهداری می‌شن. برای حساب‌های بدون تایید پیامکی، نام و شماره فقط تا یک سال محفوظ می‌ماند و در هر زمان می‌توانید نسخه کامل داده‌ها را دریافت یا پاکسازی کنید.
+                  شماره موبایل، نشانی، کد ملی و گفتگوهای شما با استاندارد امنیتی AES-256 رمزنگاری و نگهداری می‌شن و در هر زمان می‌توانید نسخه کامل داده‌های شخصی خود را دریافت یا پاکسازی کنید.
                 </p>
               </div>
 
               <div className="flex flex-wrap gap-3">
                 <button
-                  onClick={() => showToast('نسخه خروجی داده‌های شخصی شما آماده دریافت شد.')}
+                  type="button"
+                  onClick={() => {
+                    const exportPayload = {
+                      exportedAt: new Date().toISOString(),
+                      username: supportPhone,
+                      account: customerAccount,
+                      addresses,
+                      orders,
+                      supportSessions,
+                    };
+                    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `gordiyeh-user-data-${supportPhone}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    showToast('نسخه کامل داده‌های شخصی شما (JSON) دانلود شد.');
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs font-bold flex items-center gap-2 transition-colors border border-[var(--border-color)] cursor-pointer"
                 >
                   <Download className="w-4 h-4 text-[var(--accent-primary)]" />
                   <span>دانلود نسخه کامل داده‌های شخصی من (JSON)</span>
                 </button>
                 <button
-                  onClick={() => showToast('حافظه محلی و سابقه مرورگر شما پاکسازی شد.')}
+                  type="button"
+                  onClick={() => {
+                    try {
+                      localStorage.removeItem('commerce_os_orders');
+                      localStorage.removeItem('commerce_storefront_filters');
+                      localStorage.removeItem('commerce_os_last_customer');
+                      setOrders([]);
+                    } catch {}
+                    showToast('حافظه محلی و سابقه مرورگر شما با موفقیت پاکسازی شد.');
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] text-[var(--text-muted)] hover:text-rose-500 text-xs font-bold flex items-center gap-2 transition-colors border border-[var(--border-color)] cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -1674,6 +1945,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

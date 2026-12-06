@@ -656,6 +656,42 @@ export const CommerceDB = {
     );
   },
 
+  saveProductsBatch(products: CanonicalProduct[]) {
+    if (!Array.isArray(products) || products.length === 0) return;
+    const stmt = db.prepare(`
+      INSERT INTO products (id, sku, title, category, brand, retailPrice, stock, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        sku = excluded.sku,
+        title = excluded.title,
+        category = excluded.category,
+        brand = excluded.brand,
+        retailPrice = excluded.retailPrice,
+        stock = excluded.stock,
+        data = excluded.data
+    `);
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const prod of products) {
+        const totalStock = prod.supplierOffers?.reduce((s, o) => s + (o.stock || 0), 0) || 0;
+        stmt.run(
+          prod.id,
+          prod.sku,
+          prod.title,
+          prod.category,
+          prod.brand || prod.brandFa || "",
+          prod.retailPrice,
+          totalStock,
+          JSON.stringify(prod)
+        );
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch {}
+      throw err;
+    }
+  },
+
   searchProducts(query: string): CanonicalProduct[] {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return this.getProducts().slice(0, 5);
@@ -1426,7 +1462,7 @@ export const CommerceDB = {
   } {
     const defaults = {
       enableNationalId: true,
-      requireNationalId: false,
+      requireNationalId: true,
       enableEmail: true,
       enablePostalCode: true,
       requirePostalCode: true,
@@ -1435,9 +1471,10 @@ export const CommerceDB = {
     if (!row) return defaults;
     try {
       const parsed = JSON.parse(row.value);
+      const isV2 = parsed && parsed.schemaVersion === 2;
       return {
         enableNationalId: typeof parsed.enableNationalId === "boolean" ? parsed.enableNationalId : defaults.enableNationalId,
-        requireNationalId: typeof parsed.requireNationalId === "boolean" ? parsed.requireNationalId : defaults.requireNationalId,
+        requireNationalId: isV2 && typeof parsed.requireNationalId === "boolean" ? parsed.requireNationalId : defaults.requireNationalId,
         enableEmail: typeof parsed.enableEmail === "boolean" ? parsed.enableEmail : defaults.enableEmail,
         enablePostalCode: typeof parsed.enablePostalCode === "boolean" ? parsed.enablePostalCode : defaults.enablePostalCode,
         requirePostalCode: typeof parsed.requirePostalCode === "boolean" ? parsed.requirePostalCode : defaults.requirePostalCode,
@@ -1456,6 +1493,7 @@ export const CommerceDB = {
   }>) {
     const next = {
       ...this.getStoreFeatureSettings(),
+      schemaVersion: 2,
       ...(typeof patch.enableNationalId === "boolean" ? { enableNationalId: patch.enableNationalId } : {}),
       ...(typeof patch.requireNationalId === "boolean" ? { requireNationalId: patch.requireNationalId } : {}),
       ...(typeof patch.enableEmail === "boolean" ? { enableEmail: patch.enableEmail } : {}),
@@ -1467,7 +1505,8 @@ export const CommerceDB = {
       VALUES ('store_feature_settings', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(JSON.stringify(next));
-    return next;
+    const { schemaVersion: _v, ...publicSettings } = next;
+    return publicSettings;
   },
 
   // Customer Accounts (Phone-Keyed Username & Encrypted Profile, Zero-Plaintext at Rest)

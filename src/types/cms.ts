@@ -57,6 +57,48 @@ export type ContentBlock =
   | ProductCardBlock 
   | CalloutBlock;
 
+export type CoverFrameVariant =
+  | 'editorial'
+  | 'spotlight'
+  | 'minimal'
+  | 'emerald-badge'
+  | 'split-banner'
+  | 'reference-clean';
+
+export type CoverThemePreset =
+  | 'botanical-dark'
+  | 'cream-parchment'
+  | 'emerald-studio'
+  | 'botanical-gold';
+
+export type PodcastBackgroundSpace =
+  | 'studio-dry'
+  | 'warm-lounge'
+  | 'ambient-lofi'
+  | 'deep-tech'
+  | 'airy-hall';
+
+export type SyntheticSoundProfile =
+  | 'editorial'
+  | 'warm-radio'
+  | 'tech-brief'
+  | 'storyteller'
+  | 'analytical';
+
+export interface PodcastConfig {
+  speakerMode: 'single' | 'dual';
+  voiceName: string;
+  secondaryVoiceName?: string;
+  stylePrompt: string;
+  secondStylePrompt?: string;
+  pace?: 'slow' | 'normal' | 'fast';
+  playbackRate?: number;
+  syntheticSoundProfile?: SyntheticSoundProfile;
+  backgroundSpace?: PodcastBackgroundSpace;
+  ambientVolume?: number;
+  script: string;
+}
+
 export interface UnifiedDocument {
   id: string;
   kind: DocumentKind; // 'article' | 'page'
@@ -75,6 +117,11 @@ export interface UnifiedDocument {
   publishedAt?: string;
   updatedAt: string;
   contentModifiedAt: string; // Updated ONLY when blocks or text change
+  podcastAudioUrl?: string;
+  podcastConfig?: PodcastConfig;
+  coverFrameEnabled?: boolean;
+  coverFrameVariant?: CoverFrameVariant;
+  coverThemePreset?: CoverThemePreset;
 }
 
 export interface DocumentRevision {
@@ -153,6 +200,24 @@ export const ContentBlockSchema = z.discriminatedUnion('type', [
   CalloutBlockSchema,
 ]);
 
+export const PodcastConfigSchema = z.object({
+  speakerMode: z.enum(['single', 'dual']),
+  voiceName: z.string().min(1).max(60),
+  secondaryVoiceName: z.string().max(60).optional(),
+  stylePrompt: z.string().max(500).default(''),
+  secondStylePrompt: z.string().max(500).optional(),
+  pace: z.enum(['slow', 'normal', 'fast']).optional(),
+  playbackRate: z.number().min(0.7).max(1.6).optional(),
+  syntheticSoundProfile: z
+    .enum(['editorial', 'warm-radio', 'tech-brief', 'storyteller', 'analytical'])
+    .optional(),
+  backgroundSpace: z
+    .enum(['studio-dry', 'warm-lounge', 'ambient-lofi', 'deep-tech', 'airy-hall'])
+    .optional(),
+  ambientVolume: z.number().min(0).max(0.6).optional(),
+  script: z.string().max(25000).default(''),
+});
+
 export const DocumentInputSchema = z.object({
   id: z.string().optional(),
   kind: z.enum(['article', 'page']),
@@ -170,6 +235,15 @@ export const DocumentInputSchema = z.object({
   coverImage: z.string().max(2000).optional(),
   canonicalUrl: z.string().url().max(1000).optional().or(z.literal('')),
   noindex: z.boolean().default(false),
+  podcastAudioUrl: z.string().max(2000).optional().or(z.literal('')),
+  podcastConfig: PodcastConfigSchema.optional(),
+  coverFrameEnabled: z.boolean().optional(),
+  coverFrameVariant: z
+    .enum(['editorial', 'spotlight', 'minimal', 'emerald-badge', 'split-banner', 'reference-clean'])
+    .optional(),
+  coverThemePreset: z
+    .enum(['botanical-dark', 'cream-parchment', 'emerald-studio', 'botanical-gold'])
+    .optional(),
 });
 
 /**

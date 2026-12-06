@@ -799,6 +799,17 @@ export default function App() {
     }).catch(() => {});
   };
 
+  const handleBulkImportProducts = (importedProducts: CanonicalProduct[]) => {
+    if (!Array.isArray(importedProducts) || importedProducts.length === 0) return;
+    setProducts(prev => {
+      const map = new Map(prev.map(p => [p.id, p]));
+      for (const imp of importedProducts) {
+        map.set(imp.id, imp);
+      }
+      return Array.from(map.values());
+    });
+  };
+
   // Supplier Status & Creation Handlers
   const handleToggleSupplierStatus = (supplierId: string, newStatus: Supplier['status']) => {
     setSuppliers(prev => prev.map(s => s.id === supplierId ? { ...s, status: newStatus } : s));
@@ -982,12 +993,14 @@ export default function App() {
                   onRepriceProduct={handleRepriceProduct}
                   onAddProduct={handleAddProduct}
                   onUpdateProduct={handleUpdateProduct}
+                  onBulkImportProducts={handleBulkImportProducts}
                 />
               )}
 
               {getCmsSectionFromTab(activeTab) && (
                 <VisualCmsStudio
                   products={products}
+                  onUpdateProduct={handleUpdateProduct}
                   headlessShell
                   activeSection={getCmsSectionFromTab(activeTab) || 'dashboard'}
                   onSectionChange={(sec) => {

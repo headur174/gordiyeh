@@ -78,10 +78,34 @@ export const CustomerMemoryHubTile: React.FC<Props> = ({ customerId = 'cust_gues
     }
   };
 
-  const handleTogglePersonalization = () => {
-    setMemory(prev => prev ? { ...prev, isPersonalizationEnabled: !prev.isPersonalizationEnabled } : null);
-    setFeedbackMsg('تنظیمات شخصی‌سازی هوش مصنوعی بروزرسانی شد.');
-    setTimeout(() => setFeedbackMsg(null), 3000);
+  const handleTogglePersonalization = async () => {
+    if (!memory) return;
+    const nextSnapshot: CustomerMemorySnapshot = {
+      ...memory,
+      isPersonalizationEnabled: !memory.isPersonalizationEnabled,
+    };
+    setMemory(nextSnapshot);
+    try {
+      const res = await fetch(`/api/customer/memory/${encodeURIComponent(customerId)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getCustomerAuthHeaders(),
+        },
+        body: JSON.stringify(nextSnapshot),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        setMemory(memory);
+        setFeedbackMsg(errJson?.error || 'برای ذخیره تنظیمات شخصی‌سازی، ابتدا با شماره موبایل وارد شوید.');
+        return;
+      }
+      setFeedbackMsg('تنظیمات شخصی‌سازی هوش مصنوعی در حساب شما ذخیره شد.');
+      setTimeout(() => setFeedbackMsg(null), 3000);
+    } catch {
+      setMemory(memory);
+      setFeedbackMsg('خطا در ذخیره تنظیمات شخصی‌سازی در سرور.');
+    }
   };
 
   return (

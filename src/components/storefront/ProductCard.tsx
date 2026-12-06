@@ -4,10 +4,12 @@ import {
   ShoppingBag,
   AlertCircle,
   Eye,
+  Scale,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { toCanonicalProductUrl } from '../../gordiyehKit';
+import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
 
 export function slugify(text: string): string {
   return text
@@ -39,6 +41,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onSelect,
   onSelectProduct,
   onAddToCart,
+  isInCompare = false,
+  onToggleCompare,
 }) => {
   const handleSelect = onSelectProduct || onSelect || (() => {});
   const activeOffer = product.supplierOffers?.find(o => o.id === product.selectedOfferId) || product.supplierOffers?.[0];
@@ -60,17 +64,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             e.preventDefault();
             handleSelect(product);
           }}
-          className="relative w-full sm:w-44 h-44 rounded-xl overflow-hidden bg-[var(--bg-card)] shrink-0 cursor-pointer block"
+          className="relative w-full sm:w-44 h-44 rounded-xl overflow-hidden shrink-0 cursor-pointer block"
         >
-          <img
-            src={product.image}
+          <GordiyehCoverFrame
+            imageUrl={product.image}
             alt={product.title}
-            width={176}
-            height={176}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            variant="minimal"
+            themePreset="emerald-studio"
+            compact
+            showTitleOverlay={false}
+            aspectClassName="w-full h-full"
+            className="rounded-xl"
+            imageClassName="group-hover:scale-105 transition-transform duration-300"
           />
         </a>
 
@@ -140,6 +145,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <ShoppingBag className="w-3.5 h-3.5" />
               <span>{isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
             </button>
+            {onToggleCompare && (
+              <button
+                type="button"
+                onClick={() => onToggleCompare(product)}
+                title={isInCompare ? 'حذف از مقایسه' : 'افزودن به مقایسه'}
+                aria-label={isInCompare ? 'حذف از مقایسه' : 'افزودن به مقایسه'}
+                className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  isInCompare
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-muted)] hover:border-[var(--border-active)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <Scale className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -155,7 +175,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div className="group bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] rounded-2xl p-3.5 shadow-sm hover:shadow-[var(--shadow-glow)] hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between h-full">
       <div>
-        {/* 1. Clean Photo Stage */}
+        {/* 1. Branded Signature Photo Stage */}
         <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[var(--bg-card)] mb-3">
           <a
             href={productUrl}
@@ -165,38 +185,56 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             }}
             className="block w-full h-full cursor-pointer"
           >
-            <img
-              src={product.image}
+            <GordiyehCoverFrame
+              imageUrl={product.image}
               alt={product.title}
-              width={320}
-              height={320}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              variant="minimal"
+              themePreset="emerald-studio"
+              compact
+              showTitleOverlay={false}
+              aspectClassName="aspect-square"
+              className="rounded-xl w-full h-full"
+              imageClassName="group-hover:scale-105 transition-transform duration-300"
             />
           </a>
 
           {discountPercent > 0 ? (
-            <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-medium tabular-nums shadow-sm pointer-events-none">
+            <span className="absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-bold tabular-nums shadow-sm pointer-events-none">
               {discountPercent}٪ تخفیف
             </span>
           ) : isExpress ? (
-            <span className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-[var(--bg-glass)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-sm pointer-events-none">
+            <span className="absolute bottom-3 right-3 z-20 px-2.5 py-0.5 rounded-full bg-[var(--bg-glass)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-sm pointer-events-none">
               <Truck className="w-3 h-3 text-[var(--accent-text)]" aria-hidden="true" />
               <span>ارسال سریع</span>
             </span>
           ) : null}
 
-          <button
-            type="button"
-            onClick={() => handleSelect(product)}
-            className="absolute top-2.5 left-2.5 w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all cursor-pointer"
-            title={`مشاهده ${product.title}`}
-            aria-label={`مشاهده جزئیات ${product.title}`}
-          >
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+          <div className="absolute top-3.5 left-3.5 z-20 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleSelect(product)}
+              className="w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all cursor-pointer"
+              title={`مشاهده ${product.title}`}
+              aria-label={`مشاهده جزئیات ${product.title}`}
+            >
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            {onToggleCompare && (
+              <button
+                type="button"
+                onClick={() => onToggleCompare(product)}
+                className={`w-8 h-8 rounded-full backdrop-blur-sm border flex items-center justify-center transition-all cursor-pointer ${
+                  isInCompare
+                    ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-[#F7F3EA] opacity-100 shadow-sm'
+                    : 'bg-[var(--bg-glass)] border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] opacity-85 group-hover:opacity-100'
+                }`}
+                title={isInCompare ? 'توی لیست مقایسه‌ست' : 'افزودن به مقایسه'}
+                aria-label={isInCompare ? `حذف ${product.title} از مقایسه` : `افزودن ${product.title} به مقایسه`}
+              >
+                <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 2. Brand + Visible Swatches Row */}

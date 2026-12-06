@@ -9,6 +9,8 @@ import {
   Check,
   Edit3,
   Eye,
+  Layers,
+  Headphones,
 } from 'lucide-react';
 import {
   UnifiedDocument,
@@ -22,6 +24,8 @@ interface WpDocumentTableProps {
   mode: 'all' | 'article' | 'page';
   onEditDocument: (doc: UnifiedDocument, initialTab?: 'editor' | 'preview') => void;
   onCreateNew: (kind: DocumentKind) => void;
+  onOpenBatchCoverStudio?: (initialDoc?: UnifiedDocument) => void;
+  onOpenAudioStudio?: (doc: UnifiedDocument) => void;
 }
 
 export const WpDocumentTable: React.FC<WpDocumentTableProps> = ({
@@ -30,6 +34,8 @@ export const WpDocumentTable: React.FC<WpDocumentTableProps> = ({
   mode,
   onEditDocument,
   onCreateNew,
+  onOpenBatchCoverStudio,
+  onOpenAudioStudio,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'PUBLISHED' | 'DRAFT'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -92,9 +98,9 @@ export const WpDocumentTable: React.FC<WpDocumentTableProps> = ({
 
   return (
     <div className="space-y-4 text-right font-sans">
-      {/* Classic WordPress Screen Title + Add New */}
+      {/* Classic WordPress Screen Title + Add New + Batch Cover Studio */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-lg font-bold text-[var(--text-main)]">{screenTitle}</h2>
           <button
             type="button"
@@ -104,6 +110,17 @@ export const WpDocumentTable: React.FC<WpDocumentTableProps> = ({
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{mode === 'page' ? 'افزودن برگه' : 'افزودن نوشته'}</span>
           </button>
+
+          {onOpenBatchCoverStudio && mode !== 'page' && (
+            <button
+              type="button"
+              onClick={() => onOpenBatchCoverStudio()}
+              className="px-3 py-1.5 min-h-[36px] rounded border border-[var(--border-color)] hover:border-[var(--border-active)] bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>طراحی کاور گروهی</span>
+            </button>
+          )}
         </div>
 
         {/* Live Search */}
@@ -246,6 +263,32 @@ export const WpDocumentTable: React.FC<WpDocumentTableProps> = ({
                             <Eye className="w-3 h-3" />
                             <span>پیش‌نمایش</span>
                           </button>
+                          {onOpenBatchCoverStudio && doc.kind === 'article' && (
+                            <>
+                              <span aria-hidden="true">|</span>
+                              <button
+                                type="button"
+                                onClick={() => onOpenBatchCoverStudio(doc)}
+                                className="hover:text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Layers className="w-3 h-3" />
+                                <span>طراحی کاور</span>
+                              </button>
+                            </>
+                          )}
+                          {onOpenAudioStudio && doc.kind === 'article' && (
+                            <>
+                              <span aria-hidden="true">|</span>
+                              <button
+                                type="button"
+                                onClick={() => onOpenAudioStudio(doc)}
+                                className="hover:text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Headphones className="w-3 h-3" />
+                                <span>{doc.podcastAudioUrl ? 'ویرایش پادکست' : 'ساخت پادکست'}</span>
+                              </button>
+                            </>
+                          )}
                           <span aria-hidden="true">|</span>
                           <button
                             type="button"

@@ -594,7 +594,7 @@ export async function renderStorefrontSeoPageAsync(
             derivedPlainText: seedPage.description,
             author: "تیم گُردیه",
             status: "PUBLISHED",
-            noindex: false,
+            noindex: Boolean(seedPage.noindex),
             updatedAt: seedPage.updatedAt || new Date().toISOString(),
             publishedAt: seedPage.updatedAt || new Date().toISOString(),
             blocks: [{ id: "seed_p1", type: "paragraph", text: seedPage.description }],

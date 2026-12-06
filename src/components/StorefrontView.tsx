@@ -9,16 +9,19 @@ import { LiveSupportWidget } from './storefront/LiveSupportWidget';
 import { PieceErrorBoundary } from '../core/shell/PieceErrorBoundary';
 import { HOMEPAGE_MEDIA } from '../assets/homepageMedia';
 import { GordiyehLoader } from './GordiyehLoader';
+import { GordiyehCoverFrame } from './cms/GordiyehCoverFrame';
+import type { UnifiedDocument } from '../types/cms';
 import type { CartItem } from './storefront/CartAndCheckoutModal';
 
 const ProductDetailPage = React.lazy(() => import('./storefront/ProductDetailPage').then(m => ({ default: m.ProductDetailPage })));
 const ProductCompareModal = React.lazy(() => import('./storefront/ProductCompareModal').then(m => ({ default: m.ProductCompareModal })));
 const CartAndCheckoutModal = React.lazy(() => import('./storefront/CartAndCheckoutModal').then(m => ({ default: m.CartAndCheckoutModal })));
 const BlogView = React.lazy(() => import('./storefront/BlogView').then(m => ({ default: m.BlogView })));
-const StaticPagesModal = React.lazy(() => import('./storefront/StaticPagesModal').then(m => ({ default: m.StaticPagesModal })));
+const StaticPageView = React.lazy(() => import('./storefront/StaticPagesModal').then(m => ({ default: m.StaticPageView })));
 const CustomerMemoryHubTile = React.lazy(() => import('../pieces/customer-memory/ui/CustomerMemoryHubTile').then(m => ({ default: m.CustomerMemoryHubTile })));
 const UserDashboardPage = React.lazy(() => import('./storefront/pages/UserDashboardPage').then(m => ({ default: m.UserDashboardPage })));
 const HelpCenterPage = React.lazy(() => import('./storefront/pages/HelpCenterPage').then(m => ({ default: m.HelpCenterPage })));
+import { getSavedSupportPhone } from '../utils/supportChatStore';
 
 import {
   SiteConfig,
@@ -66,6 +69,9 @@ import {
   RotateCcw,
   MessageSquareText,
   Award,
+  CreditCard,
+  Landmark,
+  MapPin,
 } from 'lucide-react';
 import { formatCurrency } from '../utils';
 import {
@@ -140,6 +146,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     }
   };
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
+  const [newsletterSubmitting, setNewsletterSubmitting] = useState(false);
+  const [newsletterFeedback, setNewsletterFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Horizontal product slider tracks
   const sliderRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -161,8 +169,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       question: 'سفارشم کی می‌رسه و هزینه ارسال چقدره؟',
       answer:
         'سفارش‌های تهران اگه تا ساعت ۱۵ ثبت بشن، همون روز یا حداکثر روز کاری بعد با پیک هماهنگ‌شده تحویل می‌شن. بقیه‌ی شهرها ظرف ۲۴ ساعت کاری تحویل پست پیشتاز می‌شن و کد رهگیری پیامک می‌شه (معمولاً ۲ تا ۴ روز کاری بعد می‌رسه).',
-      actionLabel: 'مشاهده شرایط ارسال',
-      onAction: () => openStaticPage('terms'),
+      actionLabel: 'مشاهده شرایط ارسال و قوانین',
+      onAction: () => openStaticPage('faq'),
     },
     {
       id: 'faq-warranty',
@@ -198,13 +206,35 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     },
   ];
 
-  const handleNewsletterSubmit = (e: React.FormEvent) => {
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newsletterEmail.trim();
     if (!trimmed || !trimmed.includes('@')) return;
-    setNewsletterSubscribed(true);
-    setNewsletterEmail('');
-    window.setTimeout(() => setNewsletterSubscribed(false), 5000);
+    setNewsletterSubmitting(true);
+    setNewsletterFeedback(null);
+    try {
+      const res = await fetch('/api/v1/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmed }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNewsletterFeedback({ ok: false, text: json?.error || 'نشانی ایمیل معتبر نیست.' });
+        return;
+      }
+      setNewsletterSubscribed(true);
+      setNewsletterFeedback({ ok: true, text: json?.message || 'ایمیل شما با موفقیت ثبت شد.' });
+      setNewsletterEmail('');
+      window.setTimeout(() => {
+        setNewsletterSubscribed(false);
+        setNewsletterFeedback(null);
+      }, 6000);
+    } catch {
+      setNewsletterFeedback({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setNewsletterSubmitting(false);
+    }
   };
 
   useEffect(() => {
@@ -298,9 +328,62 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       });
   }, []);
 
-  const [blogPosts] = useState<BlogPost[]>(INITIAL_BLOG_POSTS);
+  const [blogPosts, setBlogPosts] = useState<BlogPost[]>(INITIAL_BLOG_POSTS);
   const [staticPages] = useState<StaticPage[]>(INITIAL_STATIC_PAGES);
   const [categoriesList] = useState<CategoryDetail[]>(INITIAL_CATEGORIES);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/documents?kind=article')
+      .then((res) => res.json())
+      .then((res) => {
+        if (!active || !res?.success || !Array.isArray(res.data)) return;
+        const remoteDocs = res.data as UnifiedDocument[];
+        const seenSlugs = new Set<string>();
+        const merged: BlogPost[] = [];
+
+        for (const doc of remoteDocs) {
+          seenSlugs.add(doc.slug);
+          merged.push({
+            id: doc.id,
+            slug: doc.slug,
+            title: doc.title,
+            excerpt: doc.seoDescription || doc.derivedPlainText?.slice(0, 160) || '',
+            content: doc.derivedPlainText || '',
+            author: doc.author || 'گُردیه',
+            category: 'راهنمای خرید',
+            coverImage: doc.coverImage || HOMEPAGE_MEDIA.heroProjector,
+            publishedAt: doc.publishedAt
+              ? new Date(doc.publishedAt).toLocaleDateString('fa-IR')
+              : '۱۴۰۴',
+            readingTimeMinutes: Math.max(2, Math.ceil((doc.derivedPlainText?.length || 500) / 450)),
+            tags: ['تکنولوژی', 'گُردیه'],
+            isAIGenerated: false,
+            delegationMode: 'MANUAL',
+            podcastAudioUrl: doc.podcastAudioUrl,
+            podcastConfig: doc.podcastConfig,
+            coverFrameEnabled: doc.coverFrameEnabled ?? true,
+            coverFrameVariant: doc.coverFrameVariant || 'editorial',
+            coverThemePreset: doc.coverThemePreset || 'botanical-dark',
+          });
+        }
+
+        for (const seed of INITIAL_BLOG_POSTS) {
+          if (!seenSlugs.has(seed.slug)) {
+            seenSlugs.add(seed.slug);
+            merged.push(seed);
+          }
+        }
+
+        if (merged.length > 0) {
+          setBlogPosts(merged);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Modals state
   const [isCustomerMemoryOpen, setIsCustomerMemoryOpen] = useState(false);
@@ -353,7 +436,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   // Mobile Filter Drawer State
   const [isMobileFilterDrawerOpen, setIsMobileFilterDrawerOpen] = useState(false);
-  const [dashboardInitialTab, setDashboardInitialTab] = useState<'orders' | 'chats' | 'profile' | 'privacy'>('orders');
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<'overview' | 'orders' | 'chats' | 'addresses' | 'profile' | 'privacy'>('overview');
 
   const slugify = (text: string) => {
     return text
@@ -389,9 +472,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   };
 
   const openStaticPage = (slug: string) => {
+    const normalized = slug === 'terms' ? 'faq' : slug;
     setSelectedProduct(null);
-    setActiveStaticPageSlug(slug);
-    const target = `/page/${slug}`;
+    setActiveStaticPageSlug(normalized);
+    const target = `/page/${normalized}`;
     if (window.location.pathname !== target) {
       window.history.pushState(null, '', target);
     }
@@ -405,15 +489,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     }
   };
 
-  const navigatePage = (page: StorefrontPage) => {
+  const navigatePage = (page: StorefrontPage, customPath?: string) => {
     setSelectedProduct(null);
     setActiveStaticPageSlug(null);
     setActiveStorePage(page);
-    let path = '/';
-    if (page === 'BLOG') path = '/blog';
-    else if (page === 'HELP_CENTER') path = '/help';
-    else if (page === 'USER_DASHBOARD') path = '/account';
-    else if (page === 'CATALOG') path = '/catalog';
+    let path = customPath || '/';
+    if (!customPath) {
+      if (page === 'BLOG') path = '/blog';
+      else if (page === 'HELP_CENTER') path = '/help';
+      else if (page === 'USER_DASHBOARD') path = '/account';
+      else if (page === 'CATALOG') path = '/catalog';
+    }
 
     if (window.location.pathname !== path) {
       window.history.pushState(null, '', path);
@@ -427,10 +513,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       try {
         const path = decodeURIComponent(window.location.pathname);
 
-        // Static page route: /page/:slug
+        // Static page route: /page/:slug (merge /page/terms -> /page/faq)
         const pageMatch = path.match(/^\/page\/([a-zA-Z0-9_-]+)/);
         if (pageMatch) {
-          const slug = pageMatch[1].toLowerCase();
+          const rawSlug = pageMatch[1].toLowerCase();
+          const slug = rawSlug === 'terms' ? 'faq' : rawSlug;
           setActiveStaticPageSlug(slug);
           setSelectedProduct(null);
           return;
@@ -1060,7 +1147,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         }}
         selectedCategory={filters.selectedCategory}
         storeName={siteConfig?.storeName || 'فروشگاه گُردیه'}
-        isHomeView={activeStorePage === 'HOME' && !selectedProduct}
+        isHomeView={activeStorePage === 'HOME' && !selectedProduct && !activeStaticPageSlug}
       />
 
       {/* Mega Menu Popover */}
@@ -1118,6 +1205,18 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               onSelectProduct={handleOpenProduct}
             />
           </React.Suspense>
+        ) : activeStaticPageSlug ? (
+          <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری برگه..." />}>
+            <StaticPageView
+              isOpen={true}
+              pageSlug={activeStaticPageSlug}
+              pages={staticPages}
+              onSelectPage={(slug) => openStaticPage(slug)}
+              onClose={closeStaticPage}
+              trustLicenses={siteConfig.trustLicenses}
+              siteConfig={siteConfig}
+            />
+          </React.Suspense>
         ) : (
           <>
             {/* VIEW A: USER DASHBOARD (Layout Spec T6) */}
@@ -1155,49 +1254,89 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </React.Suspense>
             )}
 
-        {/* VIEW D: CATEGORY LISTING / CATALOG (Layout Spec T2) */}
+        {/* VIEW D: CATEGORY LISTING / CATALOG (Digikala Archive Structure in Gordiyeh Theme) */}
         {activeStorePage === 'CATALOG' && (
           <div className="space-y-6">
-            {/* Top Bar: Breadcrumb + H1 + Results count */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-[var(--border-color)]">
-              <div className="space-y-1">
-                <nav className="text-xs text-[var(--text-muted)] flex items-center gap-1.5" aria-label="Breadcrumb">
-                  <button onClick={() => navigatePage('HOME')} className="hover:text-[var(--text-main)] cursor-pointer">خانه</button>
-                  <span>/</span>
-                  <span className="text-[var(--text-main)] font-semibold">
-                    {filters.selectedCategory === 'ALL' ? 'همه کالاها' : filters.selectedCategory}
-                  </span>
-                  {filters.selectedSubCategory && (
-                    <>
-                      <span>/</span>
-                      <span className="text-[var(--text-muted)]">{filters.selectedSubCategory}</span>
-                    </>
+            {/* Archive Hero Identity Banner */}
+            <header className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1.5">
+                  <nav className="text-xs text-[var(--text-muted)] flex items-center gap-1.5" aria-label="Breadcrumb">
+                    <button type="button" onClick={() => navigatePage('HOME')} className="hover:text-[var(--text-main)] cursor-pointer">
+                      فروشگاه گُردیه
+                    </button>
+                    <span>/</span>
+                    <span className="text-[var(--text-main)] font-semibold">
+                      {filters.selectedCategory === 'ALL' ? 'همه کالاها' : filters.selectedCategory}
+                    </span>
+                    {filters.selectedSubCategory && (
+                      <>
+                        <span>/</span>
+                        <span className="text-[var(--accent-primary)] font-semibold">{filters.selectedSubCategory}</span>
+                      </>
+                    )}
+                  </nav>
+                  <h1 className="text-[19px] sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
+                    {filters.selectedCategory === 'ALL' ? 'همه‌ی محصول‌های گُردیه' : filters.selectedCategory}
+                  </h1>
+                  {currentCategoryDetail?.introText && (
+                    <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] max-w-3xl leading-[1.8] line-clamp-2">
+                      {currentCategoryDetail.introText}
+                    </p>
                   )}
-                </nav>
-                <h1 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                  {filters.selectedCategory === 'ALL' ? 'همه‌ی محصول‌های گُردیه' : filters.selectedCategory}
-                </h1>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-primary)] text-xs font-bold tabular-nums">
+                    {filteredProducts.length} کالای آماده بررسی
+                  </span>
+                </div>
               </div>
 
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                  {filteredProducts.length} محصول پیدا شد
-                </span>
-                <button
-                  onClick={() => setIsMobileFilterDrawerOpen(true)}
-                  className="lg:hidden px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Filter className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span>فیلترها ({activeFiltersCount})</span>
-                </button>
-              </div>
-            </div>
+              {/* Subcategory Quick Selector Strip */}
+              {currentCategoryDetail && currentCategoryDetail.subcategories.length > 0 && (
+                <div className="flex items-center gap-2 pt-3 border-t border-[var(--border-color)] overflow-x-auto scrollbar-none">
+                  <button
+                    type="button"
+                    onClick={() => setFilters(prev => ({ ...prev, selectedSubCategory: undefined }))}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                      !filters.selectedSubCategory
+                        ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                        : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:text-[var(--text-main)]'
+                    }`}
+                  >
+                    همه زیرشاخه‌ها
+                  </button>
+                  {currentCategoryDetail.subcategories.map((sub, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() =>
+                        setFilters(prev => ({
+                          ...prev,
+                          selectedSubCategory: prev.selectedSubCategory === sub ? undefined : sub,
+                        }))
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium shrink-0 cursor-pointer transition-colors ${
+                        filters.selectedSubCategory === sub
+                          ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:border-[var(--border-active)]'
+                      }`}
+                    >
+                      {sub}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </header>
 
-            {/* Sort Bar */}
+            {/* Sort Bar (Single-Row Filter Button + Dropdown Sort on Mobile) */}
             <ProductSortBar
               currentSort={sortOption}
               onSortChange={setSortOption}
               totalCount={filteredProducts.length}
+              onOpenMobileFilters={() => setIsMobileFilterDrawerOpen(true)}
+              activeFiltersCount={activeFiltersCount}
             />
 
             {/* 12-Column Grid: 3 cols Sidebar (right), 9 cols Product Grid (left) */}
@@ -1237,6 +1376,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         currency={currency}
                         onSelectProduct={handleOpenProduct}
                         onAddToCart={(p) => handleAddToCart(p, 1)}
+                        isInCompare={compareList.some(cp => cp.id === product.id)}
+                        onToggleCompare={handleToggleCompare}
                       />
                     ))}
                   </div>
@@ -1507,6 +1648,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         currency={currency}
                         onSelectProduct={handleOpenProduct}
                         onAddToCart={(p) => handleAddToCart(p, 1)}
+                        isInCompare={compareList.some(cp => cp.id === product.id)}
+                        onToggleCompare={handleToggleCompare}
                       />
                     </div>
                   ))}
@@ -1629,6 +1772,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         currency={currency}
                         onSelectProduct={handleOpenProduct}
                         onAddToCart={(p) => handleAddToCart(p, 1)}
+                        isInCompare={compareList.some(cp => cp.id === product.id)}
+                        onToggleCompare={handleToggleCompare}
                       />
                     </div>
                   ))}
@@ -1744,6 +1889,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         currency={currency}
                         onSelectProduct={handleOpenProduct}
                         onAddToCart={(p) => handleAddToCart(p, 1)}
+                        isInCompare={compareList.some(cp => cp.id === product.id)}
+                        onToggleCompare={handleToggleCompare}
                       />
                     </div>
                   ))}
@@ -1784,32 +1931,37 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       href={`/blog/${post.slug}`}
                       onClick={(e) => {
                         e.preventDefault();
-                        navigatePage('BLOG');
+                        navigatePage('BLOG', `/blog/${post.slug}`);
                       }}
                       className="rounded-2xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between group cursor-pointer"
                     >
                       <div>
-                        {/* Featured Cover Image (عکس شاخص مقاله) */}
-                        <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-card)]">
-                          <img
-                            src={post.coverImage || fallbackCover}
+                        {/* Featured Cover Frame (امضای ظریف گُردیه روی تصویر مقاله) */}
+                        <div className="p-2 pb-0">
+                          <GordiyehCoverFrame
+                            imageUrl={post.coverImage || fallbackCover}
                             alt={post.title}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const img = e.currentTarget;
-                              if (img.src !== fallbackCover) img.src = fallbackCover;
-                            }}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent pointer-events-none" />
-                          <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[var(--bg-glass)] backdrop-blur-md border border-[var(--border-color)] text-[11px] font-bold text-[var(--accent-text)]">
-                            {post.category}
-                          </span>
-                          <span className="absolute bottom-2.5 left-3 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[10px] font-medium tabular-nums">
-                            <Clock className="w-3 h-3" aria-hidden="true" />
-                            <span>{post.readingTimeMinutes || 4} دقیقه مطالعه</span>
-                          </span>
+                            category={post.category}
+                            title={post.title}
+                            enabled={post.coverFrameEnabled ?? true}
+                            variant={post.coverFrameVariant || 'editorial'}
+                            themePreset={post.coverThemePreset || 'emerald-studio'}
+                            compact
+                            showTitleOverlay={false}
+                            aspectClassName="aspect-[16/9]"
+                            className="rounded-xl"
+                          >
+                            {(post.podcastAudioUrl || post.podcastConfig) && (
+                              <span className="pointer-events-none absolute bottom-3 right-3.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0E1E17]/80 backdrop-blur-sm text-[#F7F3EA] text-[10px] font-bold">
+                                <Headphones className="w-3 h-3 text-[#6EE7B7]" aria-hidden="true" />
+                                <span>پادکست</span>
+                              </span>
+                            )}
+                            <span className="pointer-events-none absolute top-3 left-3.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[10px] font-medium tabular-nums">
+                              <Clock className="w-3 h-3" aria-hidden="true" />
+                              <span>{post.readingTimeMinutes || 4} دقیقه</span>
+                            </span>
+                          </GordiyehCoverFrame>
                         </div>
 
                         <div className="p-5 pb-3 space-y-2">
@@ -2090,15 +2242,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
                 <div className="flex items-center gap-3 shrink-0">
                   <a
-                    href="/page/contact"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('contact');
-                    }}
+                    href="tel:0998106210"
                     className="px-4 py-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] text-xs font-bold inline-flex items-center gap-2 transition-colors tabular-nums"
                   >
                     <Phone className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
-                    <span>۰۲۱-۸۸۲۹۹۰۴۰</span>
+                    <span>۰۹۹۸۱۰۶۲۱۰</span>
                   </a>
                   <button
                     type="button"
@@ -2118,34 +2266,34 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       </main>
 
       {/* 3. GORDIYEH FOOTER */}
-      <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)] mt-14 pt-10 pb-20 md:pb-10 text-[var(--text-muted)] text-xs transition-colors">
+      <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)] mt-14 pt-10 pb-16 md:pb-5 text-[var(--text-muted)] text-xs transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-          {/* Top Newsletter / Offers Banner — Focused Explicit 2-Column Split (Right: Copy, Left: Form) */}
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-5 py-4 sm:px-7 sm:py-5 grid grid-cols-1 lg:grid-cols-2 items-center gap-4 lg:gap-8 shadow-sm">
-            {/* Right Column (RTL start): Compact badge + single-line title + short subtitle */}
-            <div className="flex items-center gap-3.5 min-w-0 justify-self-start w-full">
+          {/* Top Newsletter / Offers Banner — Centered Balanced 2-Column Group */}
+          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-5 py-4 sm:px-7 sm:py-5 flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-10 shadow-sm">
+            {/* Right Column (RTL start): Compact badge + centered title + subtitle */}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 min-w-0 w-full lg:w-auto text-center">
               <div className="relative w-11 h-11 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)] flex items-center justify-center text-[var(--accent-text)] shrink-0">
                 <Mail className="w-5 h-5" />
                 <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] flex items-center justify-center shadow-xs">
                   <Bell className="w-2.5 h-2.5" />
                 </span>
               </div>
-              <div className="min-w-0">
-                <h4 className="text-sm sm:text-base font-bold text-[var(--text-main)] leading-[1.5] truncate">
+              <div className="min-w-0 text-center">
+                <h4 className="text-sm sm:text-base font-bold text-[var(--text-main)] leading-[1.5] text-center">
                   با جدیدترین <span className="text-[var(--accent-text)]">تخفیف‌ها</span>، اول باخبر شوید!
                 </h4>
-                <p className="text-xs text-[var(--text-secondary)] leading-[1.8] truncate">
+                <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
                   اطلاع از پیشنهادهای ویژه و کالاهای جدید بدون ایمیل اضافی.
                 </p>
               </div>
             </div>
 
-            {/* Left Column (RTL end): Compact pill input + CTA anchored opposite side */}
-            <div className="w-full lg:max-w-[380px] lg:justify-self-end">
+            {/* Left Column (RTL end): Compact pill input + CTA centered alongside copy */}
+            <div className="w-full max-w-[390px] lg:w-[380px] shrink-0 space-y-1.5">
               {newsletterSubscribed ? (
                 <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>ایمیل شما با موفقیت ثبت شد.</span>
+                  <span>{newsletterFeedback?.text || 'ایمیل شما با موفقیت ثبت شد.'}</span>
                 </div>
               ) : (
                 <form
@@ -2167,40 +2315,49 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </div>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    disabled={newsletterSubmitting}
+                    className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
-                    عضویت
+                    {newsletterSubmitting ? 'در حال ثبت...' : 'عضویت'}
                   </button>
                 </form>
+              )}
+              {newsletterFeedback && !newsletterFeedback.ok && (
+                <div className="text-[11px] text-rose-500 font-bold text-center px-2">
+                  {newsletterFeedback.text}
+                </div>
               )}
             </div>
           </div>
 
           {/* Main 4-Column Structural Grid with Subtle Hairline Dividers */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-0 lg:divide-x lg:divide-x-reverse lg:divide-[var(--border-color)] items-start">
-            {/* Col 1 (RTL rightmost): Brand Identity + Prominent Enlarged Logo + Description */}
+            {/* Col 1 (RTL rightmost): Brand Identity + Prominent Logo + Centered Description */}
             <div className="lg:pl-7 space-y-5">
-              <div className="w-full flex items-center justify-center gap-4">
+              <div className="w-full flex items-end justify-center gap-3.5">
                 <img
                   src={GORDIYEH_BRAND.logoAsset}
                   alt={GORDIYEH_BRAND.nameFa}
-                  className="h-20 sm:h-24 max-w-full w-auto object-contain gordiyeh-footer-logo shrink-0"
+                  className="h-16 sm:h-20 max-w-full w-auto object-contain gordiyeh-footer-logo shrink-0"
                 />
-                <div className="text-center">
-                  <span className="tracking-wide text-xl font-bold text-[var(--text-main)] block leading-[1.3]">
+                <div className="flex flex-col items-center text-center leading-none pb-1">
+                  <span className="text-xl font-bold text-[var(--text-main)] block leading-[1.2] text-center">
                     گُردیه
                   </span>
-                  <span className="text-[11px] tracking-[0.26em] text-[var(--text-muted)] font-mono block mt-1.5">
+                  <span
+                    dir="ltr"
+                    className="text-[11px] tracking-[0.26em] pl-[0.26em] text-[var(--text-muted)] font-mono block mt-1 text-center"
+                  >
                     GORDIYEH
                   </span>
                 </div>
               </div>
 
-              <div className="space-y-2 pt-1 border-t border-[var(--border-color)]/60">
-                <div className="text-[13px] font-bold text-[var(--text-main)] leading-[1.7]">
+              <div className="space-y-2 pt-2.5 border-t border-[var(--border-color)]/60 text-center flex flex-col items-center">
+                <div className="text-[13px] font-bold text-[var(--text-main)] leading-[1.7] text-center">
                   فروشگاه گجت‌های کاربردی برای خونه، سفر و باشگاه
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
+                <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
                   ما اینجا هستیم تا با معرفی محصولات کاربردی و توضیح صادقانه، زندگی روزمره‌تون رو ساده‌تر کنیم.
                 </p>
               </div>
@@ -2306,19 +2463,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </li>
                 <li>
                   <a
-                    href="/page/terms"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('terms');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>شرایط ارسال و تحویل</span>
-                  </a>
-                </li>
-                <li>
-                  <a
                     href="/page/faq"
                     onClick={(e) => {
                       e.preventDefault();
@@ -2327,7 +2471,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
                   >
                     <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>سوالات متداول و تست کالا</span>
+                    <span>قوانین خرید و سوالات متداول</span>
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/page/privacy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openStaticPage('privacy');
+                    }}
+                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>حریم خصوصی و امنیت اطلاعات</span>
                   </a>
                 </li>
                 <li>
@@ -2373,25 +2530,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </ul>
             </div>
 
-            {/* Col 4 (RTL leftmost): Follow Us + Social Squares + Safe Purchase Card */}
-            <div className="lg:pr-7 space-y-4">
-              <div className="space-y-1">
-                <h5 className="font-bold text-sm text-[var(--text-main)]">ما را دنبال کنید</h5>
+            {/* Col 4 (RTL leftmost): Follow Us + Direct Call/Email/Social Buttons + Safe Purchase Card */}
+            <div className="lg:pr-7 space-y-4 flex flex-col items-center text-center">
+              <div className="space-y-1.5 text-center">
+                <h5 className="font-bold text-sm text-[var(--text-main)]">ارتباط مستقیم و شبکه‌های اجتماعی</h5>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  در شبکه‌های اجتماعی همراه ما باشید (@gordiyeh_gadgets)
+                  شبکه‌های اجتماعی: <span className="font-bold text-[var(--accent-text)]">به‌زودی (Coming Soon)</span>
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] leading-[1.7]">
+                  تهران، بلوار کشاورز، خیابان وصال شیرازی
                 </p>
               </div>
 
-              {/* 4 Social / Contact Icon Buttons */}
-              <div className="flex items-center gap-2.5">
+              {/* Direct Call, Video Guides, Instagram & Telegram Buttons */}
+              <div className="flex items-center justify-center gap-2.5">
                 <a
-                  href="/page/contact"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    openStaticPage('contact');
-                  }}
-                  aria-label="تماس تلفنی پشتیبانی"
-                  title="۰۲۱-۸۸۲۹۹۰۴۰"
+                  href="tel:0998106210"
+                  aria-label="تماس تلفنی با گُردیه: ۰۹۹۸۱۰۶۲۱۰"
+                  title="تماس تلفنی: ۰۹۹۸۱۰۶۲۱۰"
                   className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
                 >
                   <Phone className="w-4 h-4" />
@@ -2409,25 +2565,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   <Youtube className="w-4 h-4" />
                 </a>
                 <a
-                  href="/page/contact"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    openStaticPage('contact');
-                  }}
-                  aria-label="اینستاگرام گُردیه"
-                  title="@gordiyeh_gadgets"
-                  className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
+                  href="https://instagram.com/gordiyeh_gadgets"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="اینستاگرام گُردیه (به‌زودی)"
+                  title="اینستاگرام گُردیه (به‌زودی)"
+                  className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors relative"
                 >
                   <Instagram className="w-4 h-4" />
                 </a>
                 <a
-                  href="/page/contact"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    openStaticPage('contact');
-                  }}
-                  aria-label="تلگرام پشتیبانی"
-                  title="پشتیبانی تلگرام گُردیه"
+                  href="https://t.me/gordiyeh_gadgets"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="تلگرام گُردیه (به‌زودی)"
+                  title="تلگرام گُردیه (به‌زودی)"
                   className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
                 >
                   <Send className="w-4 h-4" />
@@ -2438,12 +2590,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCustomerMemoryOpen(true)}
-                className="w-full text-right p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] flex items-center gap-3 transition-colors cursor-pointer group"
+                className="w-full max-w-[280px] mx-auto text-center p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] flex items-center justify-center gap-3 transition-colors cursor-pointer group"
               >
                 <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="text-right">
                   <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors">
                     خرید امن و مطمئن
                   </div>
@@ -2455,10 +2607,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </div>
           </div>
 
-          {/* Bottom Bar: Portrait E-Namad-Style Trust & Payment Seals & Copyright */}
-          <div className="pt-6 pb-4 md:pb-2 border-t border-[var(--border-color)] flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-[var(--text-muted)] sm:pl-28">
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-              {/* Dedicated Footer Licenses Section Link -> /page/licenses (noindex, nofollow) */}
+          {/* Bottom Bar: Unified Theme-Aware Trust & Payment Tiles + Clean Contact & Copyright */}
+          <div className="pt-7 border-t border-[var(--border-color)] flex flex-col gap-4 text-[11px] text-[var(--text-muted)]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
               <a
                 href="/page/licenses"
                 rel="nofollow"
@@ -2468,17 +2619,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 }}
                 title="مشاهده برگه مجوزها و نمادهای اعتماد (اینماد و زرین‌پال)"
                 aria-label="مجوزها و نمادهای اعتماد گُردیه"
-                className="h-[92px] min-w-[116px] px-3 py-2 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-sm flex flex-col items-center justify-center gap-1 text-center group"
+                className="flex items-center justify-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)]/70 hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
-                <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
-                  <Award className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                  <Award className="w-[18px] h-[18px]" />
                 </div>
-                <span className="text-[11px] font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] leading-tight">
-                  مجوزها و نمادها
-                </span>
-                <span className="text-[9.5px] text-[var(--text-muted)] leading-none">
-                  اینماد • زرین‌پال
-                </span>
+                <div className="min-w-0 text-center">
+                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
+                    مجوزها و نمادها
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
+                    اینماد • زرین‌پال
+                  </div>
+                </div>
               </a>
 
               <a
@@ -2487,15 +2640,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 rel="noopener noreferrer"
                 title="درگاه پرداخت الکترونیک شاپرک"
                 aria-label="درگاه شاپرک"
-                className="inline-block rounded-2xl overflow-hidden hover:-translate-y-0.5 hover:shadow-md transition-all shadow-sm bg-white p-0.5 border border-[var(--border-color)]"
+                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
-                <img
-                  src="/assets/payments/shaparak.svg"
-                  alt="درگاه شاپرک"
-                  width={76}
-                  height={92}
-                  className="h-[88px] w-auto block"
-                />
+                <div className="w-9 h-9 rounded-xl bg-sky-500/12 border border-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-[18px] h-[18px]" />
+                </div>
+                <div className="min-w-0 text-right">
+                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
+                    درگاه شاپرک
+                  </div>
+                  <div className="text-[10px] font-mono tracking-wider text-[var(--text-muted)] truncate mt-0.5">
+                    SHAPARAK
+                  </div>
+                </div>
               </a>
 
               <a
@@ -2504,41 +2661,67 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 rel="noopener noreferrer"
                 title="شبکه پرداخت شتاب بانکی"
                 aria-label="شتاب"
-                className="inline-block rounded-2xl overflow-hidden hover:-translate-y-0.5 hover:shadow-md transition-all shadow-sm bg-white p-0.5 border border-[var(--border-color)]"
+                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
-                <img
-                  src="/assets/payments/shetab.svg"
-                  alt="شتاب"
-                  width={76}
-                  height={92}
-                  className="h-[88px] w-auto block"
-                />
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/12 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <CreditCard className="w-[18px] h-[18px]" />
+                </div>
+                <div className="min-w-0 text-right">
+                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
+                    شبکه شتاب
+                  </div>
+                  <div className="text-[10px] font-mono tracking-wider text-[var(--text-muted)] truncate mt-0.5">
+                    SHETAB
+                  </div>
+                </div>
               </a>
 
               <a
-                href="/page/terms"
+                href="/page/faq"
                 onClick={(e) => {
                   e.preventDefault();
-                  openStaticPage('terms');
+                  openStaticPage('faq');
                 }}
                 title="شرایط پرداخت کارت‌به‌کارت امن گُردیه"
                 aria-label="کارت‌به‌کارت امن"
-                className="inline-block rounded-2xl overflow-hidden hover:-translate-y-0.5 hover:shadow-md transition-all shadow-sm bg-white p-0.5 border border-[var(--border-color)]"
+                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
-                <img
-                  src="/assets/payments/card-to-card.svg"
-                  alt="کارت‌به‌کارت امن"
-                  width={76}
-                  height={92}
-                  className="h-[88px] w-auto block"
-                />
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/12 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Landmark className="w-[18px] h-[18px]" />
+                </div>
+                <div className="min-w-0 text-right">
+                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
+                    کارت‌به‌کارت امن
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
+                    تأیید و پیگیری آنی
+                  </div>
+                </div>
               </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-center sm:text-left tabular-nums">
-              <span>تلفن: ۰۲۱-۸۸۲۹۹۰۴۰ (شنبه تا چهارشنبه ۹ تا ۱۹)</span>
-              <span className="hidden sm:inline opacity-40">|</span>
-              <span>کلیه حقوق این سایت متعلق به فروشگاه گُردیه است.</span>
+            <div
+              data-gordiyeh-footer-contact-bar
+              className="pt-4 border-t border-[var(--border-color)]/60 flex flex-col md:flex-row items-center justify-between gap-2.5 text-[11px]"
+            >
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-4 gap-y-1.5 tabular-nums">
+                <a
+                  href="tel:0998106210"
+                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-main)] hover:text-[var(--accent-text)] transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span>تلفن: ۰۹۹۸۱۰۶۲۱۰</span>
+                </a>
+                <span className="hidden sm:inline opacity-35">•</span>
+                <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                  <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span>تهران، بلوار کشاورز، خیابان وصال شیرازی</span>
+                </span>
+              </div>
+
+              <span className="text-[var(--text-muted)] text-center md:text-left">
+                کلیه حقوق این سایت متعلق به فروشگاه گُردیه است.
+              </span>
             </div>
           </div>
         </div>
@@ -2584,20 +2767,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         </React.Suspense>
       )}
 
-      {/* Static Pages Modal */}
-      {activeStaticPageSlug && (
-        <React.Suspense fallback={null}>
-          <StaticPagesModal
-            isOpen={!!activeStaticPageSlug}
-            pageSlug={activeStaticPageSlug || 'about-us'}
-            pages={staticPages}
-            onSelectPage={(slug) => openStaticPage(slug)}
-            onClose={closeStaticPage}
-            trustLicenses={siteConfig.trustLicenses}
-          />
-        </React.Suspense>
-      )}
-
       {/* Customer Memory & Privacy Hub */}
       {isCustomerMemoryOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in">
@@ -2605,7 +2774,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             <PieceErrorBoundary pieceId="piece_customer_memory" pieceName="مرکز کنترل حریم خصوصی و حافظه مشتری">
               <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری مرکز حریم خصوصی..." />}>
                 <CustomerMemoryHubTile
-                  customerId="cust_guest_me"
+                  customerId={getSavedSupportPhone() ? `cust_${getSavedSupportPhone()}` : 'cust_guest_me'}
                   onClose={() => setIsCustomerMemoryOpen(false)}
                 />
               </React.Suspense>

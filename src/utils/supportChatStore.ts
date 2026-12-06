@@ -632,9 +632,7 @@ export function createFreshSession(
   const needsPreferredName = !preferredName;
 
   const welcomeText = needsPreferredName
-    ? `سلام! خیلی خوش اومدید به گُردیه.\nنام کاربری شما شماره موبایل ${toPersianDigits(
-        normalized
-      )} هست و تمام گفتگوها و پیگیری‌هاتون همینجا با امنیت کامل ذخیره می‌شه.\nدوست دارید چی صداتون کنم؟`
+    ? `سلام! خیلی خوش اومدید به گُردیه.\nدوست دارید چی صداتون کنم؟`
     : `سلام ${preferredName} عزیز! خوش برگشتید.\nهر سؤالی درباره محصولات، انتخاب هدیه یا وضعیت سفارشتون دارید بپرسید، یا با تایپ «/» لیست درخواست‌ها رو باز کنید.`;
 
   return {
@@ -878,36 +876,14 @@ export async function processConversationalTurn(
     const cleanName = nameResult.name;
     const updatedAccount = await updateCustomerPreferredName(phone, cleanName);
     const alreadyVerified = Boolean(updatedAccount?.isVerified || cachedAccount?.isVerified);
-
-    if (alreadyVerified) {
-      const onboardedBotMessage: SupportChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: `خوشبختم ${cleanName} عزیز! اسمتون توی حساب کاربری تاییدشده‌ی شما (نام کاربری: ${toPersianDigits(
-          phone
-        )}) ثبت شد.\nچطور می‌تونم کمکتون کنم؟ هر سؤالی دارید بپرسید یا با تایپ «/» لیست درخواست‌ها رو باز کنید.`,
-        timestamp: timeStr,
-        createdAt: nowIso,
-      };
-
-      return {
-        updatedSession: {
-          ...session,
-          customerName: cleanName,
-          flowState: { flow: null, step: 0, data: {} },
-          updatedAt: nowIso,
-          messages: [...session.messages, userMessage, onboardedBotMessage],
-        },
-      };
+    if (!alreadyVerified) {
+      void optOutToOneYearGuest(phone);
     }
 
-    const expiryDateFa = formatPersianDate(updatedAccount?.expiresAt || cachedAccount?.expiresAt);
-    const offerOtpMessage: SupportChatMessage = {
+    const onboardedBotMessage: SupportChatMessage = {
       id: `bot_${Date.now()}`,
       sender: 'bot',
-      text: `خوشبختم ${cleanName} عزیز! نام کاربری شما همین شماره موبایلتون (${toPersianDigits(
-        phone
-      )}) در نظر گرفته شده.\nاگر مایلید همین الان یک کد تایید پیامکی براتون ارسال بشه تا حساب کاربری دائمی براتون ساخته بشه، کافیه بنویسید «بله / کد بفرست».\nاگر هم الان نمی‌خواهید، هیچ مشکلی نیست؛ اطلاعات شماره و اسم شما تا یک سال (تا ${expiryDateFa}) با امنیت کامل محفوظ می‌مونه.`,
+      text: `خوشبختم ${cleanName} عزیز! خیلی خوش اومدید به گُردیه.\nچطور می‌تونم کمکتون کنم؟ هر سؤالی درباره محصولات یا پیگیری سفارش دارید بپرسید، یا با تایپ «/» لیست درخواست‌ها رو باز کنید.`,
       timestamp: timeStr,
       createdAt: nowIso,
     };
@@ -916,109 +892,26 @@ export async function processConversationalTurn(
       updatedSession: {
         ...session,
         customerName: cleanName,
-        flowState: { flow: 'OFFER_OTP_ACCOUNT', step: 1, data: {} },
+        flowState: { flow: null, step: 0, data: {} },
         updatedAt: nowIso,
-        messages: [...session.messages, userMessage, offerOtpMessage],
+        messages: [...session.messages, userMessage, onboardedBotMessage],
       },
     };
   }
 
-  // 2.5 Optional SMS OTP Account Creation Offer
+  // 2.5 Legacy OTP Account Prompt Recovery (falls through cleanly to chat)
   if (!matchedCmd && session.flowState?.flow === 'OFFER_OTP_ACCOUNT') {
-    const lower = stripChatMarkdown(text).trim().toLowerCase();
-    const wantsOtp =
-      /^(بله|آره|اره|اوکی|باشه|حتما|حتماً|ok|yes)$/i.test(lower) ||
-      /(بفرست|ارسال|کد تایید|کد رو|کدو|تایید پیامکی|بساز|حساب بساز|می‌خوام|میخوام)/.test(lower);
-    const declinesOtp =
-      /^(نه|خیر|no)$/i.test(lower) ||
-      /(نمی‌خوام|نمیخوام|لازم نیست|بی‌خیال|بیخیال|بعدا|بعداً|فعلا نه|فعلاً نه|مهمان|نگهدار)/.test(
-        lower
-      );
-
-    if (wantsOtp && !declinesOtp) {
-      const otpRes = await requestOtpCode(phone);
-      if (otpRes.ok) {
-        const askCodeMsg: SupportChatMessage = {
-          id: `bot_${Date.now()}`,
-          sender: 'bot',
-          text: `کد تایید پیامکی به شماره ${toPersianDigits(
-            phone
-          )} ارسال شد. لطفاً کد ۶ رقمی دریافتی رو بنویسید تا حسابتون تایید و دائمی بشه (برای انصراف کافیه بنویسید «انصراف»).`,
-          timestamp: timeStr,
-          createdAt: nowIso,
-        };
-        return {
-          updatedSession: {
-            ...session,
-            flowState: { flow: 'OTP_VERIFY', step: 1, data: {} },
-            updatedAt: nowIso,
-            messages: [...session.messages, userMessage, askCodeMsg],
-          },
-        };
-      }
-
-      const retained = await optOutToOneYearGuest(phone);
-      const expiryDateFa = formatPersianDate(retained?.expiresAt || cachedAccount?.expiresAt);
-      const unavailableMsg: SupportChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text:
-          otpRes.code === 'SMS_PROVIDER_NOT_CONFIGURED'
-            ? `در حال حاضر درگاه ارسال پیامک سایت از پنل مدیریت متصل نشده؛ اما نگران نباشید! نام کاربری (${toPersianDigits(
-                phone
-              )}) و اسم شما تا یک سال (تا ${expiryDateFa}) با امنیت کامل محفوظ می‌مونه.\nچطور می‌تونم کمکتون کنم؟`
-            : `${otpRes.error || 'ارسال پیامک در این لحظه انجام نشد.'}\nاطلاعات شماره و اسم شما تا یک سال (تا ${expiryDateFa}) محفوظ می‌مونه و هر زمان خواستید می‌تونید از پنل کاربری تاییدش کنید. چطور می‌تونم کمکتون کنم؟`,
-        timestamp: timeStr,
-        createdAt: nowIso,
-      };
-      return {
-        updatedSession: {
-          ...session,
-          flowState: { flow: null, step: 0, data: {} },
-          updatedAt: nowIso,
-          messages: [...session.messages, userMessage, unavailableMsg],
-        },
-      };
-    }
-
-    if (declinesOtp) {
-      const retained = await optOutToOneYearGuest(phone);
-      const expiryDateFa = formatPersianDate(retained?.expiresAt || cachedAccount?.expiresAt);
-      const guestConfirmedMsg: SupportChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: `باشه ${
-          effectivePreferredName || 'دوست'
-        } عزیز، هیچ مشکلی نیست! اطلاعات شماره موبایل (${toPersianDigits(
-          phone
-        )}) و اسمتون تا یک سال (تا ${expiryDateFa}) محفوظ می‌مونه و هر زمان مایل بودید می‌تونید از بخش مشخصات پنل کاربری با پیامک دائمی‌اش کنید.\nالان چطور می‌تونم کمکتون کنم؟`,
-        timestamp: timeStr,
-        createdAt: nowIso,
-      };
-      return {
-        updatedSession: {
-          ...session,
-          flowState: { flow: null, step: 0, data: {} },
-          updatedAt: nowIso,
-          messages: [...session.messages, userMessage, guestConfirmedMsg],
-        },
-      };
-    }
-
-    // If user immediately asks another question instead of answering OTP prompt, keep 1-year retention non-blockingly and continue to Gemini!
     void optOutToOneYearGuest(phone);
   }
 
-  // 2.6 SMS OTP Verification Step
+  // 2.6 SMS OTP Verification Step (if started explicitly)
   if (!matchedCmd && session.flowState?.flow === 'OTP_VERIFY') {
     const cleanLower = stripChatMarkdown(text).trim().toLowerCase();
     if (/^(انصراف|لغو|نه|خیر|بیخیال|بی‌خیال|بعدا|بعداً)/.test(cleanLower)) {
-      const retained = await optOutToOneYearGuest(phone);
-      const expiryDateFa = formatPersianDate(retained?.expiresAt || cachedAccount?.expiresAt);
       const cancelMsg: SupportChatMessage = {
         id: `bot_${Date.now()}`,
         sender: 'bot',
-        text: `تایید پیامکی متوقف شد؛ اطلاعات شماره و اسمتون تا یک سال (تا ${expiryDateFa}) محفوظ می‌مونه. چطور می‌تونم کمکتون کنم؟`,
+        text: 'تایید پیامکی لغو شد. چطور می‌تونم کمکتون کنم؟',
         timestamp: timeStr,
         createdAt: nowIso,
       };
@@ -1032,26 +925,6 @@ export async function processConversationalTurn(
       };
     }
 
-    if (/(ارسال مجدد|دوباره بفرست|کد نیومد)/.test(cleanLower)) {
-      const resend = await requestOtpCode(phone);
-      const resendMsg: SupportChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: resend.ok
-          ? `کد تایید جدید به شماره ${toPersianDigits(phone)} ارسال شد. لطفاً کد را بنویسید:`
-          : resend.error || 'ارسال مجدد کد انجام نشد. کمی بعد دوباره امتحان کنید.',
-        timestamp: timeStr,
-        createdAt: nowIso,
-      };
-      return {
-        updatedSession: {
-          ...session,
-          updatedAt: nowIso,
-          messages: [...session.messages, userMessage, resendMsg],
-        },
-      };
-    }
-
     const codeDigits = normalizeDigits(text).replace(/\D/g, '');
     if (/^\d{4,8}$/.test(codeDigits)) {
       const verifyRes = await verifyOtpCode(phone, codeDigits);
@@ -1059,11 +932,7 @@ export async function processConversationalTurn(
         const verifiedMsg: SupportChatMessage = {
           id: `bot_${Date.now()}`,
           sender: 'bot',
-          text: `عالیه ${
-            effectivePreferredName || 'دوست'
-          } عزیز! حساب کاربری شما با نام کاربری ${toPersianDigits(
-            phone
-          )} با موفقیت تایید و دائمی شد.\nحالا چطور می‌تونم کمکتون کنم؟ می‌تونید سؤالتون رو بپرسید یا با «/» لیست درخواست‌ها رو باز کنید.`,
+          text: `عالیه ${effectivePreferredName || 'دوست'} عزیز! شماره شما با موفقیت تایید شد.\nحالا چطور می‌تونم کمکتون کنم؟`,
           timestamp: timeStr,
           createdAt: nowIso,
         };
@@ -1089,26 +958,6 @@ export async function processConversationalTurn(
           ...session,
           updatedAt: nowIso,
           messages: [...session.messages, userMessage, wrongCodeMsg],
-        },
-      };
-    }
-
-    // If user typed something unrelated while in OTP_VERIFY, remind or let slash commands escape
-    if (text.length > 15 && !/\d{4,8}/.test(normalizeDigits(text))) {
-      void optOutToOneYearGuest(phone);
-    } else {
-      const askDigitsMsg: SupportChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: 'لطفاً کد ۶ رقمی پیامک‌شده را به عدد وارد کنید (یا برای ادامه بدون تایید پیامکی بنویسید «انصراف»).',
-        timestamp: timeStr,
-        createdAt: nowIso,
-      };
-      return {
-        updatedSession: {
-          ...session,
-          updatedAt: nowIso,
-          messages: [...session.messages, userMessage, askDigitsMsg],
         },
       };
     }

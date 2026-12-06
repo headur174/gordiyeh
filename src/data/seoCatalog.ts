@@ -46,11 +46,12 @@ export interface SeoArticle {
 }
 
 export interface SeoStaticPage {
-  slug: 'about-us' | 'terms' | 'faq' | 'contact' | 'privacy';
+  slug: 'about-us' | 'faq' | 'contact' | 'privacy' | 'licenses';
   title: string;
   description: string;
   h1: string;
   updatedAt: string;
+  noindex?: boolean;
 }
 
 export const SEO_PRODUCTS: SeoProduct[] = [
@@ -308,25 +309,18 @@ export const SEO_STATIC_PAGES: SeoStaticPage[] = [
     updatedAt: '2026-11-13T12:00:00Z',
   },
   {
-    slug: 'terms',
-    title: 'قوانین و شرایط خرید | تست و تعویض گُردیه',
-    description: 'مهلت و شرایط تست هر محصول جدا نوشته شده. جزئیات ارسال، پرداخت شاپرکی و انصراف پیش از ارسال رو اینجا بخونید.',
-    h1: 'قوانین و شرایط خرید',
-    updatedAt: '2026-11-13T12:00:00Z',
-  },
-  {
     slug: 'faq',
-    title: 'پرسش‌های متداول گُردیه | ارسال، تست و پرداخت',
-    description: 'جواب کوتاه به رایج‌ترین سؤال‌ها درباره زمان تحویل سفارش، شرایط تست و تعویض، پروژکتور و تماس با پشتیبانی گُردیه.',
-    h1: 'پرسش‌های متداول',
-    updatedAt: '2026-11-13T12:00:00Z',
+    title: 'قوانین، شرایط خرید و پرسش‌های متداول گُردیه',
+    description: 'قوانین تست و تعویض، جزئیات ارسال، پرداخت شاپرکی، انصراف قبل از ارسال و پاسخ پرسش‌های متداول مشتریان گُردیه.',
+    h1: 'قوانین خرید و پرسش‌های متداول',
+    updatedAt: '2026-12-04T12:00:00Z',
   },
   {
     slug: 'contact',
-    title: 'تماس با پشتیبانی گُردیه | تلفن، ایمیل و شبکه‌های اجتماعی',
-    description: 'راه‌های ارتباط با پشتیبانی گُردیه برای سؤال قبل از خرید، پیگیری سفارش و مشکل بعد از تحویل با تلفن و ایمیل.',
+    title: 'تماس با پشتیبانی گُردیه | تلفن، نشانی و پیام آنلاین',
+    description: 'شماره تماس ۰۹۹۸۱۰۶۲۱۰، نشانی دفتر تهران (بلوار کشاورز، خیابان وصال شیرازی)، ایمیل و فرم تماس مستقیم با پشتیبانی گُردیه.',
     h1: 'تماس با ما',
-    updatedAt: '2026-11-13T12:00:00Z',
+    updatedAt: '2026-12-04T12:00:00Z',
   },
   {
     slug: 'privacy',
@@ -334,6 +328,14 @@ export const SEO_STATIC_PAGES: SeoStaticPage[] = [
     description: 'فقط اطلاعات لازم برای ارسال رو نگه می‌داریم، ردیاب تبلیغاتی نداریم و اطلاعات تماس و نشانی شما رو به کسی نمی‌دیم.',
     h1: 'حریم خصوصی و امنیت اطلاعات',
     updatedAt: '2026-11-13T12:00:00Z',
+  },
+  {
+    slug: 'licenses',
+    title: 'مجوزها و نمادهای اعتماد | گُردیه',
+    description: 'محل درج و استعلام رسمی نماد اعتماد الکترونیکی (اینماد)، گواهی پرداخت زرین‌پال، نشان ساماندهی و درگاه‌های شاپرکی فروشگاه گُردیه.',
+    h1: 'مجوزها و نمادهای اعتماد',
+    updatedAt: '2026-12-04T12:00:00Z',
+    noindex: true,
   },
 ];
 
@@ -383,8 +385,8 @@ export function resolve301Redirect(urlPath: string): string | null {
     '/travel': '/category/travel-camping',
     '/health': '/category/beauty-health',
     '/about': '/page/about-us',
-    '/terms': '/page/terms',
-    '/help': '/page/faq',
+    '/terms': '/page/faq',
+    '/page/terms': '/page/faq',
     '/pro-beam': '/product/portable-smart-projector',
     '/g-lamp': '/product/g-lamp-smart-speaker',
     '/auto-shaker': '/product/mini-shaker-blender',

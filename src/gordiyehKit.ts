@@ -177,7 +177,7 @@ export const GORDIYEH_ROUTES = {
   // صفحات عمومی اعتماد و مانیفست
   pages: {
     aboutUs: "/page/about-us",
-    terms: "/page/terms",
+    terms: "/page/faq",
     faq: "/page/faq",
     contact: "/page/contact",
     privacy: "/page/privacy",

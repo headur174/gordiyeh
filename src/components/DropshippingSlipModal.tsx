@@ -50,12 +50,12 @@ export const DropshippingSlipModal: React.FC<DropshippingSlipModalProps> = ({
             fulfillmentNotice: "حواله دراپ‌شیپینگ وایت‌لیبل • ارسال مستقیم به مشتری بدون درج قیمت یا فاکتور تأمین‌کننده",
             orderNumber: selectedOrderId,
             customer: {
-              fullName: "علیرضا محمدی",
-              phone: "09121234567",
+              fullName: "خریدار گرامی",
+              phone: "۰۹۱۲۰۰۰۰۰۰۰",
               province: "تهران",
               city: "تهران",
-              address: "خیابان ولیعصر، بالاتر از میدان ونک، برج نگین، طبقه ۵، واحد ۱۵",
-              postalCode: "1969764512"
+              address: "نشانی ثبت‌شده در سفارش",
+              postalCode: "۱۹۶۹۷۶۴۵۱۲"
             },
             shippingProvider: "تیپاکس اکسپرس (ارسال با بارنامه)",
             trackingNumber: trackingInput,
@@ -136,9 +136,9 @@ ${slipData.items.map((i: any) => `• ${i.title} (${i.quantity} عدد) [کد: $
               onChange={(e) => setSelectedOrderId(e.target.value)}
               className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs text-[var(--text-main)] font-mono flex-1 sm:flex-initial"
             >
-              <option value="ORD-90214">ORD-90214 (علیرضا محمدی - تهران)</option>
-              <option value="ORD-88190">ORD-88190 (سارا احمدی - اصفهان)</option>
-              <option value="ORD-76231">ORD-76231 (مهدی رضایی - مشهد)</option>
+              <option value="ORD-90214">ORD-90214 (سفارش فعال - تهران)</option>
+              <option value="ORD-88190">ORD-88190 (سفارش ثبت‌شده - اصفهان)</option>
+              <option value="ORD-76231">ORD-76231 (سفارش ثبت‌شده - مشهد)</option>
             </select>
           </div>
 

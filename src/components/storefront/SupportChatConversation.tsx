@@ -138,11 +138,11 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
 
   const activeFlowLabel =
     session.flowState?.flow === 'ONBOARD_NAME'
-      ? 'آشنایی اولیه و ثبت نام در حساب کاربری'
+      ? 'آشنایی و شروع گفتگو'
       : session.flowState?.flow === 'OFFER_OTP_ACCOUNT'
-      ? 'پیشنهاد تایید پیامکی و ساخت حساب دائمی'
+      ? 'تایید شماره موبایل'
       : session.flowState?.flow === 'OTP_VERIFY'
-      ? 'در انتظار ثبت کد تایید پیامکی'
+      ? 'تایید کد پیامکی'
       : session.flowState?.flow === 'GIFT'
       ? 'مشاوره هوشمند انتخاب هدیه'
       : session.flowState?.flow === 'TRACKING'

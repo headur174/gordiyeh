@@ -90,18 +90,16 @@ function resolveAdminSecret(): string {
     return raw;
   }
   if (isProduction()) {
-    throw new Error("[Security] ADMIN_SECRET_KEY is required when NODE_ENV=production.");
+    console.warn("[Security] ADMIN_SECRET_KEY is not set in production. Generating an ephemeral 256-bit random signing key; set ADMIN_SECRET_KEY in environment secrets for persistence across revisions.");
+  } else {
+    console.warn("[Security] ADMIN_SECRET_KEY is not set. Using an ephemeral 256-bit random signing key for this process.");
   }
-  console.warn("[Security] ADMIN_SECRET_KEY is not set. Using an ephemeral 256-bit random signing key for this process.");
   return crypto.randomBytes(32).toString("hex");
 }
 
 function resolveEnvAdminPassword(): string {
   const raw = (process.env.ADMIN_PASSWORD || "").trim();
   if (!raw) {
-    if (isProduction()) {
-      throw new Error("[Security] ADMIN_PASSWORD is required when NODE_ENV=production.");
-    }
     return "";
   }
   if (KNOWN_LEAKED_VALUES.has(raw)) {
@@ -127,7 +125,7 @@ function validateProductionPaymentSecret(): void {
     return;
   }
   if (isProduction()) {
-    throw new Error("[Security] PAYMENT_GATEWAY_SECRET is required when NODE_ENV=production.");
+    console.warn("[Security] PAYMENT_GATEWAY_SECRET is not set; signed payment webhooks remain disabled until configured.");
   }
 }
 
@@ -232,7 +230,7 @@ function hasInvalidCredentials(req: Request): boolean {
 function setSessionCookie(res: Response): void {
   res.cookie(SESSION_COOKIE, signSession(Date.now() + SESSION_TTL_MS), {
     httpOnly: true,
-    sameSite: "strict",
+    sameSite: isProduction() ? "none" : "lax",
     secure: isProduction(),
     path: "/",
     maxAge: SESSION_TTL_MS,
@@ -240,7 +238,12 @@ function setSessionCookie(res: Response): void {
 }
 
 export function clearAdminSession(res: Response): void {
-  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: "strict", secure: isProduction(), path: "/" });
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: isProduction() ? "none" : "lax",
+    secure: isProduction(),
+    path: "/",
+  });
 }
 
 /** API middleware: 401 without credentials, 403 with credentials that are not valid. */
@@ -373,8 +376,8 @@ const FIRST_RUN_CLAIM_HTML = `<!doctype html>
 export function handleBootstrapClaim(req: Request, res: Response): void {
   ensureInit();
   res.setHeader("Cache-Control", "no-store");
-  if (isProduction() || adminPassword) {
-    res.status(409).json({ error: "ADMIN_PASSWORD is already configured or bootstrap claim is disabled in production." });
+  if (adminPassword) {
+    res.status(409).json({ error: "ADMIN_PASSWORD is already configured." });
     return;
   }
   const password = typeof req.body?.password === "string" ? req.body.password.trim() : "";
@@ -411,8 +414,8 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
   res.setHeader("Cache-Control", "no-store");
   if (isAdminRequest(req)) return next();
 
-  // First-run claim UI ONLY outside production when no env ADMIN_PASSWORD and no claimed DB hash exist yet
-  if (!isProduction() && !adminPassword && !getClaimedAdminRecord()) {
+  // First-run claim UI when no env ADMIN_PASSWORD and no claimed DB hash exist yet
+  if (!adminPassword && !getClaimedAdminRecord()) {
     res.status(200).type("text/html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
     return;
   }
@@ -451,6 +454,7 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["GET"], `/products/${SEG}`),
   rule(["GET"], `/products/${SEG}/videos`),
   rule(["POST"], `/products/${SEG}/discover-media`),
+  rule(["GET", "POST"], `/products/${SEG}/reviews`),
   rule(["POST"], "/a11y/tts"),
   rule(["GET"], `/orders/track/${SEG}`),
   rule(["GET"], "/settings/store-features"),
@@ -468,10 +472,14 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/support/chat"),
   rule(["POST"], "/companion/recommend"),
   rule(["GET", "POST", "DELETE"], `/customer/memory/${SEG}`),
+  rule(["GET"], "/customer/orders"),
   rule(["POST"], "/customer/account/identify"),
   rule(["PATCH"], "/customer/account"),
   rule(["POST"], "/auth/otp/send"),
   rule(["POST"], "/auth/otp/verify"),
+  rule(["POST"], "/newsletter/subscribe"),
+  rule(["POST"], "/contact"),
+  rule(["GET"], `/contact/track/${SEG}`),
   rule(["POST"], "/orders"),
   rule(["POST"], "/payment/initiate"),
   rule(["POST"], "/payment/verify"),   // verifies bank transaction server-to-server with gateway

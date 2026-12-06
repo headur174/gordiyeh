@@ -26,9 +26,7 @@ async function startServer() {
   await initCmsDatabase();
 
   const app = express();
-  if (process.env.NODE_ENV === "production") {
-    app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
-  }
+  app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
   const server = http.createServer(app);
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
@@ -175,12 +173,9 @@ async function startServer() {
 
       const seoResult = await renderStorefrontSeoPageAsync(urlPath, req.query, baseUrl, rawTemplate);
 
-      // Handle 301 Redirects
+      // Handle 301 Redirects (keep path-relative to avoid leaking internal proxy host like localhost:3000)
       if (seoResult.status === 301 && seoResult.redirectUrl) {
-        const targetUrl = seoResult.redirectUrl.startsWith("http")
-          ? seoResult.redirectUrl
-          : `${baseUrl}${seoResult.redirectUrl}`;
-        return res.redirect(301, targetUrl);
+        return res.redirect(301, seoResult.redirectUrl);
       }
 
       // Set X-Robots-Tag for noindex or 404 pages

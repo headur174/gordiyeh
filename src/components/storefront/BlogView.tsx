@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  BookOpen,
   Calendar,
   Clock,
   User,
@@ -10,19 +9,25 @@ import {
   Tag,
   Share2,
   ChevronLeft,
-  Bot,
-  Layers,
   ShoppingBag,
   ExternalLink,
   Plus,
-  Volume2,
-  VolumeX
+  Check,
+  Mail,
+  Star,
+  Headphones,
 } from 'lucide-react';
 import { BlogPost } from '../../utils/cmsStore';
 import { CanonicalProduct } from '../../types';
 import { BlockRenderer } from '../cms/BlockRenderer';
-import { ContentBlock, UnifiedDocument } from '../../types/cms';
-import { speakPersianText, stopSpeaking } from '../../utils/accessibility';
+import {
+  GordiyehCoverFrame,
+  CoverFrameVariant,
+  CoverThemePreset,
+} from '../cms/GordiyehCoverFrame';
+import { PodcastEngine } from './PodcastEngine';
+import { ContentBlock, PodcastConfig, UnifiedDocument } from '../../types/cms';
+import { stopSpeaking } from '../../utils/accessibility';
 
 interface BlogViewProps {
   posts: BlogPost[];
@@ -49,6 +54,11 @@ interface EnrichedArticle {
   connectedProductId?: string;
   isAIGenerated?: boolean;
   delegationMode?: 'FULL_AI' | 'HYBRID_CUSTOM' | 'MANUAL';
+  podcastAudioUrl?: string;
+  podcastConfig?: PodcastConfig;
+  coverFrameEnabled?: boolean;
+  coverFrameVariant?: CoverFrameVariant;
+  coverThemePreset?: CoverThemePreset;
 }
 
 export const BlogView: React.FC<BlogViewProps> = ({
@@ -63,7 +73,13 @@ export const BlogView: React.FC<BlogViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [remoteArticles, setRemoteArticles] = useState<UnifiedDocument[]>([]);
-  const [isLoadingArticle, setIsLoadingArticle] = useState(false);
+  const [, setIsLoadingArticle] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+
+  // Sidebar Newsletter State
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterSubmitting, setNewsletterSubmitting] = useState(false);
+  const [newsletterFeedback, setNewsletterFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Products lookup map for dynamic product_card resolution
   const productsMap = useMemo(() => {
@@ -103,10 +119,15 @@ export const BlogView: React.FC<BlogViewProps> = ({
         author: doc.author || 'گُردیه',
         category: 'راهنمای خرید',
         coverImage: doc.coverImage,
-        publishedAt: doc.publishedAt ? new Date(doc.publishedAt).toLocaleDateString('fa-IR') : '۱۴۰۳',
+        publishedAt: doc.publishedAt ? new Date(doc.publishedAt).toLocaleDateString('fa-IR') : '۱۴۰۴',
         readingTimeMinutes: Math.max(2, Math.ceil((doc.derivedPlainText?.length || 500) / 450)),
         tags: ['تکنولوژی', 'گُردیه', 'راهنما'],
         blocks: doc.blocks,
+        podcastAudioUrl: doc.podcastAudioUrl,
+        podcastConfig: doc.podcastConfig,
+        coverFrameEnabled: doc.coverFrameEnabled ?? true,
+        coverFrameVariant: doc.coverFrameVariant || 'editorial',
+        coverThemePreset: doc.coverThemePreset || 'botanical-dark',
       });
     }
 
@@ -129,6 +150,11 @@ export const BlogView: React.FC<BlogViewProps> = ({
           connectedProductId: p.connectedProductId,
           isAIGenerated: p.isAIGenerated,
           delegationMode: p.delegationMode,
+          podcastAudioUrl: p.podcastAudioUrl,
+          podcastConfig: p.podcastConfig,
+          coverFrameEnabled: p.coverFrameEnabled ?? true,
+          coverFrameVariant: p.coverFrameVariant || 'editorial',
+          coverThemePreset: p.coverThemePreset || 'botanical-dark',
         });
       }
     }
@@ -136,47 +162,59 @@ export const BlogView: React.FC<BlogViewProps> = ({
     return merged;
   }, [remoteArticles, posts]);
 
-  // Check URL pathname for deep link: /blog/:slug or preview token
+  // Check URL pathname for deep link: /blog/:slug or preview token (also on popstate)
   useEffect(() => {
-    try {
-      const path = decodeURIComponent(window.location.pathname);
-      const match = path.match(/^\/blog\/([a-zA-Z0-9_-]+)/);
-      if (match) {
-        const slug = match[1];
-        const post = allArticles.find(p => p.slug === slug || p.id === slug);
-        if (post) {
-          setSelectedPost(post);
-        } else {
-          // If not in cache, try fetching directly from API (supports draft preview token)
-          const urlParams = new URLSearchParams(window.location.search);
-          const token = urlParams.get('token');
-          const fetchUrl = token ? `/api/documents/${slug}?token=${token}` : `/api/documents/${slug}`;
-          setIsLoadingArticle(true);
-          fetch(fetchUrl)
-            .then(res => res.json())
-            .then(res => {
-              if (res.success && res.data) {
-                const doc: UnifiedDocument = res.data;
-                setSelectedPost({
-                  id: doc.id,
-                  slug: doc.slug,
-                  title: doc.title,
-                  excerpt: doc.seoDescription || doc.derivedPlainText?.slice(0, 160) || '',
-                  author: doc.author || 'گُردیه',
-                  category: 'راهنمای خرید',
-                  coverImage: doc.coverImage,
-                  publishedAt: doc.publishedAt ? new Date(doc.publishedAt).toLocaleDateString('fa-IR') : 'پیش‌نویس',
-                  readingTimeMinutes: Math.max(2, Math.ceil((doc.derivedPlainText?.length || 500) / 450)),
-                  tags: ['پیش‌نمایش'],
-                  blocks: doc.blocks,
-                });
-              }
-            })
-            .catch(() => {})
-            .finally(() => setIsLoadingArticle(false));
+    const syncFromPath = () => {
+      try {
+        const path = decodeURIComponent(window.location.pathname);
+        const match = path.match(/^\/blog\/([a-zA-Z0-9_-]+)/);
+        if (match) {
+          const slug = match[1];
+          const post = allArticles.find(p => p.slug === slug || p.id === slug);
+          if (post) {
+            setSelectedPost(post);
+          } else {
+            const urlParams = new URLSearchParams(window.location.search);
+            const token = urlParams.get('token');
+            const fetchUrl = token ? `/api/documents/${slug}?token=${token}` : `/api/documents/${slug}`;
+            setIsLoadingArticle(true);
+            fetch(fetchUrl)
+              .then(res => res.json())
+              .then(res => {
+                if (res.success && res.data) {
+                  const doc: UnifiedDocument = res.data;
+                  setSelectedPost({
+                    id: doc.id,
+                    slug: doc.slug,
+                    title: doc.title,
+                    excerpt: doc.seoDescription || doc.derivedPlainText?.slice(0, 160) || '',
+                    author: doc.author || 'گُردیه',
+                    category: 'راهنمای خرید',
+                    coverImage: doc.coverImage,
+                    publishedAt: doc.publishedAt ? new Date(doc.publishedAt).toLocaleDateString('fa-IR') : 'پیش‌نویس',
+                    readingTimeMinutes: Math.max(2, Math.ceil((doc.derivedPlainText?.length || 500) / 450)),
+                    tags: ['گُردیه'],
+                    blocks: doc.blocks,
+                    podcastAudioUrl: doc.podcastAudioUrl,
+                    podcastConfig: doc.podcastConfig,
+                    coverFrameEnabled: doc.coverFrameEnabled ?? true,
+                    coverFrameVariant: doc.coverFrameVariant || 'editorial',
+                    coverThemePreset: doc.coverThemePreset || 'botanical-dark',
+                  });
+                }
+              })
+              .catch(() => {})
+              .finally(() => setIsLoadingArticle(false));
+          }
+        } else if (path === '/blog' || path === '/blog/') {
+          setSelectedPost(null);
         }
-      }
-    } catch {}
+      } catch {}
+    };
+
+    syncFromPath();
+    window.addEventListener('popstate', syncFromPath);
+    return () => window.removeEventListener('popstate', syncFromPath);
   }, [allArticles]);
 
   const handleOpenPost = (post: EnrichedArticle) => {
@@ -188,9 +226,50 @@ export const BlogView: React.FC<BlogViewProps> = ({
   };
 
   const handleClosePost = () => {
+    stopSpeaking();
     setSelectedPost(null);
     if (window.location.pathname !== '/blog') {
       window.history.pushState(null, '', '/blog');
+    }
+  };
+
+  const handleSharePost = async (post: EnrichedArticle) => {
+    const shareUrl = `${window.location.origin}/blog/${post.slug}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: post.title, text: post.excerpt, url: shareUrl });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2200);
+    } catch {}
+  };
+
+  const handleSubscribeNewsletter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newsletterSubmitting || !newsletterEmail.trim()) return;
+    setNewsletterSubmitting(true);
+    setNewsletterFeedback(null);
+    try {
+      const res = await fetch('/api/v1/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: newsletterEmail.trim() }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNewsletterFeedback({ ok: false, text: json?.error || 'ثبت ایمیل ناموفق بود.' });
+        return;
+      }
+      setNewsletterFeedback({ ok: true, text: json?.message || 'ایمیل شما در خبرنامه گُردیه ثبت شد.' });
+      setNewsletterEmail('');
+    } catch {
+      setNewsletterFeedback({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setNewsletterSubmitting(false);
     }
   };
 
@@ -209,38 +288,52 @@ export const BlogView: React.FC<BlogViewProps> = ({
     ? products.find(p => p.id === selectedPost.connectedProductId)
     : undefined;
 
+  const spotlightProduct = connectedProduct || products.find(p => p.isFeatured) || products[0];
+
+  const recentArticles = selectedPost
+    ? allArticles.filter(a => a.id !== selectedPost.id).slice(0, 5)
+    : [];
+
+  const googleFavoritesUrl = `https://www.google.com/preferences/favorites?q=${encodeURIComponent(
+    typeof window !== 'undefined' ? window.location.origin : 'https://gordiyeh.ir'
+  )}`;
+
   return (
     <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] p-4 sm:p-6 lg:p-8 font-sans text-right max-w-7xl mx-auto transition-colors duration-300">
       {/* Top Breadcrumb & Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-8 pb-4 border-b border-[var(--border-color)]">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <button onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors">
-            گُردیه
+          <button type="button" onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors cursor-pointer">
+            فروشگاه گُردیه
           </button>
           <span>/</span>
-          <span className="text-[var(--text-main)] font-medium">بلاگ گُردیه</span>
+          <button type="button" onClick={handleClosePost} className="hover:text-[var(--text-main)] transition-colors cursor-pointer font-medium">
+            مجله گُردیه
+          </button>
           {selectedPost && (
             <>
               <span>/</span>
-              <span className="text-[var(--text-main)] truncate max-w-xs">{selectedPost.title}</span>
+              <span className="text-[var(--text-main)] font-semibold truncate max-w-[200px] sm:max-w-xs">{selectedPost.title}</span>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {onOpenContentStudio && (
             <button
+              type="button"
               onClick={onOpenContentStudio}
-              className="px-4 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--text-main)] text-xs font-bold flex items-center gap-2 shadow-lg transition-all"
+              className="px-4 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--text-main)] text-xs font-bold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
             >
               <Sparkles className="w-4 h-4 text-[var(--accent-primary)]" />
-              نوشتن مقاله با الگوهای گُردیه
+              <span>استودیوی محتوا</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={onBackToHome}
-            className="px-3 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs flex items-center gap-1.5 border border-[var(--border-color)] transition-colors"
+            className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs flex items-center gap-1.5 border border-[var(--border-color)] transition-colors cursor-pointer"
           >
             <span>برگشت به فروشگاه</span>
             <ChevronLeft className="w-4 h-4" />
@@ -248,146 +341,332 @@ export const BlogView: React.FC<BlogViewProps> = ({
         </div>
       </div>
 
-      {/* SINGLE POST VIEW */}
+      {/* SINGLE POST VIEW (Digiato-Inspired 2-Col Editorial Structure in Gordiyeh Theme) */}
       {selectedPost ? (
-        <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in duration-200">
+        <div className="space-y-6 animate-in fade-in duration-200">
           <button
+            type="button"
             onClick={handleClosePost}
-            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1.5 mb-4 transition-colors"
+            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1.5 transition-colors cursor-pointer font-bold"
           >
             <ArrowRight className="w-4 h-4" />
-            برگشت به همه‌ی مقاله‌ها
+            <span>برگشت به همه‌ی مقاله‌های مجله</span>
           </button>
 
-          {/* Article Header */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-[var(--badge-bg)] text-[var(--accent-primary)] border border-[var(--border-color)]">
+          {/* Editorial Article Header */}
+          <header className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--border-active)]/30">
                 {selectedPost.category}
+              </span>
+              <span className="text-xs text-[var(--text-muted)] flex items-center gap-1 tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                <span>زمان خواندن: {selectedPost.readingTimeMinutes} دقیقه</span>
               </span>
             </div>
 
-            <h1 className="text-lg sm:text-xl lg:text-2xl font-bold text-[var(--text-main)] leading-[1.5]">
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-[var(--text-main)] leading-[1.45]">
               {selectedPost.title}
             </h1>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)] pt-2 border-y border-[var(--border-color)] py-3 tabular-nums">
-              <span className="flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                {selectedPost.author}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                {selectedPost.publishedAt}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                زمان خواندن: {selectedPost.readingTimeMinutes} دقیقه
-              </span>
-
-              <div className="flex items-center gap-2 mr-auto">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const plainBlocks = Array.isArray(selectedPost.blocks)
-                      ? selectedPost.blocks
-                          .map((b: any) => b?.text || b?.title || '')
-                          .filter(Boolean)
-                          .join(' ')
-                      : '';
-                    const body = plainBlocks || selectedPost.content || selectedPost.excerpt;
-                    speakPersianText(`${selectedPost.title}. ${body}`);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>شنیدن متن مقاله</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stopSpeaking()}
-                  aria-label="توقف خواندن مقاله"
-                  className="p-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-main)] hover:bg-[var(--bg-card-hover)] cursor-pointer"
-                >
-                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Featured Image */}
-          {selectedPost.coverImage && (
-            <div className="rounded-3xl overflow-hidden border border-[var(--border-color)] max-h-[440px] bg-[var(--bg-card)] shadow-sm">
-              <img
-                src={selectedPost.coverImage}
-                alt={selectedPost.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            </div>
-          )}
-
-          {/* Article Body: Render either BlockRenderer or plain content */}
-          <div className="bg-[var(--bg-surface)] p-6 sm:p-8 rounded-3xl border border-[var(--border-color)] leading-[1.85] text-sm text-[var(--text-main)] space-y-5 font-sans shadow-sm">
-            {selectedPost.blocks && selectedPost.blocks.length > 0 ? (
-              <BlockRenderer
-                blocks={selectedPost.blocks}
-                products={productsMap}
-                onAddToCart={onAddToCart}
-                onOpenProduct={onSelectProduct}
-              />
-            ) : (
-              <div className="whitespace-pre-line leading-[1.85] text-[var(--text-secondary)]">
-                {selectedPost.content}
-              </div>
+            {selectedPost.excerpt && (
+              <p className="text-sm sm:text-[15px] text-[var(--text-secondary)] leading-[1.85] max-w-4xl">
+                {selectedPost.excerpt}
+              </p>
             )}
-          </div>
 
-          {/* Tags */}
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <Tag className="w-4 h-4 text-[var(--text-muted)]" />
-            {selectedPost.tags.map((tag, idx) => (
-              <span
-                key={idx}
-                className="px-2.5 py-1 rounded-lg text-xs bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-muted)]"
-              >
-                #{tag}
-              </span>
-            ))}
-          </div>
+            {/* Meta Bar + Share + Google Preferred Sources CTA */}
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-y border-[var(--border-color)] text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                <span className="flex items-center gap-1.5 font-semibold text-[var(--text-main)]">
+                  <User className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <span>{selectedPost.author}</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                  <span>{selectedPost.publishedAt}</span>
+                </span>
+              </div>
 
-          {/* Connected Product Conversion Box */}
-          {connectedProduct && (
-            <div className="p-6 bg-[var(--bg-card)] rounded-2xl border border-[var(--border-color)] shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-6">
-              <div className="flex items-center gap-4">
-                <img
-                  src={connectedProduct.image}
-                  alt={connectedProduct.title}
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 object-cover rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] shrink-0"
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={googleFavoritesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-active)]/40 bg-[var(--accent-soft)] hover:opacity-90 text-[var(--accent-primary)] text-xs font-bold inline-flex items-center gap-1.5 transition-all"
+                  title="افزودن گُردیه به منابع برگزیده جستجوی گوگل"
+                >
+                  <Star className="w-3.5 h-3.5" />
+                  <span>گُردیه را در گوگل بیشتر ببینید</span>
+                  <ExternalLink className="w-3 h-3 opacity-80" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSharePost(selectedPost)}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                      <span>لینک کپی شد</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                      <span>اشتراک‌گذاری</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* 2-Column Article + Sticky Sidebar Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+            {/* Main Column (8 cols) */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Integrated PodcastEngine Component (Web Speech API + Studio WAV + Ambient Spaces) */}
+              <PodcastEngine
+                articleId={selectedPost.id}
+                title={selectedPost.title}
+                contentText={
+                  Array.isArray(selectedPost.blocks) && selectedPost.blocks.length > 0
+                    ? selectedPost.blocks
+                        .map((b: any) => {
+                          if (b?.type === 'heading' || b?.type === 'callout') return b.text || b.title || '';
+                          if (b?.type === 'paragraph' && b.html) return String(b.html).replace(/<[^>]+>/g, ' ');
+                          if (b?.type === 'list' && Array.isArray(b.items)) return b.items.join('؛ ');
+                          return '';
+                        })
+                        .filter(Boolean)
+                        .join('. ')
+                    : selectedPost.content || selectedPost.excerpt
+                }
+                podcastAudioUrl={selectedPost.podcastAudioUrl}
+                podcastConfig={selectedPost.podcastConfig}
+              />
+
+              {/* Gordiyeh Signature Cover Frame */}
+              {selectedPost.coverImage && (
+                <GordiyehCoverFrame
+                  imageUrl={selectedPost.coverImage}
+                  alt={selectedPost.title}
+                  category={selectedPost.category}
+                  title={selectedPost.title}
+                  enabled={selectedPost.coverFrameEnabled ?? true}
+                  variant={selectedPost.coverFrameVariant || 'editorial'}
+                  themePreset={selectedPost.coverThemePreset || 'emerald-studio'}
+                  className="shadow-sm max-h-[460px]"
                 />
-                <div className="space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--text-muted)] tracking-normal">
-                    محصول مرتبط با این راهنما
+              )}
+
+              {/* Article Body: BlockRenderer or plain text */}
+              <div className="bg-[var(--bg-surface)] p-6 sm:p-8 rounded-3xl border border-[var(--border-color)] leading-[1.9] text-sm text-[var(--text-main)] space-y-5 font-sans shadow-sm">
+                {selectedPost.blocks && selectedPost.blocks.length > 0 ? (
+                  <BlockRenderer
+                    blocks={selectedPost.blocks}
+                    products={productsMap}
+                    onAddToCart={onAddToCart}
+                    onOpenProduct={onSelectProduct}
+                  />
+                ) : (
+                  <div className="whitespace-pre-line leading-[1.9] text-[var(--text-secondary)]">
+                    {selectedPost.content}
+                  </div>
+                )}
+              </div>
+
+              {/* Tags */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Tag className="w-4 h-4 text-[var(--text-muted)]" />
+                {selectedPost.tags.map((tag, idx) => (
+                  <span
+                    key={idx}
+                    className="px-2.5 py-1 rounded-lg text-xs bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-muted)]"
+                  >
+                    #{tag}
                   </span>
-                  <h3 className="text-sm font-bold text-[var(--text-main)] line-clamp-1">{connectedProduct.title}</h3>
-                  <p className="text-[13px] text-[var(--accent-primary)] tabular-nums font-bold">
-                    قیمت: {(connectedProduct.retailPrice || (connectedProduct as any).sellPrice || 0).toLocaleString()} تومان
+                ))}
+              </div>
+
+              {/* Author Bio Box */}
+              <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)]/30 flex items-center justify-center text-[var(--accent-primary)] shrink-0">
+                  <User className="w-6 h-6" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="font-bold text-[var(--text-main)] text-sm">
+                    درباره نویسنده: {selectedPost.author}
+                  </div>
+                  <p className="text-[var(--text-secondary)] leading-[1.8]">
+                    تحریریه تخصصی گُردیه با تست عملی گجت‌ها و بررسی دقیق مشخصات واقعی و محدودیت‌های استفاده، به شما کمک می‌کند پیش از خرید تصمیم مطمئن‌تری بگیرید.
                   </p>
                 </div>
               </div>
 
-              {onSelectProduct && (
-                <button
-                  onClick={() => onSelectProduct(connectedProduct)}
-                  className="px-5 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-2 shadow-sm shrink-0 transition-all cursor-pointer"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  مشاهده محصول و شرایط تست
-                </button>
+              {/* Connected Product Conversion Box */}
+              {connectedProduct && (
+                <div className="p-6 bg-[var(--bg-surface)] rounded-3xl border border-[var(--border-color)] shadow-sm flex flex-col sm:flex-row items-center justify-between gap-6">
+                  <div className="flex items-center gap-4">
+                    <img
+                      src={connectedProduct.image}
+                      alt={connectedProduct.title}
+                      referrerPolicy="no-referrer"
+                      className="w-20 h-20 object-cover rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] shrink-0"
+                    />
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                        محصول مرتبط با این راهنما
+                      </span>
+                      <h3 className="text-sm font-bold text-[var(--text-main)] line-clamp-1">{connectedProduct.title}</h3>
+                      <p className="text-[13px] text-[var(--accent-primary)] tabular-nums font-bold">
+                        قیمت: {(connectedProduct.retailPrice || (connectedProduct as any).sellPrice || 0).toLocaleString()} تومان
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onAddToCart && (
+                      <button
+                        type="button"
+                        onClick={() => onAddToCart(connectedProduct)}
+                        className="px-4 py-2.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-active)] hover:border-[var(--accent-primary)] text-[var(--text-main)] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+                        <span>افزودن به سبد</span>
+                      </button>
+                    )}
+                    {onSelectProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(connectedProduct)}
+                        className="px-5 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        <span>مشاهده محصول و شرایط تست</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
-          )}
+
+            {/* Sticky Editorial Left Sidebar (4 cols) */}
+            <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-5">
+              {/* Newsletter Box */}
+              <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3.5 shadow-sm">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--text-main)]">خبرنامه مجله گُردیه</h3>
+                    <p className="text-[11px] text-[var(--text-muted)]">خلاصه بررسی‌ها و راهنماهای تازه</p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSubscribeNewsletter} className="space-y-2.5 text-xs">
+                  <input
+                    type="email"
+                    dir="ltr"
+                    required
+                    value={newsletterEmail}
+                    onChange={(e) => setNewsletterEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={newsletterSubmitting}
+                    className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] font-bold cursor-pointer transition-colors"
+                  >
+                    {newsletterSubmitting ? 'در حال ثبت...' : 'عضویت در خبرنامه'}
+                  </button>
+                </form>
+
+                {newsletterFeedback && (
+                  <div
+                    className={`p-2.5 rounded-xl text-[11px] font-bold border ${
+                      newsletterFeedback.ok
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                    }`}
+                  >
+                    {newsletterFeedback.text}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Articles List */}
+              {recentArticles.length > 0 && (
+                <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3.5 shadow-sm">
+                  <h3 className="text-sm font-bold text-[var(--text-main)] pb-2 border-b border-[var(--border-color)]">
+                    تازه‌های مجله گُردیه
+                  </h3>
+                  <div className="space-y-3">
+                    {recentArticles.map((art) => (
+                      <button
+                        key={art.id}
+                        type="button"
+                        onClick={() => handleOpenPost(art)}
+                        className="w-full flex items-center gap-3 text-right group cursor-pointer hover:bg-[var(--bg-card)] p-2 -mx-2 rounded-2xl transition-colors"
+                      >
+                        <img
+                          src={art.coverImage || '/assets/gordiyeh-logo.jpg'}
+                          alt={art.title}
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-14 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)] shrink-0"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-primary)] line-clamp-2 leading-[1.6]">
+                            {art.title}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)] tabular-nums flex items-center gap-1.5">
+                            <span>{art.category}</span>
+                            <span>•</span>
+                            <span>{art.readingTimeMinutes} دقیقه</span>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Product Spotlight Card */}
+              {spotlightProduct && (
+                <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3 shadow-sm">
+                  <div className="text-[11px] font-bold text-[var(--accent-primary)]">پیشنهاد بررسی گُردیه</div>
+                  <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)]">
+                    <img
+                      src={spotlightProduct.image}
+                      alt={spotlightProduct.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-bold text-[var(--text-main)] line-clamp-2 leading-[1.65]">
+                      {spotlightProduct.title}
+                    </h4>
+                    <div className="text-xs font-bold text-[var(--accent-primary)] tabular-nums">
+                      {(spotlightProduct.retailPrice || 0).toLocaleString()} تومان
+                    </div>
+                  </div>
+                  {onSelectProduct && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectProduct(spotlightProduct)}
+                      className="w-full py-2.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] cursor-pointer transition-colors"
+                    >
+                      مشاهده مشخصات و شرایط تست
+                    </button>
+                  )}
+                </div>
+              )}
+            </aside>
+          </div>
         </div>
       ) : (
         /* BLOG ARCHIVE LIST */
@@ -445,17 +724,28 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 onClick={() => handleOpenPost(post)}
                 className="group cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] overflow-hidden shadow-sm hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between"
               >
-                {/* Image Niche */}
-                <div className="relative h-48 overflow-hidden bg-[var(--bg-card)]">
-                  <img
-                    src={post.coverImage}
+                {/* Branded Signature Cover Frame */}
+                <div className="p-2 pb-0">
+                  <GordiyehCoverFrame
+                    imageUrl={post.coverImage || '/assets/gordiyeh-logo.jpg'}
                     alt={post.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                  <div className="absolute top-3 right-3 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 py-1 text-[11px] font-bold text-[var(--accent-primary)] border border-[var(--border-color)]">
-                    {post.category}
-                  </div>
+                    category={post.category}
+                    title={post.title}
+                    enabled={post.coverFrameEnabled ?? true}
+                    variant={post.coverFrameVariant || 'editorial'}
+                    themePreset={post.coverThemePreset || 'emerald-studio'}
+                    compact
+                    showTitleOverlay={false}
+                    aspectClassName="aspect-[16/9]"
+                    className="rounded-xl"
+                  >
+                    {(post.podcastAudioUrl || post.podcastConfig) && (
+                      <div className="pointer-events-none absolute bottom-3 right-3.5 z-20 rounded-full bg-[#0E1E17]/80 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold text-[#F7F3EA] flex items-center gap-1">
+                        <Headphones className="w-3 h-3 text-[#6EE7B7]" />
+                        <span>پادکست</span>
+                      </div>
+                    )}
+                  </GordiyehCoverFrame>
                 </div>
 
                 {/* Content */}

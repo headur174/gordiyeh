@@ -137,6 +137,8 @@ export interface CanonicalProduct {
   brandFa?: string;
   image: string;
   gallery?: string[];
+  videoUrls?: string[];
+  coverFramePreset?: string;
   retailPrice: number;
   originalPrice?: number;
   discountPercent?: number;

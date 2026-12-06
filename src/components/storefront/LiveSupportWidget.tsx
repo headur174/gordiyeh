@@ -174,10 +174,63 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
     }
   };
 
+  const [liftedBottomPx, setLiftedBottomPx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setLiftedBottomPx(null);
+      return;
+    }
+
+    let rafId = 0;
+    const updatePosition = () => {
+      rafId = 0;
+      const contactBar = document.querySelector('[data-gordiyeh-footer-contact-bar]');
+      if (!contactBar) {
+        setLiftedBottomPx(null);
+        return;
+      }
+      const rect = contactBar.getBoundingClientRect();
+      const baseBottom = window.innerWidth >= 768 ? 48 : 96;
+      const clearanceBottom = Math.ceil(window.innerHeight - rect.top + 12);
+      if (rect.top < window.innerHeight && rect.bottom > 0 && clearanceBottom > baseBottom) {
+        setLiftedBottomPx(Math.min(clearanceBottom, Math.max(baseBottom, window.innerHeight - 104)));
+      } else {
+        setLiftedBottomPx(null);
+      }
+    };
+
+    const scheduleUpdate = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(updatePosition);
+      }
+    };
+
+    updatePosition();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleUpdate);
+      resizeObserver.observe(document.body);
+    }
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      resizeObserver?.disconnect();
+    };
+  }, [isOpen]);
+
   const needsPhoneGate = !activePhone || !isValidIranianPhone(activePhone) || isEditingPhone;
 
   return (
-    <div className="fixed bottom-24 md:bottom-12 right-4 sm:right-6 z-40 font-sans">
+    <div
+      style={liftedBottomPx !== null ? { bottom: `${liftedBottomPx}px` } : undefined}
+      className="fixed bottom-24 md:bottom-12 right-4 sm:right-6 z-40 font-sans"
+    >
       {/* Compact Floating Trigger Button — Preserved Iranian Arch Portal */}
       {!isOpen && (
         <button
@@ -252,18 +305,19 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                         setIsEditingPhone(true);
                       }}
                       className="inline-flex items-center gap-1 text-[10px] text-white/90 hover:text-white tabular-nums cursor-pointer"
-                      title="تغییر شماره موبایل (نام کاربری)"
+                      title="تغییر شماره موبایل"
                     >
-                      <span>نام کاربری:</span>
                       <span dir="ltr">{toPersianDigits(activePhone)}</span>
                       <Edit3 className="w-2.5 h-2.5 opacity-80" />
                     </button>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/15 text-white/95">
-                      {customerAccount?.isVerified ? 'تایید پیامکی' : 'ذخیره ۱ ساله'}
-                    </span>
+                    {customerAccount?.isVerified && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/15 text-white/95">
+                        تاییدشده
+                      </span>
+                    )}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-white/80">نام کاربری = شماره موبایل و ذخیره گفتگو</div>
+                  <div className="text-[11px] text-white/80">پاسخگویی سریع و پیگیری سفارش</div>
                 )}
               </div>
             </div>
@@ -332,10 +386,10 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                   <Phone className="w-7 h-7" />
                 </div>
                 <h3 className="text-sm sm:text-base font-bold text-[var(--text-main)]">
-                  {isEditingPhone ? 'تغییر شماره موبایل (نام کاربری)' : 'ورود با شماره موبایل و چت پشتیبانی'}
+                  {isEditingPhone ? 'تغییر شماره موبایل' : 'ورود به چت پشتیبانی'}
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                  شماره موبایل به‌عنوان نام کاربری شما ثبت می‌شه. پس از خوشامدگویی می‌توانید حساب را با کد پیامکی دائمی کنید یا بدون پیامک، اطلاعات اسم و شماره تا یک سال محفوظ بماند.
+                  برای شروع گفتگو و پیگیری سریع‌تر، شماره موبایل خود را وارد کنید.
                 </p>
               </div>
 

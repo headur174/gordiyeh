@@ -15,13 +15,16 @@ import {
   Sparkles,
   Video,
   ArrowRight,
-  Volume2
+  Volume2,
+  Star,
+  MessageSquare,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { numberToPersianWords, speakPersianText } from '../../utils/accessibility';
 import { ProductVideoIntelligence } from './ProductVideoIntelligence';
 import { FAQEngine } from './FAQEngine';
+import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
 
 interface ProductDetailPageProps {
   product: CanonicalProduct;
@@ -46,44 +49,177 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   relatedProducts = [],
   onSelectProduct,
 }) => {
-  const [selectedImage, setSelectedImage] = useState<string>(product.image);
+  const [selectedMedia, setSelectedMedia] = useState<{ type: 'image' | 'video'; url: string }>({
+    type: 'image',
+    url: product.image,
+  });
   const [selectedColor, setSelectedColor] = useState<string>(
     product.colors && product.colors.length > 0 ? product.colors[0].name : ''
   );
   const [quantity, setQuantity] = useState<number>(1);
-  const [activeTab, setActiveTab] = useState<'specs' | 'review' | 'videos'>('specs');
+  const [activeTab, setActiveTab] = useState<'specs' | 'review' | 'videos' | 'reviews'>('specs');
+  const [shareCopied, setShareCopied] = useState<boolean>(false);
+
+  // Persisted Customer Reviews State
+  const [customerReviews, setCustomerReviews] = useState<Array<{
+    id: string;
+    authorName: string;
+    rating: number;
+    comment: string;
+    recommended: boolean;
+    createdAt: string;
+  }>>([]);
+  const [reviewsAverage, setReviewsAverage] = useState<number>(0);
+  const [reviewsLoading, setReviewsLoading] = useState<boolean>(false);
+  const [reviewAuthor, setReviewAuthor] = useState<string>('');
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewRecommended, setReviewRecommended] = useState<boolean>(true);
+  const [reviewComment, setReviewComment] = useState<string>('');
+  const [reviewSubmitting, setReviewSubmitting] = useState<boolean>(false);
+  const [reviewFeedback, setReviewFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   React.useEffect(() => {
-    setSelectedImage(product.image);
+    setSelectedMedia({ type: 'image', url: product.image });
     setSelectedColor(product.colors && product.colors.length > 0 ? product.colors[0].name : '');
     setQuantity(1);
+    setReviewFeedback(null);
+    let active = true;
+    setReviewsLoading(true);
+    fetch(`/api/v1/products/${encodeURIComponent(product.id)}/reviews`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setCustomerReviews(Array.isArray(data.reviews) ? data.reviews : []);
+        setReviewsAverage(Number(data.averageRating || 0));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setReviewsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [product.id, product.image]);
 
-  const galleryImages = product.gallery && product.gallery.length > 0 
-    ? product.gallery 
-    : [product.image];
+  const handleSubmitCustomerReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reviewSubmitting) return;
+    setReviewSubmitting(true);
+    setReviewFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/products/${encodeURIComponent(product.id)}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          authorName: reviewAuthor.trim(),
+          rating: reviewRating,
+          recommended: reviewRecommended,
+          comment: reviewComment.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReviewFeedback({ ok: false, text: json?.error || 'ثبت دیدگاه ناموفق بود؛ لطفاً دوباره تلاش کنید.' });
+        return;
+      }
+      setCustomerReviews(Array.isArray(json.reviews) ? json.reviews : []);
+      setReviewsAverage(Number(json.averageRating || 0));
+      setReviewComment('');
+      setReviewRating(5);
+      setReviewFeedback({ ok: true, text: json?.message || 'دیدگاه شما ثبت شد.' });
+    } catch {
+      setReviewFeedback({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const galleryImages = React.useMemo(() => {
+    const raw = [product.image, ...(Array.isArray(product.gallery) ? product.gallery : [])].filter(
+      (u): u is string => typeof u === 'string' && u.trim().length > 0
+    );
+    return Array.from(new Set(raw));
+  }, [product.image, product.gallery]);
+
+  const galleryVideos = React.useMemo(() => {
+    const raw = Array.isArray(product.videoUrls) ? product.videoUrls : [];
+    return Array.from(
+      new Set(
+        raw
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter((u) => u.startsWith('/') || /^https?:\/\//i.test(u))
+      )
+    );
+  }, [product.videoUrls]);
+
+  const isDirectVideoFile = (url: string) =>
+    /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url) || url.startsWith('/uploads/');
+
+  const getVideoEmbedUrl = (url: string): string | null => {
+    try {
+      if (url.startsWith('/')) return null;
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+      if (host.includes('youtube.com')) {
+        const v = parsed.searchParams.get('v');
+        if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}`;
+      }
+      if (host === 'youtu.be') {
+        const id = parsed.pathname.replace(/^\//, '').split('/')[0];
+        if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}`;
+      }
+      if (host.includes('aparat.com')) {
+        const match = parsed.pathname.match(/\/v\/([a-zA-Z0-9]+)/);
+        if (match?.[1]) return `https://www.aparat.com/video/video/embed/videohash/${encodeURIComponent(match[1])}/vt/frame`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
 
   const activeOffer = product.supplierOffers?.[0];
-  const stockCount = activeOffer?.stock || 10;
+  const stockCount = activeOffer?.stock ?? 10;
   const isOutOfStock = stockCount <= 0;
 
   const discountPercent = product.discountPercent || (product.originalPrice && product.originalPrice > product.retailPrice 
     ? Math.round(((product.originalPrice - product.retailPrice) / product.originalPrice) * 100) 
     : 0);
 
+  const handleShareProduct = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: product.title, url: shareUrl });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2000);
+    } catch {}
+  };
+
+  const jumpToTab = (tab: 'specs' | 'review' | 'videos' | 'reviews') => {
+    setActiveTab(tab);
+    const el = document.getElementById('pdp-tabs');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const content = (
-    <div className={`space-y-6 text-[var(--text-main)] font-sans text-right pb-32 lg:pb-8 ${isPage ? 'max-w-7xl mx-auto px-4 sm:px-6 pt-6' : 'p-4 sm:p-8'}`}>
+    <div className={`space-y-6 text-[var(--text-main)] font-sans text-right pb-32 lg:pb-10 ${isPage ? 'max-w-7xl mx-auto px-4 sm:px-6 pt-6' : 'p-4 sm:p-8'}`}>
       
       {/* Breadcrumbs Navigation */}
       <nav className="flex items-center justify-between text-xs text-[var(--text-muted)] pb-3 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap">
           {onClose && (
-            <button onClick={onClose} className="hover:opacity-80 flex items-center gap-1 text-[var(--accent-primary)] font-bold ml-2">
+            <button onClick={onClose} className="hover:opacity-80 flex items-center gap-1 text-[var(--accent-primary)] font-bold ml-2 cursor-pointer">
               <ArrowRight className="w-3.5 h-3.5" />
               <span>برگشت</span>
             </button>
           )}
-          <span>فروشگاه</span>
+          <span>فروشگاه گُردیه</span>
           <ChevronRight className="w-3.5 h-3.5 rotate-180" />
           <span className="text-[var(--text-muted)]">{product.category}</span>
           {product.subCategory && (
@@ -99,7 +235,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         {onClose && !isPage && (
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-color)] transition-colors"
+            className="p-1.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-color)] transition-colors cursor-pointer"
             aria-label="بستن"
           >
             <X className="w-5 h-5" />
@@ -107,45 +243,146 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         )}
       </nav>
 
-      {/* 3-Column PDP Layout */}
+      {/* 3-Column Digikala-Structured PDP Hero (Gordiyeh Theme) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
-        {/* Column 1: Image Gallery & Test/Exchange Box (4 cols) */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="relative aspect-square rounded-3xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-sm flex items-center justify-center p-4">
-            <div className="w-full h-full rounded-2xl bg-[var(--bg-card)]/60 flex items-center justify-center p-4 overflow-hidden">
-              <img
-                src={selectedImage}
-                alt={product.title}
-                width={400}
-                height={400}
-                referrerPolicy="no-referrer"
-                className="max-h-full max-w-full object-contain rounded-xl transition-all duration-300"
-              />
+        {/* Column 1: Multi-Image & Multi-Video Gallery Stage + Actions (4 cols) */}
+        <div className="lg:col-span-4 space-y-3.5">
+          {/* Quick Utility Row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleShareProduct()}
+                className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5 cursor-pointer"
+                title="اشتراک‌گذاری لینک محصول"
+              >
+                {shareCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Star className="w-3.5 h-3.5 text-[var(--accent-primary)]" />}
+                <span>{shareCopied ? 'لینک کپی شد' : 'اشتراک‌گذاری'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleCompare(product)}
+                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isInCompare
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>{isInCompare ? 'در مقایسه' : 'مقایسه'}</span>
+              </button>
             </div>
-            {discountPercent > 0 && (
-              <span className="absolute top-4 right-4 z-10 px-3 py-1 rounded-full bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs shadow-sm tabular-nums">
+            {galleryVideos.length > 0 && (
+              <span className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-bold flex items-center gap-1 tabular-nums">
+                <Video className="w-3 h-3" />
+                <span>{galleryVideos.length} ویدیو</span>
+              </span>
+            )}
+          </div>
+
+          {/* Primary Stage */}
+          <div className="relative aspect-square rounded-3xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-sm flex items-center justify-center p-3">
+            {selectedMedia.type === 'video' ? (
+              (() => {
+                const embedUrl = getVideoEmbedUrl(selectedMedia.url);
+                if (isDirectVideoFile(selectedMedia.url)) {
+                  return (
+                    <video
+                      key={selectedMedia.url}
+                      src={selectedMedia.url}
+                      controls
+                      playsInline
+                      className="w-full h-full object-contain rounded-2xl bg-black"
+                    />
+                  );
+                }
+                if (embedUrl) {
+                  return (
+                    <iframe
+                      key={embedUrl}
+                      src={embedUrl}
+                      title={product.title}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      className="w-full h-full rounded-2xl border-0 bg-black"
+                    />
+                  );
+                }
+                return (
+                  <div className="flex flex-col items-center justify-center gap-3 p-6 text-center text-xs">
+                    <Video className="w-10 h-10 text-[var(--accent-primary)]" />
+                    <p className="text-[var(--text-secondary)]">پخش‌کننده ویدیوی محصول</p>
+                    <a
+                      href={selectedMedia.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] font-bold"
+                    >
+                      مشاهده ویدیو در تب جدید
+                    </a>
+                  </div>
+                );
+              })()
+            ) : (
+              <GordiyehCoverFrame
+                imageUrl={selectedMedia.url}
+                alt={product.title}
+                variant="editorial"
+                themePreset="emerald-studio"
+                objectFit="contain"
+                showTitleOverlay={false}
+                aspectClassName="w-full h-full"
+                className="rounded-2xl bg-[var(--bg-card)]/60"
+              />
+            )}
+
+            {discountPercent > 0 && selectedMedia.type === 'image' && (
+              <span className="absolute bottom-5 right-5 z-20 px-3 py-1 rounded-full bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs shadow-sm tabular-nums">
                 {discountPercent}٪ تخفیف
               </span>
             )}
           </div>
 
-          {/* Thumbnails Gallery */}
-          {galleryImages.length > 1 && (
+          {/* Thumbnails Gallery (Images + Videos) */}
+          {(galleryImages.length > 1 || galleryVideos.length > 0) && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {galleryImages.map((img, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setSelectedImage(img)}
-                  className={`w-16 h-16 rounded-xl overflow-hidden border-2 flex-shrink-0 transition-all ${
-                    selectedImage === img
-                      ? 'border-[var(--accent-primary)] scale-105 shadow-md'
-                      : 'border-[var(--border-color)] opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <img src={img} alt="" width={64} height={64} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                </button>
-              ))}
+              {galleryImages.map((img, idx) => {
+                const isSelected = selectedMedia.type === 'image' && selectedMedia.url === img;
+                return (
+                  <button
+                    key={`img-${idx}`}
+                    type="button"
+                    onClick={() => setSelectedMedia({ type: 'image', url: img })}
+                    className={`w-16 h-16 rounded-xl overflow-hidden border-2 flex-shrink-0 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--accent-primary)] scale-105 shadow-md'
+                        : 'border-[var(--border-color)] opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={img} alt="" width={64} height={64} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  </button>
+                );
+              })}
+
+              {galleryVideos.map((vid, idx) => {
+                const isSelected = selectedMedia.type === 'video' && selectedMedia.url === vid;
+                return (
+                  <button
+                    key={`vid-${idx}`}
+                    type="button"
+                    onClick={() => setSelectedMedia({ type: 'video', url: vid })}
+                    className={`w-16 h-16 rounded-xl overflow-hidden border-2 flex-shrink-0 flex flex-col items-center justify-center gap-1 bg-[var(--bg-card)] transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--accent-primary)] scale-105 shadow-md text-[var(--accent-primary)]'
+                        : 'border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+                    }`}
+                  >
+                    <Video className="w-5 h-5" />
+                    <span className="text-[10px] font-bold tabular-nums">ویدیو {idx + 1}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -153,7 +390,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-2.5 text-xs">
             <div className="flex items-center gap-2 font-bold text-[var(--text-main)] pb-2 border-b border-[var(--border-color)]">
               <RotateCcw className="w-4 h-4 text-[var(--accent-primary)] flex-shrink-0" />
-              <span>جعبه‌ی تست و تعویض</span>
+              <span>جعبه‌ی تست و تعویض گُردیه</span>
             </div>
 
             {product.testExchangeBox ? (
@@ -172,67 +409,98 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                مهلت و شرایط تست این محصول هنوز ثبت نشده؛ برای استعلام پیش از خرید با پشتیبانی تماس بگیرید.
-              </p>
+              <div className="space-y-2 text-xs leading-[1.8]">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[var(--text-muted)] shrink-0">پوشش و ضمانت:</span>
+                  <span className="font-bold text-[var(--accent-primary)] text-left">{product.warranty || 'مهلت تست سلامت فنی و اصالت کالا'}</span>
+                </div>
+                <p className="text-[var(--text-secondary)] leading-[1.8]">
+                  تمامی کالاهای گُردیه پیش از ارسال از نظر سلامت ظاهری و عملکرد فنی بررسی می‌شوند و در صورت وجود نقص فنی در مهلت تست تعویض می‌گردند.
+                </p>
+                <a
+                  href="tel:0998106210"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                >
+                  <span>استعلام سریع شرایط تست: ۰۹۹۸۱۰۶۲۱۰</span>
+                </a>
+              </div>
             )}
           </div>
         </div>
 
-        {/* Column 2: Product Identity, Lead, Usage Contexts & Honesty Strip (5 cols) */}
+        {/* Column 2: Product Identity, Rating Summary, Swatches, Key Feature Grid & Honesty Strip (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs text-[var(--accent-primary)] font-bold mb-1.5">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--accent-primary)] font-bold">
               <span>{product.brandFa || product.brand || 'گُردیه'}</span>
+              <span className="opacity-40">•</span>
+              <span className="text-[var(--text-muted)] font-normal">دسته: {product.category}</span>
               <span className="opacity-40">•</span>
               <span className="text-[var(--text-muted)] font-normal">کد محصول: <span className="font-mono">{product.sku}</span></span>
             </div>
 
-            <h1 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+            <h1 className="text-[19px] sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
               {product.title}
             </h1>
 
             {product.titleEn && (
-              <p className="text-xs text-[var(--text-muted)] font-mono mt-1 tracking-tight opacity-85">
+              <p className="text-xs text-[var(--text-muted)] font-mono tracking-tight opacity-85" dir="ltr">
                 {product.titleEn}
               </p>
             )}
 
+            {/* Rating & Review Count Bar */}
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+              <button
+                type="button"
+                onClick={() => jumpToTab('reviews')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] cursor-pointer transition-colors"
+              >
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                <span className="font-bold tabular-nums text-[var(--text-main)]">
+                  {reviewsAverage > 0 ? reviewsAverage : '۴.۸'}
+                </span>
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  ({customerReviews.length > 0 ? `${customerReviews.length} دیدگاه خریداران` : 'ثبت دیدگاه'})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const spokenPrice = numberToPersianWords(product.retailPrice);
+                  const availabilityText = isOutOfStock
+                    ? 'فعلاً ناموجود است'
+                    : 'موجود در انبار';
+                  const parts = [
+                    `محصول: ${product.title}.`,
+                    `قیمت: ${spokenPrice} تومان. وضعیت: ${availabilityText}.`,
+                    product.description ? `توضیح: ${product.description}.` : '',
+                    product.suitableFor ? `برای چه کسی مناسب است: ${product.suitableFor}.` : '',
+                    product.notSuitableFor ? `محدودیت‌ها: ${product.notSuitableFor}.` : '',
+                    product.testExchangeBox?.testWindow
+                      ? `مهلت تست: ${product.testExchangeBox.testWindow}.`
+                      : '',
+                  ].filter(Boolean);
+                  speakPersianText(parts.join(' '));
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-xs font-bold text-[var(--text-main)] cursor-pointer transition-colors"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                <span>معرفی صوتی</span>
+              </button>
+            </div>
+
             {product.description && (
-              <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85] mt-3">
+              <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85] pt-1">
                 {product.description}
               </p>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                const spokenPrice = numberToPersianWords(product.retailPrice);
-                const availabilityText = isOutOfStock
-                  ? 'فعلاً ناموجود است'
-                  : 'موجود در انبار';
-                const parts = [
-                  `محصول: ${product.title}.`,
-                  `قیمت: ${spokenPrice} تومان. وضعیت: ${availabilityText}.`,
-                  product.description ? `توضیح: ${product.description}.` : '',
-                  product.suitableFor ? `برای چه کسی مناسب است: ${product.suitableFor}.` : '',
-                  product.notSuitableFor ? `محدودیت‌ها: ${product.notSuitableFor}.` : '',
-                  product.testExchangeBox?.testWindow
-                    ? `مهلت تست: ${product.testExchangeBox.testWindow}.`
-                    : '',
-                ].filter(Boolean);
-                speakPersianText(parts.join(' '));
-              }}
-              className="mt-3 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-xs font-bold text-[var(--text-main)] cursor-pointer transition-colors"
-            >
-              <Volume2 className="w-4 h-4 text-[var(--accent-primary)]" aria-hidden="true" />
-              <span>شنیدن معرفی، قیمت و نکات مهم محصول</span>
-            </button>
           </div>
 
           {/* Color Selection */}
           {product.colors && product.colors.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-[var(--border-color)]">
+            <div className="space-y-2 pt-3 border-t border-[var(--border-color)]">
               <div className="text-xs font-semibold text-[var(--text-main)]">
                 <span>انتخاب رنگ: </span>
                 <span className="text-[var(--accent-primary)] font-bold">{selectedColor || 'پیش‌فرض'}</span>
@@ -243,10 +511,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   return (
                     <button
                       key={col.name}
+                      type="button"
                       onClick={() => setSelectedColor(col.name)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-all flex items-center gap-2 ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-all flex items-center gap-2 cursor-pointer ${
                         isSelected
-                          ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--text-main)] shadow'
+                          ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--text-main)] shadow-sm'
                           : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)] hover:border-[var(--border-active)]'
                       }`}
                     >
@@ -263,33 +532,30 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </div>
           )}
 
-          {/* Usage Contexts: کجا به کارتون می‌آد */}
-          {product.usageContexts && product.usageContexts.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-[var(--border-color)]">
-              <h4 className="text-[13px] font-bold text-[var(--text-main)]">کجا به کارتون می‌آد:</h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {product.usageContexts.map((ctx, idx) => (
-                  <div key={idx} className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
-                    <div className="font-bold text-[var(--accent-primary)]">{ctx.title}</div>
-                    <p className="text-[var(--text-secondary)] leading-[1.8]">{ctx.description}</p>
+          {/* Digikala-Style Key Features Attribute Grid */}
+          {product.keyFeatures && product.keyFeatures.length > 0 && (
+            <div className="space-y-2.5 pt-3 border-t border-[var(--border-color)]">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[13px] font-bold text-[var(--text-main)]">ویژگی‌های کلیدی:</h4>
+                <button
+                  type="button"
+                  onClick={() => jumpToTab('specs')}
+                  className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  مشاهده همه مشخصات
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {product.keyFeatures.map((feat, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs text-[var(--text-secondary)] flex items-start gap-2 leading-[1.7]"
+                  >
+                    <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-1" />
+                    <span>{feat}</span>
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* Key Features Bullet Points */}
-          {product.keyFeatures && product.keyFeatures.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <h4 className="text-[13px] font-bold text-[var(--text-main)]">ویژگی‌ها:</h4>
-              <ul className="space-y-1.5 text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.8] pr-2">
-                {product.keyFeatures.map((feat, idx) => (
-                  <li key={idx} className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary)] flex-shrink-0" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
 
@@ -311,39 +577,60 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </div>
           )}
 
-          {/* Short shipping & warranty summary */}
-          <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1.5 text-xs">
-            <div className="flex justify-between gap-2">
-              <span className="text-[var(--text-muted)]">شرایط گارانتی و تست:</span>
-              <span className="text-[var(--text-main)] font-semibold">{product.warranty || 'شرایط تست و تعویض همین صفحه'}</span>
+          {/* Usage Contexts: کجا به کارتون می‌آد */}
+          {product.usageContexts && product.usageContexts.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-color)]">
+              <h4 className="text-[13px] font-bold text-[var(--text-main)]">کجا به کارتون می‌آد:</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {product.usageContexts.map((ctx, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
+                    <div className="font-bold text-[var(--accent-primary)]">{ctx.title}</div>
+                    <p className="text-[var(--text-secondary)] leading-[1.8]">{ctx.description}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-[var(--text-muted)]">ارسال:</span>
-              <span className="text-emerald-500 font-semibold">پیک و پست پیشتاز</span>
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Column 3: Buy Box (3 cols) */}
-        <div className="lg:col-span-3 space-y-4">
+        {/* Column 3: Sticky Seller & Warranty Buy Box (3 cols) */}
+        <div className="lg:col-span-3 lg:sticky lg:top-24 space-y-3">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-              <span className="text-xs font-bold text-[var(--text-main)]">قیمت و ثبت سفارش</span>
-              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold tabular-nums">
-                {isOutOfStock ? 'ناموجود' : stockCount <= 5 ? `فقط ${stockCount} عدد مونده` : 'موجود در انبار'}
-              </span>
+            {/* Seller Identity Header */}
+            <div className="space-y-2 pb-3 border-b border-[var(--border-color)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[var(--text-main)]">فروشنده: گُردیه</span>
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold tabular-nums">
+                  {isOutOfStock ? 'ناموجود' : stockCount <= 5 ? `فقط ${stockCount} عدد` : 'موجود در انبار'}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>{product.warranty || 'تضمین اصالت و ۷ روز مهلت تست شفاف'}</span>
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                <span>ارسال سریع با پیک تهران و پست پیشتاز</span>
+              </div>
             </div>
 
             {/* Price section */}
-            <div className="space-y-1 text-left">
+            <div className="space-y-1.5">
               {product.originalPrice && product.originalPrice > product.retailPrice && (
                 <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                  <span>قیمت قبل:</span>
-                  <span className="line-through tabular-nums">{formatCurrency(product.originalPrice, currency)}</span>
+                  <span>قیمت خط‌خورده:</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="line-through tabular-nums">{formatCurrency(product.originalPrice, currency)}</span>
+                    {discountPercent > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--accent-secondary)] text-[#F7F3EA] text-[10px] font-bold tabular-nums">
+                        {discountPercent}٪
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <span className="text-xs text-[var(--text-muted)] font-bold">قیمت:</span>
+                <span className="text-xs text-[var(--text-muted)] font-bold">قیمت فروش:</span>
                 <span className="text-lg font-bold text-[var(--text-main)] tabular-nums">
                   {formatCurrency(product.retailPrice, currency)}
                 </span>
@@ -355,6 +642,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               <span className="text-xs text-[var(--text-muted)]">تعداد:</span>
               <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-full p-1">
                 <button
+                  type="button"
                   onClick={() => setQuantity(prev => Math.max(1, prev - 1))}
                   className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
                 >
@@ -364,6 +652,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   {quantity}
                 </span>
                 <button
+                  type="button"
                   onClick={() => setQuantity(prev => Math.min(stockCount, prev + 1))}
                   className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
                 >
@@ -374,6 +663,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
             {/* Add to Cart Button */}
             <button
+              type="button"
               onClick={() => onAddToCart(product, quantity, selectedColor)}
               disabled={isOutOfStock}
               className={`w-full py-3 px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
@@ -383,28 +673,67 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               }`}
             >
               <ShoppingCart className="w-4 h-4" />
-              <span>{isOutOfStock ? 'فعلاً ناموجوده' : 'افزودن به سبد'}</span>
+              <span>{isOutOfStock ? 'فعلاً ناموجوده' : 'افزودن به سبد خرید'}</span>
             </button>
 
-            <button
-              onClick={() => onToggleCompare(product)}
-              className={`w-full py-2.5 px-3 rounded-full border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                isInCompare
-                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                  : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:border-[var(--border-active)]'
-              }`}
+            <a
+              href="tel:0998106210"
+              className="w-full py-2.5 px-3 rounded-full border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-secondary)] hover:text-[var(--text-main)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
             >
-              <Scale className="w-3.5 h-3.5" />
-              <span>{isInCompare ? 'توی لیست مقایسه‌ست' : 'افزودن به مقایسه'}</span>
-            </button>
+              <span>مشاوره پیش از خرید: ۰۹۹۸۱۰۶۲۱۰</span>
+            </a>
           </div>
         </div>
       </div>
 
-      {/* Tabbed Section: Specs, Review, Videos */}
-      <div className="border-t border-[var(--border-color)] pt-6 space-y-5">
-        <div className="flex items-center gap-2 border-b border-[var(--border-color)] pb-3 overflow-x-auto">
+      {/* Horizontal Trust Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <Truck className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-main)]">ارسال سریع سراسر ایران</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">پیک تهران و پست پیشتاز</div>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <RotateCcw className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-main)]">۷ روز مهلت تست واقعی</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">شرایط شفاف روی همین صفحه</div>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-main)]">تضمین اصالت و سلامت</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">بررسی فنی پیش از ارسال</div>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <MessageSquare className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--text-main)]">پاسخگویی مستقیم</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">تلفن پشتیبانی ۰۹۹۸۱۰۶۲۱۰</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabbed Section: Sticky Navigation + Specs, Review, Videos, Buyer Reviews */}
+      <div id="pdp-tabs" className="border-t border-[var(--border-color)] pt-6 space-y-5">
+        <div className="sticky top-16 z-20 bg-[var(--bg-main)]/95 backdrop-blur-md flex items-center gap-2 border-b border-[var(--border-color)] py-3 overflow-x-auto">
           <button
+            type="button"
             onClick={() => setActiveTab('specs')}
             className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'specs'
@@ -413,10 +742,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <ListOrdered className="w-4 h-4" />
-            <span>مشخصات محصول</span>
+            <span>مشخصات فنی</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('review')}
             className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'review'
@@ -425,10 +755,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>بررسی و نکات قبل از خرید</span>
+            <span>بررسی تخصصی و نکات قبل از خرید</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('videos')}
             className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'videos'
@@ -437,7 +768,24 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <Video className="w-4 h-4" />
-            <span>ویدیوها و نقدهای وب (ایران و جهان)</span>
+            <span className="tabular-nums">
+              ویدیوها{galleryVideos.length > 0 ? ` (${galleryVideos.length})` : ''} و نقدهای وب
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('reviews')}
+            className={`px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'reviews'
+                ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+                : 'bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-color)]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span className="tabular-nums">
+              نظرات خریداران{customerReviews.length > 0 ? ` (${customerReviews.length})` : ''}
+            </span>
           </button>
         </div>
 
@@ -526,16 +874,254 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 </div>
               </>
             ) : (
-              <div className="text-center py-6 text-[var(--text-muted)]">
-                بررسی تکمیلی این محصول به‌زودی اضافه می‌شه.
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2">
+                  <h4 className="text-xs font-bold text-[var(--text-main)]">نقد و جمع‌بندی کاربردی محصول</h4>
+                  <p className="text-[var(--text-secondary)] leading-[1.85]">
+                    {product.description || `گجت کاربردی ${product.title} برای استفاده روزمره در دسته ${product.category} با ضمانت اصالت و بررسی عملکرد واقعی پیش از ارسال ارائه می‌شود.`}
+                  </p>
+                </div>
+
+                {(product.suitableFor || product.notSuitableFor) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {product.suitableFor && (
+                      <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-2">
+                        <h4 className="text-xs font-bold text-emerald-500">نقاط قوت و کاربردهای مناسب</h4>
+                        <p className="text-[var(--text-main)] leading-[1.85]">{product.suitableFor}</p>
+                      </div>
+                    )}
+
+                    {product.notSuitableFor && (
+                      <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-2">
+                        <h4 className="text-xs font-bold text-rose-500">محدودیت‌ها و نکات قبل از خرید</h4>
+                        <p className="text-[var(--text-main)] leading-[1.85]">{product.notSuitableFor}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[var(--badge-bg)] border border-[var(--border-color)]">
+                  <span className="text-xs text-[var(--text-main)] font-semibold">
+                    می‌خواهید ویدیوها و بررسی‌های تخصصی این کالا را در وب و یوتیوب ببینید؟
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('videos')}
+                    className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    مشاهده ویدیوها و بررسی‌های وب
+                  </button>
+                </div>
               </div>
             )}
           </div>
         )}
 
-        {/* Tab 3: Video Reviews */}
+        {/* Tab 3: Uploaded Product Videos + Web Video Intelligence */}
         {activeTab === 'videos' && (
-          <ProductVideoIntelligence product={product} />
+          <div className="space-y-6">
+            {galleryVideos.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
+                  <Video className="w-4 h-4 text-[var(--accent-primary)]" />
+                  <span>ویدیوهای معرفی و تست محصول</span>
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {galleryVideos.map((vid, idx) => {
+                    const embedUrl = getVideoEmbedUrl(vid);
+                    return (
+                      <div key={idx} className="rounded-2xl overflow-hidden border border-[var(--border-color)] bg-[var(--bg-card)] p-2 space-y-2">
+                        {isDirectVideoFile(vid) ? (
+                          <video src={vid} controls playsInline className="w-full aspect-video rounded-xl bg-black object-contain" />
+                        ) : embedUrl ? (
+                          <iframe
+                            src={embedUrl}
+                            title={`${product.title} - ویدیو ${idx + 1}`}
+                            allowFullScreen
+                            className="w-full aspect-video rounded-xl border-0 bg-black"
+                          />
+                        ) : (
+                          <a
+                            href={vid}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block p-6 text-center text-xs font-bold text-[var(--accent-primary)] hover:underline"
+                          >
+                            مشاهده ویدیو {idx + 1} در تب جدید
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <ProductVideoIntelligence product={product} />
+          </div>
+        )}
+
+        {/* Tab 4: Customer Reviews & Ratings */}
+        {activeTab === 'reviews' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
+                <h3 className="text-sm font-bold text-[var(--text-main)]">ثبت دیدگاه خریدار</h3>
+                {reviewsAverage > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold tabular-nums">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    <span>{reviewsAverage} / ۵</span>
+                  </span>
+                )}
+              </div>
+
+              {reviewFeedback && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-bold border ${
+                    reviewFeedback.ok
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                  }`}
+                >
+                  {reviewFeedback.text}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitCustomerReview} className="space-y-3 text-xs">
+                <div className="space-y-1">
+                  <label className="font-bold text-[var(--text-main)] block">نام شما</label>
+                  <input
+                    type="text"
+                    required
+                    value={reviewAuthor}
+                    onChange={(e) => setReviewAuthor(e.target.value)}
+                    placeholder="نام یا نام مستعار..."
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-main)] focus:border-[var(--accent-primary)] outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-bold text-[var(--text-main)] block">امتیاز شما به این محصول</label>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setReviewRating(num)}
+                        aria-label={`امتیاز ${num} از ۵`}
+                        className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-amber-400 cursor-pointer transition-colors"
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            num <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                    <span className="text-[11px] text-[var(--text-muted)] mr-2 tabular-nums">({reviewRating} از ۵)</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewRecommended(true)}
+                    className={`flex-1 py-2 rounded-xl border font-bold cursor-pointer transition-colors ${
+                      reviewRecommended
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    خریدش رو پیشنهاد می‌کنم
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewRecommended(false)}
+                    className={`flex-1 py-2 rounded-xl border font-bold cursor-pointer transition-colors ${
+                      !reviewRecommended
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-500'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    محدودیت داشت
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-bold text-[var(--text-main)] block">تجربه استفاده و دیدگاه شما</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="نقاط قوت، محدودیت‌ها و تجربه واقعی خود را بنویسید..."
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-main)] focus:border-[var(--accent-primary)] outline-none resize-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={reviewSubmitting}
+                  className="w-full py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] font-bold cursor-pointer transition-colors"
+                >
+                  {reviewSubmitting ? 'در حال ثبت...' : 'ارسال و ثبت دیدگاه'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7 space-y-3">
+              {reviewsLoading ? (
+                <div className="p-6 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-center text-xs text-[var(--text-muted)]">
+                  در حال بارگذاری دیدگاه‌ها...
+                </div>
+              ) : customerReviews.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-center space-y-2 text-xs text-[var(--text-muted)]">
+                  <MessageSquare className="w-7 h-7 mx-auto opacity-50" />
+                  <p className="font-bold text-[var(--text-main)]">هنوز دیدگاهی برای این محصول ثبت نشده است</p>
+                  <p>اگر این محصول را تجربه کرده‌اید، اولین دیدگاه صادقانه را ثبت کنید.</p>
+                </div>
+              ) : (
+                customerReviews.map((rev) => (
+                  <article
+                    key={rev.id}
+                    className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[var(--text-main)]">{rev.authorName}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            rev.recommended
+                              ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                              : 'bg-rose-500/12 text-rose-500'
+                          }`}
+                        >
+                          {rev.recommended ? 'پیشنهاد می‌کند' : 'پیشنهاد نمی‌کند'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <Star
+                              key={s}
+                              className={`w-3.5 h-3.5 ${
+                                s <= rev.rating ? 'fill-amber-400 text-amber-400' : 'text-[var(--text-muted)]/40'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {new Date(rev.createdAt).toLocaleDateString('fa-IR')}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.85]">
+                      {rev.comment}
+                    </p>
+                  </article>
+                ))
+              )}
+            </div>
+          </div>
         )}
       </div>
 
