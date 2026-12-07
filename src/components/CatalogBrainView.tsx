@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { CanonicalProduct, Currency } from '../types';
+import { CanonicalProduct, Currency, ProductAiSourceMode } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
 import { VirtualList } from './VirtualList';
 import { scoreRankMathProduct } from './admin/WpRankMathPanel';
@@ -127,7 +127,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   );
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(products[0]?.id || null);
-  const [inspectorTab, setInspectorTab] = useState<'general' | 'media' | 'inventory' | 'honesty' | 'seo'>('general');
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'media' | 'inventory' | 'honesty' | 'seo' | 'ai_source'>('general');
 
   // Inline repricing state
   const [isEditingPrice, setIsEditingPrice] = useState(false);
@@ -148,6 +148,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     image: string;
     gallery: string[];
     videoUrls: string[];
+    aiSourceMode: ProductAiSourceMode;
+    aiSourceTitle: string;
+    aiSourceUrl: string;
+    aiSourceDocumentText: string;
+    aiStrictMode: boolean;
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [manualVideoInput, setManualVideoInput] = useState('');
@@ -296,6 +301,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       image: selectedProduct.image || '',
       gallery: Array.isArray(selectedProduct.gallery) ? selectedProduct.gallery : [],
       videoUrls: Array.isArray(selectedProduct.videoUrls) ? selectedProduct.videoUrls : [],
+      aiSourceMode: selectedProduct.aiSource?.sourceMode || 'PRODUCT_CARD',
+      aiSourceTitle: selectedProduct.aiSource?.sourceTitle || '',
+      aiSourceUrl: selectedProduct.aiSource?.sourceUrl || '',
+      aiSourceDocumentText: selectedProduct.aiSource?.sourceDocumentText || '',
+      aiStrictMode: selectedProduct.aiSource?.strictMode !== false,
     });
   }, [selectedProduct?.id]);
 
@@ -347,10 +357,18 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       image: editDraft.image.trim() || selectedProduct.image,
       gallery: editDraft.gallery.filter(Boolean),
       videoUrls: editDraft.videoUrls.filter(Boolean),
+      aiSource: {
+        sourceMode: editDraft.aiSourceMode,
+        sourceTitle: editDraft.aiSourceTitle.trim() || undefined,
+        sourceUrl: editDraft.aiSourceUrl.trim() || undefined,
+        sourceDocumentText: editDraft.aiSourceDocumentText.trim() || undefined,
+        strictMode: editDraft.aiStrictMode,
+        updatedAt: new Date().toISOString(),
+      },
       updatedAt: new Date().toISOString(),
     };
     onUpdateProduct?.(updated);
-    setSaveNotice('تغییرات، گالری تصاویر/ویدیو و سئوی محصول ذخیره شد.');
+    setSaveNotice('تغییرات، گالری تصاویر/ویدیو، منبع AI و سئوی محصول ذخیره شد.');
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
@@ -1044,12 +1062,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
               </div>
 
               {/* WooCommerce Product Data Tabs */}
-              <div className="grid grid-cols-5 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
+              <div className="grid grid-cols-6 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
                 {[
                   { id: 'general' as const, label: 'قیمت و شرح' },
                   { id: 'media' as const, label: 'گالری و ویدیو' },
                   { id: 'inventory' as const, label: 'انبار و تأمین' },
                   { id: 'honesty' as const, label: 'صداقت' },
+                  { id: 'ai_source' as const, label: 'سورس AI' },
                   { id: 'seo' as const, label: 'سئو' },
                 ].map((t) => (
                   <button
@@ -1528,6 +1547,89 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                     </div>
                   );
                 })()}
+
+                {inspectorTab === 'ai_source' && editDraft && (
+                  <div className="space-y-3">
+                    <div className="p-2.5 rounded bg-[var(--accent-soft)]/50 border border-[var(--border-active)]/40 text-[11px] text-[var(--text-main)] leading-relaxed flex items-start gap-2">
+                      <Sparkles className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                      <span>
+                        برای جلوگیری از پاسخ‌های تصادفی یا حدسی، منبع دقیق پاسخگویی دستیار هوشمند برای همین محصول را انتخاب کنید.
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[var(--text-main)] mb-1">
+                        نوع منبع پاسخگویی AI برای این کالا
+                      </label>
+                      <select
+                        value={editDraft.aiSourceMode}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            aiSourceMode: e.target.value as ProductAiSourceMode,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-semibold text-[var(--text-main)]"
+                      >
+                        <option value="PRODUCT_CARD">کارت کامل محصول، مشخصات فنی و جعبه‌ی تست (پیش‌فرض)</option>
+                        <option value="WEB_REVIEWS_AND_CARD">کارت محصول + تحلیل نقدهای معتبر وب و دیجی‌کالا</option>
+                        <option value="PRODUCT_CARD_AND_URL">کارت محصول + لینک مرجع اختصاصی سازنده/بررسی</option>
+                        <option value="CUSTOM_TEXT">فقط منبع متنی / دیتاشیت اختصاصی همین کالا</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">
+                        عنوان نمایشی منبع (نمایش برای کاربر در چت)
+                      </label>
+                      <input
+                        type="text"
+                        value={editDraft.aiSourceTitle}
+                        onChange={(e) => setEditDraft({ ...editDraft, aiSourceTitle: e.target.value })}
+                        placeholder="مثلاً: دیتاشیت رسمی شرکت سازنده یا دفترچه فارسی گُردیه"
+                        className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">
+                        لینک مرجع اختصاصی محصول (اختیاری)
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={editDraft.aiSourceUrl}
+                        onChange={(e) => setEditDraft({ ...editDraft, aiSourceUrl: e.target.value })}
+                        placeholder="https://..."
+                        className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-mono text-[var(--text-main)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[var(--text-main)] mb-1">
+                        متن مرجع / دیتاشیت و نکات قطعی پاسخگویی AI
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={editDraft.aiSourceDocumentText}
+                        onChange={(e) => setEditDraft({ ...editDraft, aiSourceDocumentText: e.target.value })}
+                        placeholder="نکات فنی دقیق، متعلقات جعبه، ظرفیت واقعی باتری یا پاسخ پرسش‌های پرتکرار این کالا که هوش مصنوعی باید دقیقاً از روی آن جواب دهد..."
+                        className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)] leading-relaxed"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        checked={editDraft.aiStrictMode}
+                        onChange={(e) => setEditDraft({ ...editDraft, aiStrictMode: e.target.checked })}
+                      />
+                      <span className="font-semibold text-[var(--text-main)]">
+                        حالت سخت‌گیرانه: اگر نکته‌ای در سورس نبود، AI حدس نزند و پاسخ تصادفی ندهد
+                      </span>
+                    </label>
+                  </div>
+                )}
 
                 {/* Footer Save & Kill-List Controls */}
                 <div className="pt-3 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2">

@@ -176,8 +176,14 @@ export function numberToPersianWords(input: number | string): string {
  */
 export function preparePersianSpeechText(rawText: string): string {
   return rawText
+    .replace(/<[^>]+>/g, ' ')
     .replace(/\bmAh\b/gi, ' میلی‌آمپر ساعت ')
     .replace(/\bUSB-C\b|\bType-C\b/gi, ' یو اس بی تایپ سی ')
+    .replace(/\bRGB\b/gi, ' آر جی بی ')
+    .replace(/\bANSI\b/gi, ' انسی ')
+    .replace(/\bHD\b/gi, ' اچ دی ')
+    .replace(/\bFull\s*HD\b/gi, ' فول اچ دی ')
+    .replace(/\b4K\b/gi, ' فورکی ')
     .replace(/\bGB\b/gi, ' گیگابایت ')
     .replace(/\bMB\b/gi, ' مگابایت ')
     .replace(/\bTB\b/gi, ' ترابایت ')
@@ -186,6 +192,7 @@ export function preparePersianSpeechText(rawText: string): string {
     .replace(/\bBluetooth\b/gi, ' بلوتوث ')
     .replace(/\bG-Lamp\b/gi, ' جی‌لمپ ')
     .replace(/(\d+)\s*W\b/gi, '$1 وات')
+    .replace(/([۰-۹0-9]+)[./]([۰-۹0-9]+)/g, '$1 ممیز $2')
     .replace(/(\d+)\s*[%٪]/g, '$1 درصد')
     .replace(/([۰-۹]+)\s*[%٪]/g, '$1 درصد')
     .replace(/[۰-۹0-9][۰-۹0-9,،]*/g, (match) => {
@@ -195,17 +202,61 @@ export function preparePersianSpeechText(rawText: string): string {
       if (!clean || clean.length > 12) return match;
       return numberToPersianWords(clean);
     })
-    .replace(/[•·|]/g, '، ')
+    .replace(/[•·|–—]/g, '، ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+function splitPersianTtsChunks(text: string, maxChars = 1350): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+  const sentences = clean.split(/(?<=[.!؟؛\n])\s+/).filter(Boolean);
+  const chunks: string[] = [];
+  let buf = '';
+  for (const s of sentences) {
+    if ((buf + ' ' + s).trim().length <= maxChars) {
+      buf = buf ? `${buf} ${s}` : s;
+    } else {
+      if (buf) chunks.push(buf);
+      if (s.length <= maxChars) {
+        buf = s;
+      } else {
+        const words = s.split(' ');
+        let sub = '';
+        for (const w of words) {
+          if ((sub + ' ' + w).trim().length <= maxChars) {
+            sub = sub ? `${sub} ${w}` : w;
+          } else {
+            if (sub) chunks.push(sub);
+            sub = w;
+          }
+        }
+        buf = sub;
+      }
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeAbortCtrl: AbortController | null = null;
+let activePlaybackRunId = 0;
+let activePlaybackRate = 1;
 
-function dispatchSpeechStatus(status: 'idle' | 'loading' | 'speaking' | 'error', message?: string) {
+function dispatchSpeechStatus(
+  status: 'idle' | 'loading' | 'speaking' | 'paused' | 'error',
+  message?: string,
+  chunkIndex?: number,
+  totalChunks?: number
+) {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(A11Y_SPEECH_STATUS_EVENT, { detail: { status, message } }));
+  window.dispatchEvent(
+    new CustomEvent(A11Y_SPEECH_STATUS_EVENT, {
+      detail: { status, message, chunkIndex, totalChunks },
+    })
+  );
 }
 
 function announceViaLiveRegion(text: string) {
@@ -225,6 +276,7 @@ export function isSpeechSupported(): boolean {
 
 export function setActiveSpeechPlaybackRate(rate: number): void {
   const clamped = clampPlaybackRate(rate, 4);
+  activePlaybackRate = clamped;
   if (activeAudioEl) {
     try {
       activeAudioEl.playbackRate = clamped;
@@ -232,7 +284,31 @@ export function setActiveSpeechPlaybackRate(rate: number): void {
   }
 }
 
+export function pauseSpeakingAudio(): boolean {
+  if (activeAudioEl && !activeAudioEl.paused) {
+    try {
+      activeAudioEl.pause();
+      dispatchSpeechStatus('paused', 'توقف موقت خوانش');
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
+export async function resumeSpeakingAudio(): Promise<boolean> {
+  if (activeAudioEl && activeAudioEl.paused) {
+    try {
+      activeAudioEl.playbackRate = activePlaybackRate;
+      await activeAudioEl.play();
+      dispatchSpeechStatus('speaking', 'در حال پخش صدای فارسی گُردیه');
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
 export function stopSpeaking(): void {
+  activePlaybackRunId += 1;
   if (activeAbortCtrl) {
     try {
       activeAbortCtrl.abort();
@@ -267,7 +343,6 @@ function tryNativeBrowserPersianVoice(spokenText: string, rate = 1): boolean {
     const utterance = new SpeechSynthesisUtterance(spokenText);
     utterance.voice = persianVoice;
     utterance.lang = 'fa-IR';
-    // Native Web Speech API safely supports up to 2.0x across browsers
     utterance.rate = clampPlaybackRate(rate, 2);
     utterance.onend = () => dispatchSpeechStatus('idle');
     utterance.onerror = () => dispatchSpeechStatus('idle');
@@ -281,7 +356,7 @@ function tryNativeBrowserPersianVoice(spokenText: string, rate = 1): boolean {
 
 /**
  * Unified Podcast-Grade Persian Narrator used across both Accessibility (Blind/Low-Vision)
- * and PodcastEngine ("صدای هوشمند فارسی گُردیه") via Studio narrator voice ("Kore").
+ * and PodcastEngine via Studio narrator voice ("Kore") with seamless multi-chunk playback.
  */
 export async function speakPersianText(rawText: string, rate?: number): Promise<boolean> {
   const trimmed = rawText.trim();
@@ -290,52 +365,82 @@ export async function speakPersianText(rawText: string, rate?: number): Promise<
   const preferredRate =
     typeof rate === 'number' ? rate : loadAccessibilityPrefs().speechRate || 1;
   const normalizedRate = clampPlaybackRate(preferredRate, 4);
-  const spokenText = preparePersianSpeechText(trimmed).slice(0, 1750);
+  const prepared = preparePersianSpeechText(trimmed);
+  const chunks = splitPersianTtsChunks(prepared, 1350);
+  if (chunks.length === 0) return false;
+
   stopSpeaking();
-  announceViaLiveRegion(spokenText);
+  activePlaybackRate = normalizedRate;
+  const runId = ++activePlaybackRunId;
+  announceViaLiveRegion(chunks[0]);
 
-  const ctrl = new AbortController();
-  activeAbortCtrl = ctrl;
-  dispatchSpeechStatus('loading', 'در حال آماده‌سازی صدای استودیویی فارسی...');
-
-  try {
+  const fetchChunkAudio = async (textChunk: string, signal: AbortSignal) => {
     const resp = await fetch('/api/a11y/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: spokenText }),
-      signal: ctrl.signal,
+      body: JSON.stringify({ text: textChunk }),
+      signal,
     });
     const data = await resp.json().catch(() => ({}));
-
-    if (ctrl.signal.aborted) return false;
-
-    if (resp.ok && data?.success && data?.audioBase64) {
-      const mimeType = data.mimeType || 'audio/wav';
-      const audio = new Audio(`data:${mimeType};base64,${data.audioBase64}`);
-      audio.playbackRate = normalizedRate;
-      activeAudioEl = audio;
-      audio.onplay = () => dispatchSpeechStatus('speaking', 'در حال پخش صدای پادکستی گُردیه...');
-      audio.onended = () => {
-        activeAudioEl = null;
-        dispatchSpeechStatus('idle');
-      };
-      audio.onerror = () => {
-        activeAudioEl = null;
-        if (!tryNativeBrowserPersianVoice(spokenText, normalizedRate)) {
-          dispatchSpeechStatus('error', 'پخش فایل صوتی با خطا روبرو شد.');
-        }
-      };
-      await audio.play();
-      return true;
+    if (!resp.ok || !data?.success || !data?.audioBase64) {
+      throw new Error(data?.error || 'TTS failed');
     }
+    return {
+      mimeType: data.mimeType || 'audio/wav',
+      audioBase64: data.audioBase64 as string,
+    };
+  };
+
+  try {
+    dispatchSpeechStatus('loading', 'در حال آماده‌سازی صدای فارسی...', 0, chunks.length);
+    const ctrl = new AbortController();
+    activeAbortCtrl = ctrl;
+
+    let nextFetchPromise: Promise<{ mimeType: string; audioBase64: string }> | null =
+      fetchChunkAudio(chunks[0], ctrl.signal);
+
+    for (let idx = 0; idx < chunks.length; idx++) {
+      if (activePlaybackRunId !== runId || ctrl.signal.aborted) return false;
+
+      const currentAudioData = await nextFetchPromise!;
+      if (activePlaybackRunId !== runId || ctrl.signal.aborted) return false;
+
+      // Prefetch next chunk cleanly while current chunk plays
+      if (idx + 1 < chunks.length) {
+        nextFetchPromise = fetchChunkAudio(chunks[idx + 1], ctrl.signal).catch(() => null as any);
+      } else {
+        nextFetchPromise = null;
+      }
+
+      const audio = new Audio(`data:${currentAudioData.mimeType};base64,${currentAudioData.audioBase64}`);
+      audio.playbackRate = activePlaybackRate;
+      activeAudioEl = audio;
+
+      await new Promise<void>((resolve, reject) => {
+        audio.onplay = () => {
+          if (activePlaybackRunId === runId) {
+            dispatchSpeechStatus('speaking', 'در حال پخش صدای فارسی گُردیه', idx, chunks.length);
+          }
+        };
+        audio.onended = () => resolve();
+        audio.onerror = () => reject(new Error('Audio element playback failed'));
+        audio.play().catch(reject);
+      });
+    }
+
+    if (activePlaybackRunId === runId) {
+      activeAudioEl = null;
+      dispatchSpeechStatus('idle');
+    }
+    return true;
   } catch (err: any) {
-    if (err?.name === 'AbortError') return false;
+    if (err?.name === 'AbortError' || activePlaybackRunId !== runId) return false;
   }
 
-  if (tryNativeBrowserPersianVoice(spokenText, normalizedRate)) {
+  if (tryNativeBrowserPersianVoice(chunks[0], normalizedRate)) {
     return true;
   }
 
-  dispatchSpeechStatus('idle');
+  dispatchSpeechStatus('error', 'سرویس صدای فارسی موقتاً در دسترس نیست.');
   return false;
 }

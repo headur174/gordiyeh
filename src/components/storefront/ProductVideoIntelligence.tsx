@@ -8,6 +8,7 @@ import {
   ThumbsUp,
   ThumbsDown,
   RefreshCw,
+  Search,
   Volume2,
   Link2,
   AlertCircle,
@@ -209,13 +210,17 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
             disabled={isDiscovering || cooldownSeconds > 0}
             className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-60 text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {isDiscovering ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             <span>
               {isDiscovering
                 ? 'در حال جستجوی وب با هوش مصنوعی...'
                 : cooldownSeconds > 0
                 ? `آماده تا ${cooldownSeconds} ثانیه دیگر`
-                : 'جستجو و به‌روزرسانی از وب'}
+                : 'جستجو و به‌روزرسانی نقدهای وب'}
             </span>
           </button>
         </div>
@@ -400,10 +405,27 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
         </div>
 
         {filteredReviews.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-            {isDiscovering
-              ? 'در حال بررسی نقدهای سایت‌های ایرانی و خارجی...'
-              : 'موردی در این بخش ثبت نشده است؛ برای به‌روزرسانی نقدهای وب دکمه جستجو را بزنید.'}
+          <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-3">
+            <p>
+              {isDiscovering
+                ? 'در حال بررسی نقدهای سایت‌های ایرانی و خارجی...'
+                : 'هنوز نقد یا بازخوردی برای این محصول در سایت‌ها ثبت نشده است.'}
+            </p>
+            {!isDiscovering && (
+              <button
+                type="button"
+                onClick={handleDiscoverFromWeb}
+                disabled={cooldownSeconds > 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
+              >
+                <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {cooldownSeconds > 0
+                    ? `در دسترس تا ${cooldownSeconds} ثانیه دیگر`
+                    : 'جستجوی نقدهای وب و نظرات خریداران'}
+                </span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -388,6 +388,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   // Modals state
   const [isCustomerMemoryOpen, setIsCustomerMemoryOpen] = useState(false);
   const [activeStaticPageSlug, setActiveStaticPageSlug] = useState<string | null>(null);
+  const [aiSupportTrigger, setAiSupportTrigger] = useState<{
+    product: CanonicalProduct;
+    nonce: number;
+  } | null>(null);
 
   // Sort State
   const [sortOption, setSortOption] = useState<SortOption>('relevant');
@@ -1203,6 +1207,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               onToggleCompare={handleToggleCompare}
               relatedProducts={products.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category)}
               onSelectProduct={handleOpenProduct}
+              onOpenAiSupport={(prod) => setAiSupportTrigger({ product: prod, nonce: Date.now() })}
             />
           </React.Suspense>
         ) : activeStaticPageSlug ? (
@@ -2842,6 +2847,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       <LiveSupportWidget
         products={products}
         currency={currency}
+        focusedProductRequest={aiSupportTrigger}
         onSelectProduct={handleOpenProduct}
         onAddToCart={(p) => {
           handleAddToCart(p);

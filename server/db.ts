@@ -329,6 +329,30 @@ function seedDatabaseIfNeeded() {
     console.warn("Product image migration skipped:", e);
   }
 
+  // Idempotent migration: keep static_pages aligned with updated FAQ/Privacy/About/Contact defaults
+  try {
+    const upsertPage = db.prepare(`
+      INSERT INTO static_pages (id, slug, title, data)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, data = excluded.data
+    `);
+    for (const p of INITIAL_STATIC_PAGES) {
+      const existing = db.prepare("SELECT data FROM static_pages WHERE id = ?").get(p.id) as { data: string } | undefined;
+      if (
+        !existing ||
+        existing.data.includes("نشانی دفتر") ||
+        existing.data.includes("پروژکتور پرتابل به رایانه نیاز داره") ||
+        (p.id === "page_about" && !existing.data.includes("شجاعت در گفتن حقیقت")) ||
+        (p.id === "page_privacy" && !existing.data.includes("حداقل‌سازی داده")) ||
+        (p.id === "page_faq" && !existing.data.includes("طبیعی است درباره شرایط تست"))
+      ) {
+        upsertPage.run(p.id, p.slug, p.title, JSON.stringify(p));
+      }
+    }
+  } catch (e) {
+    console.warn("Static pages migration skipped:", e);
+  }
+
   const prodCheck = db.prepare("SELECT COUNT(*) as count FROM products").get() as { count: number };
   if (prodCheck && prodCheck.count > 0) {
     return;
@@ -1371,9 +1395,11 @@ export const CommerceDB = {
     return Number(res.changes) > 0;
   },
 
-  // Support Chat Sessions (Zero-Plaintext Encrypted per Phone)
-  getSupportSessionsByPhone(phone: string): any[] {
-    const blind = CryptoVault.blindIndex(phone.trim());
+  // Support Chat Sessions (Zero-Plaintext Encrypted & Isolated per User ID / Phone)
+  getSupportSessionsByOwner(ownerKey: string): any[] {
+    const cleanKey = String(ownerKey || "").trim();
+    if (!cleanKey) return [];
+    const blind = CryptoVault.blindIndex(cleanKey);
     const rows = db.prepare(`
       SELECT data_encrypted, updated_at FROM support_sessions
       WHERE phone_blind_index = ?
@@ -1392,6 +1418,10 @@ export const CommerceDB = {
       .filter(Boolean);
   },
 
+  getSupportSessionsByPhone(phone: string): any[] {
+    return this.getSupportSessionsByOwner(phone);
+  },
+
   getSupportSessionById(id: string): any | null {
     const row = db.prepare(`
       SELECT data_encrypted FROM support_sessions WHERE id = ? LIMIT 1
@@ -1403,12 +1433,14 @@ export const CommerceDB = {
   saveSupportSession(session: any): any {
     const nowIso = new Date().toISOString();
     const normalizedPhone = String(session.phone || "").trim();
-    const blind = CryptoVault.blindIndex(normalizedPhone);
-    const phoneEncrypted = CryptoVault.encryptString(normalizedPhone);
+    const ownerKey = String(session.ownerKey || normalizedPhone || session.visitorId || "").trim();
+    const blind = CryptoVault.blindIndex(ownerKey);
+    const ownerEncrypted = CryptoVault.encryptString(ownerKey);
     const createdAt = session.createdAt || nowIso;
     const updatedAt = session.updatedAt || nowIso;
     const payload = {
       ...session,
+      ownerKey,
       phone: normalizedPhone,
       createdAt,
       updatedAt
@@ -1431,7 +1463,7 @@ export const CommerceDB = {
     `).run(
       payload.id,
       blind,
-      phoneEncrypted,
+      ownerEncrypted,
       payload.customerName || "",
       payload.title || "گفتگوی پشتیبانی",
       payload.flowState?.flow || null,
@@ -1444,12 +1476,18 @@ export const CommerceDB = {
     return payload;
   },
 
-  deleteSupportSessionsByPhone(phone: string): number {
-    const blind = CryptoVault.blindIndex(phone.trim());
+  deleteSupportSessionsByOwner(ownerKey: string): number {
+    const cleanKey = String(ownerKey || "").trim();
+    if (!cleanKey) return 0;
+    const blind = CryptoVault.blindIndex(cleanKey);
     const result = db.prepare(`
       DELETE FROM support_sessions WHERE phone_blind_index = ?
     `).run(blind);
     return Number(result?.changes || 0);
+  },
+
+  deleteSupportSessionsByPhone(phone: string): number {
+    return this.deleteSupportSessionsByOwner(phone);
   },
 
   // Admin Configurable Storefront / Profile Field Toggles

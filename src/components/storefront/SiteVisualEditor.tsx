@@ -509,7 +509,7 @@ export const SiteVisualEditor: React.FC<SiteVisualEditorProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-[var(--text-main)] block mb-1">نشانی دفتر یا انبار</label>
+              <label className="font-bold text-[var(--text-main)] block mb-1">نشانی فروشگاه یا انبار</label>
               <input
                 type="text"
                 value={formData.contactAddress}

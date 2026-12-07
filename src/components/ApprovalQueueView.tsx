@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ApprovalItem, BusinessRule } from '../types';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ApprovalItem } from '../types';
 import { 
   CheckCircle2, 
   XCircle, 
@@ -8,8 +9,6 @@ import {
   AlertTriangle, 
   ShieldAlert, 
   Clock, 
-  ArrowRight,
-  SlidersHorizontal,
   Info
 } from 'lucide-react';
 
@@ -83,7 +82,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-[var(--bg-surface)] p-4 sm:p-5 rounded-2xl border border-[var(--border-color)] shadow-xs">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
             <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">صف تأیید ناظر (Approval Queue)</h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35">
               {approvals.filter(a => a.status === 'PENDING').length} مورد در انتظار
@@ -138,33 +137,52 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
         </div>
       </div>
 
-      {/* Approvals List */}
-      {filteredApprovals.length === 0 ? (
-        <div className="text-center py-16 px-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)]">
-          <CheckCircle2 className="w-12 h-12 text-emerald-600 dark:text-emerald-400 mx-auto mb-3 opacity-80" />
-          <h3 className="text-base font-bold text-[var(--text-main)]">صف تأیید خالی است</h3>
-          <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-            هیچ موردی خارج از محدوده قوانین تعیین شده رخ نداده است. تمامی فرآیندها تحت نظارت کامل موتور قوانین در حالت اتوپایلوت و کوپایلوت اجرا می‌شوند.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-5">
-          {filteredApprovals.map((item) => {
-            const isHigh = item.priority === 'HIGH';
-            const isMedium = item.priority === 'MEDIUM';
+      {/* Approvals List with Framer Motion Entry / Exit & Layout Reflow */}
+      <AnimatePresence mode="wait" initial={false}>
+        {filteredApprovals.length === 0 ? (
+          <motion.div
+            key="empty-approval-queue"
+            initial={{ opacity: 0, y: 12, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.985 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            className="text-center py-16 px-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)]"
+          >
+            <CheckCircle2 className="w-12 h-12 text-emerald-600 dark:text-emerald-400 mx-auto mb-3 opacity-80" />
+            <h3 className="text-base font-bold text-[var(--text-main)]">صف تأیید خالی است</h3>
+            <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
+              هیچ موردی خارج از محدوده قوانین تعیین شده رخ نداده است. تمامی فرآیندها تحت نظارت کامل موتور قوانین در حالت اتوپایلوت و کوپایلوت اجرا می‌شوند.
+            </p>
+          </motion.div>
+        ) : (
+          <motion.div key="approval-queue-grid" className="grid grid-cols-1 gap-5" layout>
+            <AnimatePresence mode="popLayout" initial={false}>
+              {filteredApprovals.map((item, idx) => {
+                const isHigh = item.priority === 'HIGH';
+                const isMedium = item.priority === 'MEDIUM';
 
-            return (
-              <div
-                key={item.id}
-                id={`approval-card-${item.id}`}
-                className={`rounded-2xl border transition-all duration-200 overflow-hidden bg-[var(--bg-surface)] shadow-md ${
-                  isHigh
-                    ? 'border-rose-600/45'
-                    : isMedium
-                    ? 'border-amber-600/45'
-                    : 'border-emerald-600/40'
-                }`}
-              >
+                return (
+                  <motion.div
+                    key={item.id}
+                    id={`approval-card-${item.id}`}
+                    layout="position"
+                    initial={{ opacity: 0, y: 18, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: -48, scale: 0.96, transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+                    transition={{
+                      duration: 0.26,
+                      delay: Math.min(idx * 0.04, 0.16),
+                      ease: [0.16, 1, 0.3, 1],
+                      layout: { duration: 0.26, ease: [0.16, 1, 0.3, 1] },
+                    }}
+                    className={`rounded-2xl border transition-colors duration-200 overflow-hidden bg-[var(--bg-surface)] shadow-md ${
+                      isHigh
+                        ? 'border-rose-600/45'
+                        : isMedium
+                        ? 'border-amber-600/45'
+                        : 'border-emerald-600/40'
+                    }`}
+                  >
                 {/* Card Top Banner */}
                 <div className={`px-4 sm:px-6 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
                   isHigh
@@ -258,58 +276,77 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                   <div className="pt-3 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
                       {/* Approve Button */}
-                      <button
+                      <motion.button
                         id={`btn-approve-${item.id}`}
+                        whileTap={{ scale: 0.97 }}
                         onClick={() => onApprove(item.id)}
                         className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         تأیید و اعمال (Approve)
-                      </button>
+                      </motion.button>
 
                       {/* Reject Button */}
-                      <button
+                      <motion.button
                         id={`btn-reject-${item.id}`}
+                        whileTap={{ scale: 0.97 }}
                         onClick={() => onReject(item.id)}
                         className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-600 border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <XCircle className="w-4 h-4" />
                         رد کردن (Reject)
-                      </button>
+                      </motion.button>
 
                       {/* Edit Button */}
-                      <button
+                      <motion.button
                         id={`btn-edit-${item.id}`}
+                        whileTap={{ scale: 0.97 }}
                         onClick={() => handleOpenEdit(item)}
                         className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-medium text-xs sm:text-sm flex items-center gap-1.5 border border-[var(--border-color)] transition-colors cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                         ویرایش (Edit)
-                      </button>
+                      </motion.button>
                     </div>
 
                     {/* Approve & Remember This Rule Button */}
-                    <button
+                    <motion.button
                       id={`btn-remember-rule-${item.id}`}
+                      whileTap={{ scale: 0.98 }}
                       onClick={() => handleOpenRememberRule(item)}
                       className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-md transition-all border border-[var(--border-active)] cursor-pointer"
                       title="این تصمیم به عنوان یک قانون دائمی ذخیره می‌شود تا در دفعات بعد به صورت خودکار انجام پذیرد"
                     >
                       <BookmarkPlus className="w-4 h-4 text-amber-300 shrink-0" />
                       <span>تأیید و ذخیره به عنوان قانون جدید (Approve & Remember Rule)</span>
-                    </button>
+                    </motion.button>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              </motion.div>
+                );
+              })}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Edit Modal */}
+      <AnimatePresence>
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4"
+          >
             <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
               <Edit3 className="w-5 h-5 text-amber-600 dark:text-amber-400" />
               ویرایش پارامتر قبل از صدور تأیید
@@ -342,14 +379,28 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                 تأیید و اجرای مقدار جدید
               </button>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Remember Rule Modal */}
+      <AnimatePresence>
       {rememberRuleItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-active)] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5 text-[var(--text-main)]">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="bg-[var(--bg-surface)] border border-[var(--border-active)] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5 text-[var(--text-main)]"
+          >
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-active)] shrink-0">
                 <BookmarkPlus className="w-6 h-6" />
@@ -412,9 +463,10 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                 ذخیره قانون و تأیید آنی
               </button>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };

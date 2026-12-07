@@ -38,7 +38,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
   // Ticket form
   const [ticketSubject, setTicketSubject] = useState('');
   const [ticketContact, setTicketContact] = useState('');
-  const [ticketDept, setTicketDept] = useState('orders');
+  const [ticketDept, setTicketDept] = useState('');
   const [ticketMessage, setTicketMessage] = useState('');
   const [ticketSubmitting, setTicketSubmitting] = useState(false);
   const [ticketError, setTicketError] = useState<string | null>(null);
@@ -160,7 +160,10 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
 
   const handleTicketSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ticketSubject.trim() || !ticketMessage.trim()) return;
+    if (!ticketSubject.trim() || !ticketDept || !ticketContact.trim() || !ticketMessage.trim()) {
+      setTicketError('لطفاً تمام بخش‌های ستاره‌دار (موضوع، بخش مرتبط، شماره تماس یا ایمیل و شرح پیام) را تکمیل کنید.');
+      return;
+    }
     setTicketSubmitting(true);
     setTicketError(null);
     try {
@@ -182,6 +185,8 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
       setTicketNumber(json?.ticketNumber || null);
       setTicketSuccess(true);
       setTicketSubject('');
+      setTicketContact('');
+      setTicketDept('');
       setTicketMessage('');
       setTimeout(() => {
         setTicketSuccess(false);
@@ -622,7 +627,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
               </a>
             </div>
             <div className="flex justify-between items-start gap-2">
-              <span className="text-[var(--text-muted)] shrink-0">نشانی دفتر:</span>
+              <span className="text-[var(--text-muted)] shrink-0">نشانی گُردیه:</span>
               <span className="text-[var(--text-main)] font-semibold text-left">
                 تهران، بلوار کشاورز، خیابان وصال شیرازی
               </span>
@@ -659,7 +664,9 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
               )}
 
               <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">موضوع:</label>
+                <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  موضوع: <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   required
@@ -672,22 +679,29 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">موضوع کلی:</label>
+                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    بخش مرتبط: <span className="text-rose-500">*</span>
+                  </label>
                   <select
+                    required
                     value={ticketDept}
                     onChange={(e) => setTicketDept(e.target.value)}
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-primary)]"
                   >
+                    <option value="" disabled>بخش مرتبط را انتخاب کنید...</option>
                     <option value="orders">پیگیری سفارش و ارسال</option>
                     <option value="returns">تست و تعویض محصول</option>
-                    <option value="warranty">سؤال قبل از خرید</option>
-                    <option value="management">انتقاد و پیشنهاد</option>
+                    <option value="presale">سؤال قبل از خرید</option>
+                    <option value="general">انتقاد و پیشنهاد</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">شماره تماس یا ایمیل (جهت پاسخ):</label>
+                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                    شماره تماس یا ایمیل جهت پاسخ: <span className="text-rose-500">*</span>
+                  </label>
                   <input
                     type="text"
+                    required
                     dir="auto"
                     placeholder="09123456789 یا name@example.com"
                     value={ticketContact}
@@ -698,7 +712,9 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
               </div>
 
               <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">پیامتون:</label>
+                <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                  شرح پیام: <span className="text-rose-500">*</span>
+                </label>
                 <textarea
                   required
                   rows={3}

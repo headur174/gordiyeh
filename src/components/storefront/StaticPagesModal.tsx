@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Lock,
   ChevronLeft,
+  ChevronDown,
   MapPin,
   Mail,
   Instagram,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import { SiteConfig, StaticPage } from '../../utils/cmsStore';
 import { BlockRenderer } from '../cms/BlockRenderer';
-import { UnifiedDocument } from '../../types/cms';
+import { ContentBlock, UnifiedDocument } from '../../types/cms';
 
 interface StaticPagesViewProps {
   isOpen?: boolean;
@@ -48,16 +49,18 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
   const [contactName, setContactName] = useState('');
   const [contactChannel, setContactChannel] = useState('');
   const [contactSubject, setContactSubject] = useState('');
-  const [contactDept, setContactDept] = useState('general');
+  const [contactDept, setContactDept] = useState('');
   const [contactMessage, setContactMessage] = useState('');
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactResult, setContactResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
+  const [openAccordionIds, setOpenAccordionIds] = useState<string[]>([]);
 
   const normalizedSlug = pageSlug === 'terms' ? 'faq' : pageSlug;
   const activePage = pages.find(p => p.slug === normalizedSlug) || pages[0];
   const isLicensesPage = activePage?.slug === 'licenses';
   const isContactPage = activePage?.slug === 'contact';
+  const isAccordionPage = activePage?.slug === 'faq' || activePage?.slug === 'privacy';
 
   const resolvedLicenses = trustLicenses || siteConfig?.trustLicenses;
   const phoneDisplay = siteConfig?.contactPhone || '۰۹۹۸۱۰۶۲۱۰';
@@ -138,7 +141,18 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactSubject.trim() || !contactMessage.trim()) return;
+    if (
+      !contactChannel.trim() ||
+      !contactDept ||
+      !contactSubject.trim() ||
+      !contactMessage.trim()
+    ) {
+      setContactResult({
+        ok: false,
+        text: 'لطفاً تمام فیلدهای الزامی (شماره تماس یا ایمیل، موضوع پیام، بخش مرتبط و شرح پیام) را تکمیل کنید.',
+      });
+      return;
+    }
     setContactSubmitting(true);
     setContactResult(null);
     try {
@@ -164,10 +178,93 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
       });
       setContactSubject('');
       setContactMessage('');
+      setContactChannel('');
+      setContactDept('');
     } catch {
       setContactResult({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
     } finally {
       setContactSubmitting(false);
+    }
+  };
+
+  interface AccordionSection {
+    id: string;
+    title: string;
+    blocks?: ContentBlock[];
+    text?: string;
+  }
+
+  const accordionData = React.useMemo<{
+    introBlocks: ContentBlock[];
+    introText: string;
+    sections: AccordionSection[];
+  }>(() => {
+    if (!isAccordionPage) {
+      return { introBlocks: [], introText: '', sections: [] };
+    }
+
+    const blocks = remoteDoc?.blocks;
+    if (blocks && blocks.length > 0) {
+      const introBlocks: ContentBlock[] = [];
+      const sections: AccordionSection[] = [];
+      let current: AccordionSection | null = null;
+
+      for (const blk of blocks) {
+        if (blk.type === 'heading') {
+          if (current) sections.push(current);
+          current = { id: blk.id, title: blk.text, blocks: [] };
+        } else if (current) {
+          current.blocks!.push(blk);
+        } else {
+          introBlocks.push(blk);
+        }
+      }
+      if (current) sections.push(current);
+      if (sections.length > 0) {
+        return { introBlocks, introText: '', sections };
+      }
+    }
+
+    const raw = String(activePage?.contentHtml || '').trim();
+    const parts = raw.split(/\n(?=[۰-۹0-9]+\.\s)/);
+    const introText = parts[0] && !/^[۰-۹0-9]+\.\s/.test(parts[0].trim()) ? parts[0].trim() : '';
+    const sectionChunks = introText ? parts.slice(1) : parts;
+    const sections: AccordionSection[] = sectionChunks
+      .map((chunk, idx) => {
+        const lines = chunk.trim().split('\n');
+        const heading = (lines[0] || '').trim();
+        const body = lines.slice(1).join('\n').trim();
+        return {
+          id: `${activePage?.slug || 'sec'}_${idx}`,
+          title: heading,
+          text: body,
+        };
+      })
+      .filter((s) => s.title.length > 0);
+
+    return { introBlocks: [], introText, sections };
+  }, [isAccordionPage, remoteDoc?.blocks, activePage?.contentHtml, activePage?.slug]);
+
+  useEffect(() => {
+    if (isAccordionPage && accordionData.sections.length > 0) {
+      setOpenAccordionIds([accordionData.sections[0].id]);
+    } else {
+      setOpenAccordionIds([]);
+    }
+  }, [activePage?.slug, isAccordionPage, accordionData.sections.length]);
+
+  const toggleAccordionItem = (id: string) => {
+    setOpenAccordionIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAllAccordions = () => {
+    const allIds = accordionData.sections.map((s) => s.id);
+    if (openAccordionIds.length === allIds.length) {
+      setOpenAccordionIds([]);
+    } else {
+      setOpenAccordionIds(allIds);
     }
   };
 
@@ -488,7 +585,7 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
                   <MapPin className="w-4 h-4" />
                 </div>
                 <div className="space-y-1">
-                  <div className="text-xs font-bold text-[var(--text-main)]">نشانی دفتر گُردیه</div>
+                  <div className="text-xs font-bold text-[var(--text-main)]">نشانی گُردیه</div>
                   <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
                     {contactAddress}
                   </p>
@@ -568,9 +665,12 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">شماره تماس یا ایمیل جهت پاسخ</label>
+                  <label className="font-bold text-[var(--text-main)] block">
+                    شماره تماس یا ایمیل جهت پاسخ <span className="text-rose-500">*</span>
+                  </label>
                   <input
                     type="text"
+                    required
                     dir="auto"
                     value={contactChannel}
                     onChange={(e) => setContactChannel(e.target.value)}
@@ -582,7 +682,9 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">موضوع پیام</label>
+                  <label className="font-bold text-[var(--text-main)] block">
+                    موضوع پیام <span className="text-rose-500">*</span>
+                  </label>
                   <input
                     type="text"
                     required
@@ -593,12 +695,16 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">بخش مرتبط</label>
+                  <label className="font-bold text-[var(--text-main)] block">
+                    بخش مرتبط <span className="text-rose-500">*</span>
+                  </label>
                   <select
+                    required
                     value={contactDept}
                     onChange={(e) => setContactDept(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] outline-none text-[var(--text-main)]"
                   >
+                    <option value="" disabled>بخش مرتبط را انتخاب کنید...</option>
                     <option value="orders">پیگیری سفارش و ارسال</option>
                     <option value="returns">تست و تعویض کالا</option>
                     <option value="presale">مشاوره و سؤال پیش از خرید</option>
@@ -608,7 +714,9 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="font-bold text-[var(--text-main)] block">شرح پیام</label>
+                <label className="font-bold text-[var(--text-main)] block">
+                  شرح پیام <span className="text-rose-500">*</span>
+                </label>
                 <textarea
                   required
                   rows={4}
@@ -631,16 +739,99 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
         </section>
       )}
 
-      {/* Full Page Content Body */}
-      <div className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.9] space-y-4 bg-[var(--bg-surface)] p-5 sm:p-7 rounded-3xl border border-[var(--border-color)] shadow-sm">
-        {remoteDoc?.blocks && remoteDoc.blocks.length > 0 ? (
-          <BlockRenderer blocks={remoteDoc.blocks} />
-        ) : (
-          <div className="whitespace-pre-line">
-            {activePage.contentHtml}
+      {/* Full Page Content Body: Dedicated Intro + Accordion for /page/faq & /page/privacy */}
+      {isAccordionPage && accordionData.sections.length > 0 ? (
+        <section className="space-y-5">
+          {/* Intro Card */}
+          {(accordionData.introBlocks.length > 0 || accordionData.introText) && (
+            <div className="bg-[var(--bg-surface)] p-5 sm:p-6 rounded-3xl border border-[var(--border-color)] border-r-4 border-r-[var(--accent-primary)] shadow-sm space-y-2">
+              <div className="text-xs font-bold text-[var(--accent-text)]">مقدمه</div>
+              {accordionData.introBlocks.length > 0 ? (
+                <div className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.9]">
+                  <BlockRenderer blocks={accordionData.introBlocks} />
+                </div>
+              ) : (
+                <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.9] whitespace-pre-line">
+                  {accordionData.introText}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Accordion List */}
+          <div className="bg-[var(--bg-surface)] p-4 sm:p-6 rounded-3xl border border-[var(--border-color)] shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-color)]">
+              <h2 className="text-xs sm:text-sm font-bold text-[var(--text-main)]">
+                {activePage.slug === 'privacy' ? 'بخش‌های سیاست حریم خصوصی' : 'پرسش‌ها و مقررات خرید'} ({accordionData.sections.length} مورد)
+              </h2>
+              <button
+                type="button"
+                onClick={toggleAllAccordions}
+                className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+              >
+                {openAccordionIds.length === accordionData.sections.length ? 'بستن همه' : 'باز کردن همه'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {accordionData.sections.map((section) => {
+                const isExpanded = openAccordionIds.includes(section.id);
+                const panelId = `static-acc-panel-${section.id}`;
+                return (
+                  <div
+                    key={section.id}
+                    className={`rounded-2xl border transition-colors ${
+                      isExpanded
+                        ? 'border-[var(--border-active)] bg-[var(--bg-card)]/40'
+                        : 'border-[var(--border-color)] bg-[var(--bg-main)]/40 hover:border-[var(--border-active)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      onClick={() => toggleAccordionItem(section.id)}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-right cursor-pointer"
+                    >
+                      <span className="text-xs sm:text-sm font-bold text-[var(--text-main)] leading-relaxed">
+                        {section.title}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[var(--accent-text)] shrink-0 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div
+                        id={panelId}
+                        className="px-4 pb-4 pt-1 border-t border-[var(--border-color)]/60 text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.9]"
+                      >
+                        {section.blocks && section.blocks.length > 0 ? (
+                          <BlockRenderer blocks={section.blocks} />
+                        ) : (
+                          <div className="whitespace-pre-line">{section.text}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        )}
-      </div>
+        </section>
+      ) : (
+        <div className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.9] space-y-4 bg-[var(--bg-surface)] p-5 sm:p-7 rounded-3xl border border-[var(--border-color)] shadow-sm">
+          {remoteDoc?.blocks && remoteDoc.blocks.length > 0 ? (
+            <BlockRenderer blocks={remoteDoc.blocks} />
+          ) : (
+            <div className="whitespace-pre-line">
+              {activePage.contentHtml}
+            </div>
+          )}
+        </div>
+      )}
     </article>
   );
 };

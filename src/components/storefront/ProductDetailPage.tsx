@@ -39,6 +39,7 @@ interface ProductDetailPageProps {
   isPage?: boolean;
   relatedProducts?: CanonicalProduct[];
   onSelectProduct?: (product: CanonicalProduct) => void;
+  onOpenAiSupport?: (product: CanonicalProduct) => void;
 }
 
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
@@ -51,6 +52,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   isPage = false,
   relatedProducts = [],
   onSelectProduct,
+  onOpenAiSupport,
 }) => {
   const [selectedMedia, setSelectedMedia] = useState<{ type: 'image' | 'video'; url: string }>({
     type: 'image',
@@ -654,12 +656,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               <span>{isOutOfStock ? 'فعلاً ناموجوده' : 'افزودن به سبد خرید'}</span>
             </button>
 
-            <a
-              href="tel:0998106210"
-              className="w-full py-2.5 px-3 rounded-full border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-secondary)] hover:text-[var(--text-main)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAiSupport?.(product);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('gordiyeh:open-support-ai', { detail: { product } })
+                  );
+                }
+              }}
+              className="w-full py-2.5 px-3 rounded-full border border-[var(--border-active)]/45 bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <span>مشاوره پیش از خرید: ۰۹۹۸۱۰۶۲۱۰</span>
-            </a>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>سؤالی درباره این کالا داری؟ بپرس</span>
+            </button>
           </div>
         </div>
       </div>

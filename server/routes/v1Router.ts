@@ -1109,8 +1109,8 @@ v1Router.post("/a11y/tts", async (req, res) => {
     if (!rawText) {
       return res.status(400).json({ error: "متن برای خوانش صوتی الزامی است." });
     }
-    if (rawText.length > 1800) {
-      return res.status(400).json({ error: "طول متن ارسالی بیش از حد مجاز (۱۸۰۰ کاراکتر) است." });
+    if (rawText.length > 2400) {
+      return res.status(400).json({ error: "طول متن ارسالی بیش از حد مجاز (۲۴۰۰ کاراکتر) است." });
     }
 
     const ttsClient = getTtsGenAI();
@@ -1131,7 +1131,8 @@ v1Router.post("/a11y/tts", async (req, res) => {
                 {
                   text: rawText,
                   speechMetadata: {
-                    style: "گوینده مجله تخصصی گُردیه، لحن گرم، شمرده، استاندارد و کاملاً فارسی و واضح (مناسب دسترس‌پذیری)",
+                    style:
+                      "Native Iranian Persian (Farsi) podcast host with clear, natural Tehran pronunciation, warm conversational rhythm, clean articulation of Persian vowels and pauses, zero foreign accent.",
                   },
                 } as any,
               ],
@@ -2945,6 +2946,60 @@ function normalizeSupportPhone(raw: unknown): string | null {
   return /^09\d{9}$/.test(normalized) ? normalized : null;
 }
 
+function normalizeSupportVisitorId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return /^usr_[a-zA-Z0-9_-]{12,64}$/.test(trimmed) ? trimmed : null;
+}
+
+interface SupportOwnerResolution {
+  ok: boolean;
+  ownerKey: string;
+  phone: string;
+  visitorId: string;
+  status: number;
+  error: string;
+  code?: string;
+}
+
+function resolveSupportOwnerFromInput(
+  req: express.Request,
+  rawPhone: unknown,
+  rawVisitorId: unknown
+): SupportOwnerResolution {
+  const phone = normalizeSupportPhone(rawPhone);
+  const visitorId = normalizeSupportVisitorId(rawVisitorId) || "";
+
+  if (phone) {
+    const access = checkPhoneAccess(req, phone);
+    if (!access.allowed) {
+      return {
+        ok: false,
+        ownerKey: "",
+        phone: "",
+        visitorId,
+        status: 401,
+        error: "برای دسترسی به گفتگوهای این حساب تاییدشده، ابتدا با کد پیامکی وارد شوید.",
+        code: "CUSTOMER_AUTH_REQUIRED",
+      };
+    }
+    return { ok: true, ownerKey: phone, phone, visitorId, status: 200, error: "" };
+  }
+
+  if (visitorId) {
+    return { ok: true, ownerKey: visitorId, phone: "", visitorId, status: 200, error: "" };
+  }
+
+  return {
+    ok: false,
+    ownerKey: "",
+    phone: "",
+    visitorId: "",
+    status: 400,
+    error: "شناسه یکتای کاربر گفتگو یا شماره موبایل معتبر الزامی است.",
+  };
+}
+
 v1Router.get("/settings/store-features", (_req, res) => {
   try {
     const features = CommerceDB.getStoreFeatureSettings();
@@ -3350,19 +3405,25 @@ v1Router.post("/auth/otp/verify", (req, res) => {
 
 v1Router.get("/support/sessions", (req, res) => {
   try {
-    const phone = normalizeSupportPhone(req.query.phone);
-    if (!phone) {
-      return res.status(400).json({ error: "شماره موبایل معتبر (مانند 09123456789) الزامی است." });
-    }
-    const access = checkPhoneAccess(req, phone);
-    if (!access.allowed) {
-      return res.status(401).json({
-        error: "برای مشاهده گفتگوهای این حساب تاییدشده، ابتدا با کد پیامکی وارد شوید.",
-        code: "CUSTOMER_AUTH_REQUIRED",
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.query.phone,
+      req.query.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({
+        error: resolved.error,
+        ...(resolved.code ? { code: resolved.code } : {}),
       });
     }
-    const sessions = CommerceDB.getSupportSessionsByPhone(phone);
-    return res.json({ success: true, phone, sessions });
+    const sessions = CommerceDB.getSupportSessionsByOwner(resolved.ownerKey);
+    return res.json({
+      success: true,
+      ownerKey: resolved.ownerKey,
+      phone: resolved.phone,
+      visitorId: resolved.visitorId,
+      sessions,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: "خطا در بازیابی تاریخچه گفتگوهای پشتیبانی" });
   }
@@ -3370,21 +3431,38 @@ v1Router.get("/support/sessions", (req, res) => {
 
 v1Router.post("/support/sessions", (req, res) => {
   try {
-    const phone = normalizeSupportPhone(req.body?.phone);
-    if (!phone) {
-      return res.status(400).json({ error: "برای ذخیره گفتگو، شماره موبایل معتبر الزامی است." });
-    }
-    const access = checkPhoneAccess(req, phone);
-    if (!access.allowed) {
-      return res.status(401).json({
-        error: "برای ذخیره گفتگو در حساب تاییدشده، ابتدا با کد پیامکی وارد شوید.",
-        code: "CUSTOMER_AUTH_REQUIRED",
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.body?.phone,
+      req.body?.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({
+        error: resolved.error,
+        ...(resolved.code ? { code: resolved.code } : {}),
       });
     }
+
     const rawId = typeof req.body?.id === "string" ? req.body.id.trim() : "";
     if (!rawId || rawId.length > 100) {
       return res.status(400).json({ error: "شناسه گفتگو نامعتبر است." });
     }
+
+    const existing = CommerceDB.getSupportSessionById(rawId);
+    if (existing) {
+      const existingOwner = String(existing.ownerKey || existing.phone || existing.visitorId || "").trim();
+      const isMatchingOwner = existingOwner === resolved.ownerKey;
+      const isAuthorizedGuestMigration =
+        Boolean(resolved.phone) &&
+        !existing.phone &&
+        Boolean(resolved.visitorId) &&
+        existingOwner === resolved.visitorId;
+
+      if (!isMatchingOwner && !isAuthorizedGuestMigration) {
+        return res.status(403).json({ error: "دسترسی به این گفتگو مجاز نیست." });
+      }
+    }
+
     const messages = Array.isArray(req.body?.messages) ? req.body.messages.slice(-150) : [];
     const statusRaw = String(req.body?.status || "ACTIVE");
     const status = ["ACTIVE", "OPERATOR_REQUESTED", "RESOLVED"].includes(statusRaw) ? statusRaw : "ACTIVE";
@@ -3392,10 +3470,20 @@ v1Router.post("/support/sessions", (req, res) => {
 
     const saved = CommerceDB.saveSupportSession({
       id: rawId,
-      phone,
+      ownerKey: resolved.ownerKey,
+      visitorId: resolved.visitorId || existing?.visitorId || undefined,
+      phone: resolved.phone,
       customerName: typeof req.body?.customerName === "string" ? req.body.customerName.slice(0, 120) : "",
       title: typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim().slice(0, 140) : "گفتگوی پشتیبانی",
       status,
+      focusedProductId:
+        typeof req.body?.focusedProductId === "string" && req.body.focusedProductId.trim()
+          ? req.body.focusedProductId.trim().slice(0, 100)
+          : existing?.focusedProductId,
+      focusedProductTitle:
+        typeof req.body?.focusedProductTitle === "string" && req.body.focusedProductTitle.trim()
+          ? req.body.focusedProductTitle.trim().slice(0, 140)
+          : existing?.focusedProductTitle,
       flowState: req.body?.flowState && typeof req.body.flowState === "object"
         ? req.body.flowState
         : { flow: null, step: 0, data: {} },
@@ -3413,33 +3501,50 @@ v1Router.post("/support/sessions", (req, res) => {
 v1Router.post("/support/sessions/:id/messages", (req, res) => {
   try {
     const sessionId = String(req.params.id || "").trim();
-    const phone = normalizeSupportPhone(req.body?.phone);
-    const message = req.body?.message;
-    if (!sessionId || !phone || !message || typeof message.text !== "string") {
-      return res.status(400).json({ error: "اطلاعات پیام یا شماره موبایل کامل نیست." });
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.body?.phone,
+      req.body?.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({
+        error: resolved.error,
+        ...(resolved.code ? { code: resolved.code } : {}),
+      });
     }
 
-    const access = checkPhoneAccess(req, phone);
-    if (!access.allowed) {
-      return res.status(401).json({
-        error: "برای ادامه گفتگوی این حساب تاییدشده، ابتدا با کد پیامکی وارد شوید.",
-        code: "CUSTOMER_AUTH_REQUIRED",
-      });
+    const message = req.body?.message;
+    if (!sessionId || !message || typeof message.text !== "string") {
+      return res.status(400).json({ error: "اطلاعات پیام کامل نیست." });
     }
 
     const existing = CommerceDB.getSupportSessionById(sessionId);
     const nowIso = new Date().toISOString();
-    if (existing && existing.phone !== phone) {
-      return res.status(403).json({ error: "دسترسی به این گفتگو مجاز نیست." });
+    if (existing) {
+      const existingOwner = String(existing.ownerKey || existing.phone || existing.visitorId || "").trim();
+      const isMatchingOwner = existingOwner === resolved.ownerKey;
+      const isAuthorizedGuestMigration =
+        Boolean(resolved.phone) &&
+        !existing.phone &&
+        Boolean(resolved.visitorId) &&
+        existingOwner === resolved.visitorId;
+
+      if (!isMatchingOwner && !isAuthorizedGuestMigration) {
+        return res.status(403).json({ error: "دسترسی به این گفتگو مجاز نیست." });
+      }
     }
 
     const nextMessages = [...(existing?.messages || []), message].slice(-150);
     const saved = CommerceDB.saveSupportSession({
       id: sessionId,
-      phone,
+      ownerKey: resolved.ownerKey,
+      visitorId: resolved.visitorId || existing?.visitorId || undefined,
+      phone: resolved.phone,
       customerName: existing?.customerName || req.body?.customerName || "",
       title: existing?.title || (message.sender === "user" ? message.text.slice(0, 48) : "گفتگوی پشتیبانی"),
       status: req.body?.status || existing?.status || "ACTIVE",
+      focusedProductId: existing?.focusedProductId || (typeof req.body?.focusedProductId === "string" ? req.body.focusedProductId.slice(0, 100) : undefined),
+      focusedProductTitle: existing?.focusedProductTitle || (typeof req.body?.focusedProductTitle === "string" ? req.body.focusedProductTitle.slice(0, 140) : undefined),
       flowState: req.body?.flowState || existing?.flowState || { flow: null, step: 0, data: {} },
       messages: nextMessages,
       createdAt: existing?.createdAt || nowIso,
@@ -3454,18 +3559,18 @@ v1Router.post("/support/sessions/:id/messages", (req, res) => {
 
 v1Router.delete("/support/sessions", (req, res) => {
   try {
-    const phone = normalizeSupportPhone(req.query.phone || req.body?.phone);
-    if (!phone) {
-      return res.status(400).json({ error: "شماره موبایل معتبر الزامی است." });
-    }
-    const access = checkPhoneAccess(req, phone);
-    if (!access.allowed) {
-      return res.status(401).json({
-        error: "برای پاکسازی گفتگوهای این حساب تاییدشده، ابتدا با کد پیامکی وارد شوید.",
-        code: "CUSTOMER_AUTH_REQUIRED",
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.query.phone || req.body?.phone,
+      req.query.visitorId || req.body?.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({
+        error: resolved.error,
+        ...(resolved.code ? { code: resolved.code } : {}),
       });
     }
-    const deletedCount = CommerceDB.deleteSupportSessionsByPhone(phone);
+    const deletedCount = CommerceDB.deleteSupportSessionsByOwner(resolved.ownerKey);
     return res.json({ success: true, deletedCount });
   } catch (err: any) {
     return res.status(500).json({ error: "خطا در پاکسازی تاریخچه گفتگوها" });
@@ -3481,15 +3586,151 @@ function stripMarkdownSymbols(text: string): string {
     .trim();
 }
 
+function getProductAiSourceLabel(product: any): string {
+  const src = product?.aiSource;
+  if (src?.sourceTitle && String(src.sourceTitle).trim()) {
+    return String(src.sourceTitle).trim();
+  }
+  switch (src?.sourceMode) {
+    case "CUSTOM_TEXT":
+      return "منبع متنی و دیتاشیت اختصاصی محصول";
+    case "PRODUCT_CARD_AND_URL":
+      return "کارت مستند محصول + لینک مرجع اختصاصی";
+    case "WEB_REVIEWS_AND_CARD":
+      return "کارت محصول + تحلیل نقدهای معتبر وب";
+    case "PRODUCT_CARD":
+    default:
+      return "کارت مستند و جدول مشخصات رسمی محصول";
+  }
+}
+
+function buildFocusedProductAiGrounding(product: any) {
+  const activeOffer =
+    product.supplierOffers?.find((o: any) => o.id === product.selectedOfferId) ||
+    product.supplierOffers?.[0];
+  const stockCount = Number(activeOffer?.stock ?? 0);
+  const aiSource = product.aiSource || {};
+  const sourceMode = aiSource.sourceMode || "PRODUCT_CARD";
+  const strictMode = aiSource.strictMode !== false;
+
+  const kvKey = `gordiyeh_product_media_v1_${product.id}`;
+  const cachedMedia = CommerceDB.getKvJson(kvKey, null) as ProductMediaCachePayload | null;
+
+  const specsFormatted = Array.isArray(product.specs)
+    ? product.specs.map((g: any) => ({
+        group: g.group,
+        items: Array.isArray(g.items)
+          ? g.items.map((it: any) => `${it.title || it.key}: ${it.value}`)
+          : [],
+      }))
+    : [];
+
+  const reviewInsights =
+    cachedMedia && (sourceMode === "WEB_REVIEWS_AND_CARD" || sourceMode === "PRODUCT_CARD" || sourceMode === "PRODUCT_CARD_AND_URL")
+      ? {
+          overallVerdict: cachedMedia.overallVerdict || "",
+          verifiedSiteReviews: (cachedMedia.externalReviews || []).slice(0, 5).map((rev) => ({
+            sourceName: rev.sourceName,
+            rating: rev.rating,
+            summary: rev.summary,
+            buyerPros: rev.pros || [],
+            buyerCons: rev.cons || [],
+          })),
+          groundingUrls: (cachedMedia.groundingSources || []).slice(0, 5),
+        }
+      : null;
+
+  return {
+    id: product.id,
+    sku: product.sku,
+    title: product.title,
+    titleEn: product.titleEn || "",
+    brand: product.brandFa || product.brand || "گُردیه",
+    category: product.category,
+    retailPriceToman: product.retailPrice,
+    originalPriceToman: product.originalPrice || product.retailPrice,
+    inStock: stockCount > 0,
+    stockCount,
+    colors: Array.isArray(product.colors)
+      ? product.colors.map((c: any) => `${c.name}${c.inStock === false ? " (ناموجود)" : ""}`)
+      : [],
+    selectedSourceConfig: {
+      sourceMode,
+      sourceLabel: getProductAiSourceLabel(product),
+      sourceUrl: aiSource.sourceUrl || "",
+      strictMode,
+      customDocumentText:
+        typeof aiSource.sourceDocumentText === "string"
+          ? aiSource.sourceDocumentText.trim().slice(0, 4500)
+          : "",
+    },
+    verifiedProductCard: {
+      description: product.description || "",
+      keyFeatures: product.keyFeatures || [],
+      technicalSpecs: specsFormatted,
+      suitableFor: product.suitableFor || "",
+      notSuitableFor: product.notSuitableFor || "",
+      usageContexts: product.usageContexts || [],
+      warranty: product.warranty || "",
+      testAndExchangeBox: product.testExchangeBox || null,
+      expertReview: product.expertReview || null,
+    },
+    verifiedWebReviews: reviewInsights,
+  };
+}
+
+function resolveFocusedProductFromRequest(
+  focusedProductId: unknown,
+  normalizedText: string,
+  publishedProducts: any[]
+): any | null {
+  if (typeof focusedProductId === "string" && focusedProductId.trim()) {
+    const cleanId = focusedProductId.trim();
+    const direct = publishedProducts.find((p) => p.id === cleanId || p.sku === cleanId || p.slug === cleanId);
+    if (direct) return direct;
+  }
+
+  const lower = normalizedText.toLowerCase();
+  for (const p of publishedProducts) {
+    if (p.sku && lower.includes(String(p.sku).toLowerCase())) {
+      return p;
+    }
+    if (p.titleEn && p.titleEn.length > 4 && lower.includes(String(p.titleEn).toLowerCase())) {
+      return p;
+    }
+  }
+
+  let bestProduct: any = null;
+  let bestScore = 0;
+  for (const p of publishedProducts) {
+    const tokens = String(p.title || "")
+      .toLowerCase()
+      .split(/[\s،,.-]+/)
+      .filter((t) => t.length >= 3 && !["مدل", "طرح", "فروشگاه", "گُردیه", "خرید"].includes(t));
+    let score = 0;
+    for (const tok of tokens) {
+      if (lower.includes(tok)) score += 1;
+    }
+    if (score >= 2 && score > bestScore) {
+      bestScore = score;
+      bestProduct = p;
+    }
+  }
+  return bestProduct;
+}
+
 v1Router.post("/support/chat", async (req, res) => {
   try {
     const {
       message,
       phone: rawPhone = "",
+      visitorId: rawVisitorId = "",
+      sessionId: rawSessionId = "",
       preferredName = "",
       chatHistory = [],
       activeIntent = null,
       activeOrderId = "",
+      focusedProductId = "",
     } = req.body || {};
 
     if (!message || typeof message !== "string" || !message.trim()) {
@@ -3497,10 +3738,21 @@ v1Router.post("/support/chat", async (req, res) => {
     }
 
     const normalizedText = message.trim();
+    const validVisitorId = normalizeSupportVisitorId(rawVisitorId || req.headers["x-chat-user-id"]);
+    const normalizedPhone = normalizeSupportPhone(rawPhone);
+    const chatUserId =
+      validVisitorId ||
+      (normalizedPhone
+        ? `usr_${CryptoVault.blindIndex(normalizedPhone).slice(0, 24)}`
+        : `usr_${CryptoVault.blindIndex(`${req.ip || "anon"}_${Date.now()}_${Math.random()}`).slice(0, 24)}`);
+    const scopedSessionId = typeof rawSessionId === "string" ? rawSessionId.trim().slice(0, 100) : "";
+
     if (containsProfanityOrAbuse(normalizedText)) {
       return res.json({
         success: true,
         moderated: true,
+        chatUserId,
+        sessionId: scopedSessionId || null,
         reply: "لطفاً در گفتگو از الفاظ محترمانه و مناسب استفاده کنید تا بتونم با کمال میل راهنماییتون کنم.",
         source: "moderation-guard",
         dbOrderFact: false,
@@ -3510,7 +3762,6 @@ v1Router.post("/support/chat", async (req, res) => {
       });
     }
 
-    const normalizedPhone = normalizeSupportPhone(rawPhone);
     const savedAccount = normalizedPhone ? CommerceDB.getCustomerAccountByPhone(normalizedPhone) : null;
     const rawCandidateName = String(preferredName || savedAccount?.preferredName || "").trim();
     const safeNameCheck = rawCandidateName ? validateSafePreferredName(rawCandidateName) : null;
@@ -3537,23 +3788,36 @@ v1Router.post("/support/chat", async (req, res) => {
       }
     }
 
-    // 2. Live SQLite Catalog Grounding
+    // 2. Live SQLite Catalog & Per-Product Dedicated AI Source Grounding
     const allProducts = await commerceRepo.products.getProducts();
     const publishedProducts = allProducts.filter((p) => p.status !== "KILL_LIST");
+    const focusedProduct = resolveFocusedProductFromRequest(
+      focusedProductId,
+      normalizedText,
+      publishedProducts
+    );
+    const focusedGroundingPacket = focusedProduct
+      ? buildFocusedProductAiGrounding(focusedProduct)
+      : null;
+
     const catalogContext = publishedProducts.map((p) => {
       const activeOffer = p.supplierOffers?.find((o: any) => o.id === p.selectedOfferId) || p.supplierOffers?.[0];
       const stock = Number(activeOffer?.stock ?? 0);
       return {
         id: p.id,
+        sku: p.sku,
         title: p.title,
         category: p.category,
         priceToman: p.retailPrice,
         originalPriceToman: p.originalPrice || p.retailPrice,
         inStock: stock > 0,
         stockCount: stock,
-        keyFeatures: (p.keyFeatures || []).slice(0, 4),
-        whoItIsNotFor: (p as any).whoItIsNotFor || (p as any).honestLimitations || "",
-        testWindow: (p as any).warranty || "شرایط تست و تعویض اختصاصی درج‌شده در صفحه محصول",
+        aiSourceLabel: getProductAiSourceLabel(p),
+        hasCustomSourceText: Boolean(p.aiSource?.sourceDocumentText),
+        keyFeatures: (p.keyFeatures || []).slice(0, 6),
+        suitableFor: p.suitableFor || "",
+        whoItIsNotFor: p.notSuitableFor || (p as any).whoItIsNotFor || (p as any).honestLimitations || "",
+        testWindow: p.testExchangeBox?.testWindow || p.warranty || "درج‌شده در صفحه محصول",
       };
     });
 
@@ -3598,6 +3862,20 @@ v1Router.post("/support/chat", async (req, res) => {
 - اقلام: ${(foundOrder.items || []).map((i: any) => `${i.title} (${i.quantity || 1} عدد)`).join("، ")}`
       : "هیچ سفارشی برای این شماره یا کد واردشده در دیتابیس پیدا نشد (اگر مشتری درباره سفارش پرسید و هنوز کدی نداد، صادقانه بگو سفارشی با این شماره ثبت نشده و شماره سفارش مثل ORD-12345 رو بپرس).";
 
+    const focusedSourceBlock = focusedGroundingPacket
+      ? `\nسورس اختصاصی و مرجع قطعی محصول فعال در گفتگو (${focusedGroundingPacket.title} — ${focusedGroundingPacket.selectedSourceConfig.sourceLabel}):
+${JSON.stringify(focusedGroundingPacket, null, 2)}
+
+قوانین اکید و تغییرناپذیر پاسخگویی درباره این محصول:
+- اولویت مطلق با داده‌های «selectedSourceConfig.customDocumentText» (در صورت وجود)، «verifiedProductCard» و «verifiedWebReviews» همین محصول است.
+- ${
+          focusedGroundingPacket.selectedSourceConfig.strictMode
+            ? "حالت سخت‌گیرانه (Strict Source Mode) برای این کالا فعال است: اگر مشتری مشخصه فنی، رنگ، متعلقات داخل جعبه، عدد و رقم، یا قابلیتی را پرسید که در سورس اختصاصی این محصول ثبت نشده است، به هیچ وجه حدس نزن، پاسخ کلی یا تصادفی نده و ویژگی خیالی نساز. صادقانه بگو «در مشخصات و منبع مستند ثبت‌شده برای این کالا اشاره‌ای به این مورد نشده است» و شماره مشاوره ۰۹۹۸۱۰۶۲۱۰ یا ثبت هماهنگی با کارشناس (/اپراتور) را پیشنهاد بده."
+            : "پاسخ را حتماً به داده‌های مستند این محصول مستند کن و از ادعاهای تأییدنشده پرهیز کن."
+        }
+- محدودیت‌های صادقانه (notSuitableFor و cons) و شرایط دقیق جعبه‌ی تست و تعویض همین کالا را هر جا به تصمیم خرید کمک می‌کند صریح و روشن بیان کن.\n`
+      : "";
+
     const systemInstruction = `شما دستیار هوشمند و صادق پشتیبانی فروشگاه اینترنتی «گُردیه» هستید.
 
 هویت و لحن گفتگو:
@@ -3606,13 +3884,14 @@ v1Router.post("/support/chat", async (req, res) => {
 - هرگز از جملات کلیشه‌ای و قالبی مثل «حتماً! بدون هیچ فرمی، با ۳ تا سؤال کوتاه...» یا پرسش‌های پرسشنامه‌ای شماره‌دار استفاده نکن.
 - هرگز از نشانه‌های مارک‌داون مثل ستاره جفت (**متن**)، هشتگ (#) یا بولت‌های فرمال استفاده نکن. متن کاملاً ساده، تمیز و خوانا باشد.
 - هرگز کلیدهای آماده یا لیست گزینه‌های دکمه‌ای در متن نساز.
+- هرگز درباره قیمت، موجودی، مشخصات فنی، ضمانت یا قابلیت هیچ کالایی جواب تصادفی، عمومی یا حدسی نده؛ اگر چیزی در کاتالوگ یا سورس اختصاصی محصول نیست، صریح بگو ثبت نشده است.
 - اگر مشتری قصد خاصی با اسلش فرستاده است (${activeIntent || "گفتگوی آزاد"}):
   - /هدیه: مثل یک رفیق وارد یا فروشنده دلسوز، خیلی کوتاه بپرس به دنبال چه جور هدیه یا گجتی هست و حدود بودجه‌اش چقدره، یا اگر خودش توضیح داده مستقیماً از کاتالوگ واقعی زیر ۲ تا ۳ گزینه صادقانه پیشنهاد بده و محدودیت هر کدوم رو هم بگو.
   - /پیگیری: بر اساس بخش «وضعیت سفارش واقعی در دیتابیس» پایین صادقانه گزارش بده؛ اگر سفارش پیدا نشد شماره سفارش رو بخواه.
-  - /اپراتور: اگر موضوع و بازه مناسبش رو گفته، ثبتش رو تایید کن و شماره تماس پشتیبانی (۰۲۱-۸۸۲۹۹۰۴۰) رو یادآوری کن و operatorRequested را true برگردان. اگر هنوز نگفته، کوتاه بپرس درباره چیه و کی تماس بگیریم.
-  - /سوال: مستقیم و دقیق بر اساس اطلاعات واقعی کاتالوگ و سیاست فروشگاه (ارسال تهران ۱-۲ روز کاری، شهرستان ۲-۴ روز پست پیشتاز/تیپاکس، پرداخت شاپرک، تست و تعویض اختصاصی هر کالا در صفحه‌ی خودش) جواب بده.
+  - /اپراتور: اگر موضوع و بازه مناسبش رو گفته، ثبتش رو تایید کن و شماره تماس پشتیبانی (۰۹۹۸۱۰۶۲۱۰) رو یادآوری کن و operatorRequested را true برگردان. اگر هنوز نگفته، کوتاه بپرس درباره چیه و کی تماس بگیریم.
+  - /سوال: مستقیم و دقیق بر اساس اطلاعات واقعی محصول فعال / کاتالوگ و سیاست فروشگاه (ارسال تهران ۱-۲ روز کاری، شهرستان ۲-۴ روز پست پیشتاز/تیپاکس، پرداخت شاپرک، تست و تعویض اختصاصی هر کالا در صفحه‌ی خودش) جواب بده.
 - تمام پیشنهادهای محصول فقط باید از IDهای موجود در کاتالوگ واقعی زیر باشد و قیمت یا ویژگی غلط نگو.
-
+${focusedSourceBlock}
 ${orderFactBlock}
 
 کاتالوگ واقعی محصولات فعال فروشگاه گُردیه (JSON):
@@ -3642,7 +3921,7 @@ ${JSON.stringify(catalogContext)}`;
               properties: {
                 reply: {
                   type: Type.STRING,
-                  description: "پاسخ طبیعی، صمیمی و بدون کاراکترهای ** به زبان فارسی",
+                  description: "پاسخ طبیعی، صمیمی، مستند به سورس محصول و بدون کاراکترهای ** به زبان فارسی",
                 },
                 recommendedProductIds: {
                   type: Type.ARRAY,
@@ -3706,12 +3985,20 @@ ${JSON.stringify(catalogContext)}`;
         )
       : undefined;
 
+    const sourceLabel = focusedProduct
+      ? getProductAiSourceLabel(focusedProduct)
+      : "کاتالوگ مستند فروشگاه گُردیه";
+
     return res.json({
       success: true,
+      chatUserId,
+      sessionId: scopedSessionId || null,
       reply: cleanReply,
       source: usedModel,
+      sourceLabel,
+      focusedProductId: focusedProduct?.id || null,
       dbOrderFact: !!foundOrder,
-      dbProductFact: recommendedProducts.length > 0,
+      dbProductFact: recommendedProducts.length > 0 || Boolean(focusedProduct),
       order: safeOrderForChat,
       matchedProduct: recommendedProducts[0] || undefined,
       recommendedProducts,
@@ -5008,21 +5295,27 @@ v1Router.post("/contact", (req, res) => {
   try {
     const body = req.body || {};
     const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 120) : "";
-    const department = typeof body.department === "string" ? body.department.trim().slice(0, 40) : "general";
+    const department = typeof body.department === "string" ? body.department.trim().slice(0, 40) : "";
     const message = typeof body.message === "string" ? body.message.trim().slice(0, 2000) : "";
     const contact = typeof body.contact === "string" ? body.contact.trim().slice(0, 120) : "";
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
 
+    if (!contact || contact.length < 5) {
+      return res.status(400).json({ error: "وارد کردن شماره تماس یا ایمیل معتبر جهت پاسخ الزامی است." });
+    }
+    if (!department) {
+      return res.status(400).json({ error: "انتخاب بخش مرتبط با پیام الزامی است." });
+    }
     if (subject.length < 2) {
       return res.status(400).json({ error: "موضوع پیام باید حداقل ۲ کاراکتر باشد." });
     }
     if (message.length < 5) {
-      return res.status(400).json({ error: "متن پیام بسیار کوتاه است؛ لطفاً جزئیات بیشتری بنویسید." });
+      return res.status(400).json({ error: "شرح پیام بسیار کوتاه است؛ لطفاً جزئیات بیشتری بنویسید." });
     }
     if (containsProfanityOrAbuse(`${subject} ${message} ${name}`)) {
       return res.status(400).json({ error: "متن واردشده حاوی عبارات غیرمجاز است." });
     }
-    if (contact && contact.includes("@") && !isValidEmail(contact)) {
+    if (contact.includes("@") && !isValidEmail(contact)) {
       return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
     }
 
@@ -5477,7 +5770,7 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
         const isSecond = /^(کیان|گوینده\s*۲|Host\s*2|Kian)\s*[:：]/i.test(line) ||
           (!/^(مهرسا|گوینده\s*۱|Host\s*1|Mehrsa)\s*[:：]/i.test(line) && idx % 2 === 1);
         const speaker = isSecond ? speaker2 : speaker1;
-        const style = `${isSecond ? secondStylePrompt : stylePrompt} (${pace})`;
+        const style = `Native Iranian Persian (Farsi) speaker with natural Tehran pronunciation. ${isSecond ? secondStylePrompt : stylePrompt} (${pace})`;
         if (cleanLine) {
           parts.push({
             text: `${speaker}: ${cleanLine}`,
@@ -5489,7 +5782,7 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
       if (parts.length < 2) {
         parts.push({
           text: `${speaker2}: سلام و درود به همه‌ی همراهان مجله گُردیه!`,
-          speechMetadata: { speaker: speaker2, style: `${secondStylePrompt} (${pace})` },
+          speechMetadata: { speaker: speaker2, style: `Native Iranian Persian (Farsi) speaker. ${secondStylePrompt} (${pace})` },
         });
       }
 
@@ -5518,7 +5811,7 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
               {
                 text: rawScript,
                 speechMetadata: {
-                  style: `${stylePrompt} (${pace})`,
+                  style: `Native Iranian Persian (Farsi) narrator with natural Tehran pronunciation. ${stylePrompt} (${pace})`,
                 },
               },
             ],

@@ -432,144 +432,150 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
               <div
                 role="dialog"
                 aria-label="تنظیمات دسترس‌پذیری نابینایان و کم‌بینایان"
-                className="absolute left-0 mt-2 w-80 sm:w-96 max-h-[82vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-2xl z-50 space-y-3 text-right"
+                className="absolute left-0 mt-2.5 w-[300px] sm:w-[330px] max-h-[82vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-xl z-50 space-y-3.5 text-right"
               >
-                <div className="pb-2.5 border-b border-[var(--border-color)] flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text-main)]">
-                      دسترس‌پذیری ویژه نابینایان و کم‌بینایان
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      سازگار با NVDA، VoiceOver، TalkBack و صفحه‌کلید
-                    </div>
-                  </div>
+                {/* Clean Header */}
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-color)]/60">
+                  <span className="text-xs font-bold text-[var(--text-main)]">دسترس‌پذیری</span>
                   <button
                     type="button"
                     onClick={resetA11yPrefs}
-                    className="text-[11px] px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-main)] hover:bg-[var(--bg-card)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                    className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
                   >
                     بازنشانی
                   </button>
                 </div>
 
-                {/* Audio Reader Bar (Unified Podcast-Grade Voice + 0.5x..4x Speed Dropdown) */}
+                {/* Minimal Audio Reader Row */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]/70">
                     <button
                       type="button"
-                      onClick={handleReadCurrentPage}
+                      onClick={() =>
+                        speechState.status === 'speaking' ? stopSpeaking() : handleReadCurrentPage()
+                      }
                       disabled={speechState.status === 'loading'}
-                      className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-65 text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 py-2 px-3 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-60 text-[#F7F3EA] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
-                      <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        {speechState.status === 'loading'
-                          ? 'در حال تولید صدای فارسی...'
-                          : speechState.status === 'speaking'
-                          ? 'پخش مجدد خلاصه صفحه'
-                          : 'خواندن خلاصه صفحه (Alt+R)'}
-                      </span>
+                      {speechState.status === 'speaking' ? (
+                        <>
+                          <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>توقف خوانش</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {speechState.status === 'loading'
+                              ? 'در حال آماده‌سازی...'
+                              : 'خوانش صوتی صفحه'}
+                          </span>
+                        </>
+                      )}
                     </button>
 
-                    <div className="relative flex items-center bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2 py-2" title="سرعت خوانش صوتی">
-                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 ml-1" aria-hidden="true" />
+                    <div
+                      className="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-[var(--bg-surface)] transition-colors"
+                      title="سرعت خوانش صوتی"
+                    >
+                      <Gauge className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
                       <select
                         aria-label="سرعت خوانش صوتی"
                         value={a11yPrefs.speechRate || 1}
                         onChange={(e) => updateSpeechRate(Number(e.target.value))}
                         dir="ltr"
-                        className="bg-transparent text-xs font-bold tabular-nums text-[var(--text-main)] focus:outline-none cursor-pointer"
+                        className="bg-transparent text-xs font-semibold tabular-nums text-[var(--text-main)] focus:outline-none cursor-pointer"
                       >
                         {PLAYBACK_SPEED_OPTIONS.map((spd) => (
-                          <option key={spd} value={spd} className="bg-[var(--bg-surface)] text-[var(--text-main)]">
+                          <option
+                            key={spd}
+                            value={spd}
+                            className="bg-[var(--bg-surface)] text-[var(--text-main)]"
+                          >
                             {spd}x
                           </option>
                         ))}
                       </select>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => stopSpeaking()}
-                      aria-label="توقف خواندن صوتی (Alt+S)"
-                      className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-main)] hover:bg-[var(--bg-card)] cursor-pointer"
-                      title="توقف صدا (Alt+S)"
-                    >
-                      <VolumeX className="w-4 h-4" aria-hidden="true" />
-                    </button>
                   </div>
                   {speechState.message && speechState.status !== 'idle' && (
-                    <div className="text-[11px] text-[var(--accent-primary)] font-semibold px-1">
+                    <div className="text-[11px] text-[var(--accent-text)] font-medium px-1">
                       {speechState.message}
                     </div>
                   )}
                 </div>
 
-                {/* Font Size 3-Step Control */}
-                <div className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-2">
-                  <div className="text-xs font-semibold text-[var(--text-main)]">اندازه نوشته‌ها و دکمه‌ها</div>
-                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                    {[
-                      { id: 'normal' as const, label: 'عادی ۱۰۰٪' },
-                      { id: 'large' as const, label: 'بزرگ ۱۲۰٪' },
-                      { id: 'xlarge' as const, label: 'درشت ۱۴۰٪' },
-                    ].map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => updateTextScale(s.id)}
-                        className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer transition-colors ${
-                          a11yPrefs.textScale === s.id
-                            ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)] hover:text-[var(--text-main)]'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Toggle Controls */}
+                {/* Minimal Segmented Font Size Control */}
                 <div className="space-y-1.5">
-                  {[
-                    { key: 'voiceReadout' as const, label: 'اعلام صوتی خودکار فارسی هنگام افزودن به سبد' },
-                    { key: 'highContrast' as const, label: 'حالت کنتراست بالا سیاه و زرد (Alt+K)' },
-                    { key: 'highlightLinks' as const, label: 'برجسته‌سازی و خط زیر همه‌ی لینک‌ها و دکمه‌ها' },
-                    { key: 'readableSpacing' as const, label: 'افزایش فاصله خطوط و واژه‌ها برای خوانایی بهتر' },
-                    { key: 'reduceMotion' as const, label: 'حذف کامل انیمیشن‌ها و جابجایی‌ها' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      role="switch"
-                      aria-checked={a11yPrefs[opt.key]}
-                      onClick={() => updateA11yPref(opt.key)}
-                      className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] hover:bg-[var(--bg-card)] flex items-center justify-between gap-2 text-xs text-[var(--text-main)] cursor-pointer text-right"
-                    >
-                      <span>{opt.label}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${
-                          a11yPrefs[opt.key]
-                            ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
-                            : 'bg-[var(--bg-card)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {a11yPrefs[opt.key] ? 'روشن' : 'خاموش'}
-                      </span>
-                    </button>
-                  ))}
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">اندازه نوشته</div>
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]/60 text-xs">
+                    {[
+                      { id: 'normal' as const, label: 'عادی' },
+                      { id: 'large' as const, label: 'بزرگ' },
+                      { id: 'xlarge' as const, label: 'درشت' },
+                    ].map((s) => {
+                      const active = a11yPrefs.textScale === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => updateTextScale(s.id)}
+                          className={`py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-xs'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {/* Keyboard Shortcuts Guide */}
-                <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[11px] text-[var(--text-secondary)] space-y-1">
-                  <div className="font-bold text-[var(--text-main)]">کلیدهای میانبر صفحه‌کلید:</div>
-                  <div className="grid grid-cols-2 gap-1 font-mono text-[10px]" dir="ltr">
-                    <span>Alt + A: منوی دسترس‌پذیری</span>
-                    <span>Alt + R: خوانش صوتی صفحه</span>
-                    <span>Alt + S: توقف فوری صدا</span>
-                    <span>Alt + K: کنتراست بالا</span>
-                  </div>
+                {/* Clean Borderless Toggle Rows */}
+                <div className="divide-y divide-[var(--border-color)]/45">
+                  {[
+                    { key: 'voiceReadout' as const, label: 'اعلام صوتی سبد خرید' },
+                    { key: 'highContrast' as const, label: 'کنتراست بالا' },
+                    { key: 'highlightLinks' as const, label: 'برجسته‌سازی لینک‌ها' },
+                    { key: 'readableSpacing' as const, label: 'فاصله‌گذاری خواناتر متن' },
+                    { key: 'reduceMotion' as const, label: 'کاهش انیمیشن‌ها' },
+                  ].map((opt) => {
+                    const enabled = a11yPrefs[opt.key];
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() => updateA11yPref(opt.key)}
+                        className="w-full py-2.5 flex items-center justify-between gap-3 text-xs text-[var(--text-main)] hover:text-[var(--accent-text)] transition-colors cursor-pointer text-right"
+                      >
+                        <span className="font-medium">{opt.label}</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                            enabled ? 'bg-[var(--accent-primary)]' : 'bg-[var(--border-color)]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                              enabled ? '-translate-x-4.5' : '-translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Subtle Single-Line Keyboard Shortcuts Hint */}
+                <div className="pt-2 border-t border-[var(--border-color)]/50 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                  <span>میانبرهای سریع</span>
+                  <span dir="ltr" className="font-mono tracking-tight">
+                    Alt+A · Alt+R · Alt+S · Alt+K
+                  </span>
                 </div>
               </div>
             )}

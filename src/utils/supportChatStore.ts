@@ -68,16 +68,22 @@ export interface SupportChatMessage {
   recommendedProducts?: SupportRecommendedCard[];
   orderCard?: SupportOrderCard;
   flowTag?: string;
+  sourceLabel?: string;
+  focusedProductId?: string;
 }
 
 export interface SupportChatSession {
   id: string;
+  ownerKey?: string;
+  visitorId?: string;
   phone: string;
   customerName?: string;
   title: string;
   status: 'ACTIVE' | 'OPERATOR_REQUESTED' | 'RESOLVED';
   flowState: SupportFlowState;
   messages: SupportChatMessage[];
+  focusedProductId?: string;
+  focusedProductTitle?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -136,9 +142,50 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
 ];
 
 const SUPPORT_PHONE_STORAGE_KEY = 'commerce_os_support_phone';
+const CHAT_VISITOR_ID_STORAGE_KEY = 'commerce_os_chat_visitor_id_v1';
 const SUPPORT_SESSIONS_STORAGE_KEY = 'commerce_os_support_sessions_v1';
 const CUSTOMER_ACCOUNTS_STORAGE_KEY = 'commerce_os_customer_accounts_v1';
 export const SUPPORT_UPDATED_EVENT = 'gordiyeh-support-updated';
+
+let inMemoryVisitorId: string | null = null;
+
+export function isValidChatVisitorId(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  return /^usr_[a-zA-Z0-9_-]{12,64}$/.test(raw.trim());
+}
+
+export function getOrCreateChatUserId(): string {
+  if (inMemoryVisitorId && isValidChatVisitorId(inMemoryVisitorId)) {
+    return inMemoryVisitorId;
+  }
+  try {
+    const existing = localStorage.getItem(CHAT_VISITOR_ID_STORAGE_KEY);
+    if (existing && isValidChatVisitorId(existing)) {
+      inMemoryVisitorId = existing.trim();
+      return inMemoryVisitorId;
+    }
+  } catch {}
+
+  let freshToken = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      freshToken = `usr_${crypto.randomUUID().replace(/-/g, '')}`;
+    }
+  } catch {}
+
+  if (!freshToken) {
+    const partA = Date.now().toString(36);
+    const partB = Math.random().toString(36).slice(2, 10);
+    const partC = Math.random().toString(36).slice(2, 10);
+    freshToken = `usr_${partA}${partB}${partC}`;
+  }
+
+  inMemoryVisitorId = freshToken;
+  try {
+    localStorage.setItem(CHAT_VISITOR_ID_STORAGE_KEY, freshToken);
+  } catch {}
+  return freshToken;
+}
 
 // Keep verified session token strictly in memory (never localStorage/sessionStorage)
 let activeSessionToken: string | null = null;
@@ -582,6 +629,27 @@ export function clearSavedSupportPhone(): void {
   } catch {}
 }
 
+function resolveOwnerKeyFromString(rawOwnerOrPhone?: string | null): string {
+  const normalizedPhone = normalizeIranianPhone(rawOwnerOrPhone || '');
+  if (isValidIranianPhone(normalizedPhone)) return normalizedPhone;
+  const trimmed = String(rawOwnerOrPhone || '').trim();
+  if (isValidChatVisitorId(trimmed)) return trimmed;
+  return '';
+}
+
+export function resolveSessionOwnerKey(session: SupportChatSession): string {
+  if (session.ownerKey) {
+    const resolvedExplicit = resolveOwnerKeyFromString(session.ownerKey);
+    if (resolvedExplicit) return resolvedExplicit;
+  }
+  const normalizedPhone = normalizeIranianPhone(session.phone || '');
+  if (isValidIranianPhone(normalizedPhone)) return normalizedPhone;
+  if (session.visitorId && isValidChatVisitorId(session.visitorId)) {
+    return session.visitorId.trim();
+  }
+  return '';
+}
+
 function readAllLocalSessionsMap(): Record<string, SupportChatSession[]> {
   try {
     const raw = localStorage.getItem(SUPPORT_SESSIONS_STORAGE_KEY);
@@ -593,51 +661,147 @@ function readAllLocalSessionsMap(): Record<string, SupportChatSession[]> {
   }
 }
 
-function writeLocalSessionsForPhone(phone: string, sessions: SupportChatSession[]) {
+function writeLocalSessionsForOwner(ownerKey: string, sessions: SupportChatSession[]) {
+  const cleanKey = resolveOwnerKeyFromString(ownerKey);
+  if (!cleanKey) return;
   try {
     const map = readAllLocalSessionsMap();
-    map[phone] = sessions
+    map[cleanKey] = sessions
       .slice()
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       .slice(0, 50);
     localStorage.setItem(SUPPORT_SESSIONS_STORAGE_KEY, JSON.stringify(map));
-    emitSupportUpdated(phone);
+    emitSupportUpdated(cleanKey);
   } catch {}
+}
+
+function writeLocalSessionsForPhone(phone: string, sessions: SupportChatSession[]) {
+  writeLocalSessionsForOwner(phone, sessions);
+}
+
+export function getLocalSessionsForOwner(ownerOrPhone: string): SupportChatSession[] {
+  const cleanKey = resolveOwnerKeyFromString(ownerOrPhone);
+  if (!cleanKey) return [];
+  const map = readAllLocalSessionsMap();
+  const list = Array.isArray(map[cleanKey]) ? map[cleanKey] : [];
+  return list.slice().sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 }
 
 export function getLocalSessionsForPhone(rawPhone: string): SupportChatSession[] {
   const phone = normalizeIranianPhone(rawPhone);
   if (!isValidIranianPhone(phone)) return [];
-  const map = readAllLocalSessionsMap();
-  const list = Array.isArray(map[phone]) ? map[phone] : [];
-  return list.slice().sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  return getLocalSessionsForOwner(phone);
 }
 
-export function createFreshSession(
-  phone: string,
-  accountOrName?: CustomerAccount | string | null
+export function getProductAiSourceDisplayLabel(product?: CanonicalProduct | null): string {
+  if (!product) return 'کاتالوگ مستند گُردیه';
+  const src = product.aiSource;
+  if (src?.sourceTitle?.trim()) return src.sourceTitle.trim();
+  switch (src?.sourceMode) {
+    case 'CUSTOM_TEXT':
+      return 'منبع متنی و دیتاشیت اختصاصی کالا';
+    case 'PRODUCT_CARD_AND_URL':
+      return 'کارت محصول + لینک مرجع اختصاصی';
+    case 'WEB_REVIEWS_AND_CARD':
+      return 'کارت محصول + نقدهای معتبر وب';
+    case 'PRODUCT_CARD':
+    default:
+      return 'کارت مستند و جدول مشخصات کالا';
+  }
+}
+
+export function createProductConsultationSession(
+  rawPhone: string,
+  product: CanonicalProduct,
+  accountOrName?: CustomerAccount | string | null,
+  explicitVisitorId?: string
 ): SupportChatSession {
   const now = new Date();
   const nowIso = now.toISOString();
   const timeStr = now.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
-  const normalized = normalizeIranianPhone(phone);
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const normalized = normalizeIranianPhone(rawPhone);
+  const hasPhone = isValidIranianPhone(normalized);
+  const phone = hasPhone ? normalized : '';
+  const ownerKey = hasPhone ? normalized : visitorId;
 
-  const cachedAccount = getCachedCustomerAccount(normalized);
+  const cachedAccount = hasPhone ? getCachedCustomerAccount(normalized) : null;
   const preferredName = (
     typeof accountOrName === 'string'
       ? accountOrName
       : accountOrName?.preferredName || cachedAccount?.preferredName || ''
   ).trim();
 
-  const needsPreferredName = !preferredName;
+  const sourceLabel = getProductAiSourceDisplayLabel(product);
+  const greetingName = preferredName ? `${preferredName} عزیز` : 'دوست گرامی';
+
+  return {
+    id: `sup_prod_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    ownerKey,
+    visitorId,
+    phone,
+    customerName: preferredName,
+    title: `مشاوره ${product.title.slice(0, 34)}`,
+    status: 'ACTIVE',
+    flowState: { flow: 'QUESTION', step: 0, data: { activeIntent: '/سوال' } },
+    focusedProductId: product.id,
+    focusedProductTitle: product.title,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    messages: [
+      {
+        id: `bot_prod_welcome_${Date.now()}`,
+        sender: 'bot',
+        text: `سلام ${greetingName}! الان مستقیماً روی محصول «${product.title}» متمرکز هستم.\nتمام پاسخ‌ها فقط از روی «${sourceLabel}» داده می‌شه و حدس یا اطلاعات تصادفی ارائه نمی‌شه.\nهر سؤالی درباره مشخصات، محدودیت‌ها یا شرایط تست و ارسال این کالا دارید بپرسید.`,
+        timestamp: timeStr,
+        createdAt: nowIso,
+        sourceLabel,
+        focusedProductId: product.id,
+      },
+    ],
+  };
+}
+
+export function createFreshSession(
+  rawPhone: string,
+  accountOrName?: CustomerAccount | string | null,
+  explicitVisitorId?: string
+): SupportChatSession {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const timeStr = now.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const normalized = normalizeIranianPhone(rawPhone);
+  const hasPhone = isValidIranianPhone(normalized);
+  const phone = hasPhone ? normalized : '';
+  const ownerKey = hasPhone ? normalized : visitorId;
+
+  const cachedAccount = hasPhone ? getCachedCustomerAccount(normalized) : null;
+  const preferredName = (
+    typeof accountOrName === 'string'
+      ? accountOrName
+      : accountOrName?.preferredName || cachedAccount?.preferredName || ''
+  ).trim();
+
+  const needsPreferredName = hasPhone && !preferredName;
 
   const welcomeText = needsPreferredName
     ? `سلام! خیلی خوش اومدید به گُردیه.\nدوست دارید چی صداتون کنم؟`
-    : `سلام ${preferredName} عزیز! خوش برگشتید.\nهر سؤالی درباره محصولات، انتخاب هدیه یا وضعیت سفارشتون دارید بپرسید، یا با تایپ «/» لیست درخواست‌ها رو باز کنید.`;
+    : preferredName
+    ? `سلام ${preferredName} عزیز! خوش برگشتید.\nهر سؤالی درباره محصولات، انتخاب هدیه یا وضعیت سفارشتون دارید بپرسید، یا با تایپ «/» لیست درخواست‌ها رو باز کنید.`
+    : `سلام دوست گرامی! خیلی خوش اومدید به پشتیبانی گُردیه.\nهر سؤالی درباره محصولات، مقایسه مدل‌ها یا راهنمای خرید دارید بپرسید، یا با تایپ «/» گزینه‌ها رو ببینید.`;
 
   return {
-    id: `sup_sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    phone: normalized,
+    id: `sup_sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    ownerKey,
+    visitorId,
+    phone,
     customerName: preferredName,
     title: 'گفتگوی جدید پشتیبانی',
     status: 'ACTIVE',
@@ -659,25 +823,51 @@ export function createFreshSession(
 }
 
 export function upsertLocalSession(session: SupportChatSession): SupportChatSession[] {
-  const phone = normalizeIranianPhone(session.phone);
-  if (!isValidIranianPhone(phone)) return [];
-  const existing = getLocalSessionsForPhone(phone);
-  const idx = existing.findIndex((s) => s.id === session.id);
+  const visitorId = isValidChatVisitorId(session.visitorId)
+    ? session.visitorId!.trim()
+    : getOrCreateChatUserId();
+  const ownerKey = resolveSessionOwnerKey(session) || visitorId;
+  const normalizedSession: SupportChatSession = {
+    ...session,
+    ownerKey,
+    visitorId,
+    phone: isValidIranianPhone(normalizeIranianPhone(session.phone || ''))
+      ? normalizeIranianPhone(session.phone || '')
+      : '',
+  };
+
+  const existing = getLocalSessionsForOwner(ownerKey);
+  const idx = existing.findIndex((s) => s.id === normalizedSession.id);
   const next =
     idx >= 0
-      ? existing.map((s, i) => (i === idx ? session : s))
-      : [session, ...existing];
-  writeLocalSessionsForPhone(phone, next);
+      ? existing.map((s, i) => (i === idx ? normalizedSession : s))
+      : [normalizedSession, ...existing];
+  writeLocalSessionsForOwner(ownerKey, next);
   return next;
 }
 
 export async function syncSessionToServer(session: SupportChatSession): Promise<void> {
-  if (!isValidIranianPhone(session.phone)) return;
+  const visitorId = isValidChatVisitorId(session.visitorId)
+    ? session.visitorId!.trim()
+    : getOrCreateChatUserId();
+  const normalizedPhone = normalizeIranianPhone(session.phone || '');
+  const phone = isValidIranianPhone(normalizedPhone) ? normalizedPhone : '';
+  const ownerKey = resolveSessionOwnerKey(session) || visitorId;
+  if (!ownerKey) return;
+
   try {
     await fetch('/api/v1/support/sessions', {
       method: 'POST',
-      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(session),
+      headers: getCustomerAuthHeaders({
+        'Content-Type': 'application/json',
+        'x-chat-user-id': visitorId,
+      }),
+      body: JSON.stringify({
+        ...session,
+        ownerKey,
+        visitorId,
+        phone,
+      }),
     });
   } catch {
     // Offline fallback stays safely in localStorage
@@ -688,18 +878,26 @@ export async function saveSessionLocallyAndRemote(
   session: SupportChatSession
 ): Promise<SupportChatSession[]> {
   const updatedList = upsertLocalSession(session);
-  void syncSessionToServer(session);
+  const savedItem = updatedList.find((s) => s.id === session.id) || session;
+  void syncSessionToServer(savedItem);
   return updatedList;
 }
 
-export async function fetchAndMergeSessions(rawPhone: string): Promise<SupportChatSession[]> {
-  const phone = normalizeIranianPhone(rawPhone);
-  if (!isValidIranianPhone(phone)) return [];
-  const local = getLocalSessionsForPhone(phone);
+export async function fetchAndMergeSessionsByOwner(
+  ownerOrPhone: string
+): Promise<SupportChatSession[]> {
+  const cleanKey = resolveOwnerKeyFromString(ownerOrPhone);
+  if (!cleanKey) return [];
+  const local = getLocalSessionsForOwner(cleanKey);
+  const isPhone = isValidIranianPhone(cleanKey);
+  const visitorId = isPhone ? getOrCreateChatUserId() : cleanKey;
 
   try {
-    const res = await fetch(`/api/v1/support/sessions?phone=${encodeURIComponent(phone)}`, {
-      headers: getCustomerAuthHeaders(),
+    const query = isPhone
+      ? `phone=${encodeURIComponent(cleanKey)}&visitorId=${encodeURIComponent(visitorId)}`
+      : `visitorId=${encodeURIComponent(visitorId)}`;
+    const res = await fetch(`/api/v1/support/sessions?${query}`, {
+      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }),
     });
     if (!res.ok) return local;
     const data = await res.json();
@@ -727,7 +925,7 @@ export async function fetchAndMergeSessions(rawPhone: string): Promise<SupportCh
     const merged = Array.from(byId.values()).sort(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
     );
-    writeLocalSessionsForPhone(phone, merged);
+    writeLocalSessionsForOwner(cleanKey, merged);
 
     for (const l of local) {
       if (!remote.some((r) => r.id === l.id) && (l.messages?.length || 0) > 1) {
@@ -741,21 +939,40 @@ export async function fetchAndMergeSessions(rawPhone: string): Promise<SupportCh
   }
 }
 
-export async function clearSessionsForPhone(rawPhone: string): Promise<void> {
-  const phone = normalizeIranianPhone(rawPhone);
-  if (!isValidIranianPhone(phone)) return;
+export async function fetchAndMergeSessions(rawPhone: string): Promise<SupportChatSession[]> {
+  return fetchAndMergeSessionsByOwner(rawPhone);
+}
+
+export function clearLocalSessionsBucket(ownerOrPhone: string): void {
+  const cleanKey = resolveOwnerKeyFromString(ownerOrPhone);
+  if (!cleanKey) return;
   try {
     const map = readAllLocalSessionsMap();
-    delete map[phone];
+    delete map[cleanKey];
     localStorage.setItem(SUPPORT_SESSIONS_STORAGE_KEY, JSON.stringify(map));
-    emitSupportUpdated(phone);
+    emitSupportUpdated(cleanKey);
   } catch {}
+}
+
+export async function clearSessionsForOwner(ownerOrPhone: string): Promise<void> {
+  const cleanKey = resolveOwnerKeyFromString(ownerOrPhone);
+  if (!cleanKey) return;
+  const isPhone = isValidIranianPhone(cleanKey);
+  const visitorId = isPhone ? getOrCreateChatUserId() : cleanKey;
+  clearLocalSessionsBucket(cleanKey);
   try {
-    await fetch(`/api/v1/support/sessions?phone=${encodeURIComponent(phone)}`, {
+    const query = isPhone
+      ? `phone=${encodeURIComponent(cleanKey)}`
+      : `visitorId=${encodeURIComponent(visitorId)}`;
+    await fetch(`/api/v1/support/sessions?${query}`, {
       method: 'DELETE',
-      headers: getCustomerAuthHeaders(),
+      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }),
     });
   } catch {}
+}
+
+export async function clearSessionsForPhone(rawPhone: string): Promise<void> {
+  return clearSessionsForOwner(rawPhone);
 }
 
 function nowMeta() {
@@ -819,7 +1036,8 @@ export interface BotTurnResult {
 export async function processConversationalTurn(
   session: SupportChatSession,
   rawInput: string,
-  products: CanonicalProduct[] = []
+  products: CanonicalProduct[] = [],
+  focusedProductId?: string | null
 ): Promise<BotTurnResult> {
   const text = rawInput.trim();
   if (!text) {
@@ -827,18 +1045,24 @@ export async function processConversationalTurn(
   }
 
   const { nowIso, timeStr } = nowMeta();
-  const phone = normalizeIranianPhone(session.phone);
-  const cachedAccount = getCachedCustomerAccount(phone);
+  const normalized = normalizeIranianPhone(session.phone);
+  const phone = isValidIranianPhone(normalized) ? normalized : '';
+  const visitorId = isValidChatVisitorId(session.visitorId)
+    ? session.visitorId!.trim()
+    : getOrCreateChatUserId();
+  const ownerKey = phone || visitorId;
+  const cachedAccount = phone ? getCachedCustomerAccount(phone) : null;
   const effectivePreferredName = (
     session.customerName ||
     cachedAccount?.preferredName ||
     ''
   ).trim();
+  const effectiveFocusedProductId = (focusedProductId || session.focusedProductId || '').trim();
 
   // 1. Handle /جدید (Create fresh session using known preferredName)
   const matchedCmd = matchSlashCommand(text);
   if (matchedCmd?.actionType === 'NEW') {
-    const fresh = createFreshSession(phone, cachedAccount || effectivePreferredName);
+    const fresh = createFreshSession(phone, cachedAccount || effectivePreferredName, visitorId);
     return { updatedSession: fresh, triggeredNewSession: true };
   }
 
@@ -965,12 +1189,13 @@ export async function processConversationalTurn(
 
   // 3. Privacy Command & Confirmation Flow (/حریم)
   if (matchedCmd?.actionType === 'PRIVACY') {
+    const ownerDisplay = phone
+      ? `شماره ${toPersianDigits(phone)}`
+      : `شناسه کاربری ${visitorId.slice(-6).toUpperCase()}`;
     const privacyMsg: SupportChatMessage = {
       id: `bot_${Date.now()}`,
       sender: 'bot',
-      text: `گفتگوهای حساب کاربری شما با شماره ${toPersianDigits(
-        phone
-      )} با استانداردهای امنیتی محافظت و ذخیره می‌شن و توی «پنل کاربری > چت‌ها و تاریخچه پشتیبانی» هم در دسترس هستن.\nاگر می‌خواهید تمام تاریخچه گفتگوهای قبلی این شماره پاک بشه، عبارت «تاریخچه را پاک کن» رو بنویسید.`,
+      text: `گفتگوهای شما با ${ownerDisplay} به‌صورت مجزا و تفکیک‌شده ذخیره می‌شن تا پاسخ‌ها و تاریخچه شما با هیچ کاربر دیگه‌ای تداخل نداشته باشه.\nاگر می‌خواهید تمام تاریخچه گفتگوهای قبلی این شناسه پاک بشه، عبارت «تاریخچه را پاک کن» رو بنویسید.`,
       timestamp: timeStr,
       createdAt: nowIso,
       flowTag: '/حریم',
@@ -978,6 +1203,8 @@ export async function processConversationalTurn(
     return {
       updatedSession: {
         ...session,
+        ownerKey,
+        visitorId,
         title:
           session.title === 'گفتگوی جدید پشتیبانی' ? 'مدیریت حریم خصوصی گفتگو' : session.title,
         flowState: { flow: 'PRIVACY', step: 1, data: {} },
@@ -989,12 +1216,12 @@ export async function processConversationalTurn(
 
   if (!matchedCmd && session.flowState?.flow === 'PRIVACY') {
     if (text.includes('پاک') || text.includes('حذف') || text.trim() === 'بله') {
-      await clearSessionsForPhone(phone);
-      const fresh = createFreshSession(phone, cachedAccount || effectivePreferredName);
+      await clearSessionsForOwner(ownerKey);
+      const fresh = createFreshSession(phone, cachedAccount || effectivePreferredName, visitorId);
       fresh.messages.push({
         id: `bot_cleared_${Date.now()}`,
         sender: 'bot',
-        text: 'تاریخچه گفتگوهای قبلی این شماره به‌صورت کامل از سرور و حافظه محلی پاکسازی شد.',
+        text: 'تاریخچه گفتگوهای قبلی این شناسه به‌صورت کامل از سرور و حافظه محلی پاکسازی شد.',
         timestamp: timeStr,
         createdAt: nowIso,
       });
@@ -1045,13 +1272,19 @@ export async function processConversationalTurn(
   try {
     const res = await fetch('/api/v1/support/chat', {
       method: 'POST',
-      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getCustomerAuthHeaders({
+        'Content-Type': 'application/json',
+        'x-chat-user-id': visitorId,
+      }),
       body: JSON.stringify({
         message: text,
         phone,
+        visitorId,
+        sessionId: session.id,
         preferredName: effectivePreferredName,
         chatHistory: chatHistoryPayload,
         activeIntent: resolvedIntent,
+        focusedProductId: effectiveFocusedProductId,
       }),
     });
 
@@ -1121,6 +1354,11 @@ export async function processConversationalTurn(
       timestamp: timeStr,
       createdAt: nowIso,
       flowTag: matchedCmd ? matchedCmd.command : undefined,
+      sourceLabel: typeof data.sourceLabel === 'string' ? data.sourceLabel : undefined,
+      focusedProductId:
+        typeof data.focusedProductId === 'string' && data.focusedProductId
+          ? data.focusedProductId
+          : effectiveFocusedProductId || undefined,
       orderCard: matchedOrder,
       recommendedProducts,
     };
@@ -1130,9 +1368,13 @@ export async function processConversationalTurn(
     return {
       updatedSession: {
         ...session,
+        ownerKey,
+        visitorId,
+        phone,
         customerName: effectivePreferredName || session.customerName,
         title: nextTitle,
         status: nextStatus,
+        focusedProductId: effectiveFocusedProductId || session.focusedProductId,
         flowState: {
           flow: nextFlowType,
           step: 0,

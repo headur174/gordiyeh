@@ -123,6 +123,21 @@ export interface ProductReview {
   likes: number;
 }
 
+export type ProductAiSourceMode =
+  | 'PRODUCT_CARD'
+  | 'WEB_REVIEWS_AND_CARD'
+  | 'PRODUCT_CARD_AND_URL'
+  | 'CUSTOM_TEXT';
+
+export interface ProductAiSource {
+  sourceMode: ProductAiSourceMode;
+  sourceTitle?: string;
+  sourceUrl?: string;
+  sourceDocumentText?: string;
+  strictMode?: boolean;
+  updatedAt?: string;
+}
+
 export interface CanonicalProduct {
   id: string;
   slug?: string;
@@ -172,6 +187,7 @@ export interface CanonicalProduct {
     verdict?: string;
   };
   reviews?: ProductReview[];
+  aiSource?: ProductAiSource;
   evidence: string[];
   supplierOffers: SupplierOffer[];
   selectedOfferId: string;

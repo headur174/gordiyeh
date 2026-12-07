@@ -18,11 +18,15 @@ import {
   CustomerAccount,
   SupportChatSession,
   SUPPORT_UPDATED_EVENT,
+  clearLocalSessionsBucket,
   createFreshSession,
-  fetchAndMergeSessions,
+  createProductConsultationSession,
+  fetchAndMergeSessionsByOwner,
   getCachedCustomerAccount,
   getKnownCustomerInfo,
-  getLocalSessionsForPhone,
+  getLocalSessionsForOwner,
+  getOrCreateChatUserId,
+  getProductAiSourceDisplayLabel,
   getSavedSupportPhone,
   identifyCustomerAccount,
   isValidIranianPhone,
@@ -37,6 +41,7 @@ import {
 interface LiveSupportWidgetProps {
   products?: CanonicalProduct[];
   currency?: Currency;
+  focusedProductRequest?: { product: CanonicalProduct; nonce: number } | null;
   onSelectProduct?: (product: CanonicalProduct) => void;
   onAddToCart?: (product: CanonicalProduct) => void;
   onOpenCart?: () => void;
@@ -46,36 +51,107 @@ interface LiveSupportWidgetProps {
 export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
   products = [],
   currency = 'TOMAN',
+  focusedProductRequest = null,
   onSelectProduct,
   onAddToCart,
   onOpenCustomerChats,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [chatUserId] = useState<string>(() => getOrCreateChatUserId());
   const [activePhone, setActivePhone] = useState<string>(() => getSavedSupportPhone());
   const [phoneInput, setPhoneInput] = useState<string>(() => getSavedSupportPhone());
   const [phoneError, setPhoneError] = useState<string>('');
   const [isEditingPhone, setIsEditingPhone] = useState<boolean>(false);
+  const [allowGuestChat, setAllowGuestChat] = useState<boolean>(() => {
+    const phone = getSavedSupportPhone();
+    if (phone && isValidIranianPhone(phone)) return true;
+    return getLocalSessionsForOwner(getOrCreateChatUserId()).length > 0;
+  });
+
+  const [focusedProduct, setFocusedProduct] = useState<CanonicalProduct | null>(null);
 
   const [sessions, setSessions] = useState<SupportChatSession[]>(() => {
     const phone = getSavedSupportPhone();
-    return phone ? getLocalSessionsForPhone(phone) : [];
+    const ownerKey = phone && isValidIranianPhone(phone) ? phone : getOrCreateChatUserId();
+    return getLocalSessionsForOwner(ownerKey);
   });
   const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(() => {
     const phone = getSavedSupportPhone();
     return phone ? getCachedCustomerAccount(phone) : null;
   });
-  const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    const phone = getSavedSupportPhone();
+    const ownerKey = phone && isValidIranianPhone(phone) ? phone : getOrCreateChatUserId();
+    return getLocalSessionsForOwner(ownerKey)[0]?.id || '';
+  });
   const [showHistoryList, setShowHistoryList] = useState<boolean>(false);
   const [isTyping, setIsTyping] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string>('');
 
   const knownCustomer = getKnownCustomerInfo();
+  const hasValidPhone = Boolean(activePhone && isValidIranianPhone(activePhone));
+  const activeOwnerKey = hasValidPhone ? activePhone : chatUserId;
+  const shortChatUserCode = chatUserId.slice(-6).toUpperCase();
 
-  const loadSessionsForVerifiedPhone = async (phone: string) => {
-    const { account } = await identifyCustomerAccount(phone);
-    setCustomerAccount(account);
+  const activateProductConsultation = async (prod: CanonicalProduct) => {
+    setFocusedProduct(prod);
+    setChatError('');
+    setShowHistoryList(false);
+    setIsEditingPhone(false);
+    setAllowGuestChat(true);
+    setIsOpen(true);
 
-    const local = getLocalSessionsForPhone(phone);
+    const ownerKey = hasValidPhone ? activePhone : chatUserId;
+    const localList = getLocalSessionsForOwner(ownerKey);
+    const existing = localList.find((s) => s.focusedProductId === prod.id);
+    if (existing) {
+      setSessions(localList);
+      setActiveSessionId(existing.id);
+      return;
+    }
+
+    const account = hasValidPhone
+      ? customerAccount || getCachedCustomerAccount(activePhone)
+      : null;
+    const prodSess = createProductConsultationSession(
+      hasValidPhone ? activePhone : '',
+      prod,
+      account,
+      chatUserId
+    );
+    const nextList = await saveSessionLocallyAndRemote(prodSess);
+    setSessions(nextList);
+    setActiveSessionId(prodSess.id);
+  };
+
+  useEffect(() => {
+    if (focusedProductRequest?.product) {
+      void activateProductConsultation(focusedProductRequest.product);
+    }
+  }, [focusedProductRequest?.nonce]);
+
+  useEffect(() => {
+    const handleOpenEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ product?: CanonicalProduct }>)?.detail;
+      if (detail?.product) {
+        void activateProductConsultation(detail.product);
+      } else {
+        setIsOpen(true);
+      }
+    };
+    window.addEventListener('gordiyeh:open-support-ai', handleOpenEvent);
+    return () => window.removeEventListener('gordiyeh:open-support-ai', handleOpenEvent);
+  }, [activePhone, customerAccount, chatUserId]);
+
+  const loadSessionsForOwner = async (ownerKey: string, isPhoneOwner: boolean) => {
+    let account: CustomerAccount | null = null;
+    if (isPhoneOwner) {
+      const identified = await identifyCustomerAccount(ownerKey);
+      account = identified.account;
+      setCustomerAccount(account);
+    }
+
+    const local = getLocalSessionsForOwner(ownerKey);
     if (local.length > 0) {
       setSessions(local);
       setActiveSessionId((prev) =>
@@ -83,14 +159,18 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
       );
     }
 
-    const merged = await fetchAndMergeSessions(phone);
+    const merged = await fetchAndMergeSessionsByOwner(ownerKey);
     if (merged.length > 0) {
       setSessions(merged);
       setActiveSessionId((prev) =>
         prev && merged.some((s) => s.id === prev) ? prev : merged[0].id
       );
-    } else {
-      const fresh = createFreshSession(phone, account);
+    } else if (!focusedProduct && (isPhoneOwner || allowGuestChat)) {
+      const fresh = createFreshSession(
+        isPhoneOwner ? ownerKey : '',
+        account,
+        chatUserId
+      );
       await saveSessionLocallyAndRemote(fresh);
       setSessions([fresh]);
       setActiveSessionId(fresh.id);
@@ -98,10 +178,13 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && activePhone && isValidIranianPhone(activePhone)) {
-      void loadSessionsForVerifiedPhone(activePhone);
+    if (!isOpen) return;
+    if (hasValidPhone) {
+      void loadSessionsForOwner(activePhone, true);
+    } else {
+      void loadSessionsForOwner(chatUserId, false);
     }
-  }, [isOpen, activePhone]);
+  }, [isOpen, activePhone, hasValidPhone, chatUserId]);
 
   useEffect(() => {
     const handleSync = () => {
@@ -110,21 +193,24 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
         setActivePhone(savedPhone);
         setPhoneInput(savedPhone);
       }
-      if (savedPhone) {
+      const nextOwnerKey =
+        savedPhone && isValidIranianPhone(savedPhone) ? savedPhone : chatUserId;
+      if (savedPhone && isValidIranianPhone(savedPhone)) {
         setCustomerAccount(getCachedCustomerAccount(savedPhone));
-        const latestLocal = getLocalSessionsForPhone(savedPhone);
-        setSessions(latestLocal);
-        if (latestLocal.length > 0) {
-          setActiveSessionId((prev) =>
-            prev && latestLocal.some((s) => s.id === prev) ? prev : latestLocal[0].id
-          );
-        }
+      }
+      const latestLocal = getLocalSessionsForOwner(nextOwnerKey);
+      setSessions(latestLocal);
+      if (latestLocal.length > 0) {
+        setAllowGuestChat(true);
+        setActiveSessionId((prev) =>
+          prev && latestLocal.some((s) => s.id === prev) ? prev : latestLocal[0].id
+        );
       }
     };
 
     window.addEventListener(SUPPORT_UPDATED_EVENT, handleSync);
     return () => window.removeEventListener(SUPPORT_UPDATED_EVENT, handleSync);
-  }, [activePhone, isEditingPhone]);
+  }, [activePhone, isEditingPhone, chatUserId]);
 
   const handleConfirmPhone = async (rawValue: string) => {
     const normalized = normalizeIranianPhone(rawValue);
@@ -139,14 +225,69 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
     setPhoneInput(normalized);
     setIsEditingPhone(false);
     setShowHistoryList(false);
-    await loadSessionsForVerifiedPhone(normalized);
+
+    const guestSessions = getLocalSessionsForOwner(chatUserId);
+    if (guestSessions.length > 0) {
+      let migratedList: SupportChatSession[] = [];
+      let preferredActiveId = activeSessionId;
+      for (const gs of guestSessions) {
+        const migrated: SupportChatSession = {
+          ...gs,
+          ownerKey: normalized,
+          visitorId: gs.visitorId || chatUserId,
+          phone: normalized,
+        };
+        migratedList = await saveSessionLocallyAndRemote(migrated);
+        if (!preferredActiveId || gs.id === activeSessionId) {
+          preferredActiveId = migrated.id;
+        }
+      }
+      clearLocalSessionsBucket(chatUserId);
+      setSessions(migratedList);
+      if (preferredActiveId) {
+        setActiveSessionId(preferredActiveId);
+      }
+    } else {
+      await loadSessionsForOwner(normalized, true);
+    }
+  };
+
+  const handleContinueAsGuest = async () => {
+    setPhoneError('');
+    setChatError('');
+    setIsEditingPhone(false);
+    setShowHistoryList(false);
+    setAllowGuestChat(true);
+
+    const existingGuest = getLocalSessionsForOwner(chatUserId);
+    if (existingGuest.length > 0) {
+      setSessions(existingGuest);
+      setActiveSessionId(existingGuest[0].id);
+      return;
+    }
+
+    const fresh = focusedProduct
+      ? createProductConsultationSession('', focusedProduct, null, chatUserId)
+      : createFreshSession('', null, chatUserId);
+    const nextList = await saveSessionLocallyAndRemote(fresh);
+    setSessions(nextList);
+    setActiveSessionId(fresh.id);
   };
 
   const handleCreateNewSession = async () => {
-    if (!activePhone) return;
     setChatError('');
-    const account = customerAccount || getCachedCustomerAccount(activePhone);
-    const fresh = createFreshSession(activePhone, account);
+    setAllowGuestChat(true);
+    const account = hasValidPhone
+      ? customerAccount || getCachedCustomerAccount(activePhone)
+      : null;
+    const fresh = focusedProduct
+      ? createProductConsultationSession(
+          hasValidPhone ? activePhone : '',
+          focusedProduct,
+          account,
+          chatUserId
+        )
+      : createFreshSession(hasValidPhone ? activePhone : '', account, chatUserId);
     const nextList = await saveSessionLocallyAndRemote(fresh);
     setSessions(nextList);
     setActiveSessionId(fresh.id);
@@ -157,11 +298,20 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
     sessions.find((s) => s.id === activeSessionId) || sessions[0] || null;
 
   const handleSendMessage = async (text: string) => {
-    if (!activePhone || !currentSession) return;
+    if (!currentSession) return;
     setChatError('');
     setIsTyping(true);
     try {
-      const result = await processConversationalTurn(currentSession, text, products);
+      const result = await processConversationalTurn(
+        {
+          ...currentSession,
+          visitorId: currentSession.visitorId || chatUserId,
+          ownerKey: currentSession.ownerKey || activeOwnerKey,
+        },
+        text,
+        products,
+        focusedProduct?.id || currentSession.focusedProductId
+      );
       if (result.errorMessage) {
         setChatError(result.errorMessage);
         return;
@@ -224,7 +374,8 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
     };
   }, [isOpen]);
 
-  const needsPhoneGate = !activePhone || !isValidIranianPhone(activePhone) || isEditingPhone;
+  const needsPhoneGate =
+    isEditingPhone || (!hasValidPhone && !allowGuestChat && sessions.length === 0);
 
   return (
     <div
@@ -294,6 +445,8 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                 <div className="text-xs sm:text-sm font-bold truncate">
                   {customerAccount?.preferredName
                     ? `پشتیبانی گُردیه • ${customerAccount.preferredName} عزیز`
+                    : focusedProduct
+                    ? 'مشاور هوشمند محصول گُردیه'
                     : 'چت با پشتیبانی گُردیه'}
                 </div>
                 {activePhone && !needsPhoneGate ? (
@@ -317,7 +470,18 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-white/80">پاسخگویی سریع و پیگیری سفارش</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] text-white/85">
+                    <span>
+                      {focusedProduct ? 'پاسخ مستند از مشخصات کالا' : 'گفتگوی اختصاصی'}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="px-1.5 py-0.2 rounded bg-white/15 text-white/95 font-mono text-[9px]"
+                      title="شناسه یکتای گفتگوی شما برای تفکیک و نگهداری سابقه گفتگوها"
+                    >
+                      ID: {shortChatUserCode}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
@@ -328,7 +492,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowHistoryList((prev) => !prev)}
-                    title="تاریخچه گفتگوهای ذخیره‌شده"
+                    title="تاریخچه گفتگوهای ذخیره‌شده شما"
                     className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
                       showHistoryList
                         ? 'bg-white text-[#182B22]'
@@ -340,6 +504,18 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                     <span className="tabular-nums opacity-85">({toPersianDigits(sessions.length)})</span>
                   </button>
 
+                  {!hasValidPhone && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingPhone(true)}
+                      title="اتصال شماره موبایل برای پیگیری سفارش و همگام‌سازی"
+                      className="px-2 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Phone className="w-3 h-3" />
+                      <span>ثبت شماره</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleCreateNewSession}
@@ -350,7 +526,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                     <Plus className="w-4 h-4" />
                   </button>
 
-                  {onOpenCustomerChats && (
+                  {onOpenCustomerChats && hasValidPhone && (
                     <button
                       type="button"
                       onClick={() => {
@@ -377,6 +553,28 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Active Product Dedicated AI Source Banner */}
+          {focusedProduct && !needsPhoneGate && !showHistoryList && (
+            <div className="px-3.5 py-2 bg-[var(--accent-soft)]/50 border-b border-[var(--border-color)] flex items-center justify-between gap-2 text-[11px] shrink-0">
+              <div className="min-w-0">
+                <div className="font-bold text-[var(--text-main)] truncate">
+                  {focusedProduct.title}
+                </div>
+                <div className="text-[10px] text-[var(--accent-text)] truncate">
+                  منبع فعال: {getProductAiSourceDisplayLabel(focusedProduct)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFocusedProduct(null)}
+                className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)] px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] shrink-0 cursor-pointer"
+                title="تغییر به گفتگوی عمومی"
+              >
+                حالت آزاد
+              </button>
+            </div>
+          )}
 
           {/* STATE A: Phone Gate (Required to Start & Persist Chat History) */}
           {needsPhoneGate ? (
@@ -439,7 +637,17 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                   </button>
                 )}
 
-                {isEditingPhone && activePhone && (
+                {!isEditingPhone && (
+                  <button
+                    type="button"
+                    onClick={() => void handleContinueAsGuest()}
+                    className="w-full py-2.5 px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] transition-colors cursor-pointer"
+                  >
+                    گفتگوی سریع بدون شماره (با شناسه یکتا)
+                  </button>
+                )}
+
+                {isEditingPhone && (hasValidPhone || allowGuestChat || sessions.length > 0) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -466,7 +674,15 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                   <span>برگشت به چت</span>
                 </button>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  تاریخچه شماره <span className="font-bold tabular-nums">{toPersianDigits(activePhone)}</span>
+                  {hasValidPhone ? (
+                    <>
+                      تاریخچه شماره <span className="font-bold tabular-nums">{toPersianDigits(activePhone)}</span>
+                    </>
+                  ) : (
+                    <>
+                      تاریخچه شناسه <span dir="ltr" className="font-bold font-mono">{shortChatUserCode}</span>
+                    </>
+                  )}
                 </span>
               </div>
 
@@ -540,6 +756,16 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
               currency={currency}
               isTyping={isTyping}
               errorMessage={chatError}
+              focusedProduct={focusedProduct}
+              quickSuggestions={
+                focusedProduct
+                  ? [
+                      'این کالا برای چه کسانی مناسب نیست و محدودیتش چیه؟',
+                      'مهلت تست و شرایط تعویض این محصول چقدره؟',
+                      'مهم‌ترین مشخصات فنی ثبت‌شده‌ش چیه؟',
+                    ]
+                  : undefined
+              }
               onSendMessage={handleSendMessage}
               onSelectProduct={(p) => {
                 setIsOpen(false);

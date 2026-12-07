@@ -265,44 +265,145 @@ function buildBrandHeader(
   kicker: string,
   dateLabel: string
 ): HTMLElement {
-  const header = el('div', {
+  const banner = el('div', {
+    background: 'linear-gradient(135deg, #122B20 0%, #1E4635 100%)',
+    color: '#F7F3EA',
+    borderRadius: '14px',
+    padding: '16px 20px',
+    marginBottom: '22px',
+    borderBottom: '3px solid #C9A75A',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottom: '2px solid #1E4635',
-    paddingBottom: '14px',
-    marginBottom: '20px',
+    gap: '16px',
   });
 
-  const left = el('div', {
+  const right = el('div', {
     display: 'flex',
     alignItems: 'center',
-    gap: '10px',
+    gap: '12px',
   });
 
   if (logoDataUrl) {
     const logo = document.createElement('img');
     logo.src = logoDataUrl;
     Object.assign(logo.style, {
-      height: '40px',
+      height: '42px',
       width: 'auto',
       objectFit: 'contain',
     });
-    left.appendChild(logo);
+    right.appendChild(logo);
   }
 
-  const brandTexts = el('div', { display: 'flex', flexDirection: 'column', gap: '2px' });
+  const brandTexts = el('div', { display: 'flex', flexDirection: 'column', gap: '3px' });
   brandTexts.appendChild(
-    el('span', { fontSize: '16px', fontWeight: '800', color: '#1E4635' }, 'فروشگاه و مجله تخصصی گُردیه')
+    el('span', { fontSize: '16.5px', fontWeight: '800', color: '#F7F3EA' }, 'فروشگاه و مجله تخصصی گُردیه')
   );
-  brandTexts.appendChild(el('span', { fontSize: '11px', color: '#4B5563' }, kicker));
-  left.appendChild(brandTexts);
+  brandTexts.appendChild(el('span', { fontSize: '11px', color: '#D1E7DC' }, kicker));
+  right.appendChild(brandTexts);
 
-  const right = el('div', { fontSize: '11px', color: '#4B5563', textAlign: 'left' }, dateLabel);
+  const left = el(
+    'div',
+    {
+      fontSize: '11px',
+      color: '#F3E3B6',
+      textAlign: 'left',
+      fontWeight: '600',
+      padding: '6px 12px',
+      borderRadius: '8px',
+      border: '1px solid rgba(201, 167, 90, 0.4)',
+      backgroundColor: 'rgba(11, 26, 19, 0.35)',
+    },
+    dateLabel
+  );
 
-  header.appendChild(left);
-  header.appendChild(right);
-  return header;
+  banner.appendChild(right);
+  banner.appendChild(left);
+  return banner;
+}
+
+function buildGordiyehFramedPhoto(
+  imageDataUrl: string,
+  logoDataUrl: string | null,
+  styles: { width: string; height?: string; maxHeight?: string; borderRadius?: string }
+): HTMLElement {
+  const wrap = el('div', {
+    position: 'relative',
+    width: styles.width,
+    height: styles.height || 'auto',
+    borderRadius: styles.borderRadius || '14px',
+    overflow: 'hidden',
+    backgroundColor: '#122019',
+    border: '1px solid #C8D6CE',
+    flexShrink: '0',
+  });
+
+  const img = document.createElement('img');
+  img.src = imageDataUrl;
+  Object.assign(img.style, {
+    width: '100%',
+    height: styles.height ? '100%' : 'auto',
+    maxHeight: styles.maxHeight || 'none',
+    objectFit: 'cover',
+    display: 'block',
+  });
+  wrap.appendChild(img);
+
+  // Open signature L-frame hairline inside PDF cover image
+  const frame = el('div', {
+    position: 'absolute',
+    top: '9px',
+    left: '9px',
+    right: '9px',
+    bottom: '9px',
+    borderRadius: '9px',
+    border: '1px solid rgba(216, 183, 104, 0.65)',
+    pointerEvents: 'none',
+  });
+  wrap.appendChild(frame);
+
+  // Top-right emblem
+  if (logoDataUrl) {
+    const embWrap = el('div', {
+      position: 'absolute',
+      top: '10px',
+      right: '11px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    });
+    const emb = document.createElement('img');
+    emb.src = logoDataUrl;
+    Object.assign(emb.style, {
+      height: '24px',
+      width: 'auto',
+      objectFit: 'contain',
+    });
+    embWrap.appendChild(emb);
+    wrap.appendChild(embWrap);
+  }
+
+  // Bottom-left wordmark + brass rule
+  const wmWrap = el('div', {
+    position: 'absolute',
+    bottom: '10px',
+    left: '12px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    backgroundColor: 'rgba(11, 26, 19, 0.55)',
+    padding: '2px 8px',
+    borderRadius: '6px',
+  });
+  wmWrap.appendChild(
+    el('span', { fontSize: '11px', fontWeight: '800', color: '#F7F3EA' }, 'گُردیه')
+  );
+  wmWrap.appendChild(
+    el('span', { width: '2px', height: '12px', backgroundColor: '#D8B768', borderRadius: '2px' })
+  );
+  wrap.appendChild(wmWrap);
+
+  return wrap;
 }
 
 export interface ArticlePdfPayload {
@@ -343,7 +444,7 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
 
   const sheet = el('div', {
     width: '794px',
-    padding: '38px 42px',
+    padding: '32px 38px',
     backgroundColor: '#FFFFFF',
     color: '#111827',
     fontFamily: 'Vazirmatn, Tahoma, sans-serif',
@@ -351,13 +452,14 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
     textAlign: 'right',
     boxSizing: 'border-box',
     lineHeight: '1.85',
+    borderTop: '5px solid #1E4635',
   });
 
   sheet.appendChild(
     buildBrandHeader(
       logoDataUrl,
-      `${article.category || 'مجله تخصصی گُردیه'} • نویسنده: ${article.author || 'تحریریه گُردیه'}`,
-      `تاریخ انتشار: ${article.publishedAt || new Date().toLocaleDateString('fa-IR')}`
+      `${article.category || 'مجله تخصصی گُردیه'} • ${article.author || 'تحریریه گُردیه'}`,
+      `انتشار: ${article.publishedAt || new Date().toLocaleDateString('fa-IR')}`
     )
   );
 
@@ -365,7 +467,7 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
     el(
       'h1',
       {
-        fontSize: '23px',
+        fontSize: '22px',
         fontWeight: '800',
         color: '#0F291E',
         lineHeight: '1.5',
@@ -375,17 +477,45 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
     )
   );
 
+  // Clean Metadata Strip
+  const metaStrip = el('div', {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: '10px',
+    marginBottom: '16px',
+  });
+  [
+    { label: 'دسته‌بندی', value: article.category || 'راهنمای خرید' },
+    { label: 'نویسنده', value: article.author || 'تحریریه گُردیه' },
+    {
+      label: 'زمان مطالعه',
+      value: article.readingTimeMinutes ? `${article.readingTimeMinutes.toLocaleString('fa-IR')} دقیقه` : '۵ دقیقه',
+    },
+  ].forEach((m) => {
+    const cell = el('div', {
+      backgroundColor: '#F6F8F7',
+      border: '1px solid #DCE5DF',
+      borderRadius: '10px',
+      padding: '8px 12px',
+    });
+    cell.appendChild(el('div', { fontSize: '10px', color: '#6B7280', fontWeight: '600' }, m.label));
+    cell.appendChild(el('div', { fontSize: '12px', color: '#1E4635', fontWeight: '800' }, m.value));
+    metaStrip.appendChild(cell);
+  });
+  sheet.appendChild(metaStrip);
+
   if (article.excerpt) {
     sheet.appendChild(
       el(
         'p',
         {
           fontSize: '13.5px',
-          color: '#374151',
-          backgroundColor: '#F3F6F4',
-          borderRight: '3px solid #1E4635',
-          padding: '10px 14px',
-          borderRadius: '8px',
+          color: '#1F2937',
+          backgroundColor: '#FBF9F4',
+          border: '1px solid #E8DFC8',
+          borderRight: '4px solid #C9A75A',
+          padding: '12px 16px',
+          borderRadius: '10px',
           margin: '0 0 18px 0',
         },
         article.excerpt
@@ -394,43 +524,48 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
   }
 
   if (coverDataUrl) {
-    const coverWrap = el('div', {
-      position: 'relative',
-      borderRadius: '14px',
-      overflow: 'hidden',
-      marginBottom: '20px',
-      border: '1px solid #D1DDD6',
-    });
-    const coverImg = document.createElement('img');
-    coverImg.src = coverDataUrl;
-    Object.assign(coverImg.style, {
+    const framedCover = buildGordiyehFramedPhoto(coverDataUrl, logoDataUrl, {
       width: '100%',
-      height: 'auto',
       maxHeight: '340px',
-      objectFit: 'cover',
-      display: 'block',
+      borderRadius: '14px',
     });
-    coverWrap.appendChild(coverImg);
-    sheet.appendChild(coverWrap);
+    framedCover.style.marginBottom = '22px';
+    sheet.appendChild(framedCover);
   }
 
   if (Array.isArray(article.blocks) && article.blocks.length > 0) {
     for (const block of article.blocks) {
       if (block.type === 'heading') {
-        sheet.appendChild(
+        const headingWrap = el('div', {
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          margin: '20px 0 8px 0',
+          paddingBottom: '5px',
+          borderBottom: block.level === 2 ? '1.5px solid #DCE5DF' : 'none',
+        });
+        headingWrap.appendChild(
+          el('span', {
+            width: '4px',
+            height: block.level === 2 ? '18px' : '14px',
+            backgroundColor: '#C9A75A',
+            borderRadius: '2px',
+            flexShrink: '0',
+          })
+        );
+        headingWrap.appendChild(
           el(
             'h2',
             {
               fontSize: block.level === 2 ? '17px' : '15px',
               fontWeight: '800',
               color: '#1E4635',
-              margin: '18px 0 8px 0',
-              paddingBottom: '4px',
-              borderBottom: block.level === 2 ? '1px solid #E5E7EB' : 'none',
+              margin: '0',
             },
             block.text
           )
         );
+        sheet.appendChild(headingWrap);
       } else if (block.type === 'paragraph') {
         const plain = String(block.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         if (plain) {
@@ -448,10 +583,14 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
         }
       } else if (block.type === 'list' && Array.isArray(block.items)) {
         const listNode = el(block.ordered ? 'ol' : 'ul', {
-          margin: '8px 0 14px 0',
+          margin: '8px 0 16px 0',
           paddingRight: '20px',
           fontSize: '13px',
           color: '#1F2937',
+          backgroundColor: '#F9FBFA',
+          border: '1px solid #E5ECE8',
+          borderRadius: '10px',
+          padding: '10px 26px 10px 14px',
         });
         for (const item of block.items) {
           listNode.appendChild(el('li', { marginBottom: '5px' }, item));
@@ -461,22 +600,19 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
         const imgData = inlineImageDataMap.get(block.url);
         if (imgData) {
           const fig = el('div', {
-            margin: '14px 0 18px 0',
+            margin: '16px 0 20px 0',
             borderRadius: '12px',
             overflow: 'hidden',
             border: '1px solid #D9E2DC',
             backgroundColor: '#F9FAF9',
           });
-          const img = document.createElement('img');
-          img.src = imgData;
-          Object.assign(img.style, {
-            width: '100%',
-            height: 'auto',
-            maxHeight: '320px',
-            objectFit: 'cover',
-            display: 'block',
-          });
-          fig.appendChild(img);
+          fig.appendChild(
+            buildGordiyehFramedPhoto(imgData, logoDataUrl, {
+              width: '100%',
+              maxHeight: '320px',
+              borderRadius: '0px',
+            })
+          );
           if (block.caption) {
             fig.appendChild(
               el(
@@ -485,7 +621,7 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
                   fontSize: '11.5px',
                   color: '#4B5563',
                   textAlign: 'center',
-                  padding: '6px 10px',
+                  padding: '8px 12px',
                 },
                 block.caption
               )
@@ -504,6 +640,7 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
             padding: '12px 14px',
             borderRadius: '12px',
             border: '1px solid #C8D9CE',
+            borderRight: '4px solid #1E4635',
             backgroundColor: '#F6F9F7',
             margin: '14px 0',
           });
@@ -511,8 +648,8 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
             const pImg = document.createElement('img');
             pImg.src = pImgData;
             Object.assign(pImg.style, {
-              width: '84px',
-              height: '64px',
+              width: '92px',
+              height: '69px',
               objectFit: 'cover',
               borderRadius: '8px',
               flexShrink: '0',
@@ -534,12 +671,12 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
         }
       } else if (block.type === 'callout') {
         const box = el('div', {
-          backgroundColor: '#F7F5EE',
-          border: '1px solid #D6D3C9',
+          backgroundColor: '#FBF9F4',
+          border: '1px solid #E5DCC4',
           borderRight: '4px solid #1E4635',
           borderRadius: '10px',
-          padding: '10px 14px',
-          margin: '12px 0',
+          padding: '12px 14px',
+          margin: '14px 0',
           fontSize: '13px',
         });
         if (block.title) {
@@ -558,21 +695,21 @@ export async function exportArticleToPdf(article: ArticlePdfPayload): Promise<bo
     }
   }
 
-  sheet.appendChild(
-    el(
-      'div',
-      {
-        marginTop: '24px',
-        paddingTop: '12px',
-        borderTop: '1px solid #E5E7EB',
-        fontSize: '11px',
-        color: '#6B7280',
-        display: 'flex',
-        justifyContent: 'space-between',
-      },
-      `منتشرشده در مجله تخصصی گُردیه · کد پیگیری مقاله: ${article.slug}`
-    )
-  );
+  const footer = el('div', {
+    marginTop: '24px',
+    padding: '12px 16px',
+    borderRadius: '10px',
+    backgroundColor: '#F3F6F4',
+    borderTop: '2px solid #1E4635',
+    fontSize: '11px',
+    color: '#374151',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  });
+  footer.appendChild(el('span', { fontWeight: '700', color: '#1E4635' }, 'منتشرشده در مجله تخصصی گُردیه'));
+  footer.appendChild(el('span', {}, `شناسه مقاله: ${article.slug} · پشتیبانی: ۰۹۹۸۱۰۶۲۱۰`));
+  sheet.appendChild(footer);
 
   return renderSheetToMultiPagePdf(sheet, `gordiyeh-article-${article.slug}`);
 }
@@ -585,7 +722,7 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
 
   const sheet = el('div', {
     width: '794px',
-    padding: '38px 42px',
+    padding: '32px 38px',
     backgroundColor: '#FFFFFF',
     color: '#111827',
     fontFamily: 'Vazirmatn, Tahoma, sans-serif',
@@ -593,61 +730,51 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
     textAlign: 'right',
     boxSizing: 'border-box',
     lineHeight: '1.8',
+    borderTop: '5px solid #1E4635',
   });
 
   sheet.appendChild(
     buildBrandHeader(
       logoDataUrl,
-      `شناسنامه فنی محصول • دسته: ${product.category} • کد: ${product.sku}`,
-      `تاریخ چاپ: ${new Date().toLocaleDateString('fa-IR')}`
+      `شناسنامه فنی و راهنمای خرید • ${product.brandFa || product.brand || 'گُردیه'}`,
+      `کد کالا: ${product.sku}`
     )
   );
 
+  // Executive Hero Split Card with Gordiyeh-Framed Photo
   const heroRow = el('div', {
     display: 'flex',
     gap: '20px',
     alignItems: 'center',
-    marginBottom: '20px',
+    marginBottom: '18px',
     padding: '16px',
     borderRadius: '14px',
-    border: '1px solid #D5E0D9',
-    backgroundColor: '#F8FAF8',
+    border: '1px solid #CFDCD4',
+    backgroundColor: '#F6F9F7',
   });
 
   if (productImgDataUrl) {
-    const imgWrap = el('div', {
-      width: '220px',
-      height: '165px',
-      backgroundColor: '#FFFFFF',
-      borderRadius: '12px',
-      border: '1.5px solid #1E4635',
-      overflow: 'hidden',
-      flexShrink: '0',
-    });
-    const img = document.createElement('img');
-    img.src = productImgDataUrl;
-    Object.assign(img.style, {
-      width: '100%',
-      height: '100%',
-      objectFit: 'cover',
-      display: 'block',
-    });
-    imgWrap.appendChild(img);
-    heroRow.appendChild(imgWrap);
+    heroRow.appendChild(
+      buildGordiyehFramedPhoto(productImgDataUrl, logoDataUrl, {
+        width: '240px',
+        height: '180px',
+        borderRadius: '12px',
+      })
+    );
   }
 
   const infoCol = el('div', { flex: '1', minWidth: '0' });
   infoCol.appendChild(
     el(
       'div',
-      { fontSize: '12px', fontWeight: '700', color: '#1E4635', marginBottom: '4px' },
-      `${product.brandFa || product.brand || 'گُردیه'} | ${product.category}`
+      { fontSize: '11.5px', fontWeight: '700', color: '#1E4635', marginBottom: '4px' },
+      `${product.brandFa || product.brand || 'گُردیه'} · ${product.category}`
     )
   );
   infoCol.appendChild(
     el(
       'h1',
-      { fontSize: '19.5px', fontWeight: '800', color: '#0F291E', margin: '0 0 6px 0', lineHeight: '1.45' },
+      { fontSize: '19px', fontWeight: '800', color: '#0F291E', margin: '0 0 6px 0', lineHeight: '1.45' },
       product.title
     )
   );
@@ -655,18 +782,27 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
     infoCol.appendChild(
       el(
         'div',
-        { fontSize: '11.5px', color: '#6B7280', marginBottom: '8px', direction: 'ltr', textAlign: 'right' },
+        { fontSize: '11px', color: '#6B7280', marginBottom: '10px', direction: 'ltr', textAlign: 'right' },
         product.titleEn
       )
     );
   }
 
-  const priceRow = el('div', { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' });
+  const priceRow = el('div', {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    marginBottom: '10px',
+    padding: '8px 12px',
+    backgroundColor: '#FFFFFF',
+    border: '1px solid #D5E2DA',
+    borderRadius: '10px',
+  });
   priceRow.appendChild(
     el(
       'span',
-      { fontSize: '15px', fontWeight: '800', color: '#1E4635' },
-      `قیمت فروش: ${(product.retailPrice || 0).toLocaleString('fa-IR')} تومان`
+      { fontSize: '15.5px', fontWeight: '800', color: '#1E4635' },
+      `${(product.retailPrice || 0).toLocaleString('fa-IR')} تومان`
     )
   );
   if (product.originalPrice && product.originalPrice > product.retailPrice) {
@@ -688,15 +824,78 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
   heroRow.appendChild(infoCol);
   sheet.appendChild(heroRow);
 
+  // Structured 3-Cell Summary Strip
+  const summaryStrip = el('div', {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: '10px',
+    marginBottom: '18px',
+  });
+  const warrantyText =
+    product.testExchangeBox?.testWindow || product.warranty || '۷ روز مهلت تست سلامت فنی و اصالت کالا';
+  [
+    { label: 'شناسه فنی (SKU)', value: product.sku || product.id },
+    { label: 'ضمانت و اصالت', value: warrantyText },
+    {
+      label: 'امتیاز و رضایت',
+      value: product.rating ? `${product.rating.toLocaleString('fa-IR')} از ۵` : 'تأیید کارشناسی گُردیه',
+    },
+  ].forEach((cellData) => {
+    const cell = el('div', {
+      padding: '10px 12px',
+      borderRadius: '10px',
+      backgroundColor: '#FBF9F4',
+      border: '1px solid #E8DFC8',
+    });
+    cell.appendChild(el('div', { fontSize: '10px', fontWeight: '700', color: '#8A6C26' }, cellData.label));
+    cell.appendChild(el('div', { fontSize: '12px', fontWeight: '800', color: '#111827', marginTop: '2px' }, cellData.value));
+    summaryStrip.appendChild(cell);
+  });
+  sheet.appendChild(summaryStrip);
+
   if (product.keyFeatures && product.keyFeatures.length > 0) {
-    sheet.appendChild(
-      el('h2', { fontSize: '15px', fontWeight: '800', color: '#1E4635', margin: '14px 0 8px 0' }, 'ویژگی‌های کلیدی')
-    );
-    const ul = el('ul', { paddingRight: '18px', margin: '0 0 14px 0', fontSize: '12.5px', color: '#1F2937' });
-    for (const feat of product.keyFeatures) {
-      ul.appendChild(el('li', { marginBottom: '4px' }, feat));
-    }
-    sheet.appendChild(ul);
+    const fTitle = el('div', { display: 'flex', alignItems: 'center', gap: '8px', margin: '14px 0 10px 0' });
+    fTitle.appendChild(el('span', { width: '4px', height: '16px', backgroundColor: '#C9A75A', borderRadius: '2px' }));
+    fTitle.appendChild(el('h2', { fontSize: '15px', fontWeight: '800', color: '#1E4635', margin: '0' }, 'ویژگی‌های کلیدی محصول'));
+    sheet.appendChild(fTitle);
+
+    const featGrid = el('div', {
+      display: 'grid',
+      gridTemplateColumns: '1fr 1fr',
+      gap: '8px',
+      marginBottom: '18px',
+    });
+    product.keyFeatures.forEach((feat, idx) => {
+      const fItem = el('div', {
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: '8px',
+        padding: '8px 10px',
+        borderRadius: '10px',
+        backgroundColor: '#F8FAF8',
+        border: '1px solid #E1EAE5',
+        fontSize: '12px',
+        color: '#1F2937',
+      });
+      fItem.appendChild(
+        el(
+          'span',
+          {
+            fontSize: '11px',
+            fontWeight: '800',
+            color: '#1E4635',
+            backgroundColor: '#E3EFE8',
+            borderRadius: '6px',
+            padding: '1px 6px',
+            flexShrink: '0',
+          },
+          String(idx + 1)
+        )
+      );
+      fItem.appendChild(el('span', {}, feat));
+      featGrid.appendChild(fItem);
+    });
+    sheet.appendChild(featGrid);
   }
 
   if (product.suitableFor || product.notSuitableFor) {
@@ -710,8 +909,9 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
       const box = el('div', {
         backgroundColor: '#ECFDF5',
         border: '1px solid #A7F3D0',
+        borderRight: '4px solid #059669',
         borderRadius: '10px',
-        padding: '10px 12px',
+        padding: '11px 13px',
         fontSize: '12px',
       });
       box.appendChild(el('div', { fontWeight: '800', color: '#065F46', marginBottom: '4px' }, 'برای چه کسی مناسب است؟'));
@@ -722,8 +922,9 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
       const box = el('div', {
         backgroundColor: '#FEF2F2',
         border: '1px solid #FECACA',
+        borderRight: '4px solid #DC2626',
         borderRadius: '10px',
-        padding: '10px 12px',
+        padding: '11px 13px',
         fontSize: '12px',
       });
       box.appendChild(el('div', { fontWeight: '800', color: '#991B1B', marginBottom: '4px' }, 'برای چه کسی مناسب نیست؟'));
@@ -735,45 +936,58 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
 
   if (product.expertReview?.summary) {
     const revBox = el('div', {
-      backgroundColor: '#F9FAFB',
-      border: '1px solid #E5E7EB',
-      borderRadius: '10px',
-      padding: '12px 14px',
-      marginBottom: '16px',
-      fontSize: '12px',
+      backgroundColor: '#FBF9F4',
+      border: '1px solid #E5DCC4',
+      borderRight: '4px solid #1E4635',
+      borderRadius: '12px',
+      padding: '12px 15px',
+      marginBottom: '18px',
+      fontSize: '12.5px',
     });
     revBox.appendChild(
-      el('div', { fontWeight: '800', color: '#1E4635', marginBottom: '4px', fontSize: '13px' }, 'بررسی تخصصی گُردیه')
+      el('div', { fontWeight: '800', color: '#1E4635', marginBottom: '4px', fontSize: '13.5px' }, 'تحلیل و جمع‌بندی تخصصی گُردیه')
     );
-    revBox.appendChild(el('div', { color: '#1F2937', lineHeight: '1.8' }, product.expertReview.summary));
+    revBox.appendChild(el('div', { color: '#1F2937', lineHeight: '1.85' }, product.expertReview.summary));
     sheet.appendChild(revBox);
   }
 
   if (product.specs && product.specs.length > 0) {
-    sheet.appendChild(
-      el('h2', { fontSize: '15px', fontWeight: '800', color: '#1E4635', margin: '16px 0 8px 0' }, 'جدول مشخصات فنی')
-    );
+    const sTitle = el('div', { display: 'flex', alignItems: 'center', gap: '8px', margin: '16px 0 10px 0' });
+    sTitle.appendChild(el('span', { width: '4px', height: '16px', backgroundColor: '#C9A75A', borderRadius: '2px' }));
+    sTitle.appendChild(el('h2', { fontSize: '15px', fontWeight: '800', color: '#1E4635', margin: '0' }, 'جدول مشخصات فنی'));
+    sheet.appendChild(sTitle);
+
     for (const grp of product.specs) {
-      sheet.appendChild(
-        el('div', { fontSize: '12.5px', fontWeight: '800', color: '#111827', margin: '10px 0 4px 0' }, grp.group)
-      );
       const table = el('div', {
-        border: '1px solid #E5E7EB',
+        border: '1px solid #CFDCD4',
         borderRadius: '10px',
         overflow: 'hidden',
-        marginBottom: '10px',
+        marginBottom: '12px',
       });
+      table.appendChild(
+        el(
+          'div',
+          {
+            backgroundColor: '#1E4635',
+            color: '#F7F3EA',
+            fontSize: '12px',
+            fontWeight: '800',
+            padding: '7px 12px',
+          },
+          grp.group
+        )
+      );
       grp.items.forEach((item, idx) => {
         const row = el('div', {
           display: 'grid',
           gridTemplateColumns: '1fr 2fr',
           gap: '10px',
-          padding: '7px 12px',
+          padding: '8px 12px',
           fontSize: '12px',
-          backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#F9FAFB',
-          borderBottom: idx < grp.items.length - 1 ? '1px solid #E5E7EB' : 'none',
+          backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#F6F9F7',
+          borderBottom: idx < grp.items.length - 1 ? '1px solid #E5ECE8' : 'none',
         });
-        row.appendChild(el('span', { fontWeight: '700', color: '#4B5563' }, item.title || item.key || ''));
+        row.appendChild(el('span', { fontWeight: '700', color: '#374151' }, item.title || item.key || ''));
         row.appendChild(el('span', { color: '#111827' }, item.value));
         table.appendChild(row);
       });
@@ -781,20 +995,23 @@ export async function exportProductToPdf(product: CanonicalProduct): Promise<boo
     }
   }
 
-  const warrantyText =
-    product.testExchangeBox?.testWindow || product.warranty || '۷ روز مهلت تست سلامت فنی و اصالت کالا';
   const footerBox = el('div', {
     marginTop: '20px',
-    padding: '12px 14px',
-    borderRadius: '10px',
-    backgroundColor: '#F3F6F4',
-    borderRight: '4px solid #1E4635',
+    padding: '13px 16px',
+    borderRadius: '12px',
+    backgroundColor: '#122B20',
+    color: '#F7F3EA',
+    borderTop: '2.5px solid #C9A75A',
     fontSize: '11.5px',
-    color: '#1F2937',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   });
-  footerBox.appendChild(el('div', { fontWeight: '800', color: '#1E4635' }, `ضمانت و مهلت تست: ${warrantyText}`));
   footerBox.appendChild(
-    el('div', { color: '#4B5563', marginTop: '4px' }, 'فروشگاه اینترنتی گُردیه · مشاوره مستقیم پیش از خرید: ۰۹۹۸۱۰۶۲۱۰')
+    el('div', { fontWeight: '700', color: '#F3E3B6' }, `ضمانت و مهلت تست: ${warrantyText}`)
+  );
+  footerBox.appendChild(
+    el('div', { color: '#D1E7DC' }, 'فروشگاه اینترنتی گُردیه · مشاوره خرید: ۰۹۹۸۱۰۶۲۱۰')
   );
   sheet.appendChild(footerBox);
 

@@ -26,6 +26,8 @@ interface SupportChatConversationProps {
   currency?: Currency;
   isTyping: boolean;
   errorMessage?: string | null;
+  focusedProduct?: CanonicalProduct | null;
+  quickSuggestions?: string[];
   onSendMessage: (text: string) => void;
   onSelectProduct?: (product: CanonicalProduct) => void;
   onAddToCart?: (product: CanonicalProduct) => void;
@@ -38,6 +40,8 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
   currency = 'TOMAN',
   isTyping,
   errorMessage,
+  focusedProduct,
+  quickSuggestions,
   onSendMessage,
   onSelectProduct,
   onAddToCart,
@@ -296,8 +300,15 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
                     </div>
                   )}
 
+                  {msg.sourceLabel && !isUser && (
+                    <div className="mt-1.5 text-[10px] text-[var(--accent-text)]/90 font-medium flex items-center gap-1">
+                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                      <span>منبع: {msg.sourceLabel}</span>
+                    </div>
+                  )}
+
                   <div
-                    className={`mt-1.5 flex items-center gap-1 text-[10px] tabular-nums ${
+                    className={`mt-1 flex items-center gap-1 text-[10px] tabular-nums ${
                       isUser ? 'text-white/75' : 'text-[var(--text-muted)]'
                     }`}
                   >
@@ -310,6 +321,21 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
             </div>
           );
         })}
+
+        {focusedProduct && quickSuggestions && quickSuggestions.length > 0 && session.messages.length <= 2 && !isTyping && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {quickSuggestions.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => submitText(q)}
+                className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[11px] font-medium text-[var(--text-main)] transition-colors cursor-pointer text-right"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
 
         {isTyping && (
           <div className="flex justify-end">
