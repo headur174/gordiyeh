@@ -298,10 +298,11 @@ export function sanitizeInlineHtml(rawHtml: string): string {
   // Match and validate anchor tags: <a href="...">
   clean = clean.replace(/<a\b([^>]*)>(.*?)<\/a>/gi, (_match, attrs, content) => {
     const hrefMatch = attrs.match(/href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
-    const href = hrefMatch ? (hrefMatch[1] || hrefMatch[2] || hrefMatch[3] || '') : '';
-    
-    // Allow only internal paths (/...) or safe https:// URLs
-    const isSafe = href.startsWith('/') || href.startsWith('https://');
+    const rawHref = hrefMatch ? (hrefMatch[1] || hrefMatch[2] || hrefMatch[3] || '') : '';
+    const href = rawHref.replace(/[\u0000-\u001F\u007F"'<>]/g, '').trim();
+
+    // Allow only internal paths (/... excluding //) or explicit https:// URLs
+    const isSafe = (href.startsWith('/') && !href.startsWith('//')) || href.startsWith('https://');
     if (!isSafe) {
       return content; // Strip the tag but keep content
     }

@@ -89,6 +89,12 @@ async function runSeoTests() {
     const loc5 = resRedir5.headers.get('location') || '';
     assert(loc5 === '/blog/how-to-choose-a-real-mini-projector' || loc5.endsWith('/blog/how-to-choose-a-real-mini-projector'), 'Location header ends with /blog/how-to-choose-a-real-mini-projector', `Got ${loc5}`);
 
+    // 4f. Merged legacy page: /page/terms -> /page/faq
+    const resRedirTerms = await fetch(`${baseUrl}/page/terms`, { redirect: 'manual' });
+    assert(resRedirTerms.status === 301, '301 redirect for /page/terms', `Got ${resRedirTerms.status}`);
+    const locTerms = resRedirTerms.headers.get('location') || '';
+    assert(locTerms === '/page/faq' || locTerms.endsWith('/page/faq'), 'Location header ends with /page/faq', `Got ${locTerms}`);
+
     // 5. Blog Post /blog/how-to-choose-a-real-mini-projector
     console.log('\n5. Testing Canonical Blog (/blog/how-to-choose-a-real-mini-projector)');
     const resBlog = await fetch(`${baseUrl}/blog/how-to-choose-a-real-mini-projector`);
@@ -140,9 +146,9 @@ async function runSeoTests() {
     const xmlSitemap = await resSitemap.text();
     assert(xmlSitemap.includes('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'), 'Valid sitemap xmlns');
     
-    // Count <loc> entries (at least the 25 canonical base URLs + any dynamically created CMS documents)
+    // Count <loc> entries (at least the 24 canonical base URLs + any dynamically created CMS documents)
     const locMatches = xmlSitemap.match(/<loc>(.*?)<\/loc>/g) || [];
-    assert(locMatches.length >= 25, `Sitemap has at least 25 canonical URLs (found ${locMatches.length})`, `Count: ${locMatches.length}`);
+    assert(locMatches.length >= 24, `Sitemap has at least 24 canonical URLs (found ${locMatches.length})`, `Count: ${locMatches.length}`);
     
     // Verify no changefreq or priority
     assert(!xmlSitemap.includes('<changefreq>'), 'Sitemap has NO changefreq tags');
@@ -172,12 +178,12 @@ async function runSeoTests() {
     assert(xmlSitemap.includes('/blog/smart-lighting-and-desk-setup'), 'Sitemap has lighting blog');
     assert(xmlSitemap.includes('/blog/fast-charging-battery-health-myths'), 'Sitemap has battery blog');
 
-    // Verify 5 static pages
+    // Verify canonical static pages (terms merged cleanly into /page/faq)
     assert(xmlSitemap.includes('/page/about-us'), 'Sitemap has /page/about-us');
-    assert(xmlSitemap.includes('/page/terms'), 'Sitemap has /page/terms');
     assert(xmlSitemap.includes('/page/faq'), 'Sitemap has /page/faq');
     assert(xmlSitemap.includes('/page/contact'), 'Sitemap has /page/contact');
     assert(xmlSitemap.includes('/page/privacy'), 'Sitemap has /page/privacy');
+    assert(!xmlSitemap.includes('/page/terms'), 'Sitemap excludes 301-redirected /page/terms');
     assert(!xmlSitemap.includes('/page/licenses'), 'Sitemap excludes noindex /page/licenses');
 
     // 11. Licenses Page /page/licenses (noindex, nofollow)

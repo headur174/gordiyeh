@@ -11,9 +11,15 @@ import {
   Mic,
   ChevronDown,
   ChevronUp,
+  Check,
 } from 'lucide-react';
 import type { PodcastConfig, PodcastBackgroundSpace } from '../../types/cms';
-import { speakPersianText, stopSpeaking } from '../../utils/accessibility';
+import {
+  A11Y_SPEECH_STATUS_EVENT,
+  setActiveSpeechPlaybackRate,
+  speakPersianText,
+  stopSpeaking,
+} from '../../utils/accessibility';
 import {
   BACKGROUND_SPACES,
   PLAYBACK_SPEED_OPTIONS,
@@ -48,7 +54,6 @@ function splitIntoSpeechChunks(rawText: string, maxLen = 220): string[] {
       if (s.length <= maxLen) {
         buffer = s;
       } else {
-        // Split very long sentence by words
         const words = s.split(' ');
         let sub = '';
         for (const w of words) {
@@ -85,18 +90,18 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const spaceEngineRef = useRef<PodcastAudioSpaceEngine | null>(null);
   const activeRunIdRef = useRef(0);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Web Speech API discovered browser voices
   const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() =>
     podcastAudioUrl ? STUDIO_WAV_ID : SMART_PERSIAN_ID
   );
 
-  // Playback & customization state
   const [playbackState, setPlaybackState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(
     podcastConfig?.playbackRate || 1
   );
+  const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
   const [backgroundSpace, setBackgroundSpace] = useState<PodcastBackgroundSpace>(
     podcastConfig?.backgroundSpace || 'warm-lounge'
   );
@@ -105,7 +110,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
   );
   const [showControls, setShowControls] = useState<boolean>(false);
 
-  // Progress state (audio file time or Web Speech chunk index)
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [currentChunkIdx, setCurrentChunkIdx] = useState(0);
@@ -120,14 +124,42 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
     [browserVoices]
   );
 
-  // Discover Web Speech API voices
+  useEffect(() => {
+    if (!showSpeedMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (speedMenuRef.current && !speedMenuRef.current.contains(e.target as Node)) {
+        setShowSpeedMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSpeedMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showSpeedMenu]);
+
+  useEffect(() => {
+    const onSpeechStatus = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (selectedVoiceId === SMART_PERSIAN_ID && detail?.status === 'idle') {
+        spaceEngineRef.current?.stopAmbientBed();
+        setPlaybackState('idle');
+      }
+    };
+    window.addEventListener(A11Y_SPEECH_STATUS_EVENT, onSpeechStatus);
+    return () => window.removeEventListener(A11Y_SPEECH_STATUS_EVENT, onSpeechStatus);
+  }, [selectedVoiceId]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
     const loadVoices = () => {
       const list = window.speechSynthesis.getVoices() || [];
       setBrowserVoices(list);
-      // Automatically pick native Persian Web Speech voice if present and no Studio WAV exists
       if (!podcastAudioUrl) {
         const nativeFa = list.find((v) => v.lang.toLowerCase().startsWith('fa'));
         if (nativeFa) {
@@ -145,7 +177,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
     };
   }, [podcastAudioUrl]);
 
-  // Initialize PodcastAudioSpaceEngine
   useEffect(() => {
     if (!spaceEngineRef.current) {
       spaceEngineRef.current = new PodcastAudioSpaceEngine();
@@ -176,7 +207,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
     setCurrentChunkIdx(0);
   }, []);
 
-  // Sync defaults & stop previous article narration cleanly when articleId changes
   useEffect(() => {
     stopAllPlayback();
     setAudioDuration(0);
@@ -199,18 +229,17 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
     stopAllPlayback,
   ]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       stopAllPlayback();
     };
   }, [stopAllPlayback]);
 
-  // Live update speed & background ambient sound bed while active
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackSpeed;
     }
+    setActiveSpeechPlaybackRate(playbackSpeed);
     if (playbackState === 'playing') {
       spaceEngineRef.current?.configure(
         backgroundSpace,
@@ -265,7 +294,7 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
         } else {
           utterance.lang = 'fa-IR';
         }
-        utterance.rate = Math.max(0.7, Math.min(1.6, rate));
+        utterance.rate = Math.max(0.5, Math.min(2.0, rate));
         utterance.pitch = 1;
 
         utterance.onend = () => {
@@ -274,7 +303,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
         };
         utterance.onerror = () => {
           if (activeRunIdRef.current !== runId) return;
-          // Move gracefully or reset if stopped
           setPlaybackState('idle');
           spaceEngineRef.current?.stopAmbientBed();
         };
@@ -288,7 +316,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
   );
 
   const handlePlayPause = async () => {
-    // 1. Pre-generated Studio WAV track
     if (selectedVoiceId === STUDIO_WAV_ID && podcastAudioUrl && audioRef.current) {
       if (playbackState === 'playing') {
         audioRef.current.pause();
@@ -309,7 +336,6 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
       return;
     }
 
-    // 2. Smart Gordiyeh Persian Voice (Server TTS + OS Persian fallback)
     if (selectedVoiceId === SMART_PERSIAN_ID) {
       if (playbackState === 'playing') {
         stopAllPlayback();
@@ -323,13 +349,11 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
       setPlaybackState('playing');
       const ok = await speakPersianText(`${title}. ${contentText}`, playbackSpeed);
       if (!ok) {
-        // Fallback smoothly to Web Speech API chunk reader if server TTS unavailable
         speakWebSpeechChunk(0, persianVoices[0]?.voiceURI || '', playbackSpeed);
       }
       return;
     }
 
-    // 3. Direct Web Speech API Voice Playback
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       if (playbackState === 'playing') {
         window.speechSynthesis.pause();
@@ -374,6 +398,7 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
 
   const handleSpeedChange = (nextSpeed: number) => {
     setPlaybackSpeed(nextSpeed);
+    setShowSpeedMenu(false);
     if (
       playbackState === 'playing' &&
       selectedVoiceId !== STUDIO_WAV_ID &&
@@ -435,7 +460,7 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
               <span>
                 {selectedVoiceId === STUDIO_WAV_ID && podcastAudioUrl
                   ? 'پادکست صوتی اختصاصی مقاله'
-                  : 'موتور خوانش صوتی مقاله (Podcast Engine)'}
+                  : 'موتور خوانش صوتی مقاله'}
               </span>
             </div>
             <div className="text-[11px] text-[var(--text-muted)] truncate flex items-center gap-1.5 mt-0.5">
@@ -457,23 +482,65 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
           </div>
         </div>
 
-        {/* Speed Pills + Stop + Customizer Toggle */}
+        {/* Clean YouTube-Style Speed Dropdown + Stop + Customizer Toggle */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="hidden sm:flex items-center gap-1 bg-[var(--bg-card)] p-1 rounded-xl border border-[var(--border-color)]">
-            {PLAYBACK_SPEED_OPTIONS.map((spd) => (
-              <button
-                key={spd}
-                type="button"
-                onClick={() => handleSpeedChange(spd)}
-                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer transition-colors ${
-                  playbackSpeed === spd
-                    ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                }`}
+          <div className="relative" ref={speedMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowSpeedMenu((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={showSpeedMenu}
+              aria-label={`تغییر سرعت پخش (فعلی ${playbackSpeed} برابر)`}
+              className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                showSpeedMenu || playbackSpeed !== 1
+                  ? 'bg-[var(--accent-soft)] border-[var(--border-active)] text-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-main)] hover:border-[var(--border-active)]'
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums font-mono" dir="ltr">
+                {playbackSpeed}x
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${showSpeedMenu ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showSpeedMenu && (
+              <div
+                role="menu"
+                aria-label="سرعت پخش"
+                className="absolute left-0 mt-2 w-44 rounded-2xl bg-[#161B18]/98 text-[#F7F3EA] border border-white/15 shadow-2xl py-1.5 z-40 backdrop-blur-md"
               >
-                {spd}x
-              </button>
-            ))}
+                <div className="px-3 py-1.5 text-[10px] font-bold text-white/60 border-b border-white/10">
+                  سرعت پخش (تا 4x)
+                </div>
+                <div className="max-h-64 overflow-y-auto py-1">
+                  {PLAYBACK_SPEED_OPTIONS.map((spd) => {
+                    const active = playbackSpeed === spd;
+                    return (
+                      <button
+                        key={spd}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => handleSpeedChange(spd)}
+                        className={`w-full px-3 py-2 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-emerald-500/20 text-emerald-300 font-bold'
+                            : 'text-white/90 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="font-mono tabular-nums" dir="ltr">
+                          {spd === 1 ? '1x (عادی)' : `${spd}x`}
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {playbackState !== 'idle' && (
@@ -498,7 +565,7 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>انتخاب صدا، سرعت و فضای زمینه</span>
+            <span>صدا و فضای زمینه</span>
             {showControls ? (
               <ChevronUp className="w-3.5 h-3.5" />
             ) : (
@@ -508,15 +575,14 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
         </div>
       </div>
 
-      {/* Expandable Voice, Speed & Background Ambient Sound Interface */}
+      {/* Expandable Voice, Speed Dropdown & Background Ambient Sound Interface */}
       {showControls && (
         <div className="p-3.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-3.5 text-xs">
-          {/* Voice Selection (Web Speech API Voices + Gordiyeh Studio) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="font-bold text-[var(--text-main)] text-[11px] flex items-center gap-1.5">
                 <Mic className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                <span>انتخاب صدای گوینده (Web Speech API و استودیو)</span>
+                <span>انتخاب صدای گوینده (استودیو و Web Speech API)</span>
               </label>
               <select
                 value={selectedVoiceId}
@@ -529,7 +595,7 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
                   </option>
                 )}
                 <option value={SMART_PERSIAN_ID}>
-                  صدای هوشمند فارسی گُردیه (خوانش روان مقاله)
+                  صدای هوشمند فارسی گُردیه (هماهنگ با بخش نابینایان)
                 </option>
                 {persianVoices.length > 0 && (
                   <optgroup label="صداهای فارسی Web Speech API مرورگر">
@@ -555,32 +621,26 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
               </select>
             </div>
 
-            {/* Playback Speed Control (Mobile + Desktop Full Picker) */}
             <div className="space-y-1.5">
               <label className="font-bold text-[var(--text-main)] text-[11px] flex items-center gap-1.5">
                 <Gauge className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 <span>سرعت پخش ({playbackSpeed}x)</span>
               </label>
-              <div className="flex flex-wrap gap-1.5">
+              <select
+                value={playbackSpeed}
+                onChange={(e) => handleSpeedChange(Number(e.target.value))}
+                dir="ltr"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-mono font-bold text-[var(--text-main)] focus:outline-none focus:border-[var(--accent-primary)] cursor-pointer"
+              >
                 {PLAYBACK_SPEED_OPTIONS.map((spd) => (
-                  <button
-                    key={spd}
-                    type="button"
-                    onClick={() => handleSpeedChange(spd)}
-                    className={`flex-1 min-w-[46px] py-1.5 rounded-xl text-[11px] font-bold tabular-nums cursor-pointer transition-colors ${
-                      playbackSpeed === spd
-                        ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
-                        : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                    }`}
-                  >
-                    {spd}x
-                  </button>
+                  <option key={spd} value={spd}>
+                    {spd === 1 ? '1x (سرعت عادی)' : `${spd}x`}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
           </div>
 
-          {/* Background Ambient Sounds & Volume */}
           <div className="pt-2.5 border-t border-[var(--border-color)] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-[var(--text-main)] text-[11px] flex items-center gap-1.5">

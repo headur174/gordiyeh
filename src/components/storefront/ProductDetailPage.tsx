@@ -18,13 +18,16 @@ import {
   Volume2,
   Star,
   MessageSquare,
+  FileDown,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { numberToPersianWords, speakPersianText } from '../../utils/accessibility';
+import { exportProductToPdf } from '../../utils/pdfExport';
 import { ProductVideoIntelligence } from './ProductVideoIntelligence';
-import { FAQEngine } from './FAQEngine';
+import { YouTubeStylePlayer, extractIframeSrc, resolveUniversalVideoEmbed } from './YouTubeStylePlayer';
 import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
+import { FAQEngine } from './FAQEngine';
 
 interface ProductDetailPageProps {
   product: CanonicalProduct;
@@ -59,6 +62,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'specs' | 'review' | 'videos' | 'reviews'>('specs');
   const [shareCopied, setShareCopied] = useState<boolean>(false);
+  const [pdfExporting, setPdfExporting] = useState<boolean>(false);
 
   // Persisted Customer Reviews State
   const [customerReviews, setCustomerReviews] = useState<Array<{
@@ -146,7 +150,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     return Array.from(
       new Set(
         raw
-          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .map((u) => (typeof u === 'string' ? extractIframeSrc(u) : ''))
           .filter((u) => u.startsWith('/') || /^https?:\/\//i.test(u))
       )
     );
@@ -156,26 +160,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url) || url.startsWith('/uploads/');
 
   const getVideoEmbedUrl = (url: string): string | null => {
-    try {
-      if (url.startsWith('/')) return null;
-      const parsed = new URL(url);
-      const host = parsed.hostname.toLowerCase();
-      if (host.includes('youtube.com')) {
-        const v = parsed.searchParams.get('v');
-        if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}`;
-      }
-      if (host === 'youtu.be') {
-        const id = parsed.pathname.replace(/^\//, '').split('/')[0];
-        if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}`;
-      }
-      if (host.includes('aparat.com')) {
-        const match = parsed.pathname.match(/\/v\/([a-zA-Z0-9]+)/);
-        if (match?.[1]) return `https://www.aparat.com/video/video/embed/videohash/${encodeURIComponent(match[1])}/vt/frame`;
-      }
-    } catch {
-      return null;
-    }
-    return null;
+    return resolveUniversalVideoEmbed(url).embedUrl;
   };
 
   const activeOffer = product.supplierOffers?.[0];
@@ -272,6 +257,24 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <Scale className="w-3.5 h-3.5" />
                 <span>{isInCompare ? 'در مقایسه' : 'مقایسه'}</span>
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (pdfExporting) return;
+                  setPdfExporting(true);
+                  try {
+                    await exportProductToPdf(product);
+                  } finally {
+                    setPdfExporting(false);
+                  }
+                }}
+                disabled={pdfExporting}
+                className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] disabled:opacity-60 border border-[var(--border-color)] text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+                title="دریافت شناسنامه PDF محصول"
+              >
+                <FileDown className="w-3.5 h-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                <span>{pdfExporting ? 'در حال ساخت...' : 'PDF'}</span>
+              </button>
             </div>
             {galleryVideos.length > 0 && (
               <span className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-bold flex items-center gap-1 tabular-nums">
@@ -281,64 +284,39 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             )}
           </div>
 
-          {/* Primary Stage */}
-          <div className="relative aspect-square rounded-3xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-sm flex items-center justify-center p-3">
+          {/* Branded Gallery Stage & Embedded Video Player */}
+          <div className="relative rounded-3xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] shadow-sm">
             {selectedMedia.type === 'video' ? (
-              (() => {
-                const embedUrl = getVideoEmbedUrl(selectedMedia.url);
-                if (isDirectVideoFile(selectedMedia.url)) {
-                  return (
-                    <video
-                      key={selectedMedia.url}
-                      src={selectedMedia.url}
-                      controls
-                      playsInline
-                      className="w-full h-full object-contain rounded-2xl bg-black"
-                    />
-                  );
+              <YouTubeStylePlayer
+                src={selectedMedia.url}
+                embedUrl={getVideoEmbedUrl(selectedMedia.url) || undefined}
+                title={product.title}
+                poster={product.image}
+                platform={
+                  selectedMedia.url.includes('aparat.com')
+                    ? 'APARAT'
+                    : selectedMedia.url.includes('youtu')
+                    ? 'YOUTUBE'
+                    : 'DIRECT'
                 }
-                if (embedUrl) {
-                  return (
-                    <iframe
-                      key={embedUrl}
-                      src={embedUrl}
-                      title={product.title}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                      className="w-full h-full rounded-2xl border-0 bg-black"
-                    />
-                  );
-                }
-                return (
-                  <div className="flex flex-col items-center justify-center gap-3 p-6 text-center text-xs">
-                    <Video className="w-10 h-10 text-[var(--accent-primary)]" />
-                    <p className="text-[var(--text-secondary)]">پخش‌کننده ویدیوی محصول</p>
-                    <a
-                      href={selectedMedia.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-4 py-2 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] font-bold"
-                    >
-                      مشاهده ویدیو در تب جدید
-                    </a>
-                  </div>
-                );
-              })()
+                aspectClassName="aspect-video"
+                className="w-full rounded-none border-0"
+              />
             ) : (
               <GordiyehCoverFrame
                 imageUrl={selectedMedia.url}
                 alt={product.title}
                 variant="editorial"
                 themePreset="emerald-studio"
-                objectFit="contain"
                 showTitleOverlay={false}
-                aspectClassName="w-full h-full"
-                className="rounded-2xl bg-[var(--bg-card)]/60"
+                objectFit="cover"
+                aspectClassName="aspect-[4/3]"
+                className="rounded-none"
               />
             )}
 
             {discountPercent > 0 && selectedMedia.type === 'image' && (
-              <span className="absolute bottom-5 right-5 z-20 px-3 py-1 rounded-full bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs shadow-sm tabular-nums">
+              <span className="absolute bottom-4 right-4 z-20 px-3 py-1 rounded-full bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs shadow-sm tabular-nums pointer-events-none">
                 {discountPercent}٪ تخفیف
               </span>
             )}
@@ -917,46 +895,52 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         )}
 
-        {/* Tab 3: Uploaded Product Videos + Web Video Intelligence */}
+        {/* Tab 3: Uploaded Product Videos (uses YouTubeStylePlayer) */}
         {activeTab === 'videos' && (
           <div className="space-y-6">
-            {galleryVideos.length > 0 && (
+            {galleryVideos.length > 0 ? (
               <div className="space-y-3">
                 <h3 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
                   <Video className="w-4 h-4 text-[var(--accent-primary)]" />
                   <span>ویدیوهای معرفی و تست محصول</span>
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {galleryVideos.map((vid, idx) => {
-                    const embedUrl = getVideoEmbedUrl(vid);
-                    return (
-                      <div key={idx} className="rounded-2xl overflow-hidden border border-[var(--border-color)] bg-[var(--bg-card)] p-2 space-y-2">
-                        {isDirectVideoFile(vid) ? (
-                          <video src={vid} controls playsInline className="w-full aspect-video rounded-xl bg-black object-contain" />
-                        ) : embedUrl ? (
-                          <iframe
-                            src={embedUrl}
-                            title={`${product.title} - ویدیو ${idx + 1}`}
-                            allowFullScreen
-                            className="w-full aspect-video rounded-xl border-0 bg-black"
-                          />
-                        ) : (
-                          <a
-                            href={vid}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="block p-6 text-center text-xs font-bold text-[var(--accent-primary)] hover:underline"
-                          >
-                            مشاهده ویدیو {idx + 1} در تب جدید
-                          </a>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {galleryVideos.map((vid, idx) => (
+                    <YouTubeStylePlayer
+                      key={idx}
+                      src={vid}
+                      embedUrl={getVideoEmbedUrl(vid) || undefined}
+                      title={`${product.title} - ویدیو ${idx + 1}`}
+                      poster={product.image}
+                      platform={
+                        vid.includes('aparat.com')
+                          ? 'APARAT'
+                          : vid.includes('youtu')
+                          ? 'YOUTUBE'
+                          : isDirectVideoFile(vid)
+                          ? 'DIRECT'
+                          : 'WEB'
+                      }
+                    />
+                  ))}
                 </div>
               </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-[var(--text-secondary)]">
+                  ویدیوهای بررسی، مقایسه و نظرات خریداران سایت‌های بزرگ در بخش پایین همین صفحه نمایش داده می‌شوند.
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    document.getElementById('pdp-video-reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                >
+                  رفتن به ویدیوها و تحلیل نظرات
+                </button>
+              </div>
             )}
-            <ProductVideoIntelligence product={product} />
           </div>
         )}
 
@@ -1125,6 +1109,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         )}
       </div>
 
+      {/* Always-Visible Major-Site Comment Analysis & YouTube/Social Review Videos */}
+      <section id="pdp-video-reviews" className="pt-4 border-t border-[var(--border-color)]">
+        <ProductVideoIntelligence product={product} />
+      </section>
+
       {/* Grounded Buyer FAQ Engine (Strict: only documented product card answers) */}
       <FAQEngine product={product} />
 
@@ -1146,17 +1135,18 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 onClick={() => onSelectProduct ? onSelectProduct(relProd) : null}
                 className="group min-w-[220px] max-w-[220px] shrink-0 cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-3.5 shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-2.5"
               >
-                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[var(--bg-card)]">
-                  <img
-                    src={relProd.image}
-                    alt={relProd.title}
-                    width={180}
-                    height={180}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                </div>
+                <GordiyehCoverFrame
+                  imageUrl={relProd.image}
+                  alt={relProd.title}
+                  variant="editorial"
+                  themePreset="emerald-studio"
+                  compact
+                  showTitleOverlay={false}
+                  objectFit="cover"
+                  aspectClassName="aspect-[4/3]"
+                  className="rounded-xl"
+                  imageClassName="group-hover:scale-105 transition-transform duration-300"
+                />
                 <div className="space-y-1">
                   <span className="text-[11px] text-[var(--accent-primary)] font-semibold">{relProd.brandFa || relProd.brand}</span>
                   <h4 className="text-[13px] font-bold text-[var(--text-main)] line-clamp-2 leading-[1.7]">

@@ -8,6 +8,7 @@ import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
+import { SOURCED_SUPPLIERS_DATA } from "../data/procurementSuppliers";
 import { validateWebhookUrl } from "../utils/ssrfGuard";
 import { verifyDatabaseIntegrity, getDatabaseConfig } from "../dbConfig";
 import {
@@ -58,10 +59,14 @@ import {
 } from "../services/digikalaSellerService";
 
 let genAIClient: GoogleGenAI | null = null;
+let genAIClientKey = "";
 function getGenAI() {
-  if (!genAIClient && process.env.GEMINI_API_KEY) {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  if (!genAIClient || genAIClientKey !== apiKey) {
+    genAIClientKey = apiKey;
     genAIClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey,
       httpOptions: {
         headers: {
           "User-Agent": "aistudio-build",
@@ -73,10 +78,14 @@ function getGenAI() {
 }
 
 let ttsGenAIClient: GoogleGenAI | null = null;
+let ttsGenAIClientKey = "";
 function getTtsGenAI() {
-  if (!ttsGenAIClient && process.env.GEMINI_API_KEY) {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  if (!ttsGenAIClient || ttsGenAIClientKey !== apiKey) {
+    ttsGenAIClientKey = apiKey;
     ttsGenAIClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey,
       apiVersion: "v1beta",
       httpOptions: {
         headers: {
@@ -86,6 +95,106 @@ function getTtsGenAI() {
     });
   }
   return ttsGenAIClient;
+}
+
+interface GeminiErrorClassification {
+  httpStatus: number;
+  code: string;
+  isQuota: boolean;
+  isAuth: boolean;
+  isTransient: boolean;
+  retryAfterSeconds: number;
+  userMessage: string;
+}
+
+function classifyGeminiApiError(err: any): GeminiErrorClassification {
+  const status = Number(err?.status || err?.statusCode || err?.code || 0);
+  const msg = String(err?.message || err || "");
+  const lower = msg.toLowerCase();
+
+  const isQuota =
+    status === 429 ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("exceeded your current quota") ||
+    lower.includes("rate limit") ||
+    lower.includes("rate-limit") ||
+    lower.includes("429");
+
+  if (isQuota) {
+    const delayMatch = msg.match(/retry\s+in\s+(\d+(?:\.\d+)?)s/i) || msg.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+    const parsedDelay = delayMatch ? Math.ceil(Number(delayMatch[1])) : 60;
+    const retryAfterSeconds = Math.min(300, Math.max(30, Number.isFinite(parsedDelay) ? parsedDelay : 60));
+    return {
+      httpStatus: 429,
+      code: "GEMINI_QUOTA_EXCEEDED",
+      isQuota: true,
+      isAuth: false,
+      isTransient: false,
+      retryAfterSeconds,
+      userMessage:
+        "سقف سهمیه جستجوی هوشمند وب (Gemini Search Grounding) موقتاً تکمیل شده است. لطفاً چند لحظه بعد دوباره تلاش کنید یا کلید API دارای پلن فعال را در بخش Settings > Secrets بررسی نمایید.",
+    };
+  }
+
+  const isAuth =
+    status === 401 ||
+    status === 403 ||
+    lower.includes("api_key_invalid") ||
+    lower.includes("permission_denied") ||
+    lower.includes("api key not valid");
+
+  if (isAuth) {
+    return {
+      httpStatus: 403,
+      code: "GEMINI_AUTH_ERROR",
+      isQuota: false,
+      isAuth: true,
+      isTransient: false,
+      retryAfterSeconds: 0,
+      userMessage:
+        "کلید سرویس هوش مصنوعی (GEMINI_API_KEY) معتبر نیست یا دسترسی لازم را ندارد. لطفاً کلید را در بخش Settings > Secrets بررسی کنید.",
+    };
+  }
+
+  const isTransient =
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes("econnreset") ||
+    lower.includes("etimedout") ||
+    lower.includes("fetch failed") ||
+    lower.includes("temporarily unavailable");
+
+  return {
+    httpStatus: 502,
+    code: "GEMINI_UPSTREAM_ERROR",
+    isQuota: false,
+    isAuth: false,
+    isTransient,
+    retryAfterSeconds: 0,
+    userMessage: "خطا در برقراری ارتباط با سرویس هوش مصنوعی. لطفاً چند لحظه بعد دوباره تلاش کنید.",
+  };
+}
+
+async function runGeminiWithTransientRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let attempt = 0;
+  let lastErr: any;
+  while (attempt <= maxRetries) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastErr = err;
+      const info = classifyGeminiApiError(err);
+      if (!info.isTransient || attempt === maxRetries) {
+        throw err;
+      }
+      const backoffMs = 700 * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      attempt += 1;
+    }
+  }
+  throw lastErr;
 }
 
 export const v1Router = express.Router();
@@ -317,7 +426,7 @@ v1Router.get("/bootstrap", async (req, res) => {
     res.json({ success: true, data });
   } catch (err: any) {
     console.error("Bootstrap fetch error:", err);
-    res.status(500).json({ error: "Failed to load database state", details: err?.message });
+    res.status(500).json({ error: "Failed to load database state" });
   }
 });
 
@@ -453,7 +562,7 @@ v1Router.post("/products", async (req, res) => {
 
 interface DiscoveredVideoItem {
   id: string;
-  platform: "YOUTUBE" | "APARAT" | "WEB";
+  platform: "YOUTUBE" | "APARAT" | "INSTAGRAM" | "TELEGRAM" | "WEB";
   title: string;
   channelName: string;
   publishedDate: string;
@@ -487,42 +596,112 @@ interface ProductMediaCachePayload {
   discoveredAt: string;
 }
 
-function buildSafeVideoEmbedUrl(rawUrl?: string): { platform: "YOUTUBE" | "APARAT" | "WEB"; embedUrl?: string } {
-  if (!rawUrl || typeof rawUrl !== "string") return { platform: "WEB" };
+function extractRawVideoUrl(input?: string): string {
+  if (!input || typeof input !== "string") return "";
+  const trimmed = input.trim();
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().includes("<iframe")) {
+    const m = trimmed.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    if (m?.[1]) return m[1].trim();
+  }
+  return trimmed;
+}
+
+function buildSafeVideoEmbedUrl(
+  rawUrl?: string
+): { platform: "YOUTUBE" | "APARAT" | "INSTAGRAM" | "TELEGRAM" | "WEB"; embedUrl?: string; normalizedUrl?: string } {
+  const clean = extractRawVideoUrl(rawUrl);
+  if (!clean) return { platform: "WEB" };
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(clean);
     const host = parsed.hostname.toLowerCase();
-    if (host.includes("youtube.com")) {
-      const vid = parsed.searchParams.get("v");
-      if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-        return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${vid}` };
-      }
-      if (parsed.pathname.startsWith("/shorts/")) {
-        const sid = parsed.pathname.split("/")[2];
-        if (sid && /^[a-zA-Z0-9_-]{6,20}$/.test(sid)) {
-          return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${sid}` };
+    if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
+      const si = parsed.searchParams.get("si");
+      const siQuery = si && /^[a-zA-Z0-9_-]{4,64}$/.test(si) ? `?si=${encodeURIComponent(si)}` : "";
+
+      if (parsed.pathname.startsWith("/embed/")) {
+        const eid = parsed.pathname.split("/")[2];
+        if (eid && /^[a-zA-Z0-9_-]{6,24}$/.test(eid)) {
+          return {
+            platform: "YOUTUBE",
+            embedUrl: `https://www.youtube.com/embed/${eid}${siQuery}`,
+            normalizedUrl: `https://www.youtube.com/watch?v=${eid}`,
+          };
         }
       }
-      return { platform: "YOUTUBE" };
+
+      const vid = parsed.searchParams.get("v");
+      if (vid && /^[a-zA-Z0-9_-]{6,24}$/.test(vid)) {
+        return {
+          platform: "YOUTUBE",
+          embedUrl: `https://www.youtube.com/embed/${vid}${siQuery}`,
+          normalizedUrl: clean,
+        };
+      }
+
+      const pathMatch = parsed.pathname.match(/^\/(?:shorts|live)\/([a-zA-Z0-9_-]{6,24})/);
+      if (pathMatch?.[1]) {
+        return {
+          platform: "YOUTUBE",
+          embedUrl: `https://www.youtube.com/embed/${pathMatch[1]}${siQuery}`,
+          normalizedUrl: clean,
+        };
+      }
+      return { platform: "YOUTUBE", normalizedUrl: clean };
     }
     if (host === "youtu.be") {
       const vid = parsed.pathname.replace(/^\//, "").split("/")[0];
-      if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-        return { platform: "YOUTUBE", embedUrl: `https://www.youtube.com/embed/${vid}` };
+      if (vid && /^[a-zA-Z0-9_-]{6,24}$/.test(vid)) {
+        const si = parsed.searchParams.get("si");
+        const siQuery = si && /^[a-zA-Z0-9_-]{4,64}$/.test(si) ? `?si=${encodeURIComponent(si)}` : "";
+        return {
+          platform: "YOUTUBE",
+          embedUrl: `https://www.youtube.com/embed/${vid}${siQuery}`,
+          normalizedUrl: clean,
+        };
       }
-      return { platform: "YOUTUBE" };
+      return { platform: "YOUTUBE", normalizedUrl: clean };
     }
     if (host.includes("aparat.com")) {
+      if (parsed.pathname.includes("/video/video/embed/")) {
+        return { platform: "APARAT", embedUrl: clean, normalizedUrl: clean };
+      }
       const m = parsed.pathname.match(/\/v\/([a-zA-Z0-9_-]+)/);
       if (m && m[1]) {
-        return { platform: "APARAT", embedUrl: `https://www.aparat.com/video/video/embed/videohash/${m[1]}/vt/frame` };
+        return {
+          platform: "APARAT",
+          embedUrl: `https://www.aparat.com/video/video/embed/videohash/${m[1]}/vt/frame`,
+          normalizedUrl: clean,
+        };
       }
-      return { platform: "APARAT" };
+      return { platform: "APARAT", normalizedUrl: clean };
+    }
+    if (host.includes("instagram.com")) {
+      const igMatch = parsed.pathname.match(/^\/(p|reel|tv)\/([a-zA-Z0-9_-]+)/);
+      if (igMatch?.[1] && igMatch?.[2]) {
+        return {
+          platform: "INSTAGRAM",
+          embedUrl: `https://www.instagram.com/${igMatch[1]}/${igMatch[2]}/embed`,
+          normalizedUrl: clean,
+        };
+      }
+      return { platform: "INSTAGRAM", normalizedUrl: clean };
+    }
+    if (host.includes("t.me") || host.includes("telegram.me")) {
+      const tgMatch = parsed.pathname.match(/^\/([a-zA-Z0-9_]{3,64})\/(\d+)/);
+      if (tgMatch?.[1] && tgMatch?.[2]) {
+        return {
+          platform: "TELEGRAM",
+          embedUrl: `https://t.me/${tgMatch[1]}/${tgMatch[2]}?embed=1`,
+          normalizedUrl: clean,
+        };
+      }
+      return { platform: "TELEGRAM", normalizedUrl: clean };
     }
   } catch {
     // ignore malformed URL
   }
-  return { platform: "WEB" };
+  return { platform: "WEB", normalizedUrl: clean };
 }
 
 function extractDomainLabel(rawUrl?: string): string {
@@ -544,9 +723,65 @@ v1Router.get("/products/:id/videos", async (req, res) => {
     const resolvedId = product?.id || id;
     const kvKey = `gordiyeh_product_media_v1_${resolvedId}`;
     const cached = CommerceDB.getKvJson(kvKey, null) as ProductMediaCachePayload | null;
-    const staticVideos = Array.isArray((product as any)?.videos) ? (product as any).videos : [];
 
-    const videos = cached?.videos?.length ? cached.videos : staticVideos;
+    const productVideoUrls: DiscoveredVideoItem[] = Array.isArray((product as any)?.videoUrls)
+      ? (product as any).videoUrls
+          .map((rawUrl: unknown, idx: number): DiscoveredVideoItem | null => {
+            const cleanUrl = extractRawVideoUrl(typeof rawUrl === "string" ? rawUrl : "");
+            if (!cleanUrl) return null;
+            const resolved = buildSafeVideoEmbedUrl(cleanUrl);
+            return {
+              id: `prod_vid_${resolvedId}_${idx}`,
+              platform: resolved.platform,
+              title: `${product?.title || "محصول"} — ویدیوی معرفی ${idx + 1}`,
+              channelName:
+                resolved.platform === "YOUTUBE"
+                  ? "یوتیوب"
+                  : resolved.platform === "APARAT"
+                  ? "آپارات"
+                  : extractDomainLabel(resolved.normalizedUrl || cleanUrl) || "ویدیوی محصول",
+              publishedDate: "ثبت‌شده در محصول",
+              videoType: "REVIEW",
+              embedUrl: resolved.embedUrl,
+              externalUrl: resolved.normalizedUrl || cleanUrl,
+            };
+          })
+          .filter((item: DiscoveredVideoItem | null): item is DiscoveredVideoItem => item !== null)
+      : [];
+
+    const staticVideos: DiscoveredVideoItem[] = Array.isArray((product as any)?.videos)
+      ? (product as any).videos.map((v: any) => {
+          const resolved = buildSafeVideoEmbedUrl(v.externalUrl || v.embedUrl);
+          return {
+            ...v,
+            platform: v.platform || resolved.platform,
+            embedUrl: resolved.embedUrl || v.embedUrl,
+            externalUrl: resolved.normalizedUrl || v.externalUrl || v.embedUrl,
+          };
+        })
+      : [];
+
+    const cachedVideos: DiscoveredVideoItem[] = Array.isArray(cached?.videos)
+      ? cached.videos.map((v) => {
+          const resolved = buildSafeVideoEmbedUrl(v.externalUrl || v.embedUrl);
+          return {
+            ...v,
+            platform: v.platform || resolved.platform,
+            embedUrl: resolved.embedUrl || v.embedUrl,
+            externalUrl: resolved.normalizedUrl || v.externalUrl,
+          };
+        })
+      : [];
+
+    const seenKeys = new Set<string>();
+    const videos: DiscoveredVideoItem[] = [];
+    for (const v of [...productVideoUrls, ...staticVideos, ...cachedVideos]) {
+      const key = (v.embedUrl || v.externalUrl || v.id).trim();
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      videos.push(v);
+    }
+
     return res.json({
       success: true,
       productId: resolvedId,
@@ -563,6 +798,41 @@ v1Router.get("/products/:id/videos", async (req, res) => {
   }
 });
 
+const DISCOVER_MEDIA_COOLDOWN_KV_KEY = "gordiyeh_discover_media_cooldown_v1";
+const discoverMediaInFlight = new Map<string, Promise<ProductMediaCachePayload>>();
+let discoverMediaMemoryCooldown: { until: number; keyHash: string } | null = null;
+
+function getCurrentGeminiKeyFingerprint(): string {
+  const key = (process.env.GEMINI_API_KEY || "").trim();
+  if (!key) return "";
+  return crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+function getDiscoverMediaCooldownRemainingSec(): number {
+  const keyHash = getCurrentGeminiKeyFingerprint();
+  const now = Date.now();
+  if (discoverMediaMemoryCooldown && discoverMediaMemoryCooldown.keyHash === keyHash && discoverMediaMemoryCooldown.until > now) {
+    return Math.max(1, Math.ceil((discoverMediaMemoryCooldown.until - now) / 1000));
+  }
+  const stored = CommerceDB.getKvJson(DISCOVER_MEDIA_COOLDOWN_KV_KEY, null) as { until?: number; keyHash?: string } | null;
+  if (stored && stored.keyHash === keyHash && typeof stored.until === "number" && stored.until > now) {
+    discoverMediaMemoryCooldown = { until: stored.until, keyHash };
+    return Math.max(1, Math.ceil((stored.until - now) / 1000));
+  }
+  return 0;
+}
+
+function setDiscoverMediaCooldown(seconds: number): void {
+  const keyHash = getCurrentGeminiKeyFingerprint();
+  const until = Date.now() + Math.max(15, seconds) * 1000;
+  discoverMediaMemoryCooldown = { until, keyHash };
+  try {
+    CommerceDB.setKvJson(DISCOVER_MEDIA_COOLDOWN_KV_KEY, { until, keyHash });
+  } catch {
+    // Non-fatal if DB is readonly in restricted test harness
+  }
+}
+
 v1Router.post("/products/:id/discover-media", async (req, res) => {
   try {
     const { id } = req.params;
@@ -575,36 +845,67 @@ v1Router.post("/products/:id/discover-media", async (req, res) => {
       return res.status(404).json({ error: "محصول مورد نظر پیدا نشد." });
     }
 
+    const kvKey = `gordiyeh_product_media_v1_${product.id}`;
+    const existingCache = CommerceDB.getKvJson(kvKey, null) as ProductMediaCachePayload | null;
+    const forceRefresh = req.body?.force === true;
+    const cacheAgeMs = existingCache?.discoveredAt ? Date.now() - Date.parse(existingCache.discoveredAt) : Number.POSITIVE_INFINITY;
+    const hasExistingContent = Boolean(
+      existingCache && ((existingCache.videos?.length || 0) > 0 || (existingCache.externalReviews?.length || 0) > 0)
+    );
+
+    if (!forceRefresh && existingCache && (hasExistingContent || (Number.isFinite(cacheAgeMs) && cacheAgeMs < 15 * 60 * 1000))) {
+      return res.json({
+        success: true,
+        cached: true,
+        productId: product.id,
+        productTitle: product.title,
+        ...existingCache,
+      });
+    }
+
     const client = getGenAI();
     if (!client) {
       return res.status(503).json({
         error: "کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در سرور پیکربندی نشده است.",
+        code: "GEMINI_NOT_CONFIGURED",
       });
     }
 
-    const kvKey = `gordiyeh_product_media_v1_${product.id}`;
-    const searchSubject = [product.title, product.titleEn, product.brandFa || product.brand]
-      .filter(Boolean)
-      .join(" | ");
+    const cooldownSec = getDiscoverMediaCooldownRemainingSec();
+    if (cooldownSec > 0) {
+      res.setHeader("Retry-After", String(cooldownSec));
+      return res.status(429).json({
+        error: `سهمیه جستجوی هوشمند وب (Gemini Search Grounding) موقتاً پر شده است. لطفاً ${cooldownSec} ثانیه دیگر تلاش کنید یا وضعیت کلید API را در Settings > Secrets بررسی نمایید.`,
+        code: "GEMINI_QUOTA_EXCEEDED",
+        retryAfterSeconds: cooldownSec,
+      });
+    }
 
-    const prompt = `با استفاده از جستجوی گوگل (Google Search)، درباره محصول زیر در سایت‌های ایرانی و بین‌المللی جستجو کن:
+    let inFlight = discoverMediaInFlight.get(product.id);
+    if (!inFlight) {
+      inFlight = (async (): Promise<ProductMediaCachePayload> => {
+        const searchSubject = [product.title, product.titleEn, product.brandFa || product.brand]
+          .filter(Boolean)
+          .join(" | ");
+
+        const prompt = `با استفاده از جستجوی گوگل (Google Search)، درباره محصول زیر در سایت‌های ایرانی، بین‌المللی و شبکه‌های اجتماعی جستجو کن:
 نام محصول: ${searchSubject}
 دسته‌بندی: ${product.category}
 
 وظیفه تو:
-1. ویدیوهای بررسی یا آنباکسینگ مرتبط با این محصول را در آپارات (aparat.com) و یوتیوب (youtube.com) پیدا کن.
-2. نقدها، بررسی‌های تخصصی و بازخورد خریداران واقعی این محصول را در سایت‌های ایرانی (مثل دیجی‌کالا، زومیت، دیجیاتو، ترب، مجلات تکنولوژی فارسی) و سایت‌های بین‌المللی (مثل YouTube, Amazon, Reddit, RTINGS, TechRadar) پیدا کن.
+1. ویدیوهای بررسی، آنباکسینگ و مقایسه با مدل‌های رقیب مرتبط با این محصول را در یوتیوب (youtube.com / Shorts)، آپارات (aparat.com) و شبکه‌های اجتماعی (اینستاگرام و تلگرام و ...) پیدا کن.
+2. نظرات و تحلیل کامنت‌های خریداران، نقاط ضعف و قوت گزارش‌شده و بررسی‌های تخصصی این محصول را در سایت‌های بزرگ ایرانی (مثل دیجی‌کالا، زومیت، دیجیاتو، ترب، تکنولایف، مجلات تکنولوژی فارسی) و سایت‌های بین‌المللی (مثل YouTube, Amazon, Reddit, RTINGS, TechRadar) پیدا و تحلیل کن.
 3. فقط لینک‌ها و منابعی را بگو که واقعاً در نتایج جستجو دیدی؛ هرگز لینک حدسی نساز.
 
 خروجی را دقیقاً به صورت یک بلوک JSON معتبر با ساختار زیر برگردان:
 \`\`\`json
 {
-  "overallVerdict": "جمع‌بندی کوتاه ۳ جمله‌ای به فارسی درباره نظر کاربران ایرانی و جهانی درباره این کالا",
+  "overallVerdict": "جمع‌بندی کوتاه ۳ جمله‌ای به فارسی درباره نظر کاربران ایرانی و جهانی و مقایسه با رقبای هم‌رده",
   "videos": [
     {
-      "platform": "APARAT یا YOUTUBE یا WEB",
-      "title": "عنوان فارسی ویدیو",
-      "channelName": "نام کانال یا سایت",
+      "platform": "YOUTUBE یا APARAT یا INSTAGRAM یا TELEGRAM یا WEB",
+      "title": "عنوان فارسی ویدیو یا مقایسه",
+      "channelName": "نام کانال یا پیج",
       "videoType": "REVIEW یا UNBOXING یا COMPARISON",
       "externalUrl": "آدرس واقعی صفحه ویدیو از نتایج جستجو",
       "duration": "مثلاً 08:20 یا نامشخص",
@@ -614,10 +915,10 @@ v1Router.post("/products/:id/discover-media", async (req, res) => {
   "externalReviews": [
     {
       "region": "IRAN یا INTERNATIONAL",
-      "sourceName": "نام سایت (مثلاً دیجی‌کالا، زومیت، Amazon، Reddit)",
-      "rating": "مثلاً 4.2 از 5 یا نظر کاربران",
+      "sourceName": "نام سایت بزرگ (مثلاً دیجی‌کالا، زومیت، Amazon، Reddit)",
+      "rating": "مثلاً 4.2 از 5 یا خلاصه نظر خریداران",
       "sentiment": "POSITIVE یا MIXED یا NEGATIVE",
-      "summary": "خلاصه واقعی بازخورد خریداران یا بررسی تخصصی به فارسی روان (۲ تا ۳ جمله)",
+      "summary": "تحلیل واقعی کامنت‌ها و بازخورد خریداران یا بررسی تخصصی به فارسی روان (۲ تا ۳ جمله)",
       "pros": ["مزیت واقعی ۱", "مزیت واقعی ۲"],
       "cons": ["نقطه ضعف یا محدودیت گزارش‌شده ۱"],
       "sourceUrl": "آدرس صفحه منبع از نتایج جستجو"
@@ -626,129 +927,147 @@ v1Router.post("/products/:id/discover-media", async (req, res) => {
 }
 \`\`\``;
 
-    const response = await client.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    });
+        const response = await runGeminiWithTransientRetry(
+          () =>
+            client.models.generateContent({
+              model: "gemini-4-hydrogen",
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              config: {
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+          2
+        );
 
-    const rawText = response.text || "";
-    const groundingChunks: any[] =
-      (response as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const rawText = response.text || "";
+        const groundingChunks: any[] =
+          (response as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
 
-    const groundingSources: Array<{ title: string; url: string }> = [];
-    const seenUrls = new Set<string>();
-    for (const chunk of groundingChunks) {
-      const uri = chunk?.web?.uri;
-      if (typeof uri === "string" && uri.startsWith("http") && !seenUrls.has(uri)) {
-        seenUrls.add(uri);
-        groundingSources.push({
-          title: String(chunk?.web?.title || extractDomainLabel(uri) || "منبع وب"),
-          url: uri,
-        });
-      }
-    }
+        const groundingSources: Array<{ title: string; url: string }> = [];
+        const seenUrls = new Set<string>();
+        for (const chunk of groundingChunks) {
+          const uri = chunk?.web?.uri;
+          if (typeof uri === "string" && uri.startsWith("http") && !seenUrls.has(uri)) {
+            seenUrls.add(uri);
+            groundingSources.push({
+              title: String(chunk?.web?.title || extractDomainLabel(uri) || "منبع وب"),
+              url: uri,
+            });
+          }
+        }
 
-    let parsedJson: any = {};
-    try {
-      const fenced = rawText.match(/```json\s*([\s\S]*?)\s*```/i) || rawText.match(/(\{[\s\S]*\})/);
-      const candidate = fenced ? fenced[1] : rawText;
-      parsedJson = JSON.parse(candidate);
-    } catch {
-      parsedJson = {};
-    }
+        let parsedJson: any = {};
+        try {
+          const fenced = rawText.match(/```json\s*([\s\S]*?)\s*```/i) || rawText.match(/(\{[\s\S]*\})/);
+          const candidate = fenced ? fenced[1] : rawText;
+          parsedJson = JSON.parse(candidate);
+        } catch {
+          parsedJson = {};
+        }
 
-    const rawVideos: any[] = Array.isArray(parsedJson?.videos) ? parsedJson.videos : [];
-    const videos: DiscoveredVideoItem[] = rawVideos
-      .filter((v) => v && typeof v.title === "string" && typeof v.externalUrl === "string" && v.externalUrl.startsWith("http"))
-      .slice(0, 8)
-      .map((v, idx) => {
-        const resolved = buildSafeVideoEmbedUrl(v.externalUrl);
-        return {
-          id: `vid_${product.id}_${idx}`,
-          platform: v.platform === "APARAT" || v.platform === "YOUTUBE" ? v.platform : resolved.platform,
-          title: String(v.title).trim(),
-          channelName: String(v.channelName || extractDomainLabel(v.externalUrl) || "بررسی ویدیویی"),
-          publishedDate: "جستجوی وب",
-          videoType:
-            v.videoType === "UNBOXING" || v.videoType === "COMPARISON" ? v.videoType : "REVIEW",
-          embedUrl: resolved.embedUrl,
-          externalUrl: String(v.externalUrl).trim(),
-          duration: v.duration ? String(v.duration) : undefined,
-          summaryPoints: Array.isArray(v.summaryPoints)
-            ? v.summaryPoints.map((s: any) => String(s)).slice(0, 4)
-            : [],
+        const rawVideos: any[] = Array.isArray(parsedJson?.videos) ? parsedJson.videos : [];
+        const videos: DiscoveredVideoItem[] = rawVideos
+          .filter((v) => v && typeof v.title === "string" && typeof v.externalUrl === "string" && v.externalUrl.startsWith("http"))
+          .slice(0, 8)
+          .map((v, idx) => {
+            const resolved = buildSafeVideoEmbedUrl(v.externalUrl);
+            const validPlatforms = ["APARAT", "YOUTUBE", "INSTAGRAM", "TELEGRAM"];
+            return {
+              id: `vid_${product.id}_${idx}`,
+              platform: validPlatforms.includes(v.platform) ? v.platform : resolved.platform,
+              title: String(v.title).trim(),
+              channelName: String(v.channelName || extractDomainLabel(v.externalUrl) || "بررسی ویدیویی"),
+              publishedDate: "جستجوی وب",
+              videoType:
+                v.videoType === "UNBOXING" || v.videoType === "COMPARISON" ? v.videoType : "REVIEW",
+              embedUrl: resolved.embedUrl,
+              externalUrl: String(v.externalUrl).trim(),
+              duration: v.duration ? String(v.duration) : undefined,
+              summaryPoints: Array.isArray(v.summaryPoints)
+                ? v.summaryPoints.map((s: any) => String(s)).slice(0, 4)
+                : [],
+            };
+          });
+
+        for (const src of groundingSources) {
+          if (videos.some((v) => v.externalUrl === src.url)) continue;
+          const lower = src.url.toLowerCase();
+          if (
+            lower.includes("youtube.com/watch") ||
+            lower.includes("youtube.com/shorts") ||
+            lower.includes("youtu.be/") ||
+            lower.includes("aparat.com/v/") ||
+            lower.includes("instagram.com/reel") ||
+            lower.includes("instagram.com/p/")
+          ) {
+            const resolved = buildSafeVideoEmbedUrl(src.url);
+            videos.push({
+              id: `vid_ground_${product.id}_${videos.length}`,
+              platform: resolved.platform,
+              title: src.title,
+              channelName: extractDomainLabel(src.url) || "ویدیوی بررسی",
+              publishedDate: "جستجوی وب",
+              videoType: "REVIEW",
+              embedUrl: resolved.embedUrl,
+              externalUrl: src.url,
+              summaryPoints: [],
+            });
+          }
+        }
+
+        const rawReviews: any[] = Array.isArray(parsedJson?.externalReviews) ? parsedJson.externalReviews : [];
+        const externalReviews: DiscoveredExternalReview[] = rawReviews
+          .filter((r) => r && typeof r.summary === "string" && r.summary.trim().length > 0)
+          .slice(0, 10)
+          .map((r, idx) => {
+            const url = typeof r.sourceUrl === "string" && r.sourceUrl.startsWith("http") ? r.sourceUrl : undefined;
+            return {
+              id: `rev_${product.id}_${idx}`,
+              region: r.region === "INTERNATIONAL" ? "INTERNATIONAL" : "IRAN",
+              sourceName: String(r.sourceName || extractDomainLabel(url) || "بررسی وب"),
+              sourceDomain: extractDomainLabel(url),
+              rating: r.rating ? String(r.rating) : undefined,
+              sentiment:
+                r.sentiment === "NEGATIVE" || r.sentiment === "MIXED" ? r.sentiment : "POSITIVE",
+              summary: String(r.summary).trim(),
+              pros: Array.isArray(r.pros) ? r.pros.map((x: any) => String(x)).slice(0, 4) : [],
+              cons: Array.isArray(r.cons) ? r.cons.map((x: any) => String(x)).slice(0, 4) : [],
+              sourceUrl: url,
+            };
+          });
+
+        if (externalReviews.length === 0 && rawText.trim().length > 20) {
+          externalReviews.push({
+            id: `rev_${product.id}_summary`,
+            region: "INTERNATIONAL",
+            sourceName: "خلاصه نتایج جستجوی وب",
+            sentiment: "MIXED",
+            summary: rawText.replace(/```[\s\S]*?```/g, "").trim().slice(0, 700),
+            sourceUrl: groundingSources[0]?.url,
+          });
+        }
+
+        const payload: ProductMediaCachePayload = {
+          videos,
+          externalReviews,
+          groundingSources,
+          overallVerdict:
+            typeof parsedJson?.overallVerdict === "string" && parsedJson.overallVerdict.trim()
+              ? parsedJson.overallVerdict.trim()
+              : undefined,
+          discoveredAt: new Date().toISOString(),
         };
+
+        CommerceDB.setKvJson(kvKey, payload);
+        return payload;
+      })().finally(() => {
+        discoverMediaInFlight.delete(product.id);
       });
 
-    // Attach grounded YouTube/Aparat links discovered via Search Grounding if model didn't populate them directly
-    for (const src of groundingSources) {
-      if (videos.some((v) => v.externalUrl === src.url)) continue;
-      const lower = src.url.toLowerCase();
-      if (lower.includes("youtube.com/watch") || lower.includes("youtu.be/") || lower.includes("aparat.com/v/")) {
-        const resolved = buildSafeVideoEmbedUrl(src.url);
-        videos.push({
-          id: `vid_ground_${product.id}_${videos.length}`,
-          platform: resolved.platform,
-          title: src.title,
-          channelName: extractDomainLabel(src.url) || "ویدیوی بررسی",
-          publishedDate: "جستجوی وب",
-          videoType: "REVIEW",
-          embedUrl: resolved.embedUrl,
-          externalUrl: src.url,
-          summaryPoints: [],
-        });
-      }
+      discoverMediaInFlight.set(product.id, inFlight);
     }
 
-    const rawReviews: any[] = Array.isArray(parsedJson?.externalReviews) ? parsedJson.externalReviews : [];
-    const externalReviews: DiscoveredExternalReview[] = rawReviews
-      .filter((r) => r && typeof r.summary === "string" && r.summary.trim().length > 0)
-      .slice(0, 10)
-      .map((r, idx) => {
-        const url = typeof r.sourceUrl === "string" && r.sourceUrl.startsWith("http") ? r.sourceUrl : undefined;
-        return {
-          id: `rev_${product.id}_${idx}`,
-          region: r.region === "INTERNATIONAL" ? "INTERNATIONAL" : "IRAN",
-          sourceName: String(r.sourceName || extractDomainLabel(url) || "بررسی وب"),
-          sourceDomain: extractDomainLabel(url),
-          rating: r.rating ? String(r.rating) : undefined,
-          sentiment:
-            r.sentiment === "NEGATIVE" || r.sentiment === "MIXED" ? r.sentiment : "POSITIVE",
-          summary: String(r.summary).trim(),
-          pros: Array.isArray(r.pros) ? r.pros.map((x: any) => String(x)).slice(0, 4) : [],
-          cons: Array.isArray(r.cons) ? r.cons.map((x: any) => String(x)).slice(0, 4) : [],
-          sourceUrl: url,
-        };
-      });
-
-    // If model returned plain narrative without JSON structure, surface narrative + grounded sources honestly
-    if (externalReviews.length === 0 && rawText.trim().length > 20) {
-      externalReviews.push({
-        id: `rev_${product.id}_summary`,
-        region: "INTERNATIONAL",
-        sourceName: "خلاصه نتایج جستجوی وب",
-        sentiment: "MIXED",
-        summary: rawText.replace(/```[\s\S]*?```/g, "").trim().slice(0, 700),
-        sourceUrl: groundingSources[0]?.url,
-      });
-    }
-
-    const payload: ProductMediaCachePayload = {
-      videos,
-      externalReviews,
-      groundingSources,
-      overallVerdict:
-        typeof parsedJson?.overallVerdict === "string" && parsedJson.overallVerdict.trim()
-          ? parsedJson.overallVerdict.trim()
-          : undefined,
-      discoveredAt: new Date().toISOString(),
-    };
-
-    CommerceDB.setKvJson(kvKey, payload);
-
+    const payload = await inFlight;
     return res.json({
       success: true,
       productId: product.id,
@@ -756,10 +1075,30 @@ v1Router.post("/products/:id/discover-media", async (req, res) => {
       ...payload,
     });
   } catch (err: any) {
+    const info = classifyGeminiApiError(err);
+    if (info.isQuota) {
+      setDiscoverMediaCooldown(info.retryAfterSeconds);
+      console.warn(
+        `[discover-media] Gemini Search Grounding quota exhausted (cooldown ${info.retryAfterSeconds}s).`
+      );
+      res.setHeader("Retry-After", String(info.retryAfterSeconds));
+      return res.status(429).json({
+        error: info.userMessage,
+        code: info.code,
+        retryAfterSeconds: info.retryAfterSeconds,
+      });
+    }
+    if (info.isAuth) {
+      console.warn("[discover-media] Gemini API key/permission error.");
+      return res.status(403).json({
+        error: info.userMessage,
+        code: info.code,
+      });
+    }
     console.error("[discover-media] Gemini Search Grounding error:", err?.message || err);
     return res.status(502).json({
       error: "خطا در جستجوی هوشمند نقدها و ویدیوها از وب. لطفاً چند لحظه بعد دوباره تلاش کنید.",
-      details: err?.message,
+      code: info.code,
     });
   }
 });
@@ -781,29 +1120,36 @@ v1Router.post("/a11y/tts", async (req, res) => {
       });
     }
 
-    const response = await ttsClient.models.generateContent({
-      model: "gemini-3.8-flash-lite-tts",
-      contents: [
-        {
-          role: "user",
-          parts: [
+    const response = await runGeminiWithTransientRetry(
+      () =>
+        ttsClient.models.generateContent({
+          model: "gemini-3.8-flash-lite-tts",
+          contents: [
             {
-              text: `متن زیر را با لحنی گرم، شمرده و کاملاً فارسی و روان (مناسب کاربر نابینا) بخوان:\n\n${rawText}`,
+              role: "user",
+              parts: [
+                {
+                  text: rawText,
+                  speechMetadata: {
+                    style: "گوینده مجله تخصصی گُردیه، لحن گرم، شمرده، استاندارد و کاملاً فارسی و واضح (مناسب دسترس‌پذیری)",
+                  },
+                } as any,
+              ],
             },
           ],
-        },
-      ],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: "Aoede",
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: "Kore",
+                },
+              },
             },
           },
-        },
-      },
-    });
+        }),
+      1
+    );
 
     const inlineAudio = (response as any)?.candidates?.[0]?.content?.parts?.find(
       (p: any) => p?.inlineData?.data
@@ -821,10 +1167,21 @@ v1Router.post("/a11y/tts", async (req, res) => {
       audioBase64: inlineAudio.data,
     });
   } catch (err: any) {
+    const info = classifyGeminiApiError(err);
+    if (info.isQuota) {
+      res.setHeader("Retry-After", String(info.retryAfterSeconds));
+      return res.status(429).json({
+        error: "سهمیه سرویس صدای فارسی موقتاً تکمیل شده است. لطفاً کمی بعد دوباره تلاش کنید.",
+        code: info.code,
+        retryAfterSeconds: info.retryAfterSeconds,
+      });
+    }
+    if (info.isAuth) {
+      return res.status(403).json({ error: info.userMessage, code: info.code });
+    }
     console.error("[a11y/tts] Gemini TTS error:", err?.message || err);
     return res.status(502).json({
       error: "خطا در تولید صدای فارسی از سرویس هوشمند.",
-      details: err?.message,
     });
   }
 });
@@ -953,8 +1310,8 @@ v1Router.post("/orders", async (req, res) => {
     const isHighValue = totalAmount > 5000000;
     const isHighRisk = isHighValue;
 
-    const orderNumber = `ORD-${Math.floor(10000 + Math.random() * 90000)}`;
-    const trackingCode = `SHP-${Math.floor(100000 + Math.random() * 900000)}`;
+    const orderNumber = `ORD-${crypto.randomInt(10000, 100000)}`;
+    const trackingCode = `SHP-${crypto.randomInt(100000, 1000000)}`;
 
     // Gate 3: Initial order status. An order NEVER becomes PAID from client-side success claim alone!
     const initialStatus = isHighRisk ? "HIGH_RISK_HOLD" : "PENDING_PAYMENT";
@@ -987,7 +1344,7 @@ v1Router.post("/orders", async (req, res) => {
       approvalReason: isHighRisk 
         ? `سفارش به ارزش ${totalAmount.toLocaleString()} تومان فراتر از سقف مجاز خودکار (۵M تومان) است.` 
         : null,
-      createdAt: new Date().toLocaleTimeString("fa-IR"),
+      createdAt: new Date().toLocaleString("fa-IR"),
     };
 
       // 1. ATOMIC PERSISTENT TRANSACTION:
@@ -3816,7 +4173,7 @@ v1Router.post("/admin/code-studio/generate", async (req, res) => {
     product: ["src/components/storefront/ProductDetailPage.tsx", "src/components/storefront/ProductCard.tsx"],
     checkout: ["src/components/storefront/CartAndCheckoutModal.tsx", "server/routes/v1Router.ts"],
     campaigns: ["src/components/CampaignSimulatorView.tsx", "src/mockData.ts"],
-    suppliers: ["src/components/SuppliersView.tsx", "src/data/procurementSuppliers.ts"],
+    suppliers: ["src/components/SuppliersView.tsx", "server/data/procurementSuppliers.ts"],
     cms: ["src/components/admin/VisualCmsStudio.tsx", "server/cmsApi.ts"],
     admin: ["src/components/Navigation.tsx", "src/App.tsx", "src/components/DailyBriefing.tsx"],
   };
@@ -4669,7 +5026,7 @@ v1Router.post("/contact", (req, res) => {
       return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
     }
 
-    const ticketNumber = `TKT-${Math.floor(10000 + Math.random() * 90000)}`;
+    const ticketNumber = `TKT-${crypto.randomInt(10000, 100000)}`;
     const ticket = {
       id: `tkt_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
       ticketNumber,
@@ -4695,6 +5052,13 @@ v1Router.post("/contact", (req, res) => {
   } catch {
     return res.status(500).json({ error: "خطا در ثبت پیام پشتیبانی" });
   }
+});
+
+v1Router.get("/admin/suppliers/sourced", (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "دسترسی غیرمجاز" });
+  }
+  return res.json({ success: true, items: SOURCED_SUPPLIERS_DATA });
 });
 
 v1Router.get("/admin/tickets", (req, res) => {
@@ -5196,7 +5560,7 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
     });
   } catch (err: any) {
     console.error("[Podcast:Generate] TTS Error:", err);
-    return res.status(500).json({ error: err?.message || "خطا در ساخت فایل صوتی پادکست." });
+    return res.status(500).json({ error: "خطا در ساخت فایل صوتی پادکست." });
   }
 });
 

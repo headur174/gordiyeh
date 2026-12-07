@@ -14,8 +14,8 @@ import {
   ArrowUp,
   ArrowDown,
   FileCode2,
-  Accessibility,
 } from 'lucide-react';
+import { A11yBlindIcon } from '../storefront/A11yBlindIcon';
 import {
   CustomStorefrontSection,
   SiteConfig,
@@ -525,7 +525,7 @@ export const WpSectionCodeStudio: React.FC = () => {
 
             {/* Blind-Friendly & Screen Reader Status Box */}
             <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-4 flex items-start gap-3 text-xs">
-              <Accessibility className="w-5 h-5 text-[var(--accent-text)] shrink-0 mt-0.5" />
+              <A11yBlindIcon className="w-5 h-5 text-[var(--accent-text)] shrink-0 mt-0.5" strokeWidth={1.85} />
               <div className="space-y-1">
                 <div className="font-bold text-[var(--text-main)]">
                   وضعیت دسترس‌پذیری ویژه نابینایان و کم‌بینایان در ویترین (فعال)

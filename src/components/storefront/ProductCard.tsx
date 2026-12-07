@@ -64,16 +64,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             e.preventDefault();
             handleSelect(product);
           }}
-          className="relative w-full sm:w-44 h-44 rounded-xl overflow-hidden shrink-0 cursor-pointer block"
+          className="w-full sm:w-52 shrink-0 cursor-pointer block"
         >
           <GordiyehCoverFrame
             imageUrl={product.image}
             alt={product.title}
-            variant="minimal"
+            variant="editorial"
             themePreset="emerald-studio"
             compact
             showTitleOverlay={false}
-            aspectClassName="w-full h-full"
+            objectFit="cover"
+            aspectClassName="aspect-[4/3]"
             className="rounded-xl"
             imageClassName="group-hover:scale-105 transition-transform duration-300"
           />
@@ -175,41 +176,42 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div className="group bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] rounded-2xl p-3.5 shadow-sm hover:shadow-[var(--shadow-glow)] hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between h-full">
       <div>
-        {/* 1. Branded Signature Photo Stage */}
-        <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[var(--bg-card)] mb-3">
+        {/* 1. Branded Signature Photo Stage (full-bleed 4:3 with open gallery frame) */}
+        <div className="relative mb-3">
           <a
             href={productUrl}
             onClick={(e) => {
               e.preventDefault();
               handleSelect(product);
             }}
-            className="block w-full h-full cursor-pointer"
+            className="block w-full cursor-pointer"
           >
             <GordiyehCoverFrame
               imageUrl={product.image}
               alt={product.title}
-              variant="minimal"
+              variant="editorial"
               themePreset="emerald-studio"
               compact
               showTitleOverlay={false}
-              aspectClassName="aspect-square"
-              className="rounded-xl w-full h-full"
+              objectFit="cover"
+              aspectClassName="aspect-[4/3]"
+              className="rounded-xl"
               imageClassName="group-hover:scale-105 transition-transform duration-300"
             />
           </a>
 
           {discountPercent > 0 ? (
-            <span className="absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-bold tabular-nums shadow-sm pointer-events-none">
+            <span className="absolute bottom-4 right-4 z-20 px-2.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-bold tabular-nums shadow-sm pointer-events-none">
               {discountPercent}٪ تخفیف
             </span>
           ) : isExpress ? (
-            <span className="absolute bottom-3 right-3 z-20 px-2.5 py-0.5 rounded-full bg-[var(--bg-glass)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-sm pointer-events-none">
+            <span className="absolute bottom-4 right-4 z-20 px-2.5 py-0.5 rounded-full bg-[var(--bg-glass)] border border-[var(--border-color)] text-[var(--text-main)] text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-sm pointer-events-none">
               <Truck className="w-3 h-3 text-[var(--accent-text)]" aria-hidden="true" />
               <span>ارسال سریع</span>
             </span>
           ) : null}
 
-          <div className="absolute top-3.5 left-3.5 z-20 flex flex-col gap-1.5">
+          <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
             <button
               type="button"
               onClick={() => handleSelect(product)}

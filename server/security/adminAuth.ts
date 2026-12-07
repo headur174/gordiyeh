@@ -230,7 +230,7 @@ function hasInvalidCredentials(req: Request): boolean {
 function setSessionCookie(res: Response): void {
   res.cookie(SESSION_COOKIE, signSession(Date.now() + SESSION_TTL_MS), {
     httpOnly: true,
-    sameSite: isProduction() ? "none" : "lax",
+    sameSite: "strict",
     secure: isProduction(),
     path: "/",
     maxAge: SESSION_TTL_MS,
@@ -240,7 +240,7 @@ function setSessionCookie(res: Response): void {
 export function clearAdminSession(res: Response): void {
   res.clearCookie(SESSION_COOKIE, {
     httpOnly: true,
-    sameSite: isProduction() ? "none" : "lax",
+    sameSite: "strict",
     secure: isProduction(),
     path: "/",
   });

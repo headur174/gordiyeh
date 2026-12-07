@@ -1937,32 +1937,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     >
                       <div>
                         {/* Featured Cover Frame (امضای ظریف گُردیه روی تصویر مقاله) */}
-                        <div className="p-2 pb-0">
-                          <GordiyehCoverFrame
-                            imageUrl={post.coverImage || fallbackCover}
-                            alt={post.title}
-                            category={post.category}
-                            title={post.title}
-                            enabled={post.coverFrameEnabled ?? true}
-                            variant={post.coverFrameVariant || 'editorial'}
-                            themePreset={post.coverThemePreset || 'emerald-studio'}
-                            compact
-                            showTitleOverlay={false}
-                            aspectClassName="aspect-[16/9]"
-                            className="rounded-xl"
-                          >
-                            {(post.podcastAudioUrl || post.podcastConfig) && (
-                              <span className="pointer-events-none absolute bottom-3 right-3.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0E1E17]/80 backdrop-blur-sm text-[#F7F3EA] text-[10px] font-bold">
-                                <Headphones className="w-3 h-3 text-[#6EE7B7]" aria-hidden="true" />
-                                <span>پادکست</span>
-                              </span>
-                            )}
-                            <span className="pointer-events-none absolute top-3 left-3.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[10px] font-medium tabular-nums">
-                              <Clock className="w-3 h-3" aria-hidden="true" />
-                              <span>{post.readingTimeMinutes || 4} دقیقه</span>
+                        <GordiyehCoverFrame
+                          imageUrl={post.coverImage || fallbackCover}
+                          alt={post.title}
+                          category={post.category}
+                          title={post.title}
+                          enabled={post.coverFrameEnabled ?? true}
+                          variant={post.coverFrameVariant || 'editorial'}
+                          themePreset={post.coverThemePreset || 'emerald-studio'}
+                          compact
+                          showTitleOverlay={false}
+                          aspectClassName="aspect-[16/9]"
+                          className="rounded-none"
+                        >
+                          {(post.podcastAudioUrl || post.podcastConfig) && (
+                            <span className="pointer-events-none absolute bottom-4 right-4 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0E1E17]/80 backdrop-blur-sm text-[#F7F3EA] text-[10px] font-bold">
+                              <Headphones className="w-3 h-3 text-[#6EE7B7]" aria-hidden="true" />
+                              <span>پادکست</span>
                             </span>
-                          </GordiyehCoverFrame>
-                        </div>
+                          )}
+                          <span className="pointer-events-none absolute top-4 left-4 z-20 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[10px] font-medium tabular-nums">
+                            <Clock className="w-3 h-3" aria-hidden="true" />
+                            <span>{post.readingTimeMinutes || 4} دقیقه</span>
+                          </span>
+                        </GordiyehCoverFrame>
 
                         <div className="p-5 pb-3 space-y-2">
                           <h3 className="text-sm font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors line-clamp-2 leading-[1.7]">
@@ -2089,25 +2087,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 return (
                   <div
                     key={pillar.num}
-                    className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-5 flex flex-col justify-between gap-4 shadow-sm transition-all"
+                    className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-5 flex flex-col items-center justify-between gap-4 text-center shadow-sm transition-all"
                   >
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/35 flex items-center justify-center text-[var(--accent-text)] shrink-0">
-                          <IconComp className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
-                        </div>
-                        <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                          {pillar.tag}
-                        </span>
+                    <div className="w-full flex flex-col items-center justify-center gap-2 pb-3 border-b border-[var(--border-color)]">
+                      <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/35 flex items-center justify-center text-[var(--accent-text)] shrink-0">
+                        <IconComp className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
                       </div>
-                      <span className="text-xs font-bold text-[var(--accent-text)]/65 tabular-nums">
-                        {pillar.num}
-                      </span>
+                      <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                        <span className="font-bold text-[var(--accent-text)]/70 tabular-nums">
+                          {pillar.num}.
+                        </span>
+                        <span>{pillar.tag}</span>
+                      </div>
                     </div>
 
-                    <div className="space-y-1.5 text-right">
-                      <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6]">{pillar.title}</h3>
-                      <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
+                    <div className="space-y-1.5 text-center">
+                      <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6] text-center">{pillar.title}</h3>
+                      <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
                         {pillar.desc}
                       </p>
                     </div>
@@ -2595,11 +2591,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
-                <div className="text-right">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors">
+                <div className="text-center">
+                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors text-center">
                     خرید امن و مطمئن
                   </div>
-                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5 text-center">
                     حفظ حریم خصوصی و مدیریت داده‌ها
                   </div>
                 </div>
@@ -2619,7 +2615,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 }}
                 title="مشاهده برگه مجوزها و نمادهای اعتماد (اینماد و زرین‌پال)"
                 aria-label="مجوزها و نمادهای اعتماد گُردیه"
-                className="flex items-center justify-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)]/70 hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
+                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)]/70 hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
                 <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                   <Award className="w-[18px] h-[18px]" />
@@ -2640,12 +2636,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 rel="noopener noreferrer"
                 title="درگاه پرداخت الکترونیک شاپرک"
                 aria-label="درگاه شاپرک"
-                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
+                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
                 <div className="w-9 h-9 rounded-xl bg-sky-500/12 border border-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-[18px] h-[18px]" />
                 </div>
-                <div className="min-w-0 text-right">
+                <div className="min-w-0 text-center">
                   <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
                     درگاه شاپرک
                   </div>
@@ -2661,12 +2657,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 rel="noopener noreferrer"
                 title="شبکه پرداخت شتاب بانکی"
                 aria-label="شتاب"
-                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
+                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
                 <div className="w-9 h-9 rounded-xl bg-indigo-500/12 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                   <CreditCard className="w-[18px] h-[18px]" />
                 </div>
-                <div className="min-w-0 text-right">
+                <div className="min-w-0 text-center">
                   <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
                     شبکه شتاب
                   </div>
@@ -2684,12 +2680,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 }}
                 title="شرایط پرداخت کارت‌به‌کارت امن گُردیه"
                 aria-label="کارت‌به‌کارت امن"
-                className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
+                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
               >
                 <div className="w-9 h-9 rounded-xl bg-emerald-500/12 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Landmark className="w-[18px] h-[18px]" />
                 </div>
-                <div className="min-w-0 text-right">
+                <div className="min-w-0 text-center">
                   <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
                     کارت‌به‌کارت امن
                   </div>

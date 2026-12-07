@@ -16,115 +16,77 @@ export interface CoverThemePresetDefinition {
   description: string;
   swatchPrimary: string;
   swatchAccent: string;
-  frameStrokeHex: string;
-  frameStrokeRgba: string;
-  ambientLineRgba: string;
-  sealBgRgba: string;
-  sealBorderRgba: string;
-  sealTextHex: string;
-  wordmarkHex: string;
-  borderHex: string;
-  borderRgba: string;
-  bracketHex: string;
-  bracketRgba: string;
-  badgeBgHex: string;
-  badgeBgRgba: string;
-  badgeTextHex: string;
-  surfaceRgba: string;
+  /** Primary inset frame stroke color on editorial photography */
+  photoLineRgba: string;
+  /** Secondary subtle inner accent color */
+  photoInnerLineRgba: string;
+  /** Text color for top-right wordmark on photography */
+  photoTextHex: string;
+  /** Subtle top-right & bottom-left corner atmospheric scrim for clean readability */
+  photoCornerScrimRgba: string;
+  /** Primary inset frame stroke color on light/studio product backgrounds */
+  studioLineRgba: string;
+  /** Text color used on light/studio product backgrounds */
+  studioTextHex: string;
+  /** Crisp vertical architectural jewel accent bar */
   accentBarHex: string;
 }
 
 export const COVER_THEME_PRESETS: CoverThemePresetDefinition[] = [
   {
     id: 'emerald-studio',
-    name: 'سبز جنگلی و برنجی گُردیه',
-    description: 'زوایای معماری گُردیه با خط مویی زمردی، جزئیات برنجی و مُهر طاق ایرانی خوانا روی هر پس‌زمینه',
+    name: 'سبز گُردیه و برنجی',
+    description: 'قاب گالری باز گُردیه با امضای بالایی، نشان زمردین پایین و خط ظریف برنجی',
     swatchPrimary: '#1E4635',
     swatchAccent: '#C9A75A',
-    frameStrokeHex: '#1E4635',
-    frameStrokeRgba: 'rgba(30, 70, 53, 0.72)',
-    ambientLineRgba: 'rgba(30, 70, 53, 0.18)',
-    sealBgRgba: 'rgba(247, 243, 234, 0.90)',
-    sealBorderRgba: 'rgba(30, 70, 53, 0.28)',
-    sealTextHex: '#182B22',
-    wordmarkHex: '#182B22',
-    borderHex: '#2D6A4F',
-    borderRgba: 'rgba(45, 106, 79, 0.45)',
-    bracketHex: '#C9A75A',
-    bracketRgba: 'rgba(201, 167, 90, 0.80)',
-    badgeBgHex: '#1E4635',
-    badgeBgRgba: 'rgba(30, 70, 53, 0.92)',
-    badgeTextHex: '#F7F3EA',
-    surfaceRgba: 'rgba(12, 26, 20, 0.88)',
-    accentBarHex: '#C9A75A',
+    photoLineRgba: 'rgba(216, 183, 104, 0.72)',
+    photoInnerLineRgba: 'rgba(110, 231, 183, 0.42)',
+    photoTextHex: '#F7F3EA',
+    photoCornerScrimRgba: 'rgba(9, 20, 14, 0.48)',
+    studioLineRgba: 'rgba(30, 70, 53, 0.34)',
+    studioTextHex: '#183528',
+    accentBarHex: '#D8B768',
   },
   {
     id: 'botanical-dark',
-    name: 'شب جنگل و زمرد',
-    description: 'مُهر شیشه‌ای تیره با حاشیه زمرد روشن؛ مناسب عکس‌های تاریک، شبانه و بررسی‌های فنی',
+    name: 'زمرد روشن و شب',
+    description: 'قاب گالری زمردی درخشان برای عکس‌های شب، گجت‌های تیره و بررسی‌های فنی',
     swatchPrimary: '#0E1D16',
     swatchAccent: '#34D399',
-    frameStrokeHex: '#34D399',
-    frameStrokeRgba: 'rgba(52, 211, 153, 0.68)',
-    ambientLineRgba: 'rgba(52, 211, 153, 0.16)',
-    sealBgRgba: 'rgba(13, 28, 21, 0.84)',
-    sealBorderRgba: 'rgba(110, 231, 183, 0.36)',
-    sealTextHex: '#F2EFE7',
-    wordmarkHex: '#F2EFE7',
-    borderHex: '#34D399',
-    borderRgba: 'rgba(52, 211, 153, 0.42)',
-    bracketHex: '#D8B768',
-    bracketRgba: 'rgba(216, 183, 104, 0.72)',
-    badgeBgHex: '#1F7A54',
-    badgeBgRgba: 'rgba(31, 122, 84, 0.92)',
-    badgeTextHex: '#F7F3EA',
-    surfaceRgba: 'rgba(14, 29, 22, 0.88)',
+    photoLineRgba: 'rgba(110, 231, 183, 0.68)',
+    photoInnerLineRgba: 'rgba(52, 211, 153, 0.36)',
+    photoTextHex: '#ECFDF5',
+    photoCornerScrimRgba: 'rgba(8, 18, 13, 0.54)',
+    studioLineRgba: 'rgba(21, 94, 66, 0.38)',
+    studioTextHex: '#123828',
     accentBarHex: '#34D399',
   },
   {
     id: 'cream-parchment',
-    name: 'کاغذ کرم تحریریه',
-    description: 'قاب گوشه‌دار کرم روشن (#EFE8D8) با ظرافت مجله‌ای برای تصاویر پرکنتراست و عریض',
+    name: 'عاجی مینیمال مجله',
+    description: 'ظرافت عاجی آرام مخصوص مقاله‌های تحریریه و عکس‌های فضای روشن',
     swatchPrimary: '#EFE8D8',
     swatchAccent: '#1E4635',
-    frameStrokeHex: '#EFE8D8',
-    frameStrokeRgba: 'rgba(239, 232, 216, 0.78)',
-    ambientLineRgba: 'rgba(239, 232, 216, 0.22)',
-    sealBgRgba: 'rgba(247, 243, 234, 0.94)',
-    sealBorderRgba: 'rgba(24, 43, 34, 0.24)',
-    sealTextHex: '#182B22',
-    wordmarkHex: '#F7F3EA',
-    borderHex: '#EFE8D8',
-    borderRgba: 'rgba(239, 232, 216, 0.62)',
-    bracketHex: '#C9A75A',
-    bracketRgba: 'rgba(201, 167, 90, 0.78)',
-    badgeBgHex: '#F7F3EA',
-    badgeBgRgba: 'rgba(247, 243, 234, 0.94)',
-    badgeTextHex: '#182B22',
-    surfaceRgba: 'rgba(18, 32, 25, 0.84)',
+    photoLineRgba: 'rgba(247, 243, 234, 0.72)',
+    photoInnerLineRgba: 'rgba(201, 167, 90, 0.42)',
+    photoTextHex: '#F7F3EA',
+    photoCornerScrimRgba: 'rgba(12, 22, 17, 0.44)',
+    studioLineRgba: 'rgba(74, 88, 79, 0.32)',
+    studioTextHex: '#1E2D25',
     accentBarHex: '#EFE8D8',
   },
   {
     id: 'botanical-gold',
-    name: 'برنجی و عتیق ویژه',
-    description: 'زوایای طلایی برنجی (#D8B768) و مُهر تیره برای محصولات منتخب و مقالات شاخص',
+    name: 'طلایی برنجی گالری',
+    description: 'قاب طلایی برنجی مجلسی برای محصولات ویژه و راهنماهای شاخص',
     swatchPrimary: '#182B22',
     swatchAccent: '#D8B768',
-    frameStrokeHex: '#D8B768',
-    frameStrokeRgba: 'rgba(216, 183, 104, 0.76)',
-    ambientLineRgba: 'rgba(216, 183, 104, 0.18)',
-    sealBgRgba: 'rgba(18, 36, 27, 0.86)',
-    sealBorderRgba: 'rgba(216, 183, 104, 0.45)',
-    sealTextHex: '#F7E9C4',
-    wordmarkHex: '#F7E9C4',
-    borderHex: '#D8B768',
-    borderRgba: 'rgba(216, 183, 104, 0.60)',
-    bracketHex: '#F5DFA0',
-    bracketRgba: 'rgba(245, 223, 160, 0.82)',
-    badgeBgHex: '#182B22',
-    badgeBgRgba: 'rgba(24, 43, 34, 0.92)',
-    badgeTextHex: '#F5DFA0',
-    surfaceRgba: 'rgba(15, 29, 22, 0.88)',
+    photoLineRgba: 'rgba(226, 195, 122, 0.78)',
+    photoInnerLineRgba: 'rgba(226, 195, 122, 0.38)',
+    photoTextHex: '#F8EED3',
+    photoCornerScrimRgba: 'rgba(10, 18, 14, 0.50)',
+    studioLineRgba: 'rgba(161, 125, 48, 0.40)',
+    studioTextHex: '#5C4313',
     accentBarHex: '#D8B768',
   },
 ];
@@ -136,39 +98,39 @@ export function resolveCoverThemePreset(preset?: CoverThemePreset): CoverThemePr
 export const COVER_FRAME_STYLES: CoverStyleDefinition[] = [
   {
     id: 'editorial',
-    name: 'قاب گالری طاق گُردیه',
+    name: 'گالری باز گُردیه',
     badge: 'اصلی',
-    description: 'زوایای معماری گُردیه با خط برنجی ظریف و مُهر طاق ایرانی بالا؛ تمیز روی هر تصویر',
+    description: 'خط قاب گشوده با امضای گُردیه در بالا راست و نشان اصالت در پایین چپ',
   },
   {
     id: 'minimal',
-    name: 'مُهر مینیمال محصول',
+    name: 'استودیوی خالص محصول',
     badge: 'محصولات',
-    description: 'گوشه‌های باز ظریف و مُهر کوچک گُردیه بدون مزاحمت برای پس‌زمینه سفید و عکس کالا',
+    description: 'نمایش تمام‌قد شفاف کالا با امضای ظریف برند و کمترین حاشیه مزاحم',
   },
   {
     id: 'spotlight',
-    name: 'تیتر تحریریه پایین',
+    name: 'تحریریه با تیتر پایین',
     badge: 'مقاله',
-    description: 'قاب گالری گُردیه + تایپوگرافی استاندارد وزیرمتن با گرادیان نرم پایین عکس',
+    description: 'قاب گالری همراه با گرادیان نرم پایین و تیتر خوانای وزیرمتن',
   },
   {
     id: 'emerald-badge',
-    name: 'قاب دوبل معماری',
+    name: 'زاویه‌گیر مهندسی گالری',
     badge: 'شاخص',
-    description: 'خطوط دوبل زمردی و برنجی در چهار گوشه تصویر با مُهر هویت گُردیه',
+    description: 'قاب گشوده همراه با پخ‌های ظریف زاویه‌دار در گوشه‌های متقارن',
   },
   {
     id: 'split-banner',
-    name: 'دوستونی تحریریه',
+    name: 'دوستونی مجله',
     badge: 'مجله',
-    description: 'ستون متن تحریریه در سمت راست و تصویر با قاب اختصاصی گُردیه در سمت چپ',
+    description: 'پنل تایپوگرافی تحریریه در سمت راست و تصویر تمیز در سمت چپ',
   },
   {
     id: 'reference-clean',
-    name: 'ویترین مرجع تمیز',
-    badge: 'سایت مرجع',
-    description: 'کادر محصول وسط‌چین روی پس‌زمینه محو طبیعی همراه با قاب گالری گُردیه',
+    name: 'ویترین استودیویی',
+    badge: 'ویترین',
+    description: 'کارت معلق محصول روی پس‌زمینه محو طبیعی همراه با قاب و امضا',
   },
 ];
 
@@ -222,8 +184,12 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
       ? showTitleOverlay
       : !compact && (variant === 'spotlight' || variant === 'split-banner');
 
+  const isStudioLight = variant === 'minimal' || objectFit === 'contain';
+  const strokeColor = isStudioLight ? theme.studioLineRgba : theme.photoLineRgba;
+  const wordmarkColor = isStudioLight ? theme.studioTextHex : theme.photoTextHex;
+
   const fitClass = objectFit === 'contain' ? 'object-contain p-3 sm:p-5' : 'object-cover';
-  const sizeClass = aspectClassName ? 'w-full h-full' : 'w-full h-auto';
+  const sizeClass = aspectClassName ? 'w-full h-full block' : 'w-full h-auto block';
 
   if (!enabled) {
     return (
@@ -243,168 +209,180 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
   }
 
   /**
-   * Original Gordiyeh Architectural Gallery Frame:
-   * - Open mitered L-corner finials with subtle antique-brass secondary accent
-   * - Feather-light ambient inner line (1px low opacity) so subjects breathe naturally
-   * - Single unified miniature Iranian Arch Seal (Emblem + crisp Vazirmatn wordmark)
-   *   on an adaptive frosted plate with crisp contrast on white cutouts AND dark photos.
+   * Signature Open Gallery Frame (Gordiyeh Original):
+   * - Two crisp rounded L-frame arcs meeting cleanly at top-left and bottom-right corners,
+   *   gradually opening to leave negative-space breathing room for:
+   *   1) Top-Right: Crisp `Vazirmatn` wordmark "گُردیه" + delicate gold vertical accent rule.
+   *   2) Bottom-Left: Unboxed Gordiyeh botanical emblem.
+   * - Zero heavy pill containers, zero closed wireframe cages, zero blurred dark blobs.
    */
-  const renderArchitecturalGalleryOverlay = (extraInset = false) => {
-    if (!showDecorations && !showWatermark) return null;
+  const renderSignatureGalleryOverlay = () => {
+    const showArcFrame = showDecorations && variant !== 'minimal';
+    const shouldRenderSignature = showWatermark && !(compact && variant === 'minimal');
 
-    const insetCls = compact
-      ? 'inset-[7px] sm:inset-[9px]'
-      : extraInset
-      ? 'inset-[12px] sm:inset-[18px]'
-      : 'inset-[10px] sm:inset-[14px]';
+    if (!showArcFrame && !shouldRenderSignature) return null;
 
-    const armLen = compact ? '16px' : '24px';
-    const cornerRadius = compact ? '8px' : '11px';
-    const isDouble = variant === 'emerald-badge' && !compact;
+    const insetClass = compact ? 'inset-2' : 'inset-3 sm:inset-3.5';
+    const topRightGap = compact ? '4.75rem' : '6.25rem';
+    const topRightSideGap = compact ? '2.1rem' : '2.75rem';
+    const bottomLeftGap = compact ? '2.5rem' : '3.35rem';
+    const bottomLeftSideGap = compact ? '2.35rem' : '3.15rem';
+    const radiusPx = compact ? 10 : 14;
 
     return (
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute ${insetCls} z-10 select-none font-['Vazirmatn',sans-serif]`}
-      >
-        {/* Subtle ambient 1px boundary on non-minimal variants */}
-        {showDecorations && variant !== 'minimal' && (
-          <div
-            className="absolute inset-[2px]"
-            style={{
-              borderRadius: cornerRadius,
-              border: `1px solid ${theme.ambientLineRgba}`,
-            }}
-          />
-        )}
-
-        {/* Four open architectural gallery corner brackets */}
-        {showDecorations && (
+      <>
+        {/* Measured corner readability scrims on photography (never muddy) */}
+        {shouldRenderSignature && !isStudioLight && (
           <>
-            {/* Top-Right Corner */}
-            <span
-              className="absolute top-0 right-0"
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 right-0 w-44 h-20 z-[7]"
               style={{
-                width: armLen,
-                height: armLen,
-                borderTop: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderRight: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderTopRightRadius: cornerRadius,
+                background: `radial-gradient(ellipse at top right, ${theme.photoCornerScrimRgba} 0%, transparent 72%)`,
               }}
             />
-            {/* Top-Left Corner */}
-            <span
-              className="absolute top-0 left-0"
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 w-28 h-24 z-[7]"
               style={{
-                width: armLen,
-                height: armLen,
-                borderTop: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderLeft: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderTopLeftRadius: cornerRadius,
+                background: `radial-gradient(ellipse at bottom left, ${theme.photoCornerScrimRgba} 0%, transparent 70%)`,
               }}
             />
-            {/* Bottom-Right Corner */}
-            <span
-              className="absolute bottom-0 right-0"
-              style={{
-                width: armLen,
-                height: armLen,
-                borderBottom: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderRight: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderBottomRightRadius: cornerRadius,
-              }}
-            />
-            {/* Bottom-Left Corner */}
-            <span
-              className="absolute bottom-0 left-0"
-              style={{
-                width: armLen,
-                height: armLen,
-                borderBottom: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderLeft: `1.75px solid ${theme.frameStrokeRgba}`,
-                borderBottomLeftRadius: cornerRadius,
-              }}
-            />
-
-            {/* Brass/gold delicate miter diamond accents on diagonal corners */}
-            {!compact && (
-              <>
-                <span
-                  className="absolute -top-[3px] -left-[3px] w-[5px] h-[5px] rotate-45"
-                  style={{ backgroundColor: theme.bracketHex }}
-                />
-                <span
-                  className="absolute -bottom-[3px] -right-[3px] w-[5px] h-[5px] rotate-45"
-                  style={{ backgroundColor: theme.bracketHex }}
-                />
-              </>
-            )}
-
-            {/* Double architectural inlay corners for emerald-badge */}
-            {isDouble && (
-              <>
-                <span
-                  className="absolute top-[5px] right-[5px] w-3.5 h-3.5 rounded-tr-[7px]"
-                  style={{
-                    borderTop: `1px solid ${theme.bracketRgba}`,
-                    borderRight: `1px solid ${theme.bracketRgba}`,
-                  }}
-                />
-                <span
-                  className="absolute bottom-[5px] left-[5px] w-3.5 h-3.5 rounded-bl-[7px]"
-                  style={{
-                    borderBottom: `1px solid ${theme.bracketRgba}`,
-                    borderLeft: `1px solid ${theme.bracketRgba}`,
-                  }}
-                />
-              </>
-            )}
           </>
         )}
 
-        {/* Original Gordiyeh Arch Medallion Seal (Top-Right inside corner) */}
-        {showWatermark && (
-          <div
-            dir="rtl"
-            className={`absolute ${
-              compact ? 'top-1.5 right-1.5 px-2 py-0.5 gap-1.5' : 'top-2.5 right-2.5 px-2.5 py-1 gap-2'
-            } rounded-xl backdrop-blur-md flex items-center shadow-xs`}
-            style={{
-              backgroundColor: theme.sealBgRgba,
-              border: `1px solid ${theme.sealBorderRgba}`,
-            }}
-          >
-            {/* Miniature Iranian Arch Emblem Cradle */}
-            <span
-              className={`${
-                compact ? 'w-4 h-[18px]' : 'w-5 h-[22px]'
-              } rounded-t-full rounded-b-[3px] flex items-end justify-center overflow-hidden shrink-0`}
+        {/* Open Gallery Frame Arcs (Top-Left Arc + Bottom-Right Arc with clean fade-outs) */}
+        {showArcFrame && (
+          <div aria-hidden="true" className={`pointer-events-none absolute ${insetClass} z-[8]`}>
+            {/* Top hairline fading before top-right wordmark */}
+            <div
+              className="absolute top-0 left-0 h-[1.5px]"
               style={{
-                background: 'linear-gradient(180deg, rgba(45,106,79,0.16) 0%, rgba(30,70,53,0.08) 100%)',
-                border: `1px solid ${theme.sealBorderRgba}`,
+                left: `${radiusPx}px`,
+                right: shouldRenderSignature ? topRightGap : `${radiusPx}px`,
+                background: `linear-gradient(to left, transparent 0%, ${strokeColor} 18%, ${strokeColor} 100%)`,
               }}
-            >
-              <img
-                src="/assets/gordiyeh-logo-emblem.webp?v=7"
-                alt="گُردیه"
-                className="w-[88%] h-[88%] object-contain"
-              />
-            </span>
+            />
+            {/* Top-left rounded joint */}
+            <div
+              className="absolute top-0 left-0"
+              style={{
+                width: `${radiusPx}px`,
+                height: `${radiusPx}px`,
+                borderTop: `1.5px solid ${strokeColor}`,
+                borderLeft: `1.5px solid ${strokeColor}`,
+                borderTopLeftRadius: `${radiusPx}px`,
+              }}
+            />
+            {/* Left hairline fading above bottom-left emblem */}
+            <div
+              className="absolute left-0 w-[1.5px]"
+              style={{
+                top: `${radiusPx}px`,
+                bottom: shouldRenderSignature ? bottomLeftSideGap : `${radiusPx}px`,
+                background: `linear-gradient(to top, transparent 0%, ${strokeColor} 20%, ${strokeColor} 100%)`,
+              }}
+            />
 
-            {/* Crisp Brand Wordmark */}
-            {watermarkText && (
-              <span
-                className={`${
-                  compact ? 'text-[10.5px] font-bold' : 'text-xs font-bold'
-                } leading-none tracking-tight whitespace-nowrap`}
-                style={{ color: theme.sealTextHex }}
-              >
-                {watermarkText}
-              </span>
+            {/* Bottom hairline fading before bottom-left emblem */}
+            <div
+              className="absolute bottom-0 h-[1.5px]"
+              style={{
+                right: `${radiusPx}px`,
+                left: shouldRenderSignature ? bottomLeftGap : `${radiusPx}px`,
+                background: `linear-gradient(to right, transparent 0%, ${strokeColor} 20%, ${strokeColor} 100%)`,
+              }}
+            />
+            {/* Bottom-right rounded joint */}
+            <div
+              className="absolute bottom-0 right-0"
+              style={{
+                width: `${radiusPx}px`,
+                height: `${radiusPx}px`,
+                borderBottom: `1.5px solid ${strokeColor}`,
+                borderRight: `1.5px solid ${strokeColor}`,
+                borderBottomRightRadius: `${radiusPx}px`,
+              }}
+            />
+            {/* Right hairline fading below top-right wordmark */}
+            <div
+              className="absolute right-0 w-[1.5px]"
+              style={{
+                bottom: `${radiusPx}px`,
+                top: shouldRenderSignature ? topRightSideGap : `${radiusPx}px`,
+                background: `linear-gradient(to bottom, transparent 0%, ${strokeColor} 20%, ${strokeColor} 100%)`,
+              }}
+            />
+
+            {/* Subtle architectural brass micro-ticks on symmetric corners for emerald-badge */}
+            {variant === 'emerald-badge' && (
+              <>
+                <span
+                  className="absolute top-1.5 left-1.5 w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: theme.accentBarHex }}
+                />
+                <span
+                  className="absolute bottom-1.5 right-1.5 w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: theme.accentBarHex }}
+                />
+              </>
             )}
           </div>
         )}
-      </div>
+
+        {/* Top-Right Signature Anchor: Clean Vazirmatn Wordmark + Accent Rule */}
+        {shouldRenderSignature && watermarkText && (
+          <div
+            aria-hidden="true"
+            dir="rtl"
+            className={`pointer-events-none absolute z-10 flex items-center select-none font-['Vazirmatn',sans-serif] ${
+              compact ? 'top-[5px] right-2.5 gap-1.5' : 'top-2 sm:top-2.5 right-3.5 sm:right-4 gap-2'
+            }`}
+          >
+            {showDecorations && (
+              <span
+                className={`${compact ? 'w-[2px] h-3' : 'w-[2.5px] h-4'} rounded-full shrink-0`}
+                style={{ backgroundColor: theme.accentBarHex }}
+              />
+            )}
+            <span
+              className={`${
+                compact ? 'text-[11px]' : 'text-[13px] sm:text-sm'
+              } font-extrabold tracking-tight leading-none whitespace-nowrap`}
+              style={{
+                color: wordmarkColor,
+                textShadow: isStudioLight
+                  ? '0 1px 4px rgba(255,255,255,0.92)'
+                  : '0 1px 8px rgba(0,0,0,0.8)',
+              }}
+            >
+              {watermarkText}
+            </span>
+          </div>
+        )}
+
+        {/* Bottom-Left Signature Anchor: Unboxed Gordiyeh Botanical Emblem */}
+        {shouldRenderSignature && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 select-none flex items-center justify-center ${
+              compact ? 'bottom-1.5 left-2' : 'bottom-2 sm:bottom-2.5 left-2.5 sm:left-3'
+            }`}
+          >
+            <img
+              src="/assets/gordiyeh-logo-emblem.webp?v=7"
+              alt="گُردیه"
+              className={`${
+                compact ? 'h-5' : 'h-6 sm:h-7'
+              } w-auto object-contain shrink-0 ${
+                isStudioLight
+                  ? 'drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                  : 'drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+              }`}
+            />
+          </div>
+        )}
+      </>
     );
   };
 
@@ -413,16 +391,16 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
     return (
       <div
         dir="rtl"
-        className={`relative overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[#122019] grid grid-cols-12 font-['Vazirmatn',sans-serif] ${aspectClassName} ${className}`}
+        className={`relative overflow-hidden rounded-2xl bg-[#122019] grid grid-cols-12 font-['Vazirmatn',sans-serif] ${aspectClassName} ${className}`}
       >
-        <div className="col-span-5 relative flex flex-col justify-between p-4 sm:p-7 bg-gradient-to-b from-[#162B21] via-[#111E18] to-[#0B1510] text-[#F7F3EA]">
+        <div className="col-span-5 relative flex flex-col justify-between p-4 sm:p-7 bg-gradient-to-b from-[#162B21] via-[#111E18] to-[#0B1510] text-[#F7F3EA] border-l border-white/10">
           <div className="relative z-10 flex items-center justify-between gap-2">
             {showWatermark && (
               <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold tracking-tight text-[#F7F3EA]">
                 <img
                   src="/assets/gordiyeh-logo-emblem.webp?v=7"
                   alt="گُردیه"
-                  className="w-5 h-5 object-contain"
+                  className="h-5 w-auto object-contain"
                 />
                 <span>{watermarkText}</span>
               </span>
@@ -437,8 +415,8 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
           <div className="relative z-10 space-y-2.5 my-auto py-2">
             {showDecorations && (
               <div
-                className="w-10 h-[2.5px] rounded-full"
-                style={{ backgroundColor: theme.bracketHex }}
+                className="w-8 h-[2px] opacity-85 rounded-full"
+                style={{ backgroundColor: theme.accentBarHex }}
               />
             )}
             {title && (
@@ -453,9 +431,8 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
             )}
           </div>
 
-          <div className="relative z-10 flex items-center justify-between text-[10px] text-[#A7D7C0]/80">
-            <span>GORDIYEH.IR</span>
-            <span className="w-1.5 h-1.5 rotate-45 inline-block" style={{ backgroundColor: theme.bracketHex }} />
+          <div className="relative z-10 flex items-center justify-between text-[10px] tracking-widest text-[#A7D7C0]/75 font-mono">
+            <span>GORDIYEH</span>
           </div>
         </div>
 
@@ -467,34 +444,33 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
             onError={onImageError}
             className={`${sizeClass} ${fitClass} ${imageClassName}`}
           />
-          {renderArchitecturalGalleryOverlay(true)}
         </div>
         {children}
       </div>
     );
   }
 
-  // Reference-clean smart blurred showcase frame for product reference-site cutouts
+  // Reference-clean elevated studio showcase frame
   if (variant === 'reference-clean') {
     return (
       <div
         dir="rtl"
-        className={`relative overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[#111E18] font-['Vazirmatn',sans-serif] ${aspectClassName} ${className}`}
+        className={`relative overflow-hidden rounded-2xl bg-[#111E18] font-['Vazirmatn',sans-serif] ${aspectClassName} ${className}`}
       >
         <img
           src={imageUrl}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-40"
+          className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-45"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0F1E17]/80 via-[#152B21]/65 to-[#09120E]/88"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0F1E17]/75 via-[#152B21]/60 to-[#09120E]/85"
         />
 
-        <div className="absolute inset-x-7 sm:inset-x-12 top-8 bottom-9 sm:top-10 sm:bottom-11 flex items-center justify-center">
-          <div className="relative h-full w-full max-w-[80%] rounded-xl overflow-hidden bg-white/95 shadow-2xl flex items-center justify-center p-2.5">
+        <div className="absolute inset-x-8 sm:inset-x-12 top-9 bottom-9 flex items-center justify-center">
+          <div className="relative h-full w-full max-w-[80%] rounded-2xl overflow-hidden bg-white shadow-2xl flex items-center justify-center p-2.5">
             <img
               src={imageUrl}
               alt={alt}
@@ -505,13 +481,13 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
           </div>
         </div>
 
-        {renderArchitecturalGalleryOverlay(false)}
+        {renderSignatureGalleryOverlay()}
 
         {effectiveShowTitle && title && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 sm:px-9 pb-5 sm:pb-7 pt-10 bg-gradient-to-t from-[#09120E]/92 via-[#09120E]/50 to-transparent">
-            <div className="flex items-stretch gap-3 max-w-2xl">
-              <span
-                className="w-1 rounded-full shrink-0"
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 sm:px-8 pb-5 sm:pb-7 pt-10 bg-gradient-to-t from-[#09120E]/90 via-[#09120E]/45 to-transparent">
+            <div className="max-w-2xl space-y-1.5 pr-2">
+              <div
+                className="w-8 h-[2px] rounded-full opacity-90"
                 style={{ backgroundColor: theme.accentBarHex }}
               />
               <p className="text-sm sm:text-lg font-bold text-[#F7F3EA] line-clamp-2 leading-[1.6]">
@@ -525,7 +501,7 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
     );
   }
 
-  // Standard full-bleed variants: editorial | minimal | spotlight | emerald-badge
+  // Standard clean full-bleed variants: editorial | minimal | spotlight | emerald-badge
   return (
     <div
       dir="rtl"
@@ -542,36 +518,34 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
       {effectiveShowTitle && title && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#09120E]/88 via-[#09120E]/42 to-transparent"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#09120E]/90 via-[#09120E]/45 to-transparent z-[6]"
         />
       )}
 
-      {/* Original Gordiyeh Architectural Gallery Frame & Arch Seal */}
-      {renderArchitecturalGalleryOverlay(false)}
+      {renderSignatureGalleryOverlay()}
 
-      {/* Clean Editorial Title Typography Overlay (when explicitly enabled or spotlight mode) */}
       {effectiveShowTitle && title && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 sm:px-9 pb-5 sm:pb-7 pt-10">
-          <div className="flex items-stretch gap-3 max-w-3xl">
-            <span
-              className="w-1 rounded-full shrink-0"
-              style={{ backgroundColor: theme.accentBarHex }}
-            />
-            <div className="space-y-1 min-w-0">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 sm:px-8 pb-5 sm:pb-7 pt-10 pl-14">
+          <div className="space-y-1.5 max-w-3xl">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="w-6 h-[2px] rounded-full shrink-0"
+                style={{ backgroundColor: theme.accentBarHex }}
+              />
               {category && (
-                <span className="inline-block text-[11px] sm:text-xs font-medium text-[#D1FAE5]">
+                <span className="inline-block text-xs font-medium text-[#D1FAE5]">
                   {category}
                 </span>
               )}
-              <p className="text-sm sm:text-lg font-bold text-[#F7F3EA] line-clamp-2 leading-[1.65] drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]">
-                {title}
-              </p>
-              {subtitle && (
-                <p className="text-xs text-[#DCE6E0] line-clamp-1 leading-[1.7]">
-                  {subtitle}
-                </p>
-              )}
             </div>
+            <p className="text-base sm:text-xl font-bold text-[#F7F3EA] line-clamp-2 leading-[1.65] drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]">
+              {title}
+            </p>
+            {subtitle && (
+              <p className="text-xs sm:text-[13px] text-[#DCE6E0] line-clamp-1 leading-[1.7]">
+                {subtitle}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -581,15 +555,13 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
   );
 };
 
-/**
- * Ensures Vazirmatn font weights are loaded before rendering Canvas typography.
- */
 async function ensureCanvasVazirmatnLoaded(): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   try {
     await Promise.all([
       document.fonts.load('500 24px Vazirmatn'),
-      document.fonts.load('700 36px Vazirmatn'),
+      document.fonts.load('600 24px Vazirmatn'),
+      document.fonts.load('800 36px Vazirmatn'),
     ]);
     await document.fonts.ready;
   } catch {
@@ -742,6 +714,10 @@ export async function renderCoverDesignToBlob(
       ? showTitleOverlay
       : variant === 'spotlight' || variant === 'split-banner';
 
+  const isStudioLight = variant === 'minimal' || objectFit === 'contain';
+  const strokeColor = isStudioLight ? theme.studioLineRgba : theme.photoLineRgba;
+  const wordmarkColor = isStudioLight ? theme.studioTextHex : theme.photoTextHex;
+
   try {
     await ensureCanvasVazirmatnLoaded();
 
@@ -773,7 +749,7 @@ export async function renderCoverDesignToBlob(
         const scale = Math.min(availW / img.width, availH / img.height);
         const drawW = img.width * scale;
         const drawH = img.height * scale;
-        ctx.fillStyle = '#F7F3EA';
+        ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(dx, dy, dw, dh);
         ctx.drawImage(
           img,
@@ -801,144 +777,116 @@ export async function renderCoverDesignToBlob(
       ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     };
 
-    const drawArchitecturalGalleryOverlay = (frameX: number, frameY: number, frameW: number, frameH: number) => {
-      const inset = 28;
-      const rx = frameX + inset;
-      const ry = frameY + inset;
-      const rw = frameW - inset * 2;
-      const rh = frameH - inset * 2;
-      const arm = 54;
-      const rad = 18;
+    const drawSignatureGalleryFrame = (frameX: number, frameY: number, frameW: number, frameH: number) => {
+      const wmText = showWatermark ? watermarkText.trim() || 'گُردیه' : '';
 
-      if (showDecorations) {
-        ctx.save();
-        if (variant !== 'minimal') {
-          roundRectPath(ctx, rx + 3, ry + 3, rw - 6, rh - 6, rad);
-          ctx.strokeStyle = theme.ambientLineRgba;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
+      ctx.save();
+      if (showWatermark && !isStudioLight) {
+        // Subtle radial corner scrims behind top-right wordmark & bottom-left emblem
+        const trGrad = ctx.createRadialGradient(
+          frameX + frameW,
+          frameY,
+          10,
+          frameX + frameW,
+          frameY,
+          240
+        );
+        trGrad.addColorStop(0, theme.photoCornerScrimRgba);
+        trGrad.addColorStop(1, 'rgba(9, 20, 14, 0)');
+        ctx.fillStyle = trGrad;
+        ctx.fillRect(frameX + frameW - 260, frameY, 260, 150);
 
-        ctx.strokeStyle = theme.frameStrokeRgba;
-        ctx.lineWidth = 3;
+        const blGrad = ctx.createRadialGradient(
+          frameX,
+          frameY + frameH,
+          10,
+          frameX,
+          frameY + frameH,
+          200
+        );
+        blGrad.addColorStop(0, theme.photoCornerScrimRgba);
+        blGrad.addColorStop(1, 'rgba(9, 20, 14, 0)');
+        ctx.fillStyle = blGrad;
+        ctx.fillRect(frameX, frameY + frameH - 180, 220, 180);
+      }
+
+      // Open gallery inset frame arcs (Top-Left + Bottom-Right joints opening gracefully for wordmark & emblem)
+      if (showDecorations && variant !== 'minimal') {
+        const m = 28;
+        const r = 20;
+        const trGap = showWatermark ? 185 : r;
+        const trSideGap = showWatermark ? 78 : r;
+        const blGap = showWatermark ? 115 : r;
+        const blSideGap = showWatermark ? 110 : r;
+
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 2.5;
         ctx.lineCap = 'round';
 
-        // Top-Left corner bracket
+        // Top-left L arc
         ctx.beginPath();
-        ctx.moveTo(rx, ry + arm);
-        ctx.lineTo(rx, ry + rad);
-        ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
-        ctx.lineTo(rx + arm, ry);
+        ctx.moveTo(frameX + frameW - m - trGap, frameY + m);
+        ctx.lineTo(frameX + m + r, frameY + m);
+        ctx.quadraticCurveTo(frameX + m, frameY + m, frameX + m, frameY + m + r);
+        ctx.lineTo(frameX + m, frameY + frameH - m - blSideGap);
         ctx.stroke();
 
-        // Top-Right corner bracket
+        // Bottom-right L arc
         ctx.beginPath();
-        ctx.moveTo(rx + rw - arm, ry);
-        ctx.lineTo(rx + rw - rad, ry);
-        ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
-        ctx.lineTo(rx + rw, ry + arm);
+        ctx.moveTo(frameX + m + blGap, frameY + frameH - m);
+        ctx.lineTo(frameX + frameW - m - r, frameY + frameH - m);
+        ctx.quadraticCurveTo(frameX + frameW - m, frameY + frameH - m, frameX + frameW - m, frameY + frameH - m - r);
+        ctx.lineTo(frameX + frameW - m, frameY + m + trSideGap);
         ctx.stroke();
-
-        // Bottom-Right corner bracket
-        ctx.beginPath();
-        ctx.moveTo(rx + rw, ry + rh - arm);
-        ctx.lineTo(rx + rw, ry + rh - rad);
-        ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
-        ctx.lineTo(rx + rw - arm, ry + rh);
-        ctx.stroke();
-
-        // Bottom-Left corner bracket
-        ctx.beginPath();
-        ctx.moveTo(rx + arm, ry + rh);
-        ctx.lineTo(rx + rad, ry + rh);
-        ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
-        ctx.lineTo(rx, ry + rh - arm);
-        ctx.stroke();
-
-        // Brass geometric diamond finials at top-left and bottom-right diagonals
-        const drawDiamond = (cx: number, cy: number, r: number) => {
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = theme.bracketHex;
-          ctx.fillRect(-r, -r, r * 2, r * 2);
-          ctx.restore();
-        };
-        drawDiamond(rx, ry, 5);
-        drawDiamond(rx + rw, ry + rh, 5);
 
         if (variant === 'emerald-badge') {
-          ctx.strokeStyle = theme.bracketRgba;
-          ctx.lineWidth = 1.6;
+          ctx.fillStyle = theme.accentBarHex;
           ctx.beginPath();
-          ctx.moveTo(rx + rw - 34, ry + 10);
-          ctx.lineTo(rx + rw - 10, ry + 10);
-          ctx.lineTo(rx + rw - 10, ry + 34);
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.moveTo(rx + 10, ry + rh - 34);
-          ctx.lineTo(rx + 10, ry + rh - 10);
-          ctx.lineTo(rx + 34, ry + rh - 10);
-          ctx.stroke();
+          ctx.arc(frameX + m + 12, frameY + m + 12, 4, 0, Math.PI * 2);
+          ctx.arc(frameX + frameW - m - 12, frameY + frameH - m - 12, 4, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.restore();
       }
 
-      // Unified Miniature Iranian Arch Seal at Top-Right inside corner
-      if (showWatermark) {
-        const wmText = watermarkText.trim() || 'گُردیه';
+      // Top-Right Wordmark + Accent Rule
+      if (showWatermark && wmText) {
+        const anchorRight = frameX + frameW - 34;
+        const anchorY = frameY + 34;
+        let cursorX = anchorRight;
+
+        if (showDecorations) {
+          ctx.fillStyle = theme.accentBarHex;
+          roundRectPath(ctx, cursorX - 4, anchorY - 12, 4, 24, 2);
+          ctx.fill();
+          cursorX -= 14;
+        }
+
         ctx.save();
-        ctx.font = '700 22px Vazirmatn, sans-serif';
-        const textWidth = wmText ? ctx.measureText(wmText).width : 0;
-        const archW = 34;
-        const archH = 38;
-        const padX = 16;
-        const gap = wmText ? 12 : 0;
-        const badgeW = padX * 2 + archW + gap + textWidth;
-        const badgeH = 54;
-        const bx = rx + rw - badgeW - 18;
-        const by = ry + 18;
-
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.16)';
-        ctx.shadowBlur = 14;
-        ctx.shadowOffsetY = 4;
-        roundRectPath(ctx, bx, by, badgeW, badgeH, 16);
-        ctx.fillStyle = theme.sealBgRgba;
-        ctx.fill();
-        ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = theme.sealBorderRgba;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // Arch cradle on right side of badge (RTL)
-        const ax = bx + badgeW - padX - archW;
-        const ay = by + (badgeH - archH) / 2;
-        ctx.beginPath();
-        ctx.moveTo(ax, ay + archH - 4);
-        ctx.lineTo(ax, ay + archW / 2);
-        ctx.arc(ax + archW / 2, ay + archW / 2, archW / 2, Math.PI, 0, false);
-        ctx.lineTo(ax + archW, ay + archH - 4);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(45, 106, 79, 0.14)';
-        ctx.fill();
-        ctx.strokeStyle = theme.sealBorderRgba;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        if (emblemImg) {
-          ctx.drawImage(emblemImg, ax + 3, ay + 5, archW - 6, archH - 8);
-        }
-
-        if (wmText) {
-          ctx.fillStyle = theme.sealTextHex;
-          ctx.direction = 'rtl';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(wmText, bx + padX, by + badgeH / 2 + 1);
-        }
+        ctx.fillStyle = wordmarkColor;
+        ctx.font = '800 26px Vazirmatn, sans-serif';
+        ctx.direction = 'rtl';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = isStudioLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(0, 0, 0, 0.78)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 1;
+        ctx.fillText(wmText, cursorX, anchorY + 1);
         ctx.restore();
       }
+
+      // Bottom-Left Unboxed Gordiyeh Emblem
+      if (showWatermark && emblemImg) {
+        const embH = 62;
+        const embW = Math.round(embH * (emblemImg.width / emblemImg.height));
+        ctx.save();
+        ctx.shadowColor = isStudioLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.6)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 2;
+        ctx.drawImage(emblemImg, frameX + 28, frameY + frameH - 26 - embH, embW, embH);
+        ctx.restore();
+      }
+
+      ctx.restore();
     };
 
     if (variant === 'split-banner') {
@@ -952,13 +900,11 @@ export async function renderCoverDesignToBlob(
       ctx.fillStyle = bgGrad;
       ctx.fillRect(imgW, 0, panelW, height);
 
-      drawArchitecturalGalleryOverlay(0, 0, imgW, height);
-
       if (effectiveShowTitle && title) {
         ctx.save();
         if (showDecorations) {
-          ctx.fillStyle = theme.bracketHex;
-          ctx.fillRect(width - 120, Math.round(height * 0.31), 76, 4);
+          ctx.fillStyle = theme.accentBarHex;
+          ctx.fillRect(width - 104, Math.round(height * 0.31), 60, 3);
         }
         ctx.font = '700 36px Vazirmatn, sans-serif';
         ctx.fillStyle = '#F7F3EA';
@@ -1014,7 +960,7 @@ export async function renderCoverDesignToBlob(
         drawH
       );
 
-      drawArchitecturalGalleryOverlay(0, 0, width, height);
+      drawSignatureGalleryFrame(0, 0, width, height);
 
       if (effectiveShowTitle && title) {
         const scrim = ctx.createLinearGradient(0, height - 180, 0, height);
@@ -1034,7 +980,6 @@ export async function renderCoverDesignToBlob(
         ctx.restore();
       }
     } else {
-      // Full-bleed cover / product render
       drawImageFitted(coverImg, 0, 0, width, height);
 
       if (effectiveShowTitle && title) {
@@ -1045,19 +990,19 @@ export async function renderCoverDesignToBlob(
         ctx.fillRect(0, Math.round(height * 0.52), width, Math.round(height * 0.48));
       }
 
-      drawArchitecturalGalleryOverlay(0, 0, width, height);
+      drawSignatureGalleryFrame(0, 0, width, height);
 
       if (effectiveShowTitle && title) {
         ctx.save();
         const titleFontPx = aspectRatio === '1:1' ? 34 : 36;
         ctx.font = `700 ${titleFontPx}px Vazirmatn, sans-serif`;
-        const lines = wrapRtlLines(ctx, title, width - 220, 2);
+        const lines = wrapRtlLines(ctx, title, width - 260, 2);
         const lineHeight = Math.round(titleFontPx * 1.55);
-        const totalTextH = lines.length * lineHeight + (category ? 32 : 0);
-        const baseY = height - totalTextH - 56;
+        const totalTextH = lines.length * lineHeight + (category ? 34 : 10);
+        const baseY = height - totalTextH - 60;
 
         ctx.fillStyle = theme.accentBarHex;
-        ctx.fillRect(width - 66, baseY + 4, 4, totalTextH);
+        ctx.fillRect(width - 122, baseY + 10, 44, 3);
 
         if (category) {
           ctx.font = '500 20px Vazirmatn, sans-serif';
@@ -1065,7 +1010,7 @@ export async function renderCoverDesignToBlob(
           ctx.direction = 'rtl';
           ctx.textAlign = 'right';
           ctx.textBaseline = 'top';
-          ctx.fillText(category, width - 86, baseY);
+          ctx.fillText(category, width - 138, baseY);
         }
 
         ctx.font = `700 ${titleFontPx}px Vazirmatn, sans-serif`;
@@ -1076,9 +1021,9 @@ export async function renderCoverDesignToBlob(
         ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
         ctx.shadowBlur = 10;
         ctx.shadowOffsetY = 2;
-        const textStartY = baseY + (category ? 32 : 0);
+        const textStartY = baseY + (category ? 34 : 16);
         lines.forEach((line, idx) => {
-          ctx.fillText(line, width - 86, textStartY + idx * lineHeight);
+          ctx.fillText(line, width - 78, textStartY + idx * lineHeight);
         });
         ctx.restore();
       }

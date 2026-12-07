@@ -5,7 +5,6 @@ import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
 import {
   INITIAL_PRODUCTS,
-  INITIAL_SUPPLIERS,
   INITIAL_RULES,
   INITIAL_AUTOMATION_MATRIX,
   INITIAL_APPROVALS,
@@ -14,6 +13,7 @@ import {
   INITIAL_FINANCIAL_SUMMARY,
   INITIAL_MANUAL_TASKS
 } from "../src/mockData";
+import { INITIAL_SUPPLIERS } from "./data/procurementSuppliers";
 import {
   INITIAL_SITE_CONFIG,
   INITIAL_BLOG_POSTS,
@@ -938,7 +938,7 @@ export const CommerceDB = {
           orderId: order.id,
           orderNumber: order.orderNumber,
           totalAmount: order.totalAmount,
-          phone: order.phone,
+          phoneEnc: order.phone ? CryptoVault.encryptString(String(order.phone)) : "",
           status: order.status,
           requireApproval: order.requireApproval,
           createdAt: order.createdAt

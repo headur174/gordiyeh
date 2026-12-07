@@ -14,10 +14,12 @@ import {
   Moon,
   ChevronDown,
   Sparkles,
-  Accessibility,
   Volume2,
   VolumeX,
+  Gauge,
 } from 'lucide-react';
+import { A11yBlindIcon } from './A11yBlindIcon';
+import { PLAYBACK_SPEED_OPTIONS } from '../../utils/podcastAudioMixer';
 import { Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { GORDIYEH_BRAND } from '../../gordiyehKit';
@@ -40,6 +42,7 @@ import {
   numberToPersianWords,
   speakPersianText,
   stopSpeaking,
+  setActiveSpeechPlaybackRate,
 } from '../../utils/accessibility';
 
 export type StorefrontPage =
@@ -124,7 +127,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
         ? 'سبد خرید شما در حال حاضر خالی است'
         : `تعداد اقلام سبد خرید: ${cartCountWords} کالا${cartTotalWords}`;
     const summaryText = `شما در ${storeName} هستید. بخش فعلی: ${h1}. ${leadP ? leadP.slice(0, 140) + '. ' : ''}${cartSentence}.`;
-    speakPersianText(summaryText);
+    speakPersianText(summaryText, a11yPrefs.speechRate);
   };
 
   useEffect(() => {
@@ -182,6 +185,13 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     stopSpeaking();
     setA11yPrefs(DEFAULT_A11Y_PREFS);
     saveAccessibilityPrefs(DEFAULT_A11Y_PREFS);
+  };
+
+  const updateSpeechRate = (rate: number) => {
+    const next: AccessibilityPrefs = { ...a11yPrefs, speechRate: rate };
+    setA11yPrefs(next);
+    saveAccessibilityPrefs(next);
+    setActiveSpeechPlaybackRate(rate);
   };
 
   const handleSelectTheme = (themeId: GordiyehTheme) => {
@@ -415,7 +425,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                   : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
               }`}
             >
-              <Accessibility className="w-[19px] h-[19px]" strokeWidth={1.75} aria-hidden="true" />
+              <A11yBlindIcon className="w-[19px] h-[19px]" strokeWidth={1.75} />
             </button>
 
             {showA11yMenu && (
@@ -442,9 +452,9 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                   </button>
                 </div>
 
-                {/* Audio Reader Bar */}
+                {/* Audio Reader Bar (Unified Podcast-Grade Voice + 0.5x..4x Speed Dropdown) */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleReadCurrentPage}
@@ -460,6 +470,24 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                           : 'خواندن خلاصه صفحه (Alt+R)'}
                       </span>
                     </button>
+
+                    <div className="relative flex items-center bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2 py-2" title="سرعت خوانش صوتی">
+                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 ml-1" aria-hidden="true" />
+                      <select
+                        aria-label="سرعت خوانش صوتی"
+                        value={a11yPrefs.speechRate || 1}
+                        onChange={(e) => updateSpeechRate(Number(e.target.value))}
+                        dir="ltr"
+                        className="bg-transparent text-xs font-bold tabular-nums text-[var(--text-main)] focus:outline-none cursor-pointer"
+                      >
+                        {PLAYBACK_SPEED_OPTIONS.map((spd) => (
+                          <option key={spd} value={spd} className="bg-[var(--bg-surface)] text-[var(--text-main)]">
+                            {spd}x
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => stopSpeaking()}

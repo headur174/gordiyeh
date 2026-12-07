@@ -8,6 +8,7 @@ export interface AccessibilityPrefs {
   voiceReadout: boolean;
   highlightLinks: boolean;
   readableSpacing: boolean;
+  speechRate: number;
 }
 
 const A11Y_STORAGE_KEY = 'gordiyeh_a11y_prefs_v1';
@@ -22,7 +23,13 @@ export const DEFAULT_A11Y_PREFS: AccessibilityPrefs = {
   voiceReadout: false,
   highlightLinks: false,
   readableSpacing: false,
+  speechRate: 1,
 };
+
+export function clampPlaybackRate(rate: number, max = 4): number {
+  if (!Number.isFinite(rate)) return 1;
+  return Math.max(0.5, Math.min(max, rate));
+}
 
 export function loadAccessibilityPrefs(): AccessibilityPrefs {
   if (typeof window === 'undefined') return DEFAULT_A11Y_PREFS;
@@ -44,6 +51,7 @@ export function loadAccessibilityPrefs(): AccessibilityPrefs {
       voiceReadout: Boolean(parsed.voiceReadout),
       highlightLinks: Boolean(parsed.highlightLinks),
       readableSpacing: Boolean(parsed.readableSpacing),
+      speechRate: clampPlaybackRate(Number(parsed.speechRate || 1), 4),
     };
   } catch {
     return DEFAULT_A11Y_PREFS;
@@ -96,6 +104,7 @@ export function saveAccessibilityPrefs(prefs: AccessibilityPrefs): void {
   const normalized: AccessibilityPrefs = {
     ...prefs,
     largeText: prefs.textScale !== 'normal',
+    speechRate: clampPlaybackRate(prefs.speechRate ?? 1, 4),
   };
   applyAccessibilityPrefs(normalized);
   try {
@@ -107,8 +116,8 @@ export function saveAccessibilityPrefs(prefs: AccessibilityPrefs): void {
 }
 
 /**
- * Converts numbers (0..999,999,999+) to natural Persian words so no English TTS engine
- * ever reads ASCII "0" as "zero".
+ * Converts numbers (0..999,999,999+) to natural Persian words so TTS speaks
+ * crisp Persian numerals without mispronouncing digits or symbols.
  */
 export function numberToPersianWords(input: number | string): string {
   const normalized = String(input)
@@ -162,10 +171,23 @@ export function numberToPersianWords(input: number | string): string {
 }
 
 /**
- * Replaces numbers in text with Persian spoken words so screen readers and TTS speak pure Persian.
+ * Normalizes Persian text, numerals, symbols, and common tech acronyms for clean
+ * studio-grade Persian TTS pronunciation without glitches.
  */
 export function preparePersianSpeechText(rawText: string): string {
   return rawText
+    .replace(/\bmAh\b/gi, ' میلی‌آمپر ساعت ')
+    .replace(/\bUSB-C\b|\bType-C\b/gi, ' یو اس بی تایپ سی ')
+    .replace(/\bGB\b/gi, ' گیگابایت ')
+    .replace(/\bMB\b/gi, ' مگابایت ')
+    .replace(/\bTB\b/gi, ' ترابایت ')
+    .replace(/\bHz\b/gi, ' هرتز ')
+    .replace(/\bWi-Fi\b|\bWiFi\b/gi, ' وای‌فای ')
+    .replace(/\bBluetooth\b/gi, ' بلوتوث ')
+    .replace(/\bG-Lamp\b/gi, ' جی‌لمپ ')
+    .replace(/(\d+)\s*W\b/gi, '$1 وات')
+    .replace(/(\d+)\s*[%٪]/g, '$1 درصد')
+    .replace(/([۰-۹]+)\s*[%٪]/g, '$1 درصد')
     .replace(/[۰-۹0-9][۰-۹0-9,،]*/g, (match) => {
       const clean = match
         .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
@@ -173,6 +195,7 @@ export function preparePersianSpeechText(rawText: string): string {
       if (!clean || clean.length > 12) return match;
       return numberToPersianWords(clean);
     })
+    .replace(/[•·|]/g, '، ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -200,6 +223,15 @@ export function isSpeechSupported(): boolean {
   return typeof window !== 'undefined';
 }
 
+export function setActiveSpeechPlaybackRate(rate: number): void {
+  const clamped = clampPlaybackRate(rate, 4);
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.playbackRate = clamped;
+    } catch {}
+  }
+}
+
 export function stopSpeaking(): void {
   if (activeAbortCtrl) {
     try {
@@ -224,12 +256,10 @@ export function stopSpeaking(): void {
   dispatchSpeechStatus('idle');
 }
 
-function tryNativeBrowserPersianVoice(spokenText: string, rate = 0.96): boolean {
+function tryNativeBrowserPersianVoice(spokenText: string, rate = 1): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   try {
     const voices = window.speechSynthesis.getVoices();
-    // STRICT: Only use browser Web Speech if a real Persian (fa) voice is installed!
-    // Never fall back to English voices, which skip Persian characters and speak numbers like "0" as "zero".
     const persianVoice = voices.find((v) => v.lang.toLowerCase().startsWith('fa'));
     if (!persianVoice) return false;
 
@@ -237,7 +267,8 @@ function tryNativeBrowserPersianVoice(spokenText: string, rate = 0.96): boolean 
     const utterance = new SpeechSynthesisUtterance(spokenText);
     utterance.voice = persianVoice;
     utterance.lang = 'fa-IR';
-    utterance.rate = Math.max(0.7, Math.min(1.6, rate));
+    // Native Web Speech API safely supports up to 2.0x across browsers
+    utterance.rate = clampPlaybackRate(rate, 2);
     utterance.onend = () => dispatchSpeechStatus('idle');
     utterance.onerror = () => dispatchSpeechStatus('idle');
     dispatchSpeechStatus('speaking', 'خوانش صوتی با صدای فارسی سیستم');
@@ -248,18 +279,24 @@ function tryNativeBrowserPersianVoice(spokenText: string, rate = 0.96): boolean 
   }
 }
 
-export async function speakPersianText(rawText: string, rate = 1): Promise<boolean> {
+/**
+ * Unified Podcast-Grade Persian Narrator used across both Accessibility (Blind/Low-Vision)
+ * and PodcastEngine ("صدای هوشمند فارسی گُردیه") via Studio narrator voice ("Kore").
+ */
+export async function speakPersianText(rawText: string, rate?: number): Promise<boolean> {
   const trimmed = rawText.trim();
   if (!trimmed || typeof window === 'undefined') return false;
 
-  const normalizedRate = Math.max(0.7, Math.min(1.6, rate));
+  const preferredRate =
+    typeof rate === 'number' ? rate : loadAccessibilityPrefs().speechRate || 1;
+  const normalizedRate = clampPlaybackRate(preferredRate, 4);
   const spokenText = preparePersianSpeechText(trimmed).slice(0, 1750);
   stopSpeaking();
   announceViaLiveRegion(spokenText);
 
   const ctrl = new AbortController();
   activeAbortCtrl = ctrl;
-  dispatchSpeechStatus('loading', 'در حال آماده‌سازی صدای فارسی...');
+  dispatchSpeechStatus('loading', 'در حال آماده‌سازی صدای استودیویی فارسی...');
 
   try {
     const resp = await fetch('/api/a11y/tts', {
@@ -277,7 +314,7 @@ export async function speakPersianText(rawText: string, rate = 1): Promise<boole
       const audio = new Audio(`data:${mimeType};base64,${data.audioBase64}`);
       audio.playbackRate = normalizedRate;
       activeAudioEl = audio;
-      audio.onplay = () => dispatchSpeechStatus('speaking', 'در حال پخش صدای فارسی...');
+      audio.onplay = () => dispatchSpeechStatus('speaking', 'در حال پخش صدای پادکستی گُردیه...');
       audio.onended = () => {
         activeAudioEl = null;
         dispatchSpeechStatus('idle');
@@ -295,7 +332,6 @@ export async function speakPersianText(rawText: string, rate = 1): Promise<boole
     if (err?.name === 'AbortError') return false;
   }
 
-  // Only try OS WebSpeech if an authentic Persian voice is installed (no English fallback saying "zero")
   if (tryNativeBrowserPersianVoice(spokenText, normalizedRate)) {
     return true;
   }

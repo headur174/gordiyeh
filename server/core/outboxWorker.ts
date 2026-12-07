@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import { safeFetchWebhook } from "../utils/ssrfGuard";
 import { eventBus } from "./eventBus";
+import { CryptoVault } from "../cryptoVault";
 
 export interface OutboxRecord {
   id: string;
@@ -195,6 +196,10 @@ export class OutboxProcessor {
 
     switch (row.topic) {
       case "order:created": {
+        if (payload?.phoneEnc && !payload.phone) {
+          payload.phone = CryptoVault.decryptString(payload.phoneEnc);
+        }
+        delete payload.phoneEnc;
         await eventBus.dispatchSync("order:created", payload);
         break;
       }

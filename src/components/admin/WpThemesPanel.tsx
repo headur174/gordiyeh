@@ -7,9 +7,9 @@ import {
   Plus,
   Layout,
   Sparkles,
-  Accessibility,
   X,
 } from 'lucide-react';
+import { A11yBlindIcon } from '../storefront/A11yBlindIcon';
 import {
   GordiyehTheme,
   getInitialTheme,
@@ -416,7 +416,7 @@ export const WpThemesPanel: React.FC<WpThemesPanelProps> = ({
                     className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1"
                     style={{ backgroundColor: accentColor, color: bgColor }}
                   >
-                    <Accessibility className="w-3 h-3" />
+                    <A11yBlindIcon className="w-3 h-3" strokeWidth={2} />
                     <span>دسترس‌پذیر</span>
                   </span>
                 )}

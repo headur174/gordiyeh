@@ -1323,17 +1323,20 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
 
                       <div className="flex items-center gap-1.5">
                         <input
-                          type="url"
+                          type="text"
                           dir="ltr"
                           value={manualVideoInput}
                           onChange={(e) => setManualVideoInput(e.target.value)}
-                          placeholder="لینک MP4، آپارات یا یوتیوب..."
+                          placeholder="لینک یوتیوب / آپارات / MP4 یا کد iframe..."
                           className="flex-1 px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--text-main)]"
                         />
                         <button
                           type="button"
                           onClick={() => {
-                            const val = manualVideoInput.trim();
+                            const raw = manualVideoInput.trim();
+                            if (!raw) return;
+                            const iframeMatch = raw.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+                            const val = (iframeMatch?.[1] || raw).trim();
                             if (!val) return;
                             setEditDraft({
                               ...editDraft,
@@ -1782,17 +1785,20 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
-                    type="url"
+                    type="text"
                     dir="ltr"
                     value={newVideoDraft}
                     onChange={(e) => setNewVideoDraft(e.target.value)}
-                    placeholder="لینک MP4، آپارات یا یوتیوب..."
+                    placeholder="لینک یوتیوب / آپارات / MP4 یا کد iframe..."
                     className="flex-1 px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[var(--text-main)]"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const v = newVideoDraft.trim();
+                      const raw = newVideoDraft.trim();
+                      if (!raw) return;
+                      const iframeMatch = raw.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+                      const v = (iframeMatch?.[1] || raw).trim();
                       if (!v) return;
                       setNewVideoUrls((prev) => Array.from(new Set([...prev, v])));
                       setNewVideoDraft('');

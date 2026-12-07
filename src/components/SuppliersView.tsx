@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Supplier } from '../types';
 import { 
   Truck, 
@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { DropshippingSlipModal } from './DropshippingSlipModal';
-import { SOURCED_SUPPLIERS_DATA, SourcedSupplierOffer } from '../data/procurementSuppliers';
+import type { SourcedSupplierOffer } from '../data/procurementSuppliers';
 
 interface SuppliersViewProps {
   suppliers: Supplier[];
@@ -55,12 +55,28 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [supFulfillment, setSupFulfillment] = useState(95);
   const [supNotes, setSupNotes] = useState('');
   const [supSaveMsg, setSupSaveMsg] = useState<string | null>(null);
+  const [sourcedSuppliers, setSourcedSuppliers] = useState<SourcedSupplierOffer[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/v1/admin/suppliers/sourced')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.items)) {
+          setSourcedSuppliers(data.items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Extract unique products for matrix filter
-  const uniqueProducts = Array.from(new Set(SOURCED_SUPPLIERS_DATA.map(item => item.productName)));
+  const uniqueProducts = Array.from(new Set(sourcedSuppliers.map(item => item.productName)));
 
   // Filtered Matrix data
-  const filteredMatrix = SOURCED_SUPPLIERS_DATA.filter(item => {
+  const filteredMatrix = sourcedSuppliers.filter(item => {
     const matchesSearch = 
       item.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.supplierName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -155,7 +171,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             }`}
           >
             <Database className="w-4 h-4" />
-            <span>ماتریس تأمین‌کنندگان و منابع کالا ({SOURCED_SUPPLIERS_DATA.length} منبع)</span>
+            <span>ماتریس تأمین‌کنندگان و منابع کالا ({sourcedSuppliers.length} منبع)</span>
           </button>
 
           <button
@@ -227,7 +243,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 <span>فیلتر بر اساس کالای مورد نیاز:</span>
               </span>
               <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                نمایش {filteredMatrix.length} از {SOURCED_SUPPLIERS_DATA.length} ردیف تأمین
+                نمایش {filteredMatrix.length} از {sourcedSuppliers.length} ردیف تأمین
               </span>
             </div>
 
@@ -243,7 +259,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 همه کالاها ({uniqueProducts.length})
               </button>
               {uniqueProducts.map((pName) => {
-                const count = SOURCED_SUPPLIERS_DATA.filter(i => i.productName === pName).length;
+                const count = sourcedSuppliers.filter(i => i.productName === pName).length;
                 return (
                   <button
                     key={pName}

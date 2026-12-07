@@ -16,6 +16,7 @@ import {
   Mail,
   Star,
   Headphones,
+  FileDown,
 } from 'lucide-react';
 import { BlogPost } from '../../utils/cmsStore';
 import { CanonicalProduct } from '../../types';
@@ -28,6 +29,7 @@ import {
 import { PodcastEngine } from './PodcastEngine';
 import { ContentBlock, PodcastConfig, UnifiedDocument } from '../../types/cms';
 import { stopSpeaking } from '../../utils/accessibility';
+import { exportArticleToPdf } from '../../utils/pdfExport';
 
 interface BlogViewProps {
   posts: BlogPost[];
@@ -75,6 +77,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
   const [remoteArticles, setRemoteArticles] = useState<UnifiedDocument[]>([]);
   const [, setIsLoadingArticle] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
 
   // Sidebar Newsletter State
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -403,6 +406,25 @@ export const BlogView: React.FC<BlogViewProps> = ({
 
                 <button
                   type="button"
+                  onClick={async () => {
+                    if (pdfExporting) return;
+                    setPdfExporting(true);
+                    try {
+                      await exportArticleToPdf({ ...selectedPost, products: productsMap });
+                    } finally {
+                      setPdfExporting(false);
+                    }
+                  }}
+                  disabled={pdfExporting}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] disabled:opacity-60 text-[var(--text-main)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  title="دریافت نسخه PDF مقاله"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>{pdfExporting ? 'در حال ساخت PDF...' : 'دانلود PDF'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => void handleSharePost(selectedPost)}
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -457,7 +479,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                   enabled={selectedPost.coverFrameEnabled ?? true}
                   variant={selectedPost.coverFrameVariant || 'editorial'}
                   themePreset={selectedPost.coverThemePreset || 'emerald-studio'}
-                  className="shadow-sm max-h-[460px]"
+                  className="shadow-sm"
                 />
               )}
 
@@ -638,7 +660,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
               {spotlightProduct && (
                 <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3 shadow-sm">
                   <div className="text-[11px] font-bold text-[var(--accent-primary)]">پیشنهاد بررسی گُردیه</div>
-                  <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)]">
+                  <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)]">
                     <img
                       src={spotlightProduct.image}
                       alt={spotlightProduct.title}
@@ -725,28 +747,26 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 className="group cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] overflow-hidden shadow-sm hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between"
               >
                 {/* Branded Signature Cover Frame */}
-                <div className="p-2 pb-0">
-                  <GordiyehCoverFrame
-                    imageUrl={post.coverImage || '/assets/gordiyeh-logo.jpg'}
-                    alt={post.title}
-                    category={post.category}
-                    title={post.title}
-                    enabled={post.coverFrameEnabled ?? true}
-                    variant={post.coverFrameVariant || 'editorial'}
-                    themePreset={post.coverThemePreset || 'emerald-studio'}
-                    compact
-                    showTitleOverlay={false}
-                    aspectClassName="aspect-[16/9]"
-                    className="rounded-xl"
-                  >
-                    {(post.podcastAudioUrl || post.podcastConfig) && (
-                      <div className="pointer-events-none absolute bottom-3 right-3.5 z-20 rounded-full bg-[#0E1E17]/80 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold text-[#F7F3EA] flex items-center gap-1">
-                        <Headphones className="w-3 h-3 text-[#6EE7B7]" />
-                        <span>پادکست</span>
-                      </div>
-                    )}
-                  </GordiyehCoverFrame>
-                </div>
+                <GordiyehCoverFrame
+                  imageUrl={post.coverImage || '/assets/gordiyeh-logo.jpg'}
+                  alt={post.title}
+                  category={post.category}
+                  title={post.title}
+                  enabled={post.coverFrameEnabled ?? true}
+                  variant={post.coverFrameVariant || 'editorial'}
+                  themePreset={post.coverThemePreset || 'emerald-studio'}
+                  compact
+                  showTitleOverlay={false}
+                  aspectClassName="aspect-[16/9]"
+                  className="rounded-none"
+                >
+                  {(post.podcastAudioUrl || post.podcastConfig) && (
+                    <div className="pointer-events-none absolute bottom-4 right-4 z-20 rounded-full bg-[#0E1E17]/80 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold text-[#F7F3EA] flex items-center gap-1">
+                      <Headphones className="w-3 h-3 text-[#6EE7B7]" />
+                      <span>پادکست</span>
+                    </div>
+                  )}
+                </GordiyehCoverFrame>
 
                 {/* Content */}
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">

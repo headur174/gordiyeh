@@ -108,8 +108,10 @@ export const BlockRenderer: React.FC<BlockRendererProps> = ({
           variant="editorial"
           themePreset="emerald-studio"
           showTitleOverlay={false}
+          showWatermark={true}
+          showDecorations={true}
           aspectClassName=""
-          className="rounded-2xl border border-[var(--border-color)]"
+          className="rounded-2xl shadow-sm"
           imageClassName="h-auto max-h-[560px] object-cover transition-transform duration-300"
         />
         {block.caption && (
@@ -144,18 +146,13 @@ export const BlockRenderer: React.FC<BlockRendererProps> = ({
               onOpenProduct(product);
             }
           }}
-          className="w-32 h-32 sm:w-36 sm:h-36 rounded-xl overflow-hidden shrink-0 block cursor-pointer"
+          className="w-40 aspect-[4/3] rounded-xl overflow-hidden bg-[var(--bg-surface)] shrink-0 cursor-pointer"
         >
-          <GordiyehCoverFrame
-            imageUrl={product.image}
+          <img
+            src={product.image}
             alt={product.title}
-            variant="minimal"
-            themePreset="emerald-studio"
-            compact
-            showTitleOverlay={false}
-            aspectClassName="w-full h-full"
-            className="rounded-xl border border-[var(--border-color)]"
-            imageClassName="hover:scale-105 transition-transform duration-300"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
           />
         </a>
 

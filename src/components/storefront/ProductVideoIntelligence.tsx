@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { CanonicalProduct } from '../../types';
 import { speakPersianText } from '../../utils/accessibility';
+import { YouTubeStylePlayer } from './YouTubeStylePlayer';
 
 interface VideoItem {
   id: string;
-  platform: 'YOUTUBE' | 'APARAT' | 'WEB';
+  platform: 'YOUTUBE' | 'APARAT' | 'INSTAGRAM' | 'TELEGRAM' | 'WEB';
   title: string;
   channelName: string;
   publishedDate: string;
@@ -60,8 +61,21 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
   const [discoverError, setDiscoverError] = useState<string>('');
+  const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
   const [regionFilter, setRegionFilter] = useState<'ALL' | 'IRAN' | 'INTERNATIONAL'>('ALL');
-  const autoTriedRef = useRef<Record<string, boolean>>({});
+  const activeProductIdRef = useRef<string>(product.id);
+
+  useEffect(() => {
+    activeProductIdRef.current = product.id;
+  }, [product.id]);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
 
   const applyPayload = (data: any) => {
     const vids: VideoItem[] = Array.isArray(data?.videos) ? data.videos : [];
@@ -76,25 +90,43 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
   };
 
   const handleDiscoverFromWeb = async () => {
+    if (isDiscovering || cooldownSeconds > 0) return;
+    const requestedProductId = product.id;
     setIsDiscovering(true);
     setDiscoverError('');
     try {
-      const res = await fetch(`/api/products/${product.id}/discover-media`, {
+      const res = await fetch(`/api/products/${requestedProductId}/discover-media`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          force: videos.length > 0 || externalReviews.length > 0,
+        }),
       });
       const data = await res.json().catch(() => ({}));
+      if (activeProductIdRef.current !== requestedProductId) return;
+      if (res.status === 429) {
+        const retrySec = Number(data?.retryAfterSeconds) || 60;
+        setCooldownSeconds(Math.max(5, Math.min(300, Math.ceil(retrySec))));
+        setDiscoverError(
+          data?.error ||
+            `سهمیه جستجوی هوشمند وب موقتاً تکمیل شده است. لطفاً ${retrySec} ثانیه دیگر دوباره تلاش کنید.`
+        );
+        return;
+      }
       if (!res.ok || !data?.success) {
         setDiscoverError(
-          data?.error || 'امکان جستجوی خودکار در وب در حال حاضر برقرار نشد. لطفاً دوباره امتحان کنید.'
+          data?.error || 'امکان جستجوی در وب در حال حاضر برقرار نشد. لطفاً دوباره امتحان کنید.'
         );
         return;
       }
       applyPayload(data);
     } catch {
+      if (activeProductIdRef.current !== requestedProductId) return;
       setDiscoverError('خطا در برقراری ارتباط با سرویس جستجوی هوشمند وب.');
     } finally {
-      setIsDiscovering(false);
+      if (activeProductIdRef.current === requestedProductId) {
+        setIsDiscovering(false);
+      }
     }
   };
 
@@ -107,13 +139,6 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
       .then((data) => {
         if (!active) return;
         applyPayload(data);
-        const hasAny =
-          (Array.isArray(data?.videos) && data.videos.length > 0) ||
-          (Array.isArray(data?.externalReviews) && data.externalReviews.length > 0);
-        if (!hasAny && !data?.cached && !autoTriedRef.current[product.id]) {
-          autoTriedRef.current[product.id] = true;
-          handleDiscoverFromWeb();
-        }
       })
       .catch(() => {
         if (!active) return;
@@ -140,7 +165,7 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
       parts.push(`نظر ${rev.sourceName}: ${rev.summary}`);
     });
     if (parts.length === 1) {
-      parts.push('هنوز نقدی از وب دریافت نشده است. می‌توانید دکمه جستجوی هوشمند در وب را بزنید.');
+      parts.push('هنوز نقدی برای این محصول ثبت نشده است. می‌توانید دکمه جستجو و به‌روزرسانی از وب را بزنید.');
     }
     speakPersianText(parts.join(' '));
   };
@@ -160,10 +185,10 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[var(--text-main)]">
             <Globe className="w-4 h-4 text-[var(--accent-primary)]" aria-hidden="true" />
-            <span>جستجوی هوشمند ویدیوها و نقدهای واقعی در وب (ایران و جهان)</span>
+            <span>تحلیل کامنت‌های سایت‌های بزرگ و ویدیوهای بررسی و مقایسه</span>
           </div>
           <p className="text-[11px] sm:text-xs text-[var(--text-muted)]">
-            جمع‌آوری خودکار بررسی‌ها از آپارات، دیجی‌کالا، زومیت، دیجیاتو، یوتیوب و منابع معتبر بین‌المللی
+            یوتیوب (و Shorts)، آپارات، اینستاگرام، تلگرام و تحلیل بازخورد خریداران دیجی‌کالا، زومیت، دیجیاتو، آمازون و ردیت
             {discoveredAt ? ` • آخرین به‌روزرسانی: ${new Date(discoveredAt).toLocaleDateString('fa-IR')}` : ''}
           </p>
         </div>
@@ -181,11 +206,17 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
           <button
             type="button"
             onClick={handleDiscoverFromWeb}
-            disabled={isDiscovering}
+            disabled={isDiscovering || cooldownSeconds > 0}
             className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-60 text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{isDiscovering ? 'در حال جستجوی وب با هوش مصنوعی...' : 'جستجو و به‌روزرسانی از وب'}</span>
+            <span>
+              {isDiscovering
+                ? 'در حال جستجوی وب با هوش مصنوعی...'
+                : cooldownSeconds > 0
+                ? `آماده تا ${cooldownSeconds} ثانیه دیگر`
+                : 'جستجو و به‌روزرسانی از وب'}
+            </span>
           </button>
         </div>
       </div>
@@ -193,7 +224,7 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
       {discoverError && (
         <div
           role="alert"
-          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2.5"
+          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2.5 leading-[1.8]"
         >
           <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{discoverError}</span>
@@ -221,43 +252,60 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
         </div>
 
         {videos.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-2">
+          <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-3">
             <p>
               {isDiscovering
                 ? 'هوش مصنوعی در حال جستجوی ویدیوهای بررسی این محصول در آپارات و یوتیوب است...'
-                : 'هنوز ویدیویی برای این محصول دریافت نشده است. دکمه «جستجو و به‌روزرسانی از وب» را بزنید.'}
+                : 'ویدیویی برای این محصول ثبت نشده است. با کلیک روی دکمه زیر می‌توانید ویدیوهای بررسی را از وب پیدا و ذخیره کنید.'}
             </p>
+            {!isDiscovering && (
+              <button
+                type="button"
+                onClick={handleDiscoverFromWeb}
+                disabled={cooldownSeconds > 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] disabled:opacity-50 text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {cooldownSeconds > 0
+                    ? `در دسترس تا ${cooldownSeconds} ثانیه دیگر`
+                    : 'جستجوی هوشمند ویدیو و نقدها از وب'}
+                </span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
-            {activeVideo?.embedUrl && (
-              <div className="space-y-2.5">
-                <div className="aspect-video w-full rounded-2xl overflow-hidden bg-black border border-[var(--border-color)]">
-                  <iframe
-                    src={activeVideo.embedUrl}
-                    title={activeVideo.title}
-                    className="w-full h-full"
-                    allowFullScreen
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-[var(--text-main)]">{activeVideo.title}</h4>
-                  <a
-                    href={activeVideo.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-[var(--accent-primary)] hover:underline flex items-center gap-1 font-semibold"
-                  >
-                    <span>مشاهده در {activeVideo.platform === 'APARAT' ? 'آپارات' : 'یوتیوب / وب'}</span>
-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                  </a>
-                </div>
-              </div>
+            {activeVideo && (
+              <YouTubeStylePlayer
+                src={activeVideo.externalUrl}
+                embedUrl={activeVideo.embedUrl}
+                title={activeVideo.title}
+                channelName={activeVideo.channelName}
+                platform={activeVideo.platform}
+                poster={product.image}
+              />
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {videos.map((vid) => {
                 const isSelected = activeVideo?.id === vid.id;
+                const platformBadge =
+                  vid.platform === 'APARAT'
+                    ? 'آپارات'
+                    : vid.platform === 'YOUTUBE'
+                    ? 'یوتیوب'
+                    : vid.platform === 'INSTAGRAM'
+                    ? 'اینستاگرام'
+                    : vid.platform === 'TELEGRAM'
+                    ? 'تلگرام'
+                    : 'وب';
+                const typeBadge =
+                  vid.videoType === 'COMPARISON'
+                    ? 'مقایسه'
+                    : vid.videoType === 'UNBOXING'
+                    ? 'آنباکسینگ'
+                    : 'بررسی';
                 return (
                   <div
                     key={vid.id}
@@ -269,9 +317,14 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold text-[var(--accent-primary)]">
-                          {vid.platform === 'APARAT' ? 'آپارات' : vid.platform === 'YOUTUBE' ? 'یوتیوب' : 'وب'}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold text-[var(--accent-primary)]">
+                            {platformBadge}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-secondary)] font-medium">
+                            {typeBadge}
+                          </span>
+                        </div>
                         {vid.duration && (
                           <span className="text-[var(--text-muted)] flex items-center gap-1 tabular-nums">
                             <Clock className="w-3 h-3" aria-hidden="true" />
@@ -291,24 +344,20 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-color)]">
-                      {vid.embedUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setActiveVideo(vid)}
-                          className="text-xs font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                        >
-                          پخش در صفحه
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[var(--text-muted)]">لینک مستقیم وب</span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideo(vid)}
+                        className="text-xs font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                      >
+                        {isSelected ? 'در حال نمایش در پلیر بالا' : 'نمایش در پلیر صفحه'}
+                      </button>
                       <a
                         href={vid.externalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs font-semibold text-[var(--text-main)] hover:text-[var(--accent-primary)] flex items-center gap-1"
                       >
-                        <span>باز کردن ویدیو</span>
+                        <span>باز کردن لینک</span>
                         <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                       </a>
                     </div>
@@ -354,7 +403,7 @@ export const ProductVideoIntelligence: React.FC<ProductVideoIntelligenceProps> =
           <div className="py-6 text-center text-xs text-[var(--text-muted)]">
             {isDiscovering
               ? 'در حال بررسی نقدهای سایت‌های ایرانی و خارجی...'
-              : 'موردی در این بخش ثبت نشده است؛ برای دریافت آخرین نقدهای وب دکمه جستجو را بزنید.'}
+              : 'موردی در این بخش ثبت نشده است؛ برای به‌روزرسانی نقدهای وب دکمه جستجو را بزنید.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

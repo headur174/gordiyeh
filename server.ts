@@ -10,7 +10,7 @@ import { getRobotsTxt, getSitemapXml, getSitemapXmlAsync, renderStorefrontSeoPag
 import { cmsRouter } from "./server/cmsApi";
 import { mediaRouter, uploadsDir } from "./server/mediaHandler";
 import { initCmsDatabase } from "./server/db/cmsDb";
-import { initAdminAuth, apiAccessGuard, adminPageGuard, clearAdminSession, handleBootstrapClaim } from "./server/security/adminAuth";
+import { initAdminAuth, apiAccessGuard, adminPageGuard, clearAdminSession, handleBootstrapClaim, isPublicApiRoute } from "./server/security/adminAuth";
 import { publicRateLimiter } from "./server/security/rateLimit";
 import { processDueScheduledSocialPosts } from "./server/services/socialPublishService";
 
@@ -26,6 +26,7 @@ async function startServer() {
   await initCmsDatabase();
 
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
   const server = http.createServer(app);
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -60,22 +61,51 @@ async function startServer() {
     next();
   });
 
-  // Security & Long-Lived Asset Cache Headers Middleware
+  // Security & Scoped Asset Cache Headers Middleware
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     if (process.env.NODE_ENV === "production") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
-    if (/\.(webp|woff2|svg)$/i.test(req.path)) {
+    if (/^\/assets\/.*-[a-zA-Z0-9_-]{6,}\.(js|css|webp|woff2|svg|png|jpg)$/i.test(req.path)) {
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (/\.(webp|woff2|svg)$/i.test(req.path)) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
     }
     next();
   });
 
   // Uploaded media (persistent disk in production). Falls through to dist/ for build-time assets.
   app.use("/uploads", express.static(uploadsDir, { maxAge: "30d", index: false }));
+
+  // CSRF defense-in-depth: reject cross-site cookie-authenticated mutations on admin endpoints
+  app.use("/api", (req, res, next) => {
+    const method = req.method.toUpperCase();
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+      return next();
+    }
+    if (isPublicApiRoute(method, req.path)) {
+      return next();
+    }
+    const usesHeaderToken = Boolean(req.headers.authorization || req.headers["x-admin-token"]);
+    if (!usesHeaderToken && req.headers.cookie?.includes("gordiyeh_admin_session=")) {
+      const sourceOrigin = req.headers.origin || req.headers.referer;
+      const host = req.get("host");
+      if (sourceOrigin && host) {
+        try {
+          if (new URL(String(sourceOrigin)).host !== host) {
+            return res.status(403).json({ error: "CSRF validation failed: origin mismatch" });
+          }
+        } catch {
+          return res.status(403).json({ error: "CSRF validation failed: invalid origin header" });
+        }
+      }
+    }
+    next();
+  });
 
   // Deny-by-default API policy + rate limiter for public endpoints
   app.use("/api", apiAccessGuard);
@@ -133,7 +163,18 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath, { index: false, maxAge: "365d", immutable: true }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (/[/\\]assets[/\\].*-[a-zA-Z0-9_-]{6,}\.(js|css|woff2|webp|svg|png|jpg)$/i.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=86400");
+          }
+        },
+      })
+    );
   }
 
   // Protected Admin & Tasks route guard: HTTP Basic login (ADMIN_PASSWORD) -> signed session cookie.
