@@ -267,6 +267,77 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_scheduled_social_due ON scheduled_social_posts(status, scheduled_at);
+
+    /* Enterprise Podcast & Media Management System */
+    CREATE TABLE IF NOT EXISTS podcast_episodes (
+      id TEXT PRIMARY KEY,
+      article_id TEXT UNIQUE NOT NULL,
+      article_slug TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'DRAFT',
+      version INTEGER NOT NULL DEFAULT 1,
+      content_fingerprint TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_podcast_episodes_slug ON podcast_episodes(article_slug);
+
+    CREATE TABLE IF NOT EXISTS podcast_jobs (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE NOT NULL,
+      episode_id TEXT NOT NULL,
+      article_id TEXT NOT NULL,
+      job_type TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      priority INTEGER NOT NULL DEFAULT 5,
+      stage TEXT NOT NULL DEFAULT 'queued',
+      progress INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 3,
+      payload_json TEXT NOT NULL,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      completed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_podcast_jobs_status ON podcast_jobs(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS podcast_usage_logs (
+      id TEXT PRIMARY KEY,
+      episode_id TEXT NOT NULL,
+      article_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      task TEXT NOT NULL,
+      input_units INTEGER NOT NULL DEFAULT 0,
+      output_units INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_podcast_usage_date ON podcast_usage_logs(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS podcast_audit_logs (
+      id TEXT PRIMARY KEY,
+      episode_id TEXT,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      details_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_podcast_audit_date ON podcast_audit_logs(created_at DESC);
+
+    /* Multi-Role Editorial & Admin Staff Accounts (scrypt salted hashes only) */
+    CREATE TABLE IF NOT EXISTS staff_users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_login_at TEXT
+    );
   `);
 
   // Migration guard: ensure lease_token column exists in existing outbox_events tables
@@ -1834,6 +1905,498 @@ export const CommerceDB = {
         date = excluded.date,
         data = excluded.data
     `).run(ev.id, ev.dateStr || '', JSON.stringify(ev));
+  },
+
+  // Podcast & Media Management System CRUD
+  listPodcastEpisodes(): any[] {
+    const rows = db.prepare(`
+      SELECT data_json FROM podcast_episodes ORDER BY updated_at DESC
+    `).all() as { data_json: string }[];
+    return rows.map((r) => JSON.parse(r.data_json));
+  },
+
+  getPodcastEpisodeById(id: string): any | null {
+    const row = db.prepare(`
+      SELECT data_json FROM podcast_episodes WHERE id = ? LIMIT 1
+    `).get(id) as { data_json: string } | undefined;
+    return row ? JSON.parse(row.data_json) : null;
+  },
+
+  getPodcastEpisodeByArticleId(articleId: string): any | null {
+    const row = db.prepare(`
+      SELECT data_json FROM podcast_episodes WHERE article_id = ? LIMIT 1
+    `).get(articleId) as { data_json: string } | undefined;
+    return row ? JSON.parse(row.data_json) : null;
+  },
+
+  getPodcastEpisodeBySlug(slug: string): any | null {
+    const row = db.prepare(`
+      SELECT data_json FROM podcast_episodes WHERE article_slug = ? LIMIT 1
+    `).get(slug) as { data_json: string } | undefined;
+    return row ? JSON.parse(row.data_json) : null;
+  },
+
+  savePodcastEpisode(episode: any): any {
+    const nowIso = new Date().toISOString();
+    const updated = { ...episode, updatedAt: episode.updatedAt || nowIso };
+    const status = updated.approvals?.publish?.status || 'DRAFT';
+    db.prepare(`
+      INSERT INTO podcast_episodes (
+        id, article_id, article_slug, status, version, content_fingerprint, updated_at, data_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        article_id = excluded.article_id,
+        article_slug = excluded.article_slug,
+        status = excluded.status,
+        version = excluded.version,
+        content_fingerprint = excluded.content_fingerprint,
+        updated_at = excluded.updated_at,
+        data_json = excluded.data_json
+    `).run(
+      updated.id,
+      updated.articleId,
+      updated.articleSlug,
+      status,
+      Number(updated.version || 1),
+      String(updated.contentFingerprint || ''),
+      updated.updatedAt,
+      JSON.stringify(updated)
+    );
+    return updated;
+  },
+
+  getReferencedPodcastMediaUrls(): Set<string> {
+    const urls = new Set<string>();
+    const episodes = this.listPodcastEpisodes();
+    for (const ep of episodes) {
+      const isPublishedOrHistorical =
+        ep?.approvals?.publish?.status === 'APPROVED' ||
+        ep?.publications?.website?.status === 'PUBLISHED' ||
+        ep?.publications?.rssCom?.status === 'MANUAL_RECORDED' ||
+        ep?.publications?.rssCom?.status === 'API_PUBLISHED' ||
+        (Array.isArray(ep?.revisions) && ep.revisions.length > 0);
+      if (!isPublishedOrHistorical) continue;
+
+      if (ep.audioUrl) urls.add(String(ep.audioUrl));
+      if (ep.coverImageUrl) urls.add(String(ep.coverImageUrl));
+      if (ep.videoAsset?.videoUrl) urls.add(String(ep.videoAsset.videoUrl));
+      if (Array.isArray(ep.segments)) {
+        for (const seg of ep.segments) {
+          if (seg?.audioUrl) urls.add(String(seg.audioUrl));
+        }
+      }
+      if (Array.isArray(ep.revisions)) {
+        for (const rev of ep.revisions) {
+          if (rev?.audioUrl) urls.add(String(rev.audioUrl));
+          if (rev?.coverImageUrl) urls.add(String(rev.coverImageUrl));
+          if (rev?.videoAsset?.videoUrl) urls.add(String(rev.videoAsset.videoUrl));
+        }
+      }
+    }
+    return urls;
+  },
+
+  listPodcastJobs(limit = 100): any[] {
+    const rows = db.prepare(`
+      SELECT * FROM podcast_jobs ORDER BY created_at DESC LIMIT ?
+    `).all(limit) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      idempotencyKey: r.idempotency_key,
+      episodeId: r.episode_id,
+      articleId: r.article_id,
+      jobType: r.job_type,
+      status: r.status,
+      priority: r.priority,
+      stage: r.stage,
+      progress: r.progress,
+      attempts: r.attempts,
+      maxAttempts: r.max_attempts,
+      payload: JSON.parse(r.payload_json || '{}'),
+      lastError: r.last_error || undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      completedAt: r.completed_at || undefined,
+    }));
+  },
+
+  savePodcastJob(job: any): any {
+    const nowIso = new Date().toISOString();
+    const record = {
+      ...job,
+      createdAt: job.createdAt || nowIso,
+      updatedAt: job.updatedAt || nowIso,
+    };
+    db.prepare(`
+      INSERT INTO podcast_jobs (
+        id, idempotency_key, episode_id, article_id, job_type, status, priority,
+        stage, progress, attempts, max_attempts, payload_json, last_error, created_at, updated_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(idempotency_key) DO UPDATE SET
+        status = excluded.status,
+        priority = excluded.priority,
+        stage = excluded.stage,
+        progress = excluded.progress,
+        attempts = excluded.attempts,
+        payload_json = excluded.payload_json,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at,
+        completed_at = excluded.completed_at
+    `).run(
+      record.id,
+      record.idempotencyKey,
+      record.episodeId,
+      record.articleId,
+      record.jobType,
+      record.status || 'PENDING',
+      Number(record.priority ?? 5),
+      record.stage || 'queued',
+      Number(record.progress ?? 0),
+      Number(record.attempts ?? 0),
+      Number(record.maxAttempts ?? 3),
+      JSON.stringify(record.payload || {}),
+      record.lastError || null,
+      record.createdAt,
+      record.updatedAt,
+      record.completedAt || null
+    );
+    return this.getPodcastJobByIdempotencyKey(record.idempotencyKey) || record;
+  },
+
+  getPodcastJobByIdempotencyKey(key: string): any | null {
+    const r = db.prepare(`SELECT * FROM podcast_jobs WHERE idempotency_key = ? LIMIT 1`).get(key) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      idempotencyKey: r.idempotency_key,
+      episodeId: r.episode_id,
+      articleId: r.article_id,
+      jobType: r.job_type,
+      status: r.status,
+      priority: r.priority,
+      stage: r.stage,
+      progress: r.progress,
+      attempts: r.attempts,
+      maxAttempts: r.max_attempts,
+      payload: JSON.parse(r.payload_json || '{}'),
+      lastError: r.last_error || undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      completedAt: r.completed_at || undefined,
+    };
+  },
+
+  getPodcastJobById(id: string): any | null {
+    const r = db.prepare(`SELECT * FROM podcast_jobs WHERE id = ? LIMIT 1`).get(id) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      idempotencyKey: r.idempotency_key,
+      episodeId: r.episode_id,
+      articleId: r.article_id,
+      jobType: r.job_type,
+      status: r.status,
+      priority: r.priority,
+      stage: r.stage,
+      progress: r.progress,
+      attempts: r.attempts,
+      maxAttempts: r.max_attempts,
+      payload: JSON.parse(r.payload_json || '{}'),
+      lastError: r.last_error || undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      completedAt: r.completed_at || undefined,
+    };
+  },
+
+  recoverInterruptedPodcastJobs(): number {
+    const nowIso = new Date().toISOString();
+    const res = db.prepare(`
+      UPDATE podcast_jobs
+      SET status = 'PENDING',
+          stage = 'recovered_after_restart',
+          last_error = 'Recovered after server restart',
+          updated_at = ?
+      WHERE status IN ('PROCESSING', 'WAITING_FOR_PROVIDER')
+    `).run(nowIso);
+    return Number(res.changes || 0);
+  },
+
+  appendPodcastUsageLog(entry: {
+    id: string;
+    episodeId: string;
+    articleId: string;
+    provider: string;
+    model: string;
+    task: string;
+    inputUnits: number;
+    outputUnits: number;
+    estimatedCostUsd: number;
+    createdAt?: string;
+  }) {
+    const createdAt = entry.createdAt || new Date().toISOString();
+    db.prepare(`
+      INSERT INTO podcast_usage_logs (
+        id, episode_id, article_id, provider, model, task, input_units, output_units, estimated_cost_usd, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      entry.id,
+      entry.episodeId,
+      entry.articleId,
+      entry.provider,
+      entry.model,
+      entry.task,
+      Math.max(0, Math.round(entry.inputUnits || 0)),
+      Math.max(0, Math.round(entry.outputUnits || 0)),
+      Number(entry.estimatedCostUsd || 0),
+      createdAt
+    );
+  },
+
+  listPodcastUsageLogs(limit = 150): any[] {
+    const rows = db.prepare(`
+      SELECT * FROM podcast_usage_logs ORDER BY created_at DESC LIMIT ?
+    `).all(limit) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      episodeId: r.episode_id,
+      articleId: r.article_id,
+      provider: r.provider,
+      model: r.model,
+      task: r.task,
+      inputUnits: r.input_units,
+      outputUnits: r.output_units,
+      estimatedCostUsd: Number(r.estimated_cost_usd || 0),
+      isEstimate: true,
+      createdAt: r.created_at,
+    }));
+  },
+
+  getPodcastSpendSummary(episodeId?: string): {
+    dailyUsd: number;
+    monthlyUsd: number;
+    episodeUsd: number;
+  } {
+    const now = new Date();
+    const dayPrefix = now.toISOString().slice(0, 10);
+    const monthPrefix = now.toISOString().slice(0, 7);
+    const dailyRow = db.prepare(`
+      SELECT COALESCE(SUM(estimated_cost_usd), 0) as total
+      FROM podcast_usage_logs WHERE substr(created_at, 1, 10) = ?
+    `).get(dayPrefix) as { total: number };
+    const monthRow = db.prepare(`
+      SELECT COALESCE(SUM(estimated_cost_usd), 0) as total
+      FROM podcast_usage_logs WHERE substr(created_at, 1, 7) = ?
+    `).get(monthPrefix) as { total: number };
+    let episodeUsd = 0;
+    if (episodeId) {
+      const epRow = db.prepare(`
+        SELECT COALESCE(SUM(estimated_cost_usd), 0) as total
+        FROM podcast_usage_logs WHERE episode_id = ?
+      `).get(episodeId) as { total: number };
+      episodeUsd = Number(epRow?.total || 0);
+    }
+    return {
+      dailyUsd: Number(dailyRow?.total || 0),
+      monthlyUsd: Number(monthRow?.total || 0),
+      episodeUsd,
+    };
+  },
+
+  appendPodcastAuditLog(actor: string, action: string, episodeId: string | null, details: any) {
+    const id = `paud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO podcast_audit_logs (id, episode_id, actor, action, details_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, episodeId, actor || 'admin', action, JSON.stringify(details || {}), createdAt);
+  },
+
+  listPodcastAuditLogs(limit = 150): any[] {
+    const rows = db.prepare(`
+      SELECT * FROM podcast_audit_logs ORDER BY created_at DESC LIMIT ?
+    `).all(limit) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      episodeId: r.episode_id,
+      actor: r.actor,
+      action: r.action,
+      details: JSON.parse(r.details_json || '{}'),
+      createdAt: r.created_at,
+    }));
+  },
+
+  listStaffUsers(): Array<{
+    id: string;
+    username: string;
+    displayName: string;
+    role: string;
+    active: boolean;
+    createdAt: string;
+    updatedAt: string;
+    lastLoginAt?: string;
+  }> {
+    const rows = db.prepare(`
+      SELECT id, username, display_name, role, active, created_at, updated_at, last_login_at
+      FROM staff_users
+      ORDER BY created_at ASC
+    `).all() as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      role: r.role,
+      active: Boolean(r.active),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      lastLoginAt: r.last_login_at || undefined,
+    }));
+  },
+
+  getStaffUserByUsername(username: string): {
+    id: string;
+    username: string;
+    displayName: string;
+    role: string;
+    passwordSalt: string;
+    passwordHash: string;
+    active: boolean;
+    createdAt: string;
+    updatedAt: string;
+    lastLoginAt?: string;
+  } | null {
+    const clean = String(username || '').trim().toLowerCase();
+    if (!clean) return null;
+    const r = db.prepare(`
+      SELECT * FROM staff_users WHERE lower(username) = ? LIMIT 1
+    `).get(clean) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      role: r.role,
+      passwordSalt: r.password_salt,
+      passwordHash: r.password_hash,
+      active: Boolean(r.active),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      lastLoginAt: r.last_login_at || undefined,
+    };
+  },
+
+  getStaffUserById(id: string) {
+    const r = db.prepare(`
+      SELECT id, username, display_name, role, active, created_at, updated_at, last_login_at
+      FROM staff_users WHERE id = ? LIMIT 1
+    `).get(id) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      role: r.role,
+      active: Boolean(r.active),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      lastLoginAt: r.last_login_at || undefined,
+    };
+  },
+
+  createStaffUser(entry: {
+    id: string;
+    username: string;
+    displayName: string;
+    role: string;
+    passwordSalt: string;
+    passwordHash: string;
+    active?: boolean;
+  }) {
+    const nowIso = new Date().toISOString();
+    const cleanUser = entry.username.trim().toLowerCase();
+    db.prepare(`
+      INSERT INTO staff_users (
+        id, username, display_name, role, password_salt, password_hash, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      entry.id,
+      cleanUser,
+      entry.displayName.trim(),
+      entry.role,
+      entry.passwordSalt,
+      entry.passwordHash,
+      entry.active === false ? 0 : 1,
+      nowIso,
+      nowIso
+    );
+    return this.getStaffUserById(entry.id);
+  },
+
+  updateStaffUser(
+    id: string,
+    patch: Partial<{
+      displayName: string;
+      role: string;
+      active: boolean;
+      passwordSalt: string;
+      passwordHash: string;
+    }>
+  ) {
+    const existing = db.prepare(`SELECT * FROM staff_users WHERE id = ? LIMIT 1`).get(id) as any;
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      UPDATE staff_users
+      SET display_name = ?,
+          role = ?,
+          active = ?,
+          password_salt = ?,
+          password_hash = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      typeof patch.displayName === 'string' ? patch.displayName.trim() : existing.display_name,
+      typeof patch.role === 'string' ? patch.role : existing.role,
+      typeof patch.active === 'boolean' ? (patch.active ? 1 : 0) : existing.active,
+      typeof patch.passwordSalt === 'string' ? patch.passwordSalt : existing.password_salt,
+      typeof patch.passwordHash === 'string' ? patch.passwordHash : existing.password_hash,
+      nowIso,
+      id
+    );
+    return this.getStaffUserById(id);
+  },
+
+  touchStaffLastLogin(username: string) {
+    const nowIso = new Date().toISOString();
+    db.prepare(`UPDATE staff_users SET last_login_at = ? WHERE lower(username) = ?`).run(
+      nowIso,
+      String(username || '').trim().toLowerCase()
+    );
+  },
+
+  deleteStaffUser(id: string): boolean {
+    const res = db.prepare(`DELETE FROM staff_users WHERE id = ?`).run(id);
+    return Number(res.changes || 0) > 0;
+  },
+
+  claimNextPendingPodcastJob(): any | null {
+    const nowIso = new Date().toISOString();
+    const row = db.prepare(`
+      SELECT * FROM podcast_jobs
+      WHERE status = 'PENDING'
+      ORDER BY priority ASC, created_at ASC
+      LIMIT 1
+    `).get() as any;
+    if (!row) return null;
+    const res = db.prepare(`
+      UPDATE podcast_jobs
+      SET status = 'PROCESSING',
+          attempts = attempts + 1,
+          updated_at = ?
+      WHERE id = ? AND status = 'PENDING'
+    `).run(nowIso, row.id);
+    if (Number(res.changes || 0) === 0) return null;
+    return this.getPodcastJobById(row.id);
   }
 };
 

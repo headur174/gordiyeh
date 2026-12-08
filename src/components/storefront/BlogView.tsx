@@ -78,6 +78,20 @@ export const BlogView: React.FC<BlogViewProps> = ({
   const [, setIsLoadingArticle] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
+  const [officialEpisode, setOfficialEpisode] = useState<{
+    id: string;
+    episodeNumber: number;
+    seasonNumber: number;
+    version: number;
+    title: string;
+    description?: string;
+    audioUrl: string;
+    durationSeconds: number;
+    transcriptText?: string;
+    srtContent?: string;
+    coverImageUrl?: string;
+  } | null>(null);
+  const [showTranscriptDrawer, setShowTranscriptDrawer] = useState(false);
 
   // Sidebar Newsletter State
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -93,6 +107,21 @@ export const BlogView: React.FC<BlogViewProps> = ({
     }
     return map;
   }, [products]);
+
+  // Fetch published official podcast episode when viewing an article
+  useEffect(() => {
+    setOfficialEpisode(null);
+    setShowTranscriptDrawer(false);
+    if (!selectedPost?.slug) return;
+    fetch(`/api/v1/podcast/public/${encodeURIComponent(selectedPost.slug)}`)
+      .then((res) => res.json())
+      .then((res) => {
+        if (res?.success && res.storefrontPlayerEnabled && res.episode?.audioUrl) {
+          setOfficialEpisode(res.episode);
+        }
+      })
+      .catch(() => {});
+  }, [selectedPost?.slug]);
 
   // Fetch published articles from CMS API
   useEffect(() => {
@@ -448,7 +477,53 @@ export const BlogView: React.FC<BlogViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
             {/* Main Column (8 cols) */}
             <div className="lg:col-span-8 space-y-6">
-              {/* Integrated PodcastEngine Component (Web Speech API + Studio WAV + Ambient Spaces) */}
+              {/* Official Published Gordiyeh Podcast Episode (Strictly separated from browser TTS reader) */}
+              {officialEpisode && (
+                <section
+                  dir="rtl"
+                  aria-label="پادکست رسمی گُردیه"
+                  className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-sm space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-9 h-9 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] flex items-center justify-center shrink-0">
+                        <Headphones className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <div className="text-xs font-black text-[var(--text-main)] flex items-center gap-2 flex-wrap">
+                          <span>پادکست رسمی گُردیه</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--badge-bg)] border border-[var(--border-color)] text-[10px] font-bold tabular-nums">
+                            فصل {officialEpisode.seasonNumber.toLocaleString('fa-IR')} · قسمت {officialEpisode.episodeNumber.toLocaleString('fa-IR')} (v{officialEpisode.version.toLocaleString('fa-IR')})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                          {officialEpisode.title}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(officialEpisode.transcriptText || officialEpisode.srtContent) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowTranscriptDrawer((v) => !v)}
+                        className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] hover:border-[var(--border-active)] text-[11px] font-bold cursor-pointer"
+                      >
+                        {showTranscriptDrawer ? 'بستن متن کامل پادکست' : 'متن کامل و زیرنویس اپیزود'}
+                      </button>
+                    )}
+                  </div>
+
+                  <audio controls src={officialEpisode.audioUrl} className="w-full h-10" preload="metadata" />
+
+                  {showTranscriptDrawer && (
+                    <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2 text-xs leading-relaxed max-h-60 overflow-y-auto whitespace-pre-wrap text-[var(--text-secondary)]">
+                      {officialEpisode.transcriptText || officialEpisode.srtContent}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Accessibility Browser Audio Reader (Separate from official Studio Podcast) */}
               <PodcastEngine
                 articleId={selectedPost.id}
                 title={selectedPost.title}
@@ -465,7 +540,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                         .join('. ')
                     : selectedPost.content || selectedPost.excerpt
                 }
-                podcastAudioUrl={selectedPost.podcastAudioUrl}
+                podcastAudioUrl={officialEpisode ? undefined : selectedPost.podcastAudioUrl}
                 podcastConfig={selectedPost.podcastConfig}
               />
 

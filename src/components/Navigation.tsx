@@ -37,6 +37,8 @@ import {
   Plug,
   TrendingUp,
   Layout,
+  Wallet,
+  Mic,
 } from 'lucide-react';
 import {
   getInitialTheme,
@@ -272,6 +274,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       activeIds: ['cms_media'],
     },
     {
+      id: 'podcast_hub',
+      label: 'پادکست و رسانه',
+      icon: Mic,
+      activeIds: ['podcast_hub'],
+    },
+    {
       id: 'cms_appearance',
       label: 'نمایش',
       icon: Palette,
@@ -408,6 +416,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       label: isOnlineDependentPruned ? 'مغز قوانین محلی' : 'مغز هوش مصنوعی',
       icon: Sparkles,
       activeIds: ['ask'],
+    },
+    {
+      id: 'finances',
+      label: 'حاکمیت مالی و API',
+      icon: Wallet,
+      activeIds: ['finances'],
     },
     {
       id: 'settings',

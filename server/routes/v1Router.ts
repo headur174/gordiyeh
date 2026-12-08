@@ -8,6 +8,14 @@ import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
+import {
+  applyPronunciationDictionary,
+  assertBudgetAndModuleAllowed,
+  estimateModelCallCostUsd,
+  getPodcastSettings,
+  PodcastServiceError,
+  recordPodcastApiUsage,
+} from "../services/podcastStudioService";
 import { SOURCED_SUPPLIERS_DATA } from "../data/procurementSuppliers";
 import { validateWebhookUrl } from "../utils/ssrfGuard";
 import { verifyDatabaseIntegrity, getDatabaseConfig } from "../dbConfig";
@@ -30,7 +38,17 @@ import {
   normalizeDigits,
   validateSafePreferredName,
 } from "../../src/utils/iranianValidators";
-import { isAdminRequest } from "../security/adminAuth";
+import {
+  clearAdminSession,
+  getRequestAuthActor,
+  handleStaffLoginAttempt,
+  hashScryptPassword,
+  isAdminRequest,
+  isValidStaffPassword,
+  requireAdmin,
+  requireRole,
+  VALID_ADMIN_ROLES,
+} from "../security/adminAuth";
 import {
   checkPhoneAccess,
   checkCustomerMemoryAccess,
@@ -1120,6 +1138,8 @@ v1Router.post("/a11y/tts", async (req, res) => {
       });
     }
 
+    const { text: pronouncedText } = applyPronunciationDictionary(rawText);
+
     const response = await runGeminiWithTransientRetry(
       () =>
         ttsClient.models.generateContent({
@@ -1129,7 +1149,7 @@ v1Router.post("/a11y/tts", async (req, res) => {
               role: "user",
               parts: [
                 {
-                  text: rawText,
+                  text: pronouncedText,
                   speechMetadata: {
                     style:
                       "Native Iranian Persian (Farsi) podcast host with clear, natural Tehran pronunciation, warm conversational rhythm, clean articulation of Persian vowels and pauses, zero foreign accent.",
@@ -1160,6 +1180,20 @@ v1Router.post("/a11y/tts", async (req, res) => {
       return res.status(502).json({
         error: "پاسخ صوتی از مدل دریافت نشد.",
       });
+    }
+
+    try {
+      recordPodcastApiUsage({
+        episodeId: "a11y_reader",
+        articleId: String(req.body?.articleSlug || "storefront_a11y"),
+        provider: "google-gemini-tts",
+        model: "gemini-3.8-flash-lite-tts",
+        task: "A11Y_ARTICLE_TTS",
+        inputUnits: pronouncedText.length,
+        outputUnits: Math.max(100, Math.round(inlineAudio.data.length / 64)),
+      });
+    } catch {
+      // ignore telemetry error on public reader
     }
 
     return res.json({
@@ -5699,6 +5733,13 @@ v1Router.post("/admin/cms/podcast/script", async (req, res) => {
       return res.status(400).json({ error: "عنوان یا متن مقاله برای تنظیم متن پادکست الزامی است." });
     }
 
+    const settingsSnap = getPodcastSettings();
+    const chosenScriptModel = settingsSnap.budget.preferEconomyModel
+      ? "gemini-3.1-flash-lite"
+      : settingsSnap.editorial.defaultScriptModel || "gemini-4-hydrogen";
+    const estCost = estimateModelCallCostUsd(chosenScriptModel, plainText.length + 300, 1800);
+    assertBudgetAndModuleAllowed("script", undefined, estCost, "admin");
+
     const promptText = speakerMode === "dual"
       ? `تو نویسنده‌ی پادکست مجله‌ی «گُردیه» هستی. بر اساس مقاله‌ی زیر، یک گفتگوی دو‌نفره و طبیعی به فارسی محاوره‌ایِ مؤدبانه بین «مهرسا» (مجری و راهنمای خرید) و «کیان» (تحلیلگر فنی گجت) بنویس.
 هر نوبت صحبت دقیقاً با نام گوینده شروع شود: «مهرسا: ...» و در خط بعدی «کیان: ...».
@@ -5714,7 +5755,7 @@ ${plainText}`
 ${plainText}`;
 
     const result = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+      model: chosenScriptModel,
       contents: promptText,
     });
 
@@ -5722,8 +5763,20 @@ ${plainText}`;
     if (!script) {
       return res.status(502).json({ error: "خروجی متن از مدل دریافت نشد." });
     }
+    recordPodcastApiUsage({
+      episodeId: String(req.body?.episodeId || "cms_legacy"),
+      articleId: String(req.body?.articleId || "cms_legacy"),
+      provider: "google-gemini",
+      model: chosenScriptModel,
+      task: "CMS_PODCAST_SCRIPT",
+      inputUnits: promptText.length,
+      outputUnits: script.length,
+    });
     return res.json({ success: true, script });
   } catch (err: any) {
+    if (err instanceof PodcastServiceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
     console.error("[Podcast:Script] Error:", err);
     return res.status(500).json({ error: "خطا در تولید خودکار متن پادکست." });
   }
@@ -5756,12 +5809,17 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
       return res.status(400).json({ error: "طول متن پادکست نباید بیشتر از ۱۵٬۰۰۰ کاراکتر باشد." });
     }
 
+    const chosenTtsModel = speakerMode === "dual" ? "gemini-3.8-flash-tts" : "gemini-3.8-flash-lite-tts";
+    const estCost = estimateModelCallCostUsd(chosenTtsModel, rawScript.length, rawScript.length * 2);
+    const activeSettings = assertBudgetAndModuleAllowed("tts", body.episodeId, estCost, "admin");
+    const { text: normalizedScript } = applyPronunciationDictionary(rawScript, activeSettings.pronunciationDictionary);
+
     let response: any;
 
     if (speakerMode === "dual") {
       const speaker1 = "Mehrsa";
       const speaker2 = "Kian";
-      const lines = rawScript.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const lines = normalizedScript.split(/\n+/).map((l) => l.trim()).filter(Boolean);
       const parts: Array<{ text: string; speechMetadata: { speaker: string; style: string } }> = [];
 
       for (let idx = 0; idx < lines.length; idx++) {
@@ -5809,7 +5867,7 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
             role: "user",
             parts: [
               {
-                text: rawScript,
+                text: normalizedScript,
                 speechMetadata: {
                   style: `Native Iranian Persian (Farsi) narrator with natural Tehran pronunciation. ${stylePrompt} (${pace})`,
                 },
@@ -5846,16 +5904,169 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
     const wavBuffer = Buffer.from(base64Audio, "base64");
     await fs.promises.writeFile(targetPath, wavBuffer);
 
+    recordPodcastApiUsage({
+      episodeId: String(body.episodeId || "cms_legacy"),
+      articleId: rawSlug,
+      provider: "google-gemini-tts",
+      model: chosenTtsModel,
+      task: "CMS_PODCAST_TTS",
+      inputUnits: normalizedScript.length,
+      outputUnits: Math.max(100, Math.round(wavBuffer.length / 64)),
+    });
+
     return res.status(201).json({
       success: true,
       audioUrl: `/uploads/podcasts/${filename}`,
       sizeBytes: wavBuffer.length,
     });
   } catch (err: any) {
+    if (err instanceof PodcastServiceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
     console.error("[Podcast:Generate] TTS Error:", err);
     return res.status(500).json({ error: "خطا در ساخت فایل صوتی پادکست." });
   }
 });
+
+// ============================================================================
+// EDITORIAL RBAC AUTHENTICATION & STAFF MANAGEMENT (SUPER_ADMIN)
+// ============================================================================
+
+v1Router.post("/admin/login", (req, res) => {
+  handleStaffLoginAttempt(req, res);
+});
+
+v1Router.post("/admin/logout", (_req, res) => {
+  clearAdminSession(res);
+  res.json({ success: true });
+});
+
+v1Router.get("/admin/me", requireAdmin, (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  return res.json({ success: true, actor });
+});
+
+v1Router.get("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  const staff = CommerceDB.listStaffUsers();
+  return res.json({
+    success: true,
+    actor,
+    staff,
+    roles: [
+      { id: "SUPER_ADMIN", label: "مدیر کل (Super Admin)", desc: "دسترسی کامل به بودجه، کلیدهای امنیتی، تنظیمات، تیم و انتشار" },
+      { id: "PUBLISHER", label: "ناشر / سردبیر (Publisher)", desc: "انتشار نهایی، زمان‌بندی، بازگشت نسخه، انتشار یوتیوب و RSS" },
+      { id: "EDITOR", label: "ویراستار (Editor)", desc: "بازبینی و تایید اسکریپت، صوت و ویدئو و اجرای تولید TTS" },
+      { id: "AUTHOR", label: "نویسنده (Author)", desc: "ویرایش متن بخش‌ها، یادداشت‌های برنامه و ارسال برای بازبینی" },
+    ],
+  });
+});
+
+v1Router.post("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const username = String(req.body?.username || "").trim().toLowerCase();
+    const displayName = String(req.body?.displayName || "").trim();
+    const role = String(req.body?.role || "AUTHOR").trim().toUpperCase();
+    const password = String(req.body?.password || "");
+
+    if (!/^[a-z0-9._-]{3,32}$/.test(username) || username === "admin") {
+      return res.status(400).json({ error: "نام کاربری باید بین ۳ تا ۳۲ کاراکتر انگلیسی بدون فاصله (غیر از admin) باشد." });
+    }
+    if (!displayName || displayName.length < 2) {
+      return res.status(400).json({ error: "نام نمایشی همکار تحریریه الزامی است." });
+    }
+    if (!(VALID_ADMIN_ROLES as readonly string[]).includes(role)) {
+      return res.status(400).json({ error: "نقش انتخاب‌شده معتبر نیست." });
+    }
+    if (!isValidStaffPassword(password)) {
+      return res.status(400).json({ error: "رمز عبور همکار باید حداقل ۸ کاراکتر و غیرایمن نباشد." });
+    }
+    if (CommerceDB.getStaffUserByUsername(username)) {
+      return res.status(409).json({ error: "این نام کاربری قبلاً ثبت شده است." });
+    }
+
+    const { salt, hash } = hashScryptPassword(password);
+    const created = CommerceDB.createStaffUser({
+      id: `staff_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      username,
+      displayName,
+      role,
+      passwordSalt: salt,
+      passwordHash: hash,
+      active: true,
+    });
+
+    const actor = getRequestAuthActor(req);
+    CommerceDB.appendPodcastAuditLog(actor?.username || "admin", "STAFF_USER_CREATED", null, {
+      targetUsername: username,
+      role,
+    });
+    return res.status(201).json({ success: true, user: created });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "خطا در ایجاد حساب همکار." });
+  }
+});
+
+v1Router.patch("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const existing = CommerceDB.getStaffUserById(id);
+    if (!existing) {
+      return res.status(404).json({ error: "کاربر تحریریه یافت نشد." });
+    }
+    const patch: any = {};
+    if (typeof req.body?.displayName === "string" && req.body.displayName.trim().length >= 2) {
+      patch.displayName = req.body.displayName.trim();
+    }
+    if (typeof req.body?.role === "string") {
+      const nextRole = req.body.role.trim().toUpperCase();
+      if (!(VALID_ADMIN_ROLES as readonly string[]).includes(nextRole)) {
+        return res.status(400).json({ error: "نقش انتخاب‌شده معتبر نیست." });
+      }
+      patch.role = nextRole;
+    }
+    if (typeof req.body?.active === "boolean") {
+      patch.active = req.body.active;
+    }
+    if (typeof req.body?.password === "string" && req.body.password.length > 0) {
+      if (!isValidStaffPassword(req.body.password)) {
+        return res.status(400).json({ error: "رمز عبور جدید باید حداقل ۸ کاراکتر باشد." });
+      }
+      const hashed = hashScryptPassword(req.body.password);
+      patch.passwordSalt = hashed.salt;
+      patch.passwordHash = hashed.hash;
+    }
+
+    const updated = CommerceDB.updateStaffUser(id, patch);
+    const actor = getRequestAuthActor(req);
+    CommerceDB.appendPodcastAuditLog(actor?.username || "admin", "STAFF_USER_UPDATED", null, {
+      targetUsername: existing.username,
+      role: patch.role || existing.role,
+      active: typeof patch.active === "boolean" ? patch.active : existing.active,
+    });
+    return res.json({ success: true, user: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "خطا در به‌روزرسانی کاربر تحریریه." });
+  }
+});
+
+v1Router.delete("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
+  const id = String(req.params.id || "").trim();
+  const existing = CommerceDB.getStaffUserById(id);
+  if (!existing) {
+    return res.status(404).json({ error: "کاربر تحریریه یافت نشد." });
+  }
+  const ok = CommerceDB.deleteStaffUser(id);
+  const actor = getRequestAuthActor(req);
+  CommerceDB.appendPodcastAuditLog(actor?.username || "admin", "STAFF_USER_DELETED", null, {
+    targetUsername: existing.username,
+  });
+  return res.json({ success: ok });
+});
+
 
 
 

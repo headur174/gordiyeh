@@ -2102,6 +2102,27 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                             <audio controls src={editingDoc.podcastAudioUrl} className="w-full h-8" />
                           </div>
                         )}
+
+                        {editingDoc.id && !editingDoc.id.startsWith('new_') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              fetch(`/api/v1/podcast/admin/episodes/from-article/${encodeURIComponent(editingDoc.id)}`, {
+                                method: 'POST',
+                                credentials: 'include',
+                              })
+                                .then(() => {
+                                  window.location.href = '/admin?tab=podcast_hub';
+                                })
+                                .catch(() => {
+                                  window.location.href = '/admin?tab=podcast_hub';
+                                });
+                            }}
+                            className="w-full py-1.5 px-3 rounded border border-[var(--border-color)] bg-[var(--bg-main)] hover:border-[var(--border-active)] text-[11px] font-bold text-[var(--accent-text)] cursor-pointer transition-colors"
+                          >
+                            مدیریت کامل در استودیو پادکست و رسانه ←
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

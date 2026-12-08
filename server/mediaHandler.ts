@@ -5,25 +5,51 @@ import fs from 'fs';
 import path from 'path';
 import { requireAdminAuth } from './cmsApi';
 import { validateWebhookUrlAsync } from './utils/ssrfGuard';
+import { CommerceDB } from './db';
 
 export const mediaRouter = Router();
 
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const AUDIO_MIMES = new Set([
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/aac',
+]);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
+const MAX_AUDIO_BYTES = 60 * 1024 * 1024; // 60MB
+
+function isAudioUpload(mimetype: string, originalname: string): boolean {
+  if (AUDIO_MIMES.has(mimetype)) return true;
+  if (mimetype === 'application/octet-stream' && /\.(wav|mp3|ogg|m4a|aac)$/i.test(originalname || '')) {
+    return true;
+  }
+  return false;
+}
 
 // Memory storage for inspection, conversion, and validation
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: MAX_VIDEO_BYTES,
+    fileSize: MAX_AUDIO_BYTES,
   },
   fileFilter: (_req, file, cb) => {
-    if (IMAGE_MIMES.has(file.mimetype) || VIDEO_MIMES.has(file.mimetype)) {
+    if (
+      IMAGE_MIMES.has(file.mimetype) ||
+      VIDEO_MIMES.has(file.mimetype) ||
+      isAudioUpload(file.mimetype, file.originalname)
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('InvalidFileType: Only JPEG, PNG, WebP images or MP4, WebM, MOV videos are permitted'));
+      cb(new Error('InvalidFileType: Only JPEG, PNG, WebP images, MP4/WebM/MOV videos, or WAV/MP3/OGG/M4A audio files are permitted'));
     }
   },
 });
@@ -49,6 +75,14 @@ function getVideoExtension(mimetype: string): string {
   if (mimetype === 'video/webm') return '.webm';
   if (mimetype === 'video/quicktime') return '.mov';
   return '.mp4';
+}
+
+function getAudioExtension(mimetype: string, originalname: string): string {
+  if (mimetype.includes('mpeg') || mimetype.includes('mp3') || /\.mp3$/i.test(originalname)) return '.mp3';
+  if (mimetype.includes('ogg') || /\.ogg$/i.test(originalname)) return '.ogg';
+  if (mimetype.includes('m4a') || mimetype.includes('mp4') || /\.m4a$/i.test(originalname)) return '.m4a';
+  if (mimetype.includes('aac') || /\.aac$/i.test(originalname)) return '.aac';
+  return '.wav';
 }
 
 export interface MediaAssetItem {
@@ -334,6 +368,9 @@ mediaRouter.post(
       }
 
       if (VIDEO_MIMES.has(file.mimetype)) {
+        if (file.size > MAX_VIDEO_BYTES) {
+          return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed video size is 50MB' });
+        }
         const ext = getVideoExtension(file.mimetype);
         const filename = `video_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
         const resolvedTarget = path.resolve(uploadsDir, filename);
@@ -363,6 +400,35 @@ mediaRouter.post(
         });
       }
 
+      if (isAudioUpload(file.mimetype, file.originalname)) {
+        if (file.size > MAX_AUDIO_BYTES) {
+          return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed audio size is 60MB' });
+        }
+        const ext = getAudioExtension(file.mimetype, file.originalname);
+        const filename = `manual_audio_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
+        const resolvedTarget = path.resolve(podcastsDir, filename);
+        if (!resolvedTarget.startsWith(path.resolve(podcastsDir) + path.sep)) {
+          return res.status(400).json({ error: 'Invalid target path' });
+        }
+
+        await fs.promises.writeFile(resolvedTarget, file.buffer);
+        const publicUrl = `/uploads/podcasts/${filename}`;
+
+        return res.status(201).json({
+          success: true,
+          kind: 'audio',
+          data: {
+            url: publicUrl,
+            kind: 'audio',
+            format: ext.replace('.', ''),
+            sizeBytes: file.size,
+          },
+          url: publicUrl,
+          format: ext.replace('.', ''),
+          sizeBytes: file.size,
+        });
+      }
+
       return res.status(400).json({ error: 'InvalidFileType: Unsupported file type' });
     } catch (err: any) {
       console.error('[Media:Upload] Error processing upload:', err);
@@ -375,7 +441,7 @@ mediaRouter.post(
 
 /**
  * DELETE /api/admin/media/:filename
- * Safely removes an uploaded asset from uploadsDir or podcastsDir
+ * Safely removes an uploaded asset from uploadsDir or podcastsDir unless referenced by an episode/revision
  */
 mediaRouter.delete('/:filename', requireAdminAuth, async (req: Request, res: Response) => {
   try {
@@ -384,11 +450,21 @@ mediaRouter.delete('/:filename', requireAdminAuth, async (req: Request, res: Res
       return res.status(400).json({ error: 'Invalid filename' });
     }
 
-    const scope = req.query.kind === 'audio' ? podcastsDir : uploadsDir;
+    const isAudio = req.query.kind === 'audio' || /\.(wav|mp3|ogg|m4a|aac)$/i.test(rawName);
+    const scope = isAudio ? podcastsDir : uploadsDir;
     const baseDir = path.resolve(scope);
     const targetPath = path.resolve(baseDir, rawName);
     if (!targetPath.startsWith(baseDir + path.sep)) {
       return res.status(400).json({ error: 'Invalid target path' });
+    }
+
+    const candidateUrl = isAudio ? `/uploads/podcasts/${rawName}` : `/uploads/${rawName}`;
+    const referencedUrls = CommerceDB.getReferencedPodcastMediaUrls();
+    if (referencedUrls.has(candidateUrl)) {
+      return res.status(409).json({
+        error: 'این فایل توسط یک اپیزود منتشرشده یا تاریخچه نسخه‌های پادکست در حال استفاده است و امکان حذف آن وجود ندارد.',
+        code: 'MEDIA_IN_USE_BY_PODCAST',
+      });
     }
 
     if (!fs.existsSync(targetPath)) {

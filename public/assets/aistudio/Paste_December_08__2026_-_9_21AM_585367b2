@@ -1,0 +1,433 @@
+اگر دستورات که فرستادم منطقی تاکید میکنم اگر فقط اگر تو تایید میکنی اعمال کن که چون این داده های یک AI دیگه هست و دانش کافی بشخصه ندارم
+تقریباً تمام هسته‌ی اصلی پوشش داده شده؛ اما بعد از مرور دوباره، چند مورد مهم باقی مانده که برای رسیدن به سطح واقعاً حرفه‌ای و قابل‌مدیریت بهتر است به پرامپت اضافه شوند. مخصوصاً چون قرار است سیستم در محیط عملیاتی گوردیه کار کند، نه صرفاً یک استودیوی تولید پادکست باشد.
+مواردی که بهتر است اضافه شوند
+مدیریت هزینه و مصرف API: نمایش هزینه هر اپیزود، هر سرویس و هر مدل؛ محدودیت مصرف روزانه و ماهانه؛ سقف هزینه؛ هشدار و توقف خودکار هنگام عبور از بودجه؛ انتخاب مدل ارزان‌تر برای وظایف ساده.
+کیفیت فارسی: فرهنگ تلفظ قابل‌ویرایش برای اسم‌ها، برندها، اصطلاحات تخصصی، اعداد و مخفف‌ها؛ اصلاح مکث و لحن؛ پیش‌نمایش تلفظ قبل از تولید کامل.
+مدیریت تحریریه و تأیید انتشار: نقش‌های نویسنده، ویراستار و ناشر؛ تأیید متن، صدا و ویدئو به‌صورت جداگانه؛ زمان‌بندی انتشار و امکان لغو یا بازگرداندن نسخه.
+مدیریت استانداردهای RSS و پادکست: عنوان، توضیحات، تصویر، شماره قسمت، فصل، زبان، دسته‌بندی، مدت‌زمان، شناسه یکتا و اعتبارسنجی فید؛ بدون فرض گرفتن قابلیت‌های پلن RSS.com.
+پایش و گزارش عملکرد: تعداد تولیدهای موفق و ناموفق، زمان پردازش، مصرف منابع، هزینه، تعداد انتشارها، خطاهای هر پلتفرم و آمار شنیده‌شدن یا مشاهده‌شدن در صورت دسترسی واقعی به آن داده‌ها.
+پشتیبان‌گیری و مدیریت نسخه‌ها: پشتیبان از تنظیمات، متن‌ها، فایل‌های صوتی و ویدئویی؛ امکان بازیابی؛ جلوگیری از پاک شدن فایل‌های وابسته به نسخه‌های منتشرشده.
+امنیت و دسترسی: سطح دسترسی کاربران، ثبت تاریخچه تغییرات، حفاظت از کلیدهای API، اعتبارسنجی فایل‌ها و محدود کردن دسترسی به عملیات حساس.
+محدودیت منابع سرور: کنترل هم‌زمانی کارها، حافظه، فضای ذخیره‌سازی و زمان پردازش؛ جلوگیری از قفل‌شدن سایت هنگام تولید ویدئوی سنگین؛ سازگاری واقعی با منابع Liara.
+حقوق محتوا و رسانه: بررسی مجوز استفاده از صداها، موسیقی و مدل‌های صوتی؛ ثبت منبع فایل‌ها و جلوگیری از انتشار محتوای فاقد مجوز.
+قابلیت عیب‌یابی و بازیابی: نمایش دلیل دقیق شکست هر مرحله، تلاش مجدد، ادامه از آخرین بخش موفق و امکان اجرای مجدد فقط همان مرحله‌ای که مشکل داشته است.
+الحاقیه‌ای که پیشنهاد می‌کنم به پرامپت اضافه شود
+این بخش را به انتهای پرامپت قبلی اضافه کن:
+Additional Enterprise Requirements — Cost, Governance, Quality & Reliability
+Implement the following capabilities as first-class parts of the existing Gordiyeh administration system. Do not create a separate application or duplicate existing infrastructure.
+1. Cost and Usage Governance
+Track API usage, estimated cost, provider, model, task, article and episode.
+Provide configurable daily, monthly and per-episode spending limits.
+Support warnings, soft limits, hard limits and automatic generation suspension.
+Allow administrators to prioritize quality, cost or speed.
+Provide provider fallback policies while respecting configured budgets.
+Never silently switch to a paid provider when the configured budget or permissions prohibit it.
+Show actual costs where available and clearly distinguish estimates from confirmed billing data.
+2. Persian Language and Audio Quality
+Implement an editable pronunciation dictionary for Persian names, brands, technical terms, abbreviations and foreign words.
+Support Persian typography, numerals, punctuation, dates, RTL content and natural sentence segmentation.
+Allow pronunciation previews before full episode generation.
+Provide configurable pauses, emphasis, speaking rate and voice consistency.
+Validate the final audio duration, continuity, clipping, silence, volume and segment transitions.
+Make the minimum episode duration a verified property of the final assembled audio, not merely an estimated script length.
+Never add meaningless filler just to meet a duration target.
+3. Editorial Governance and Approval Workflow
+Support configurable permissions for administrators, authors, editors, reviewers and publishers.
+Separate approval states for script, audio, video and platform publication.
+Support drafts, scheduled publication, publication cancellation and rollback to previous content versions.
+Make approval requirements configurable globally and per category or episode.
+Record who approved, changed, generated or published each asset and when.
+4. RSS and Podcast Metadata Validation
+Manage all relevant podcast metadata, including title, description, artwork, language, category, season, episode number, GUID, publication date, duration, MIME type and canonical URLs.
+Validate generated RSS feeds before publication.
+Verify RSS.com API capabilities, authentication requirements and limitations against the actual account plan and current official documentation.
+If automated publishing is unavailable, generate a complete manual publishing package.
+Keep publication status, remote IDs, feed URLs and synchronization history for each platform.
+5. Monitoring, Analytics and Operational Dashboard
+Provide a centralized dashboard for generation jobs, publishing jobs, failures, retries, processing times, storage usage and API consumption.
+Show per-provider and per-platform operational health.
+Provide episode-level analytics where supported by actual platform APIs.
+Clearly label unavailable, estimated and provider-reported metrics.
+Provide actionable error messages and searchable operational logs.
+Allow administrators to retry a failed stage without repeating successful stages.
+6. Backup, Retention and Recovery
+Define backup and restore procedures for CMS records, configuration, revisions and media assets.
+Preserve assets referenced by published episodes and historical versions.
+Implement configurable retention policies and safe cleanup of unreferenced temporary files.
+Never delete published media as a side effect of disabling a feature or changing a provider.
+Verify that database backups and media backups can be restored consistently.
+7. Security, Permissions and Auditability
+Store all provider credentials encrypted on the server.
+Never expose API keys, secrets or internal credentials to frontend code, browser responses or logs.
+Apply role-based access control to sensitive operations.
+Maintain an audit log for settings changes, credential changes, generation, approvals, deletion and publication.
+Validate uploads, file types, file sizes and storage paths.
+Protect administrative endpoints and enforce authorization on the backend, not merely through frontend visibility.
+8. Runtime and Resource Management
+Inspect actual Liara runtime capabilities before selecting FFmpeg, ONNX or other system dependencies.
+Define configurable concurrency, worker limits, timeouts, memory safeguards and retry policies.
+Ensure long-running audio and video tasks never block normal website requests.
+Design recovery for interrupted jobs, server restarts and duplicate event delivery.
+Make worker execution safe against duplicate processing.
+Do not assume additional servers, databases, paid services or infrastructure are available.
+Provide resource-aware quality presets for audio and video generation.
+9. Rights, Attribution and Content Integrity
+Track the source and licensing status of external audio, music, images, voices and model assets.
+Require explicit verification of commercial usage rights before enabling a provider or asset in production.
+Maintain source references for factual claims added beyond the original article.
+Do not fabricate research, citations, statistics, quotations or platform analytics.
+Flag unsupported claims for editorial review.
+10. Acceptance Criteria
+Test the complete workflow from article update to audio/video generation and publication.
+Test partial failures, provider outages, quota exhaustion, server restarts, duplicated jobs and interrupted rendering.
+Verify that small article corrections do not trigger unnecessary full regeneration.
+Verify that disabling any individual module affects its actual backend execution while preserving existing content and published assets.
+Test backup restoration, permission boundaries, audit logs and API credential protection.
+Confirm that the existing storefront, CMS, admin panel and commerce functionality remain operational.
+Deliver an implementation report identifying completed functionality, limitations, configuration requirements and any features that still require external provider support.
+Do not mark a feature as complete merely because its UI exists. Every control must have a verified backend effect, persistent configuration and appropriate tests.
+یک نکته فنی بسیار مهم هم باقی می‌ماند: تولید ویدئو و پردازش چندبخشی صوت ممکن است برای منابع سرور فعلی سنگین باشد. بنابراین نباید صرفاً با اضافه‌کردن قابلیت‌ها فرض کنیم Liara از پس همه آن‌ها برمی‌آید. باید محدودیت واقعی حافظه، پردازنده، فضای دیسک و زمان اجرای پردازش‌ها بررسی شود و طراحی بر همان اساس انجام بگیرد.
+به نظرم با افزودن این الحاقیه، پرامپت از نظر دامنه‌ی محصول و الزامات عملیاتی بسیار کامل‌تر می‌شود؛ البته تکمیل واقعی فقط با اجرای تست‌ها و بررسی محدودیت سرویس‌های خارجی مشخص خواهد شد.
+اوکی داداش. کاملاً درست می‌گی. من در بخش ویدئو اشتباه معماری در نظر گرفته بودم.
+ویدئو نباید روی سرور گوردیه تولید، تدوین یا رندر شود؛ تمام این کارها باید از طریق API سرویس‌های خارجی انجام شوند. سرور سایت فقط باید مدیریت فرایند، ارسال درخواست، دریافت نتیجه، ذخیره فایل خروجی و مدیریت وضعیت انتشار را انجام بدهد.
+و نکته دومت حتی مهم‌تر است: نباید اتصال API شرط کارکرد هیچ بخشی باشد. از روز اول باید بتوانی کل فرایند را دستی پیش ببری و بعداً هر مرحله را جداگانه به API متصل و خودکار کنی.
+این الحاقیه را به پرامپت اصلی اضافه کن و بخش قبلی مربوط به رندر ویدئو با FFmpeg روی سرور را با آن جایگزین کن:
+Critical Architecture Requirement: API-First Automation + Complete Manual Operation
+This requirement overrides any previous instruction that suggests generating, editing, composing or rendering videos on the Gordiyeh website server.
+1. Video Production Must Be External API-Based
+Video generation, editing, composition and rendering must be performed by external services through their APIs.
+The Gordiyeh application server must NEVER perform video rendering, video composition or computationally intensive video processing locally.
+Do not implement an FFmpeg-based local video rendering pipeline on the Liara website server.
+Do not assume that FFmpeg, GPU resources, ONNX, local rendering engines or additional infrastructure are available.
+Implement a provider-independent adapter architecture so different external video-generation or rendering services can be connected later.
+Verify each provider's current official API documentation, capabilities, pricing, authentication, quotas and output formats before implementation.
+Never invent API endpoints or claim an integration works without testing it.
+Support asynchronous API jobs, status polling and webhooks where officially supported.
+Handle timeouts, failures, retries, duplicate callbacks and interrupted jobs safely.
+Receive completed video files or provider output URLs and store the resulting assets using the existing media/storage infrastructure.
+Preserve the original output, provider information, job ID, generation settings and version history.
+2. Every Workflow Stage Must Work Manually Without Any API
+The system must be fully usable from the administration panel even when no external API is configured.
+For every individual workflow stage, provide independent manual and automated operation.
+Examples include:
+Writing and editing the podcast script manually.
+Manually researching, adding and editing supporting information.
+Manually reviewing and approving the script.
+Uploading an externally generated narration file.
+Uploading a manually prepared transcript and subtitle files.
+Uploading an externally generated video.
+Manually preparing thumbnails, cover images and other media.
+Manually entering podcast and video metadata.
+Manually uploading or publishing content on external platforms.
+Manually recording publication URLs, IDs and statuses.
+Manually reviewing article changes and deciding which podcast/video assets need updating.
+Manual operation must be a complete supported workflow, not an emergency workaround or a temporary disabled state.
+3. Independent Automation per Stage
+Every stage must have its own configurable execution mode:
+Manual
+API automated
+Hybrid (automated preparation with manual review or completion)
+These settings must be independently configurable globally, by content category and by individual article or episode.
+For example, an administrator must be able to:
+Generate a script manually.
+Generate audio using an API.
+Prepare the video externally and upload it manually.
+Publish the podcast manually.
+Automate YouTube publishing through an API later.
+No stage should require unrelated stages to be automated.
+4. Manual Controls and Workflow Management
+For each stage, provide:
+Start manually.
+Upload or enter the required output.
+Save as draft.
+Mark as completed.
+Submit for review.
+Approve or reject.
+Retry or replace the output.
+Skip with a recorded reason where appropriate.
+Reopen a completed stage.
+View previous versions and execution history.
+The administrator must be able to move the workflow forward manually without waiting for API integration.
+A stage must not be marked completed simply because an API request was sent. Completion requires an actual result or explicit manual confirmation.
+5. API Integration Must Be Optional and Incremental
+API credentials must be configurable independently for each provider.
+An unconfigured or disconnected API must never prevent manual operation.
+Connecting one provider must not require connecting all other providers.
+Administrators must be able to enable or disable automation for each stage independently.
+Switching from manual to automated operation must preserve existing manual assets and work.
+Switching automation off must not delete existing content or interrupt already published episodes.
+When API connectivity becomes available, existing manually completed stages must be reusable rather than unnecessarily regenerated.
+Provide a test-connection function and clearly report whether a provider is configured, authenticated, available or failing.
+6. Preserve Human Control
+Automation must never silently:
+Replace an approved script.
+Overwrite a manually uploaded audio or video asset.
+Publish an unapproved version.
+Delete a previously published asset.
+Trigger a full regeneration when a partial update is sufficient.
+Require explicit administrator approval for consequential operations according to configurable policies.
+7. Required Acceptance Tests
+Verify all of the following:
+The entire article-to-podcast-and-video workflow can be completed without configuring a single external API.
+Video files can be prepared externally and uploaded manually.
+Each stage can independently switch between manual, API and hybrid operation.
+Connecting an API to one stage does not change the execution mode of other stages.
+Existing manual work is preserved when APIs are connected or disconnected.
+Failed API jobs can be resumed without repeating successful work.
+No video-rendering or video-composition workload runs on the Gordiyeh application server.
+The storefront and administration panel remain responsive during external generation jobs.
+Every manual and automated action is recorded in the appropriate version and audit history.
+Final principle: Build a complete, usable manual production and publishing system first, with optional API automation at every stage. The website must be useful from day one, while allowing automation to be introduced progressively without redesigning or rebuilding the workflow.
+پس معماری نهایی باید این باشد
+پنل مدیریت گوردیه
+مرکز کنترل و مدیریت تمام مراحل
+مقاله و محتوای مرجع
+دستی
+API
+متن و سناریوی پادکست
+دستی
+API
+تولید و بررسی صوت
+دستی
+API
+تولید و تدوین ویدئو
+دستی
+API
+زیرنویس، کاور و متادیتا
+دستی
+API
+انتشار و همگام‌سازی
+دستی
+API
+سرویس‌های خارجی
+تولید صوت، تولید ویدئو، پردازش رسانه و انتشار؛ هرکدام مستقل و قابل اتصال
+سرور گوردیه
+مدیریت، صف کارها، تنظیمات، نسخه‌ها، دریافت خروجی‌ها، ذخیره‌سازی و نمایش وضعیت؛ بدون رندر ویدئو.
+پس جواب نهایی: بله، با این اصلاح، جهت‌گیری معماری مشخص شد. مهم‌ترین اصل این است که گوردیه از همان روز اول بدون API هم قابل استفاده باشد و اتصال API فقط بهره‌وری و خودکارسازی را بیشتر کند؛ نه اینکه قابلیت‌های اصلی پشت اتصال سرویس‌ها قفل بمانند.
+در پیاده‌سازی هم باید این موضوع با تست عملی اثبات شود، نه صرفاً با ساختن گزینه‌های دستی و API در رابط کاربری.
+Paste December 07, 2026 - 3:12PM
+Gemini 4 Hydrogen
+Ran for 2m 27s
+
+Action history
+Here are key actions taken for the app:
+
+Quota limits exceeded
+continue your flow
+اگر دستورات که فرستادم منطقی تاکید میکنم اگر فقط اگر تو تایید میکنی اعمال کن که چون این داده های یک AI دیگه هست و دانش کافی بشخصه ندارم
+تقریباً تمام هسته‌ی اصلی پوشش داده شده؛ اما بعد از مرور دوباره، چند مورد مهم باقی مانده که برای رسیدن به سطح واقعاً حرفه‌ای و قابل‌مدیریت بهتر است به پرامپت اضافه شوند. مخصوصاً چون قرار است سیستم در محیط عملیاتی گوردیه کار کند، نه صرفاً یک استودیوی تولید پادکست باشد.
+مواردی که بهتر است اضافه شوند
+مدیریت هزینه و مصرف API: نمایش هزینه هر اپیزود، هر سرویس و هر مدل؛ محدودیت مصرف روزانه و ماهانه؛ سقف هزینه؛ هشدار و توقف خودکار هنگام عبور از بودجه؛ انتخاب مدل ارزان‌تر برای وظایف ساده.
+کیفیت فارسی: فرهنگ تلفظ قابل‌ویرایش برای اسم‌ها، برندها، اصطلاحات تخصصی، اعداد و مخفف‌ها؛ اصلاح مکث و لحن؛ پیش‌نمایش تلفظ قبل از تولید کامل.
+مدیریت تحریریه و تأیید انتشار: نقش‌های نویسنده، ویراستار و ناشر؛ تأیید متن، صدا و ویدئو به‌صورت جداگانه؛ زمان‌بندی انتشار و امکان لغو یا بازگرداندن نسخه.
+مدیریت استانداردهای RSS و پادکست: عنوان، توضیحات، تصویر، شماره قسمت، فصل، زبان، دسته‌بندی، مدت‌زمان، شناسه یکتا و اعتبارسنجی فید؛ بدون فرض گرفتن قابلیت‌های پلن RSS.com.
+پایش و گزارش عملکرد: تعداد تولیدهای موفق و ناموفق، زمان پردازش، مصرف منابع، هزینه، تعداد انتشارها، خطاهای هر پلتفرم و آمار شنیده‌شدن یا مشاهده‌شدن در صورت دسترسی واقعی به آن داده‌ها.
+پشتیبان‌گیری و مدیریت نسخه‌ها: پشتیبان از تنظیمات، متن‌ها، فایل‌های صوتی و ویدئویی؛ امکان بازیابی؛ جلوگیری از پاک شدن فایل‌های وابسته به نسخه‌های منتشرشده.
+امنیت و دسترسی: سطح دسترسی کاربران، ثبت تاریخچه تغییرات، حفاظت از کلیدهای API، اعتبارسنجی فایل‌ها و محدود کردن دسترسی به عملیات حساس.
+محدودیت منابع سرور: کنترل هم‌زمانی کارها، حافظه، فضای ذخیره‌سازی و زمان پردازش؛ جلوگیری از قفل‌شدن سایت هنگام تولید ویدئوی سنگین؛ سازگاری واقعی با منابع Liara.
+حقوق محتوا و رسانه: بررسی مجوز استفاده از صداها، موسیقی و مدل‌های صوتی؛ ثبت منبع فایل‌ها و جلوگیری از انتشار محتوای فاقد مجوز.
+قابلیت عیب‌یابی و بازیابی: نمایش دلیل دقیق شکست هر مرحله، تلاش مجدد، ادامه از آخرین بخش موفق و امکان اجرای مجدد فقط همان مرحله‌ای که مشکل داشته است.
+الحاقیه‌ای که پیشنهاد می‌کنم به پرامپت اضافه شود
+این بخش را به انتهای پرامپت قبلی اضافه کن:
+Additional Enterprise Requirements — Cost, Governance, Quality & Reliability
+Implement the following capabilities as first-class parts of the existing Gordiyeh administration system. Do not create a separate application or duplicate existing infrastructure.
+Cost and Usage Governance
+Track API usage, estimated cost, provider, model, task, article and episode.
+Provide configurable daily, monthly and per-episode spending limits.
+Support warnings, soft limits, hard limits and automatic generation suspension.
+Allow administrators to prioritize quality, cost or speed.
+Provide provider fallback policies while respecting configured budgets.
+Never silently switch to a paid provider when the configured budget or permissions prohibit it.
+Show actual costs where available and clearly distinguish estimates from confirmed billing data.
+Persian Language and Audio Quality
+Implement an editable pronunciation dictionary for Persian names, brands, technical terms, abbreviations and foreign words.
+Support Persian typography, numerals, punctuation, dates, RTL content and natural sentence segmentation.
+Allow pronunciation previews before full episode generation.
+Provide configurable pauses, emphasis, speaking rate and voice consistency.
+Validate the final audio duration, continuity, clipping, silence, volume and segment transitions.
+Make the minimum episode duration a verified property of the final assembled audio, not merely an estimated script length.
+Never add meaningless filler just to meet a duration target.
+Editorial Governance and Approval Workflow
+Support configurable permissions for administrators, authors, editors, reviewers and publishers.
+Separate approval states for script, audio, video and platform publication.
+Support drafts, scheduled publication, publication cancellation and rollback to previous content versions.
+Make approval requirements configurable globally and per category or episode.
+Record who approved, changed, generated or published each asset and when.
+RSS and Podcast Metadata Validation
+Manage all relevant podcast metadata, including title, description, artwork, language, category, season, episode number, GUID, publication date, duration, MIME type and canonical URLs.
+Validate generated RSS feeds before publication.
+Verify RSS.com API capabilities, authentication requirements and limitations against the actual account plan and current official documentation.
+If automated publishing is unavailable, generate a complete manual publishing package.
+Keep publication status, remote IDs, feed URLs and synchronization history for each platform.
+Monitoring, Analytics and Operational Dashboard
+Provide a centralized dashboard for generation jobs, publishing jobs, failures, retries, processing times, storage usage and API consumption.
+Show per-provider and per-platform operational health.
+Provide episode-level analytics where supported by actual platform APIs.
+Clearly label unavailable, estimated and provider-reported metrics.
+Provide actionable error messages and searchable operational logs.
+Allow administrators to retry a failed stage without repeating successful stages.
+Backup, Retention and Recovery
+Define backup and restore procedures for CMS records, configuration, revisions and media assets.
+Preserve assets referenced by published episodes and historical versions.
+Implement configurable retention policies and safe cleanup of unreferenced temporary files.
+Never delete published media as a side effect of disabling a feature or changing a provider.
+Verify that database backups and media backups can be restored consistently.
+Security, Permissions and Auditability
+Store all provider credentials encrypted on the server.
+Never expose API keys, secrets or internal credentials to frontend code, browser responses or logs.
+Apply role-based access control to sensitive operations.
+Maintain an audit log for settings changes, credential changes, generation, approvals, deletion and publication.
+Validate uploads, file types, file sizes and storage paths.
+Protect administrative endpoints and enforce authorization on the backend, not merely through frontend visibility.
+Runtime and Resource Management
+Inspect actual Liara runtime capabilities before selecting FFmpeg, ONNX or other system dependencies.
+Define configurable concurrency, worker limits, timeouts, memory safeguards and retry policies.
+Ensure long-running audio and video tasks never block normal website requests.
+Design recovery for interrupted jobs, server restarts and duplicate event delivery.
+Make worker execution safe against duplicate processing.
+Do not assume additional servers, databases, paid services or infrastructure are available.
+Provide resource-aware quality presets for audio and video generation.
+Rights, Attribution and Content Integrity
+Track the source and licensing status of external audio, music, images, voices and model assets.
+Require explicit verification of commercial usage rights before enabling a provider or asset in production.
+Maintain source references for factual claims added beyond the original article.
+Do not fabricate research, citations, statistics, quotations or platform analytics.
+Flag unsupported claims for editorial review.
+Acceptance Criteria
+Test the complete workflow from article update to audio/video generation and publication.
+Test partial failures, provider outages, quota exhaustion, server restarts, duplicated jobs and interrupted rendering.
+Verify that small article corrections do not trigger unnecessary full regeneration.
+Verify that disabling any individual module affects its actual backend execution while preserving existing content and published assets.
+Test backup restoration, permission boundaries, audit logs and API credential protection.
+Confirm that the existing storefront, CMS, admin panel and commerce functionality remain operational.
+Deliver an implementation report identifying completed functionality, limitations, configuration requirements and any features that still require external provider support.
+Do not mark a feature as complete merely because its UI exists. Every control must have a verified backend effect, persistent configuration and appropriate tests.
+یک نکته فنی بسیار مهم هم باقی می‌ماند: تولید ویدئو و پردازش چندبخشی صوت ممکن است برای منابع سرور فعلی سنگین باشد. بنابراین نباید صرفاً با اضافه‌کردن قابلیت‌ها فرض کنیم Liara از پس همه آن‌ها برمی‌آید. باید محدودیت واقعی حافظه، پردازنده، فضای دیسک و زمان اجرای پردازش‌ها بررسی شود و طراحی بر همان اساس انجام بگیرد.
+به نظرم با افزودن این الحاقیه، پرامپت از نظر دامنه‌ی محصول و الزامات عملیاتی بسیار کامل‌تر می‌شود؛ البته تکمیل واقعی فقط با اجرای تست‌ها و بررسی محدودیت سرویس‌های خارجی مشخص خواهد شد.
+اوکی داداش. کاملاً درست می‌گی. من در بخش ویدئو اشتباه معماری در نظر گرفته بودم.
+ویدئو نباید روی سرور گوردیه تولید، تدوین یا رندر شود؛ تمام این کارها باید از طریق API سرویس‌های خارجی انجام شوند. سرور سایت فقط باید مدیریت فرایند، ارسال درخواست، دریافت نتیجه، ذخیره فایل خروجی و مدیریت وضعیت انتشار را انجام بدهد.
+و نکته دومت حتی مهم‌تر است: نباید اتصال API شرط کارکرد هیچ بخشی باشد. از روز اول باید بتوانی کل فرایند را دستی پیش ببری و بعداً هر مرحله را جداگانه به API متصل و خودکار کنی.
+این الحاقیه را به پرامپت اصلی اضافه کن و بخش قبلی مربوط به رندر ویدئو با FFmpeg روی سرور را با آن جایگزین کن:
+Critical Architecture Requirement: API-First Automation + Complete Manual Operation
+This requirement overrides any previous instruction that suggests generating, editing, composing or rendering videos on the Gordiyeh website server.
+Video Production Must Be External API-Based
+Video generation, editing, composition and rendering must be performed by external services through their APIs.
+The Gordiyeh application server must NEVER perform video rendering, video composition or computationally intensive video processing locally.
+Do not implement an FFmpeg-based local video rendering pipeline on the Liara website server.
+Do not assume that FFmpeg, GPU resources, ONNX, local rendering engines or additional infrastructure are available.
+Implement a provider-independent adapter architecture so different external video-generation or rendering services can be connected later.
+Verify each provider's current official API documentation, capabilities, pricing, authentication, quotas and output formats before implementation.
+Never invent API endpoints or claim an integration works without testing it.
+Support asynchronous API jobs, status polling and webhooks where officially supported.
+Handle timeouts, failures, retries, duplicate callbacks and interrupted jobs safely.
+Receive completed video files or provider output URLs and store the resulting assets using the existing media/storage infrastructure.
+Preserve the original output, provider information, job ID, generation settings and version history.
+Every Workflow Stage Must Work Manually Without Any API
+The system must be fully usable from the administration panel even when no external API is configured.
+For every individual workflow stage, provide independent manual and automated operation.
+Examples include:
+Writing and editing the podcast script manually.
+Manually researching, adding and editing supporting information.
+Manually reviewing and approving the script.
+Uploading an externally generated narration file.
+Uploading a manually prepared transcript and subtitle files.
+Uploading an externally generated video.
+Manually preparing thumbnails, cover images and other media.
+Manually entering podcast and video metadata.
+Manually uploading or publishing content on external platforms.
+Manually recording publication URLs, IDs and statuses.
+Manually reviewing article changes and deciding which podcast/video assets need updating.
+Manual operation must be a complete supported workflow, not an emergency workaround or a temporary disabled state.
+Independent Automation per Stage
+Every stage must have its own configurable execution mode:
+Manual
+API automated
+Hybrid (automated preparation with manual review or completion)
+These settings must be independently configurable globally, by content category and by individual article or episode.
+For example, an administrator must be able to:
+Generate a script manually.
+Generate audio using an API.
+Prepare the video externally and upload it manually.
+Publish the podcast manually.
+Automate YouTube publishing through an API later.
+No stage should require unrelated stages to be automated.
+Manual Controls and Workflow Management
+For each stage, provide:
+Start manually.
+Upload or enter the required output.
+Save as draft.
+Mark as completed.
+Submit for review.
+Approve or reject.
+Retry or replace the output.
+Skip with a recorded reason where appropriate.
+Reopen a completed stage.
+View previous versions and execution history.
+The administrator must be able to move the workflow forward manually without waiting for API integration.
+A stage must not be marked completed simply because an API request was sent. Completion requires an actual result or explicit manual confirmation.
+API Integration Must Be Optional and Incremental
+API credentials must be configurable independently for each provider.
+An unconfigured or disconnected API must never prevent manual operation.
+Connecting one provider must not require connecting all other providers.
+Administrators must be able to enable or disable automation for each stage independently.
+Switching from manual to automated operation must preserve existing manual assets and work.
+Switching automation off must not delete existing content or interrupt already published episodes.
+When API connectivity becomes available, existing manually completed stages must be reusable rather than unnecessarily regenerated.
+Provide a test-connection function and clearly report whether a provider is configured, authenticated, available or failing.
+Preserve Human Control
+Automation must never silently:
+Replace an approved script.
+Overwrite a manually uploaded audio or video asset.
+Publish an unapproved version.
+Delete a previously published asset.
+Trigger a full regeneration when a partial update is sufficient.
+Require explicit administrator approval for consequential operations according to configurable policies.
+Required Acceptance Tests
+Verify all of the following:
+The entire article-to-podcast-and-video workflow can be completed without configuring a single external API.
+Video files can be prepared externally and uploaded manually.
+Each stage can independently switch between manual, API and hybrid operation.
+Connecting an API to one stage does not change the execution mode of other stages.
+Existing manual work is preserved when APIs are connected or disconnected.
+Failed API jobs can be resumed without repeating successful work.
+No video-rendering or video-composition workload runs on the Gordiyeh application server.
+The storefront and administration panel remain responsive during external generation jobs.
+Every manual and automated action is recorded in the appropriate version and audit history.
+Final principle: Build a complete, usable manual production and publishing system first, with optional API automation at every stage. The website must be useful from day one, while allowing automation to be introduced progressively without redesigning or rebuilding the workflow.
+پس معماری نهایی باید این باشد
+پنل مدیریت گوردیه
+مرکز کنترل و مدیریت تمام مراحل
+مقاله و محتوای مرجع
+دستی
+API
+متن و سناریوی پادکست
+دستی
+API
+تولید و بررسی صوت
+دستی
+API
+تولید و تدوین ویدئو
+دستی
+API
+زیرنویس، کاور و متادیتا
+دستی
+API
+انتشار و همگام‌سازی
+دستی
+API
+سرویس‌های خارجی
+تولید صوت، تولید ویدئو، پردازش رسانه و انتشار؛ هرکدام مستقل و قابل اتصال
+سرور گوردیه
+مدیریت، صف کارها، تنظیمات، نسخه‌ها، دریافت خروجی‌ها، ذخیره‌سازی و نمایش وضعیت؛ بدون رندر ویدئو.
+پس جواب نهایی: بله، با این اصلاح، جهت‌گیری معماری مشخص شد. مهم‌ترین اصل این است که گوردیه از همان روز اول بدون API هم قابل استفاده باشد و اتصال API فقط بهره‌وری و خودکارسازی را بیشتر کند؛ نه اینکه قابلیت‌های اصلی پشت اتصال سرویس‌ها قفل بمانند.
+در پیاده‌سازی هم باید این موضوع با تست عملی اثبات شود، نه صرفاً با ساختن گزینه‌های دستی و API در رابط کاربری.
+Paste December 07, 2026 - 3:12PM
+Paste December 08, 2026 - 8:46AM
+Gemini 4 Hydrogen
+Ran for 13s
+
+Action history
+Quota limits exceeded
+ادامه بده دستورات قبلی رو
+Create a new 'Finances & Governance' view in the Supervisor panel that displays real-time API usage metrics, estimated costs by provider and model, and allows for setting daily/monthly budget caps with auto-suspension triggers.
+Add a new management tab to the Admin settings for maintaining a Persian pronunciation dictionary. Allow administrators to map complex terms, brands, and abbreviations to phonetic overrides for use in the text-to-speech generation pipeline.

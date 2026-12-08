@@ -51,6 +51,8 @@ const WpThemesPanel = React.lazy(() => import('./components/admin/WpThemesPanel'
 const WpElementorStudio = React.lazy(() => import('./components/admin/WpElementorStudio').then(m => ({ default: m.WpElementorStudio })));
 const WpPluginsPanel = React.lazy(() => import('./components/admin/WpPluginsPanel').then(m => ({ default: m.WpPluginsPanel })));
 const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPanel').then(m => ({ default: m.WpRankMathPanel })));
+const FinancesAndGovernanceView = React.lazy(() => import('./components/FinancesAndGovernanceView').then(m => ({ default: m.FinancesAndGovernanceView })));
+const PodcastMediaHubView = React.lazy(() => import('./components/admin/PodcastMediaHubView').then(m => ({ default: m.PodcastMediaHubView })));
 
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
@@ -1044,6 +1046,14 @@ export default function App() {
 
               {activeTab === 'settings' && (
                 <AdminSettingsView onPreviewLoader={() => setIsLoaderPreview(true)} />
+              )}
+
+              {activeTab === 'finances' && (
+                <FinancesAndGovernanceView />
+              )}
+
+              {activeTab === 'podcast_hub' && (
+                <PodcastMediaHubView onNavigateTab={handleSupervisorTabChange} />
               )}
 
               {activeTab === 'suppliers' && (

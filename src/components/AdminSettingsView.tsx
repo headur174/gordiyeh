@@ -28,6 +28,8 @@ import {
 import { toPersianDigits } from '../utils/supportChatStore';
 import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettings';
 import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
+import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
+import { EditorialRbacTab } from './admin/EditorialRbacTab';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
 
@@ -125,6 +127,7 @@ const PAYMENT_PROVIDER_OPTIONS: Array<{
 ];
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewLoader }) => {
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'general' | 'pronunciation' | 'rbac'>('general');
   const [features, setFeatures] = useState<StoreFeatureSettings>(DEFAULT_STORE_FEATURE_SETTINGS);
   const [isSavingFeatures, setIsSavingFeatures] = useState(false);
   const [featureStatus, setFeatureStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -477,23 +480,71 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         </span>
       </div>
 
-      {authRequired && (
-        <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>نشست مدیریت فعال نیست یا منقضی شده است. برای مشاهده و ذخیره تنظیمات درگاه‌ها، وارد پنل مدیریت شوید.</span>
-          </div>
-          <a
-            href="/admin"
-            className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold hover:bg-amber-400 transition-colors"
-          >
-            ورود به پنل مدیریت
-          </a>
-        </div>
-      )}
+      {/* Admin Settings Sub-Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-color)] pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveSettingsTab('general')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+            activeSettingsTab === 'general'
+              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+              : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          <span>تنظیمات عمومی، درگاه‌ها و هوش مصنوعی</span>
+        </button>
 
-      {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
-      <MultiAiRouterPanel />
+        <button
+          type="button"
+          onClick={() => setActiveSettingsTab('pronunciation')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+            activeSettingsTab === 'pronunciation'
+              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+              : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>فرهنگ تلفظ فارسی (TTS)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSettingsTab('rbac')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+            activeSettingsTab === 'rbac'
+              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+              : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>تیم تحریریه و سطوح دسترسی (RBAC)</span>
+        </button>
+      </div>
+
+      {activeSettingsTab === 'pronunciation' ? (
+        <PronunciationDictionaryTab />
+      ) : activeSettingsTab === 'rbac' ? (
+        <EditorialRbacTab />
+      ) : (
+        <>
+          {authRequired && (
+            <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 font-medium">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>نشست مدیریت فعال نیست یا منقضی شده است. برای مشاهده و ذخیره تنظیمات درگاه‌ها، وارد پنل مدیریت شوید.</span>
+              </div>
+              <a
+                href="/admin"
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold hover:bg-amber-400 transition-colors"
+              >
+                ورود به پنل مدیریت
+              </a>
+            </div>
+          )}
+
+          {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
+          <MultiAiRouterPanel />
 
       {/* SECTION 1: CUSTOMER PROFILE FIELD CONTROLS */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4 shadow-sm">
@@ -1229,6 +1280,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -22,8 +22,25 @@ const CLAIMED_ADMIN_KV_KEY = "admin_claimed_password_v1";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MIN_SECRET_LENGTH = 24;
 const MIN_PASSWORD_LENGTH = 12;
+const STAFF_MIN_PASSWORD_LENGTH = 8;
 const MAX_LOGIN_FAILURES = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+export type AdminRole = "SUPER_ADMIN" | "PUBLISHER" | "EDITOR" | "AUTHOR";
+
+export const VALID_ADMIN_ROLES: readonly AdminRole[] = [
+  "SUPER_ADMIN",
+  "PUBLISHER",
+  "EDITOR",
+  "AUTHOR",
+];
+
+export interface AdminActor {
+  username: string;
+  displayName: string;
+  role: AdminRole;
+  via: "token" | "cookie" | "basic";
+}
 
 // Values that were published in earlier versions of the public repository.
 // They are rejected in every environment.
@@ -61,19 +78,25 @@ function getClaimedAdminRecord(): ClaimedAdminRecord | null {
   return null;
 }
 
-function hashScryptPassword(password: string, saltHex: string): Buffer {
-  return crypto.scryptSync(password, saltHex, 64);
+export function hashScryptPassword(password: string, saltHex?: string): { salt: string; hash: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return { salt, hash: derived };
 }
 
-function verifyClaimedPassword(password: string, record: ClaimedAdminRecord): boolean {
+export function verifyScryptHash(password: string, saltHex: string, hashHex: string): boolean {
   try {
-    const expected = Buffer.from(record.hash, "hex");
-    const derived = hashScryptPassword(password, record.salt);
+    const expected = Buffer.from(hashHex, "hex");
+    const derived = crypto.scryptSync(password, saltHex, 64);
     if (expected.length !== derived.length) return false;
     return crypto.timingSafeEqual(expected, derived);
   } catch {
     return false;
   }
+}
+
+function verifyClaimedPassword(password: string, record: ClaimedAdminRecord): boolean {
+  return verifyScryptHash(password, record.salt, record.hash);
 }
 
 function resolveAdminSecret(): string {
@@ -189,19 +212,57 @@ function readCookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-function signSession(expiresAt: number): string {
-  const payload = String(expiresAt);
+function isAdminRole(val: unknown): val is AdminRole {
+  return typeof val === "string" && (VALID_ADMIN_ROLES as readonly string[]).includes(val);
+}
+
+function signSession(expiresAt: number, actor: { username: string; displayName: string; role: AdminRole }): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      u: actor.username,
+      d: actor.displayName,
+      r: actor.role,
+      exp: expiresAt,
+    }),
+    "utf8"
+  ).toString("base64url");
   const sig = crypto.createHmac("sha256", sessionKey).update(payload).digest("hex");
   return `${payload}.${sig}`;
 }
 
-function verifySession(value: string | undefined): boolean {
-  if (!value) return false;
+function parseVerifiedSession(value: string | undefined): AdminActor | null {
+  if (!value) return null;
   const [payload, sig] = value.split(".");
-  if (!payload || !sig || !/^\d{10,16}$/.test(payload)) return false;
-  if (Number(payload) < Date.now()) return false;
+  if (!payload || !sig) return null;
   const expected = crypto.createHmac("sha256", sessionKey).update(payload).digest("hex");
-  return safeEqual(sig, expected);
+  if (!safeEqual(sig, expected)) return null;
+
+  // Backward compatibility with numeric-timestamp session cookies
+  if (/^\d{10,16}$/.test(payload)) {
+    if (Number(payload) < Date.now()) return null;
+    return {
+      username: "admin",
+      displayName: "مدیر کل",
+      role: "SUPER_ADMIN",
+      via: "cookie",
+    };
+  }
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!decoded || typeof decoded.exp !== "number" || decoded.exp < Date.now()) {
+      return null;
+    }
+    const role: AdminRole = isAdminRole(decoded.r) ? decoded.r : "AUTHOR";
+    return {
+      username: String(decoded.u || "admin"),
+      displayName: String(decoded.d || decoded.u || "admin"),
+      role,
+      via: "cookie",
+    };
+  } catch {
+    return null;
+  }
 }
 
 function presentedToken(req: Request): string | null {
@@ -215,20 +276,63 @@ function presentedToken(req: Request): string | null {
   return null;
 }
 
-/** True only for a valid admin Bearer/x-admin-token or a valid signed session cookie. */
-export function isAdminRequest(req: Request): boolean {
+/** Returns authenticated actor derived ONLY from cryptographically verified tokens or signed cookies. */
+export function getRequestAuthActor(req: Request): AdminActor | null {
   ensureInit();
   const token = presentedToken(req);
-  if (token && safeEqual(token, adminSecret)) return true;
-  return verifySession(readCookie(req, SESSION_COOKIE));
+  if (token && safeEqual(token, adminSecret)) {
+    const optionalDisplay =
+      typeof req.headers["x-admin-user"] === "string" && req.headers["x-admin-user"].trim()
+        ? req.headers["x-admin-user"].trim().slice(0, 60)
+        : "admin";
+    return {
+      username: optionalDisplay,
+      displayName: optionalDisplay === "admin" ? "مدیر کل" : optionalDisplay,
+      role: "SUPER_ADMIN",
+      via: "token",
+    };
+  }
+  const cookieActor = parseVerifiedSession(readCookie(req, SESSION_COOKIE));
+  if (cookieActor) {
+    // Re-check active status for non-master staff accounts against DB so deactivated staff lose access immediately
+    if (cookieActor.username !== "admin") {
+      try {
+        const dbUser = CommerceDB.getStaffUserByUsername(cookieActor.username);
+        if (!dbUser || !dbUser.active) return null;
+        return {
+          username: dbUser.username,
+          displayName: dbUser.displayName,
+          role: isAdminRole(dbUser.role) ? dbUser.role : cookieActor.role,
+          via: "cookie",
+        };
+      } catch {
+        return null;
+      }
+    }
+    return cookieActor;
+  }
+  return null;
+}
+
+/** True only for a valid admin Bearer/x-admin-token or a valid signed session cookie. */
+export function isAdminRequest(req: Request): boolean {
+  return Boolean(getRequestAuthActor(req));
 }
 
 function hasInvalidCredentials(req: Request): boolean {
   return Boolean(presentedToken(req) || readCookie(req, SESSION_COOKIE));
 }
 
-function setSessionCookie(res: Response): void {
-  res.cookie(SESSION_COOKIE, signSession(Date.now() + SESSION_TTL_MS), {
+export function setAdminSessionCookie(
+  res: Response,
+  actor: { username: string; displayName: string; role: AdminRole } = {
+    username: "admin",
+    displayName: "مدیر کل",
+    role: "SUPER_ADMIN",
+  }
+): void {
+  ensureInit();
+  res.cookie(SESSION_COOKIE, signSession(Date.now() + SESSION_TTL_MS, actor), {
     httpOnly: true,
     sameSite: "strict",
     secure: isProduction(),
@@ -255,6 +359,33 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     return;
   }
   res.status(401).json({ error: "Unauthorized: administrator authentication required" });
+}
+
+/** Role-Based Access Control middleware restricting sensitive mutations to authorized roles. */
+export function requireRole(...allowedRoles: AdminRole[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const actor = getRequestAuthActor(req);
+    if (!actor) {
+      res.setHeader("Cache-Control", "no-store");
+      if (hasInvalidCredentials(req)) {
+        res.status(403).json({ error: "Forbidden: invalid or expired administrator credentials" });
+        return;
+      }
+      res.status(401).json({ error: "Unauthorized: administrator authentication required" });
+      return;
+    }
+    if (!allowedRoles.includes(actor.role)) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(403).json({
+        error: `نقش کاربری شما (${actor.role}) مجوز انجام این عملیات را ندارد.`,
+        code: "RBAC_FORBIDDEN",
+        currentRole: actor.role,
+        requiredRoles: allowedRoles,
+      });
+      return;
+    }
+    next();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -284,23 +415,78 @@ function recordLoginFailure(ip: string): void {
   else entry.count += 1;
 }
 
-function basicCredentialsValid(req: Request): boolean {
+export function verifyUsernamePassword(
+  usernameRaw: string,
+  passwordRaw: string
+): { username: string; displayName: string; role: AdminRole } | null {
+  ensureInit();
+  const username = String(usernameRaw || "").trim();
+  const password = String(passwordRaw || "");
+  if (!username || !password) return null;
+
+  if (safeEqual(username.toLowerCase(), "admin")) {
+    if (adminPassword) {
+      if (safeEqual(password, adminPassword)) {
+        return { username: "admin", displayName: "مدیر کل", role: "SUPER_ADMIN" };
+      }
+      return null;
+    }
+    const claimed = getClaimedAdminRecord();
+    if (claimed && verifyClaimedPassword(password, claimed)) {
+      return { username: "admin", displayName: "مدیر کل", role: "SUPER_ADMIN" };
+    }
+    return null;
+  }
+
+  try {
+    const staff = CommerceDB.getStaffUserByUsername(username);
+    if (!staff || !staff.active) return null;
+    if (!verifyScryptHash(password, staff.passwordSalt, staff.passwordHash)) return null;
+    CommerceDB.touchStaffLastLogin(staff.username);
+    return {
+      username: staff.username,
+      displayName: staff.displayName,
+      role: isAdminRole(staff.role) ? staff.role : "AUTHOR",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function handleStaffLoginAttempt(req: Request, res: Response): void {
+  ensureInit();
+  res.setHeader("Cache-Control", "no-store");
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (loginLimited(ip)) {
+    res.status(429).json({ error: "تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً دقایقی دیگر تلاش کنید." });
+    return;
+  }
+  const username = String(req.body?.username || "").trim();
+  const password = String(req.body?.password || "");
+  const verified = verifyUsernamePassword(username, password);
+  if (!verified) {
+    recordLoginFailure(ip);
+    res.status(401).json({ error: "نام کاربری یا رمز عبور نادرست است." });
+    return;
+  }
+  loginFailures.delete(ip);
+  setAdminSessionCookie(res, verified);
+  res.json({ success: true, actor: verified });
+}
+
+export function isValidStaffPassword(password: string): boolean {
+  return typeof password === "string" && password.length >= STAFF_MIN_PASSWORD_LENGTH && !KNOWN_LEAKED_VALUES.has(password);
+}
+
+function basicCredentialsValid(req: Request): { username: string; displayName: string; role: AdminRole } | null {
   const auth = req.headers.authorization;
-  if (typeof auth !== "string") return false;
+  if (typeof auth !== "string") return null;
   const m = /^Basic\s+(.+)$/i.exec(auth);
-  if (!m) return false;
+  if (!m) return null;
   const decoded = Buffer.from(m[1], "base64").toString("utf8");
   const idx = decoded.indexOf(":");
-  if (idx < 0) return false;
-  const userOk = safeEqual(decoded.slice(0, idx), "admin");
-  const candidatePass = decoded.slice(idx + 1);
-
-  if (adminPassword) {
-    return userOk && safeEqual(candidatePass, adminPassword);
-  }
-  const claimed = getClaimedAdminRecord();
-  if (!claimed) return false;
-  return userOk && verifyClaimedPassword(candidatePass, claimed);
+  if (idx < 0) return null;
+  return verifyUsernamePassword(decoded.slice(0, idx), decoded.slice(idx + 1));
 }
 
 const FIRST_RUN_CLAIM_HTML = `<!doctype html>
@@ -391,8 +577,7 @@ export function handleBootstrapClaim(req: Request, res: Response): void {
   }
 
   // Atomic one-time claim inside SQLite (INSERT OR IGNORE fails closed on race)
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = hashScryptPassword(password, salt).toString("hex");
+  const { salt, hash } = hashScryptPassword(password);
   const record: ClaimedAdminRecord = { salt, hash, claimedAt: new Date().toISOString() };
   const db = CommerceDB.getRawDb();
   const insertRes = db.prepare(`
@@ -404,7 +589,7 @@ export function handleBootstrapClaim(req: Request, res: Response): void {
     return;
   }
 
-  setSessionCookie(res);
+  setAdminSessionCookie(res, { username: "admin", displayName: "مدیر کل", role: "SUPER_ADMIN" });
   res.status(201).json({ success: true });
 }
 
@@ -425,9 +610,10 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
     res.status(429).send("Too many failed login attempts. Try again later.");
     return;
   }
-  if (basicCredentialsValid(req)) {
+  const matchedActor = basicCredentialsValid(req);
+  if (matchedActor) {
     loginFailures.delete(ip);
-    setSessionCookie(res);
+    setAdminSessionCookie(res, matchedActor);
     return next();
   }
   if (typeof req.headers.authorization === "string") recordLoginFailure(ip);
@@ -456,6 +642,11 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], `/products/${SEG}/discover-media`),
   rule(["GET", "POST"], `/products/${SEG}/reviews`),
   rule(["POST"], "/a11y/tts"),
+  rule(["GET"], "/podcast/rss.xml"),
+  rule(["GET"], "/podcast/public"),
+  rule(["GET"], `/podcast/public/${SEG}`),
+  rule(["POST"], "/podcast/webhooks/video"), // signature verified via HMAC / webhook secret inside handler
+  rule(["GET"], "/podcast/oauth/youtube/callback"), // Google OAuth callback; verified via signed HMAC state
   rule(["GET"], `/orders/track/${SEG}`),
   rule(["GET"], "/settings/store-features"),
   rule(["GET"], "/site-config"),
@@ -485,6 +676,8 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/payment/verify"),   // verifies bank transaction server-to-server with gateway
   rule(["POST"], "/payment/callback"), // signature enforced inside the handler
   rule(["POST"], "/admin/bootstrap-claim"), // atomically locks itself after first claim or when ADMIN_PASSWORD is set
+  rule(["POST"], "/admin/login"), // rate-limited scrypt staff login issuing HttpOnly role cookie
+  rule(["POST"], "/admin/logout"),
 ];
 
 export function normaliseApiPath(rawPath: string): string {

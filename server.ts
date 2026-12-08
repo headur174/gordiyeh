@@ -8,11 +8,13 @@ import { createServer as createViteServer } from "vite";
 import { v1Router } from "./server/routes/v1Router";
 import { getRobotsTxt, getSitemapXml, getSitemapXmlAsync, renderStorefrontSeoPage, renderStorefrontSeoPageAsync, getSiteUrl } from "./server/seoEngine";
 import { cmsRouter } from "./server/cmsApi";
+import { podcastRouter } from "./server/routes/podcastRouter";
 import { mediaRouter, uploadsDir } from "./server/mediaHandler";
-import { initCmsDatabase } from "./server/db/cmsDb";
+import { initCmsDatabase, listAllDocuments } from "./server/db/cmsDb";
 import { initAdminAuth, apiAccessGuard, adminPageGuard, clearAdminSession, handleBootstrapClaim, isPublicApiRoute } from "./server/security/adminAuth";
 import { publicRateLimiter } from "./server/security/rateLimit";
 import { processDueScheduledSocialPosts } from "./server/services/socialPublishService";
+import { startPodcastWorkerLoop } from "./server/services/podcastStudioService";
 
 import { outboxProcessor, CommerceDB } from "./server/db";
 
@@ -127,6 +129,8 @@ async function startServer() {
   app.use("/api/v1/admin/media", mediaRouter);
   app.use("/api", cmsRouter);
   app.use("/api/v1", cmsRouter);
+  app.use("/api/v1/podcast", podcastRouter);
+  app.use("/api/podcast", podcastRouter);
 
   // 9. SEO & Crawler Endpoints: robots.txt
   app.get("/robots.txt", (req, res) => {
@@ -247,6 +251,18 @@ async function startServer() {
   // Release reserved stock for abandoned PENDING_PAYMENT orders past 30m TTL
   try {
     CommerceDB.expireUnpaidOrders(30);
+    const recoveredJobs = CommerceDB.recoverInterruptedPodcastJobs();
+    if (recoveredJobs > 0) {
+      console.log(`[PodcastJobs] Recovered ${recoveredJobs} interrupted jobs on startup.`);
+    }
+    startPodcastWorkerLoop(async (articleId, slug) => {
+      try {
+        const docs = await listAllDocuments("article", true);
+        return docs.find((d) => d.id === articleId || d.slug === slug) || null;
+      } catch {
+        return null;
+      }
+    }, 3000);
   } catch (err: any) {
     console.error("[OrderExpiry] Initial sweep error:", err?.message || err);
   }

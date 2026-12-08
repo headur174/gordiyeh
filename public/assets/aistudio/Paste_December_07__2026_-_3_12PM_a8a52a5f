@@ -1,0 +1,1620 @@
+بله، دسترسی دارم و بررسی مخزن انجام شد. الان مشخص شد که گردیه از قبل بخش قابل‌توجهی از زیرساخت پادکست را دارد؛ بنابراین لازم نیست این سیستم را از صفر بسازیم.
+
+دسترسی تأیید شد
+
+بررسی کد انجام شد
+
+بدون تغییر در مخزن
+
+مخزن: [headur174/gordiyeh](https://github.com/headur174/gordiyeh?utm_source=chatgpt.com)
+
+## **نتیجه بررسی کد واقعی گردیه**
+
+| بخش             | وضعیت فعلی                              |
+| --------------- | --------------------------------------- |
+| Frontend        | React 19 + Vite                         |
+| Backend         | Node.js + Express + TypeScript          |
+| CMS             | اختصاصی، با PostgreSQL                  |
+| دیتابیس فروشگاه | SQLite WAL                              |
+| صف پردازش       | Transactional Outbox موجود              |
+| استقرار         | Liara، با دیسک پایدار `/data`           |
+| تنظیمات مقاله   | `PodcastConfig` موجود                   |
+| استودیوی تولید  | `ArticleAudioStudioModal` موجود         |
+| تولید اسکریپت   | Gemini API موجود                        |
+| تولید صوت       | Gemini TTS موجود                        |
+| پلیر مقاله      | `PodcastEngine` موجود                   |
+| ذخیره‌سازی صوت  | پوشه `uploads/podcasts` روی دیسک پایدار |
+
+چند نکته مهم که در بررسی مشخص شد:
+
+1. تولید اسکریپت فعلی فقط حدود ۱۸۰ تا ۳۰۰ کلمه پیشنهاد می‌دهد؛ یعنی تقریباً ۱٫۵ تا ۲ دقیقه، نه اپیزود ۱۵ تا ۲۵ دقیقه‌ای موردنظر ما.
+2. تولید صوت فعلی به شکل درخواست مستقیم و یک‌مرحله‌ای انجام می‌شود؛ سیستم کامل پردازش طولانی، بخش‌بندی، بازیابی خودکار و مدیریت نسخه‌ها هنوز وجود ندارد.
+3. ذخیره مقاله و نسخه‌های آن وجود دارد، اما تغییر مقاله هنوز به شکل یک گردش کار کامل برای بازتولید هوشمند پادکست متصل نشده است.
+4. پلیر سایت قابلیت خواندن متن مقاله با صدای مرورگر را هم دارد؛ باید آن را از پادکست حرفه‌ای تولیدشده جدا کنیم.
+5. زیرساخت Outbox و تنظیمات رمزنگاری‌شده Integrationها از قبل وجود دارد. بهتر است به جای n8n و دیتابیس سوم، از همین امکانات استفاده کنیم.
+
+نکته معماری: CMS از PostgreSQL و بخش فروشگاه از SQLite استفاده می‌کند. بنابراین اتصال Jobهای پادکست به ذخیره مقاله باید با تراکنش، شناسه یکتا و سازوکار بازیابی مطمئن طراحی شود؛ نمی‌خواهیم بین این دو دیتابیس پردازش ازدست‌رفته داشته باشیم.
+
+## **پرامپت نهایی برای Google AI Studio**
+
+من پیشنهاد می‌کنم این پروژه را به شکل یک **Podcast & Media Management System** توسعه بدهیم؛ نه یک قابلیت ساده تبدیل متن به صوت.
+
+نکته مهمی که در پرامپت زیر لحاظ کرده‌ام، مدیریت تقریباً تمام جنبه‌های سیستم از پنل ادمین است: انتخاب موتور، کیفیت، گوینده، سبک، مدت، زمان‌بندی، تولید صوت و ویدئو، انتشار، نسخه‌بندی، آستانه تغییرات و فعال یا غیرفعال‌کردن مستقل هر قسمت.
+
+پرامپت را انگلیسی نوشته‌ام تا برای پیاده‌سازی کد دقیق‌تر باشد؛ رابط مدیریتی و خروجی‌های مخاطب باید فارسی باشند.
+
+# GORDIYEH – Enterprise Podcast & Media Automation System
+
+## Full Implementation Master Prompt – Existing Commerce OS Repository
+
+You are acting as a senior software architect, full-stack engineer, AI media systems engineer, automation engineer, and QA engineer.
+
+Your task is to extend the EXISTING Gordiyeh (گُردیه) Commerce OS project with a production-ready, highly configurable, automated Podcast & Media Management System.
+
+Repository:\
+[https://github.com/headur174/gordiyeh](https://github.com/headur174/gordiyeh)
+
+Deployment target:\
+Liara PaaS
+
+Development environment:\
+Google AI Studio
+
+IMPORTANT: This is an existing production-oriented application. Extend its existing architecture. Do not rebuild it.
+
+---
+
+# PART 1 — EXISTING REPOSITORY: VERIFIED ARCHITECTURE
+
+The current repository already contains:
+
+- React 19 + Vite frontend.
+- Node.js + Express + TypeScript backend.
+- Existing PostgreSQL CMS database.
+- Existing SQLite WAL commerce database.
+- Existing transactional outbox infrastructure.
+- Existing admin authentication and security mechanisms.
+- Existing CMS article and revision management.
+- Existing encrypted integration configuration through CryptoVault.
+- Existing Liara deployment configuration.
+- Existing persistent disk mounted at `/data`.
+- Existing media upload infrastructure.
+
+Important existing files:
+
+Backend:
+
+- `server.ts`
+- `server/routes/v1Router.ts`
+- `server/cmsApi.ts`
+- `server/db.ts`
+- `server/db/cmsDb.ts`
+- `server/mediaHandler.ts`
+- `server/cryptoVault.ts`
+- `server/core/outboxWorker.ts`
+
+Frontend:
+
+- `src/App.tsx`
+- `src/components/Navigation.tsx`
+- `src/components/AdminSettingsView.tsx`
+- `src/components/admin/VisualCmsStudio.tsx`
+- `src/components/admin/cms/WpGutenbergEditor.tsx`
+- `src/components/admin/cms/ArticleAudioStudioModal.tsx`
+- `src/components/storefront/PodcastEngine.tsx`
+- `src/components/storefront/BlogView.tsx`
+
+Types:
+
+- `src/types/cms.ts`
+
+Deployment:
+
+- `package.json`
+- `liara.json`
+- `DEPLOYMENT.md`
+- `.env.example`
+
+## Existing podcast functionality
+
+The repository already includes:
+
+1. `PodcastConfig`
+2. `ArticleAudioStudioModal`
+3. `PodcastEngine`
+4. Article-specific voice and sound settings
+5. Gemini-based podcast script generation
+6. Gemini TTS generation
+7. Single-speaker and legacy dual-speaker support
+8. WAV file generation and storage
+9. Audio playback inside article pages
+10. Browser speech synthesis as an accessibility fallback
+
+Existing routes include:
+
+- `/api/v1/admin/cms/podcast/script`
+- `/api/v1/admin/cms/podcast/generate`
+- `/api/v1/a11y/tts`
+
+The current implementation is a basic article-to-audio studio, not a complete automated media production platform.
+
+The current script-generation prompts produce approximately 180–300 words, which is far below the required episode duration.
+
+The current audio generation is synchronous and does not provide a complete long-form segmented processing, job recovery, version management, publishing, or synchronization system.
+
+## Mandatory first step
+
+Inspect the current implementation in the repository before writing code.
+
+Trace the complete lifecycle:
+
+Article creation/update → CMS save → revision storage → current podcast settings → script generation → TTS → audio persistence → storefront playback.
+
+Also inspect:
+
+- Existing admin navigation and routing.
+- Existing integrations and credential encryption.
+- Existing OutboxProcessor implementation and worker startup behavior.
+- Existing DatabaseSync SQLite configuration.
+- Existing PostgreSQL CMS transaction behavior.
+- Existing media path and Liara disk configuration.
+- Existing tests.
+
+Do not assume a component or feature works merely because its name exists.
+
+Produce a concise architecture map internally and use it to implement the system without duplicating existing functionality.
+
+Do not stop after producing an audit report. Implement the feature in controlled, testable phases.
+
+---
+
+# PART 2 — PRODUCT VISION
+
+Create a complete media production system for Gordiyeh.
+
+The system must transform published articles into independently valuable Persian-language media assets.
+
+One article should be processed once, with the system producing independently manageable outputs:
+
+1. Podcast script.
+2. Complete Persian audio episode.
+3. MP3 master file.
+4. Article-integrated audio player.
+5. Episode cover artwork.
+6. Transcript.
+7. SRT/VTT subtitles.
+8. YouTube long-form video.
+9. Optional YouTube Shorts.
+10. RSS.com publishing package.
+11. Metadata and show notes.
+12. Version history and synchronization metadata.
+
+Every output must have its own status, configuration, version, generation process, and publishing controls.
+
+A failure in one output must not invalidate successfully generated outputs.
+
+For example, failure to upload to YouTube must not force regeneration of the MP3.
+
+---
+
+# PART 3 — ADMIN MANAGEMENT CENTER
+
+This is one of the highest-priority requirements.
+
+Create a dedicated, professional Persian RTL administration area inside the existing `/admin` panel.
+
+Suggested name:
+
+«مدیریت پادکست و رسانه گردیه»
+
+Add it to the existing admin navigation. Reuse the current design system, theme variables, authentication, and dashboard patterns.
+
+Do not create a separate admin application.
+
+## 3.1 Main dashboard
+
+Display:
+
+- Total generated episodes.
+- Published episodes.
+- Pending jobs.
+- Failed jobs.
+- Jobs currently processing.
+- Articles without episodes.
+- Articles with outdated episodes.
+- Total audio duration.
+- Total video duration.
+- Storage usage.
+- TTS usage and estimated costs when provider usage data is available.
+- Provider connection statuses.
+- RSS.com connection status.
+- YouTube connection status.
+- Recent production activity.
+- Recent publication activity.
+
+Add filters by:
+
+- Article.
+- Episode.
+- Date.
+- Status.
+- Publishing destination.
+- Provider.
+- Version.
+
+## 3.2 Global module controls
+
+Every major subsystem needs an independent enable/disable control.
+
+Implement persistent server-side settings for:
+
+| Module                                      | Enable/Disable |
+| ------------------------------------------- | -------------- |
+| Entire podcast system                       | Yes            |
+| Automatic generation on article publication | Yes            |
+| Automatic update detection                  | Yes            |
+| AI script generation                        | Yes            |
+| TTS generation                              | Yes            |
+| Audio post-processing                       | Yes            |
+| Background music and sound design           | Yes            |
+| Automatic transcript                        | Yes            |
+| Automatic audio quality assurance           | Yes            |
+| Episode cover generation                    | Yes            |
+| YouTube video rendering                     | Yes            |
+| YouTube long-form publishing                | Yes            |
+| YouTube Shorts generation                   | Yes            |
+| RSS.com publishing                          | Yes            |
+| Automatic RSS publication                   | Yes            |
+| Article audio player                        | Yes            |
+| Automatic platform synchronization          | Yes            |
+| Old asset cleanup                           | Yes            |
+
+These switches must control actual backend behavior, not just frontend visibility.
+
+Disabling a module must prevent its corresponding jobs from being created or executed.
+
+Disabling automatic generation must not disable manual generation.
+
+Disabling publishing must not delete existing episodes.
+
+Existing published assets must remain accessible unless an administrator explicitly archives or removes them.
+
+Implement a master enable/disable switch and independent switches for every subsystem.
+
+## 3.3 Configuration inheritance
+
+Provide three levels of settings:
+
+1. Global defaults.
+2. Category-level settings, where useful.
+3. Per-article overrides.
+
+Every article should be able to:
+
+- Inherit global settings.
+- Override selected settings.
+- Disable podcast generation.
+- Enable manual-only generation.
+- Enable automatic generation.
+- Request full regeneration.
+- Request section-level regeneration.
+- Lock an approved script against automatic rewriting.
+
+Always make it clear which values are inherited and which are customized.
+
+## 3.4 Complete settings interface
+
+Provide organized settings tabs:
+
+- General.
+- Content and Script.
+- Narrator and Voice.
+- TTS Providers.
+- Audio Production.
+- Video Production.
+- Subtitles.
+- Article Player.
+- Article Synchronization.
+- RSS Hosting and Publishing.
+- YouTube.
+- Storage.
+- Automation Rules.
+- Quality Assurance.
+- Notifications.
+- Logs and Diagnostics.
+- Advanced Settings.
+
+All settings must be persisted and loaded from the backend.
+
+Do not use localStorage as the authoritative configuration database.
+
+---
+
+# PART 4 — CONTENT IDENTITY AND SCRIPT GENERATION
+
+## 4.1 Podcast identity
+
+Gordiyeh must have an independent editorial podcast identity.
+
+It must not simply read the article aloud.
+
+However, the article and podcast must not contain unrelated or mutually dependent information.
+
+Both must be independently useful and complete.
+
+The podcast can offer:
+
+- More conversational explanations.
+- Additional examples.
+- Real-world scenarios.
+- Analogies.
+- Practical recommendations.
+- Additional context.
+- Decision-making frameworks.
+- Important caveats.
+- More detailed explanations of difficult concepts.
+
+Do not make the article incomplete to force listening.
+
+Do not make the podcast incomplete to force reading.
+
+The two formats should complement each other, not compete.
+
+## 4.2 Narrator configuration
+
+Our selected initial editorial format:
+
+- One professional narrator.
+- Persian language.
+- Natural Iranian Persian pronunciation.
+- Clear, warm, confident, professional delivery.
+- A mixture of explanatory, analytical, storytelling, and conversational elements.
+
+The default mode must be one narrator.
+
+Legacy dual-speaker configurations must remain backward-compatible, but do not use dual speakers for new episodes by default.
+
+## 4.3 Podcast opening and closing
+
+Generate a consistent but customizable introduction and conclusion.
+
+The introduction should:
+
+- Identify the Gordiyeh podcast.
+- Introduce the episode topic.
+- Present an interesting reason to continue listening.
+
+Avoid excessively long introductions.
+
+Allow administrators to customize:
+
+- Show name.
+- Intro text.
+- Outro text.
+- Intro audio.
+- Outro audio.
+- Intro duration.
+- Outro duration.
+- Whether intro/outro are enabled for each episode.
+
+## 4.4 Script structure
+
+Use a professional long-form editorial structure:
+
+1. Opening hook.
+2. Introduction and problem definition.
+3. Essential background.
+4. Main explanation.
+5. Section-by-section exploration.
+6. Practical examples.
+7. Important distinctions and limitations.
+8. Decision-making guidance.
+9. Key takeaways.
+10. Closing.
+
+The system should use the article's actual H2 sections as semantic anchors, not blindly copy every heading.
+
+The narration should sound natural when spoken.
+
+Avoid:
+
+- Reading SEO descriptions aloud.
+- Repeating the same points.
+- Unnecessary filler.
+- Artificially extending sentences.
+- Inventing statistics or sources.
+- Unsupported product claims.
+- Advertising language.
+- Excessive calls to action.
+
+## 4.5 Episode duration
+
+Default configuration:
+
+- Hard minimum: 15 minutes.
+- Target: 18–25 minutes.
+- Soft maximum: 30 minutes.
+
+These values must be editable from the admin panel.
+
+Estimate script length using a configurable Persian narration rate.
+
+The final audio duration, not merely the predicted word count, is the source of truth.
+
+If an article does not contain enough material:
+
+- Expand explanations with relevant, evidence-based context.
+- Add useful examples and practical scenarios.
+- Do not repeat content simply to reach 15 minutes.
+- Do not invent supporting information.
+
+If the final episode remains below the minimum:
+
+- Mark it as NEEDS_REVIEW.
+- Prevent automatic publication.
+- Explain the reason in the administration panel.
+- Allow an authorized administrator to override the duration requirement.
+
+Provide a script preview and estimated speaking duration before committing to TTS.
+
+---
+
+# PART 5 — TTS PROVIDER ARCHITECTURE
+
+Create a provider abstraction.
+
+Do not tightly couple the entire application to Gemini.
+
+The system should support multiple configurable providers.
+
+Initial candidates:
+
+1. Existing Gemini TTS integration.
+2. tiny-ava v2 ONNX as a free local inference candidate.
+3. ElevenLabs API as an optional premium provider.
+4. Future providers through a standardized adapter.
+
+The existing Gemini integration must continue working unless a tested replacement is available.
+
+## Provider management features
+
+The admin must be able to:
+
+- Enable or disable each provider.
+- Select the default provider.
+- Select a fallback provider.
+- Select a model.
+- Select available voices.
+- Customize voice instructions.
+- Configure speed.
+- Configure language.
+- Configure retry behavior.
+- Test provider connectivity.
+- Generate a sample.
+- Inspect provider errors.
+- View usage and available quota when available.
+
+Implement provider-specific capabilities rather than pretending every provider supports identical features.
+
+### Credentials
+
+Use the existing secure integration architecture and CryptoVault where appropriate.
+
+Never expose actual credentials to the browser.
+
+Provide masked credential display and secure update behavior.
+
+Prefer environment variables for infrastructure-level secrets.
+
+Never commit credentials.
+
+### tiny-ava
+
+Before enabling it for public commercial production, verify:
+
+- Official model card.
+- Commercial usage rights.
+- Attribution requirements.
+- Available Persian voices.
+- CPU and RAM needs.
+- ONNX runtime compatibility.
+- Actual inference quality.
+
+Do not automatically deploy a model whose commercial license is unclear.
+
+### Audio generation
+
+Generate audio in manageable semantic segments.
+
+A segment should normally correspond to a meaningful article section.
+
+Avoid splitting sentences or breaking pronunciation context.
+
+The system must support:
+
+- Segment-level retry.
+- Segment-level regeneration.
+- Segment preview.
+- Segment ordering.
+- Segment metadata.
+- Segment duration.
+- Segment-level QA.
+- Final audio assembly.
+
+A failure in one segment must not force regeneration of all successful segments.
+
+---
+
+# PART 6 — AUDIO PRODUCTION
+
+Use FFmpeg for post-processing if compatible with the actual Liara deployment environment.
+
+First verify the available runtime and installation mechanism.
+
+Do not assume FFmpeg is already installed.
+
+If necessary, introduce a Docker-based execution option without breaking the existing Node.js application deployment.
+
+## Editable audio settings
+
+Expose these settings in the admin panel:
+
+- Output format.
+- Bitrate.
+- Sample rate.
+- Loudness normalization.
+- Silence trimming.
+- Intro/outro inclusion.
+- Background music.
+- Ambient sound profile.
+- Background volume.
+- Fade-in.
+- Fade-out.
+- Pause duration.
+- Segment transitions.
+- Playback speed.
+- Audio channel configuration.
+
+Recommended initial MP3 output:
+
+- MP3.
+- 128 kbps.
+- Consistent loudness.
+- Clean speech.
+- Appropriate silence and transitions.
+
+Make all recommended values adjustable.
+
+## Quality assurance
+
+Validate:
+
+- Audio file integrity.
+- Duration.
+- Sample rate.
+- Clipping.
+- Silence anomalies.
+- Segment ordering.
+- Missing segments.
+- Text-to-audio completeness.
+
+Do not claim to detect perfect pronunciation automatically.
+
+Use transcript comparison and other measurable checks to flag potential errors.
+
+Failed QA must prevent automatic publication unless the administrator explicitly overrides it.
+
+---
+
+# PART 7 — ARTICLE–PODCAST SYNCHRONIZATION
+
+This is a critical feature.
+
+Article revisions must be analyzed intelligently.
+
+Do not regenerate the entire podcast every time an article is saved.
+
+Do not use only document version numbers or modification timestamps as evidence of meaningful content changes.
+
+## 7.1 Content fingerprint
+
+Generate a stable content fingerprint from meaningful article content.
+
+Consider:
+
+- Title.
+- Heading blocks.
+- Paragraph blocks.
+- Lists.
+- Meaningful callouts.
+- Other relevant content blocks.
+
+Ignore changes to:
+
+- SEO metadata.
+- Meta descriptions.
+- Slugs, unless the destination URL needs updating.
+- Cosmetic formatting.
+- Cover styling.
+- Administrative settings.
+- Podcast metadata.
+- Podcast script itself.
+- Other non-editorial fields.
+
+Use existing stable block IDs when possible.
+
+Prevent podcast metadata changes from triggering an endless podcast regeneration loop.
+
+## 7.2 Deterministic and semantic comparison
+
+Use:
+
+1. Deterministic text extraction.
+2. Hash comparison.
+3. Word-level diff.
+4. Section-level diff.
+5. Semantic analysis through AI when needed.
+
+AI classification must not replace deterministic comparisons.
+
+The final decision must be stored with an explanation.
+
+## 7.3 Four update levels
+
+Use the following initial thresholds.
+
+All thresholds must be configurable in the admin panel.
+
+### LEVEL 0 — No meaningful change
+
+Examples:
+
+- SEO title updates.
+- SEO description updates.
+- Cosmetic changes.
+- Cover image updates.
+- Metadata changes.
+
+Action:
+
+- Do not regenerate the script.
+- Do not regenerate audio.
+- Do not regenerate video.
+- Update relevant episode metadata only when necessary.
+
+### LEVEL 1 — Minor editorial correction
+
+Default criteria:
+
+- At most 3% changed meaningful words.
+- At most 150 changed words.
+- No meaningful change in facts, figures, instructions, or conclusions.
+- No substantive change in recommendations.
+
+Examples:
+
+- Spelling correction.
+- Small punctuation change.
+- Minor wording improvement.
+
+Action:
+
+- Keep the existing episode.
+- Update comparison metadata.
+- Do not create a new audio or video version.
+
+### LEVEL 2 — Local section change
+
+Default criteria:
+
+- More than 3% and up to 10% content change.
+- At most approximately 600 changed words.
+- Changes limited to one or two semantic sections.
+- The main episode topic and conclusions remain stable.
+
+Action:
+
+- Regenerate the affected script segments.
+- Regenerate only the corresponding audio segments.
+- Preserve unaffected audio segments.
+- Reassemble the complete episode.
+- Regenerate the final video from the updated segment timeline if enabled.
+- Create a new internal media revision.
+- Apply platform-specific update rules.
+
+Important:
+
+A one-paragraph update must NOT cause the entire 15–25 minute narration to be generated from scratch.
+
+### LEVEL 3 — Major editorial change
+
+Trigger examples:
+
+- More than 10% meaningful content changes.
+- More than approximately 600 changed words.
+- Major restructuring.
+- New or removed important H2 sections.
+- Significant change to the article's main purpose.
+- Significant changes to conclusions or recommendations.
+- Important changes to product specifications.
+- Important numerical or factual corrections.
+- Safety-related corrections.
+
+Action:
+
+- Re-evaluate the entire script.
+- Rebuild the affected semantic structure.
+- Regenerate all materially affected segments.
+- Regenerate the complete audio master.
+- Regenerate the complete video master.
+- Create a new major episode revision.
+
+Critical factual corrections must override percentage thresholds.
+
+For example, changing a safety warning or an important technical specification must trigger regeneration of the affected segment even if only a few words changed.
+
+## 7.4 Update decision panel
+
+For every article revision, show:
+
+- Previous article version.
+- New article version.
+- Changed word count.
+- Percentage of changed content.
+- Changed sections.
+- Semantic impact classification.
+- Recommended action.
+- Reason for the decision.
+- Expected processing tasks.
+- Existing media that can be reused.
+
+Allow an administrator to override the decision:
+
+- Ignore.
+- Minor update.
+- Regenerate selected section.
+- Regenerate all content.
+- Regenerate audio only.
+- Regenerate video only.
+- Force full media rebuild.
+
+---
+
+# PART 8 — EPISODE VERSIONING AND PLATFORM SYNCHRONIZATION
+
+Maintain internal version history independently from the article revision history.
+
+Each episode must have:
+
+- Stable episode ID.
+- Article ID.
+- Article slug.
+- Article content fingerprint.
+- Episode version.
+- Script version.
+- Audio version.
+- Video version.
+- Creation timestamp.
+- Publication timestamps.
+- Platform identifiers.
+- Previous and current versions.
+- Change classification.
+- Processing history.
+
+Store media assets with immutable, versioned paths.
+
+Never overwrite an asset currently being served to users.
+
+The storefront should always resolve the latest approved published version.
+
+## Platform-specific update behavior
+
+Different platforms have different capabilities.
+
+Do not assume that changing a local file automatically updates a published episode or video.
+
+### Website
+
+The website should point to the latest approved version.
+
+Older versions should remain available for rollback.
+
+### RSS.com
+
+Build a provider adapter.
+
+Do not invent RSS.com API endpoints.
+
+Check actual API documentation, account plan limitations, and supported publishing operations.
+
+If the active plan does not allow automated publishing:
+
+- Generate a complete publishing package.
+- Include the MP3.
+- Episode artwork.
+- Title.
+- Description.
+- Show notes.
+- Publication date.
+- Relevant metadata.
+- A clear manual publishing workflow inside the admin panel.
+
+Do not block automatic audio and video generation because RSS.com publishing is unavailable.
+
+Maintain an internal publishing state for every episode.
+
+### YouTube
+
+A media revision must not be confused with a metadata edit.
+
+Verify current YouTube API capabilities and the limitations of replacing an existing uploaded video's media.
+
+When media replacement is unavailable:
+
+- Create a new upload for a materially changed video.
+- Maintain a revision link to the previous video.
+- Allow configurable handling of the previous video:
+  - Keep public with a revision notice.
+  - Unlist.
+  - Make private.
+  - Retain permanently.
+- Update descriptions and links when appropriate.
+
+Do not silently delete existing videos.
+
+Do not report that an upload has been updated unless the platform confirms success.
+
+Preserve publication and version history.
+
+---
+
+# PART 9 — YOUTUBE VIDEO PRODUCTION
+
+Build a reusable branded YouTube production pipeline.
+
+Do not require a separate AI video-generation subscription by default.
+
+Start with:
+
+- FFmpeg.
+- Gordiyeh-branded visual templates.
+- SVG/HTML graphics.
+- Article images.
+- Episode artwork.
+- Animated text and section cards.
+- Subtitles.
+- Audio waveform or progress indicators.
+- Subtle motion and transitions.
+
+Create professional, watchable videos rather than a plain static image for the entire episode.
+
+## Default formats
+
+Long-form:
+
+- 16:9.
+- 1920×1080.
+- 30 FPS.
+- H.264 MP4.
+- AAC audio.
+
+Optional Shorts:
+
+- 9:16.
+- 1080×1920.
+- Configurable duration.
+- Independent subtitles and title cards.
+
+All values should be adjustable.
+
+## Admin customization
+
+Provide controls for:
+
+- Video template.
+- Background.
+- Logo.
+- Brand colors.
+- Typography.
+- Article cover image.
+- Section title cards.
+- Motion effects.
+- Transitions.
+- Subtitle position.
+- Subtitle style.
+- Font size.
+- Watermark.
+- Intro.
+- Outro.
+- Progress indicator.
+- Aspect ratio.
+- Resolution.
+- FPS.
+- Bitrate.
+- Audio mix.
+- Shorts generation.
+- Maximum number of Shorts per episode.
+
+Provide visual preview before publishing.
+
+Allow multiple templates with individual names and enabled/disabled states.
+
+## Incremental video rendering
+
+Use stored section media and a timeline model.
+
+When a single paragraph changes:
+
+- Regenerate the affected narration segment.
+- Rebuild the relevant visual segment.
+- Reassemble the final video from the complete timeline.
+
+Do not regenerate the entire narration from scratch.
+
+Do not create a short video from one paragraph and treat it as a replacement for the complete 15–25 minute episode.
+
+---
+
+# PART 10 — RSS.COM AND PODCAST DISTRIBUTION
+
+RSS.com is the initial hosting target.
+
+Implement:
+
+- RSS.com provider configuration.
+- Account connection status.
+- API capability detection.
+- Plan limitation display.
+- Episode upload where officially supported.
+- Episode metadata synchronization.
+- Cover artwork.
+- Publication status.
+- Error handling.
+- Manual publishing package fallback.
+
+The initial Free-plan workflow must remain useful without a paid API.
+
+The application should distinguish:
+
+- Generated locally.
+- Ready for publishing.
+- Published to RSS host.
+- Distributed through RSS.
+- Destination status verified.
+- Destination status unknown.
+
+Do not claim Apple Podcasts, Spotify, or Castbox publication succeeded merely because an RSS file was generated.
+
+The host RSS feed is the source of distribution where supported.
+
+Keep podcast hosting separate from media generation.
+
+---
+
+# PART 11 — SUBTITLES AND TRANSCRIPTS
+
+Generate and store:
+
+- Plain transcript.
+- SRT.
+- WebVTT.
+
+Use the actual final audio timing.
+
+Do not simply estimate subtitle timestamps from paragraph word counts.
+
+Use Whisper/faster-whisper where appropriate and compatible with the available Liara resources.
+
+Provide:
+
+- Transcript editor.
+- Subtitle preview.
+- Segment-level corrections.
+- Export.
+- Regeneration.
+- Enable/disable controls.
+
+Allow transcript display below the article player.
+
+---
+
+# PART 12 — AUTOMATED JOB MANAGEMENT
+
+This must run without manual operation during normal production.
+
+Reuse the existing durable background processing architecture where appropriate.
+
+Inspect `server/core/outboxWorker.ts` before implementing additional queue infrastructure.
+
+Do not introduce a third database or duplicate worker system without a documented technical reason.
+
+Because the CMS uses PostgreSQL while the commerce system uses SQLite, design a durable event/queue strategy carefully.
+
+Prefer transactionally consistent event creation with the CMS document save when possible.
+
+If using an existing cross-database workflow, add idempotency and reconciliation so article updates cannot silently lose production jobs.
+
+## Job lifecycle
+
+Suggested states:
+
+- PENDING
+- QUEUED
+- PROCESSING
+- WAITING_FOR_PROVIDER
+- WAITING_FOR_APPROVAL
+- COMPLETED
+- PUBLISHING
+- PUBLISHED
+- PARTIALLY_COMPLETED
+- FAILED
+- CANCELLED
+- NEEDS_REVIEW
+
+Every job must have:
+
+- Unique ID.
+- Idempotency key.
+- Article ID.
+- Episode ID.
+- Job type.
+- Priority.
+- Attempt count.
+- Next retry timestamp.
+- Lease/lock information.
+- Processing stage.
+- Progress.
+- Last error.
+- Creation time.
+- Completion time.
+
+## Reliability
+
+Implement:
+
+- One active production job at a time initially.
+- Persistent job states.
+- Retry with exponential backoff.
+- Provider-specific retry policies.
+- Quota-aware scheduling.
+- Timeouts.
+- Job cancellation.
+- Job recovery after server restart.
+- Duplicate event prevention.
+- Dead-letter or failed state.
+- Manual retry.
+- Manual priority change.
+- Processing logs.
+
+Do not run long AI or FFmpeg jobs inside ordinary synchronous HTTP requests.
+
+The API should create jobs and return their IDs.
+
+The UI should poll or subscribe to job progress using existing compatible infrastructure.
+
+Ensure graceful shutdown and safe worker restart.
+
+Audit existing timers and the existing OutboxProcessor startup path to avoid accidentally starting duplicate workers.
+
+---
+
+# PART 13 — STORAGE MANAGEMENT
+
+Initially reuse the existing persistent Liara disk:
+
+- `/data`
+- Existing uploads directory.
+- Existing podcasts directory.
+
+Do not assume application filesystem paths are persistent unless verified.
+
+Build a storage abstraction so that future S3-compatible Object Storage or Cloudflare R2 can be enabled without redesigning media generation.
+
+Support:
+
+- Local persistent disk.
+- Liara Object Storage if available.
+- Cloudflare R2 as an optional provider.
+
+Storage configuration must include:
+
+- Provider.
+- Bucket.
+- Region.
+- Endpoint.
+- Public base URL.
+- Access key.
+- Secret key.
+- Enabled/disabled.
+- Retention.
+- Maximum file size.
+- Cleanup rules.
+
+Keep credentials server-side and encrypted where stored in the database.
+
+## Asset management
+
+Provide:
+
+- File listing.
+- Asset size.
+- File type.
+- Episode association.
+- Version association.
+- Storage location.
+- Download.
+- Preview.
+- Archive.
+- Safe deletion.
+
+Never delete assets referenced by a published article or active platform publication.
+
+Implement orphan detection and configurable cleanup.
+
+---
+
+# PART 14 — COMPLETE EPISODE STUDIO
+
+Create a dedicated episode management area.
+
+For each episode, show:
+
+- Article title.
+- Episode title.
+- Article version.
+- Episode version.
+- Script.
+- Duration.
+- Audio player.
+- Video preview.
+- Subtitle preview.
+- Cover art.
+- Provider used.
+- Current job status.
+- Publication statuses.
+- Last synchronization.
+- Error history.
+
+Provide individual actions:
+
+- Generate script.
+- Edit script.
+- Approve script.
+- Generate full audio.
+- Regenerate one segment.
+- Regenerate full audio.
+- Generate subtitles.
+- Generate cover.
+- Generate video.
+- Regenerate video.
+- Retry failed job.
+- Cancel job.
+- Publish to RSS.
+- Publish to YouTube.
+- Download assets.
+- Archive episode.
+- Roll back internal version.
+
+Provide bulk operations with safe confirmation.
+
+---
+
+# PART 15 — ARTICLE PLAYER INTEGRATION
+
+Extend the existing `PodcastEngine`.
+
+The public article player must use the final approved podcast audio file when available.
+
+Clearly differentiate:
+
+1. Professionally produced podcast.
+2. Browser-based accessibility narration.
+
+Do not present browser speech synthesis as an equivalent published podcast.
+
+Keep browser narration available as a separate fallback or accessibility option.
+
+The player should support:
+
+- Play/pause.
+- Seek.
+- Duration.
+- Progress.
+- Playback speed.
+- Volume.
+- Resume where appropriate.
+- Transcript toggle.
+- Episode version.
+- Publication date.
+- Download when enabled.
+
+Global and per-article player visibility must be configurable.
+
+Keep the player responsive and accessible.
+
+Do not negatively affect existing article SEO, page performance, or Core Web Vitals.
+
+---
+
+# PART 16 — EDITORIAL AND BRAND CUSTOMIZATION
+
+Make the system sufficiently flexible for long-term editorial operation.
+
+Provide configurable:
+
+### Branding
+
+- Podcast name.
+- Show description.
+- Artwork.
+- Logo.
+- Intro/outro.
+- Brand colors.
+- Default episode naming pattern.
+
+### Voice
+
+- Provider.
+- Model.
+- Voice.
+- Style prompt.
+- Pronunciation instructions.
+- Speaking rate.
+- Pause behavior.
+
+### Editorial policy
+
+- Script structure.
+- Narration tone.
+- Minimum duration.
+- Target duration.
+- Maximum duration.
+- Additional context level.
+- Introduction length.
+- Closing length.
+- Product mention policy.
+- Advertising policy.
+- Source treatment.
+- Content accuracy requirements.
+
+### Media
+
+- Audio settings.
+- Video template.
+- Subtitle styling.
+- Cover layout.
+- Intro/outro assets.
+- Output formats.
+
+### Synchronization
+
+- Update thresholds.
+- Semantic change sensitivity.
+- Segment regeneration policy.
+- Full regeneration policy.
+- Platform version policy.
+- Approval requirements.
+
+### Automation
+
+- Automatic generation.
+- Automatic update processing.
+- Automatic quality checks.
+- Automatic publishing.
+- Scheduling.
+- Retry policies.
+- Resource limits.
+
+Store configuration changes with audit history.
+
+Provide reset-to-default functionality without deleting episode history.
+
+---
+
+# PART 17 — API AND SECURITY REQUIREMENTS
+
+Follow the current API structure.
+
+Use existing authenticated admin routes.
+
+All new modifying endpoints must enforce admin authorization server-side.
+
+Validate input with Zod or the existing validation patterns.
+
+Implement:
+
+- Rate limiting on expensive operations.
+- Request size limits.
+- Provider timeouts.
+- Secure credential storage.
+- Safe file path handling.
+- File type validation.
+- SSRF-safe external URL handling where external resources are fetched.
+- Audit logging.
+- No secret values in frontend responses.
+- No credentials in application logs.
+
+YouTube OAuth tokens and refresh tokens must be protected.
+
+Never expose provider keys in client-side environment variables.
+
+Do not weaken the existing authentication, CSRF, or API security behavior.
+
+---
+
+# PART 18 — LIARA DEPLOYMENT
+
+Preserve the existing Liara Node.js deployment architecture.
+
+Verify:
+
+- Node version compatibility.
+- Persistent disk mounting.
+- SQLite WAL limitations.
+- PostgreSQL connection requirements.
+- Worker startup and shutdown.
+- FFmpeg availability.
+- ONNX inference resource requirements.
+- Memory consumption.
+- CPU limits.
+- Storage usage.
+
+Do not assume FFmpeg or ONNX Runtime exists in the Node.js runtime.
+
+If additional system dependencies are needed, provide a compatible Docker deployment option or a verified installation strategy.
+
+Avoid unnecessary standalone services.
+
+Do not require n8n for the core system.
+
+The existing Gordiyeh backend should orchestrate the workflow.
+
+A separate worker deployment can be introduced later if load tests show it is necessary.
+
+Maintain the current single-replica restriction while SQLite WAL and the existing persistent disk architecture require it.
+
+---
+
+# PART 19 — DEFAULT CONFIGURATION
+
+Use these as initial defaults, while allowing administrators to change them.
+
+| Setting                       | Initial value                                  |
+| ----------------------------- | ---------------------------------------------- |
+| Default narrator count        | 1                                              |
+| Narration language            | Persian                                        |
+| Default editorial format      | Combined editorial / analytical / storytelling |
+| Minimum duration              | 15 minutes                                     |
+| Target duration               | 18–25 minutes                                  |
+| Soft maximum                  | 30 minutes                                     |
+| Audio output                  | MP3                                            |
+| Initial audio bitrate         | 128 kbps                                       |
+| Video format                  | MP4                                            |
+| Long-form video               | 16:9                                           |
+| Video resolution              | 1080p                                          |
+| Video frame rate              | 30 FPS                                         |
+| Initial concurrency           | 1                                              |
+| Automatic script generation   | Configurable                                   |
+| Automatic audio generation    | Configurable                                   |
+| Automatic YouTube publication | Off until configured                           |
+| Automatic RSS publication     | Off until API capability is confirmed          |
+| Manual publishing fallback    | Enabled                                        |
+| Website player                | Enabled when approved audio exists             |
+
+Do not force these values on legacy article configurations without a migration plan.
+
+---
+
+# PART 20 — IMPLEMENTATION PHASES
+
+Implement progressively.
+
+## Phase 1: Foundation
+
+- Architecture audit.
+- Persistent podcast settings.
+- Admin navigation.
+- Podcast management dashboard.
+- Global feature switches.
+- Provider settings.
+- Secure credentials.
+- Job and episode data model.
+
+## Phase 2: Automated Content Processing
+
+- CMS publication event integration.
+- Content fingerprint.
+- Semantic article comparison.
+- Script generation improvements.
+- 15–25 minute duration policy.
+- Semantic section segmentation.
+- Provider abstraction.
+
+## Phase 3: Audio Production
+
+- Segment-level TTS.
+- Segment caching.
+- FFmpeg assembly.
+- Audio normalization.
+- QA.
+- Persistent asset management.
+- Job retry and recovery.
+
+## Phase 4: Synchronization
+
+- Article revision detection.
+- Four-level update rules.
+- Segment-level regeneration.
+- Full regeneration.
+- Media version management.
+- Rollback.
+
+## Phase 5: Video
+
+- Branded templates.
+- 16:9 rendering.
+- Subtitles.
+- Section cards.
+- Optional Shorts.
+- Video preview.
+- Incremental rendering.
+
+## Phase 6: Distribution
+
+- RSS.com adapter.
+- Manual publishing package.
+- YouTube OAuth and upload adapter.
+- Platform-specific revision handling.
+- Publication history.
+
+## Phase 7: Monitoring and Optimization
+
+- Dashboard analytics.
+- Provider usage.
+- Storage monitoring.
+- Resource usage.
+- Error dashboards.
+- Performance optimization.
+
+Each phase must leave the application buildable and functional.
+
+---
+
+# PART 21 — TESTING REQUIREMENTS
+
+Add automated tests for:
+
+1. Podcast settings persistence.
+2. Feature enable/disable behavior.
+3. Admin authorization.
+4. Article publication triggers.
+5. Draft article exclusion.
+6. Content hash stability.
+7. Metadata-only changes.
+8. Minor corrections.
+9. One-paragraph changes.
+10. Multiple-section changes.
+11. Major article revisions.
+12. Critical factual corrections.
+13. Script generation.
+14. TTS provider failures.
+15. Partial segment regeneration.
+16. Audio assembly.
+17. Job retry.
+18. Job recovery after restart.
+19. Idempotency.
+20. Version rollback.
+21. Storage failures.
+22. RSS publishing failures.
+23. YouTube publishing failures.
+24. Article player behavior.
+25. Legacy podcast compatibility.
+
+Also test that:
+
+- A script update does not trigger an infinite document update loop.
+- A metadata-only article edit does not regenerate audio.
+- A failed YouTube upload does not regenerate audio.
+- A one-paragraph edit does not require full TTS regeneration.
+- Disabling YouTube does not stop podcast production.
+- Disabling RSS.com does not stop website playback.
+- Restarting Liara does not lose pending jobs.
+- Existing Commerce OS functionality remains intact.
+
+Run:
+
+`npm run lint`
+
+`npm run test:all`
+
+Add a dedicated podcast test command and include it in the appropriate testing workflow.
+
+Fix regressions caused by the new functionality.
+
+---
+
+# PART 22 — DOCUMENTATION AND FINAL DELIVERABLES
+
+Create or update documentation covering:
+
+- Architecture.
+- Database schema.
+- Job lifecycle.
+- Admin operations.
+- TTS providers.
+- Audio pipeline.
+- Video pipeline.
+- Article synchronization.
+- Versioning.
+- RSS.com configuration.
+- YouTube OAuth.
+- Liara deployment.
+- Environment variables.
+- Resource requirements.
+- Troubleshooting.
+- Manual publishing fallback.
+
+At completion, report:
+
+1. Files created.
+2. Files modified.
+3. Existing features reused.
+4. Database migrations.
+5. New API endpoints.
+6. Admin settings implemented.
+7. Provider integrations implemented.
+8. Tests executed and their results.
+9. Liara deployment requirements.
+10. Remaining external credentials or manual configuration.
+11. Known limitations.
+12. Additional costs, clearly separating software licensing from infrastructure and API usage.
+
+Clearly distinguish:
+
+- Fully implemented.
+- Implemented but awaiting credentials.
+- Implemented but awaiting external account permissions.
+- Not implemented.
+- Planned for a later phase.
+
+Never claim an integration works without a successful test.
+
+---
+
+# FINAL NON-NEGOTIABLE RULES
+
+1. Extend the existing Gordiyeh application. Never rebuild it.
+2. Reuse existing CMS, authentication, database, integration, and media infrastructure wherever appropriate.
+3. Do not introduce n8n, Redis, or a third database without a demonstrated technical need.
+4. Do not break existing commerce, checkout, SEO, or admin functionality.
+5. Do not expose any secrets.
+6. Make every major podcast subsystem independently configurable and switchable from the admin panel.
+7. Ensure settings are persisted on the server.
+8. Ensure automated jobs survive application restarts.
+9. Make publication independent for each platform.
+10. Use versioned, immutable media assets.
+11. Implement section-level regeneration for small article changes.
+12. Never regenerate a complete long-form narration when only one unaffected section needs updating.
+13. Do not fabricate information to meet minimum episode duration.
+14. Preserve existing published content unless an authorized administrator chooses otherwise.
+15. Do not perform destructive production migrations.
+16. Do not automatically deploy or alter production credentials.
+17. Keep the system modular, testable, maintainable, and ready for future providers.
+
+The desired result is a professionally designed, highly configurable, mostly automated media production and distribution platform integrated directly into Gordiyeh Commerce OS.
+
+The administrator should be able to control nearly the entire workflow from the existing website administration panel without needing to edit code or manually run scripts for normal production operations.
+
+## **نظر نهایی من درباره طراحی**
+
+سه ویژگی را در این پرامپت عمداً در اولویت بالایی گذاشتم:
+
+**۱. پنل مدیریت واقعاً مرکز کنترل باشد.** فقط تنظیمات ظاهری نباشد؛ خاموش‌کردن TTS واقعاً فراخوانی TTS را متوقف کند، خاموش‌کردن YouTube مانع ایجاد Job انتشار شود و تغییر آستانه‌ها در منطق Backend اثر بگذارد.
+
+**۲. سیستم تولید مستقل از انتشار باشد.** حتی بدون اشتراک پولی RSS.com بتوانیم تمام خروجی‌ها را تولید کنیم و آماده انتشار داشته باشیم. بعداً با فعال‌شدن API، فقط اتصال انتشار را فعال کنیم.
+
+**۳. به‌روزرسانی هوشمند و کم‌هزینه باشد.** مثلاً اگر یک پاراگراف مقاله عوض شد، فقط همان بخش دوباره تولید شود و فایل صوتی و ویدئو از بخش‌های قدیم و جدید بازسازی شوند؛ نه اینکه یک بار دیگر کل TTS بیست‌دقیقه‌ای را مصرف کنیم.
+
+یک نکته اجرایی: این پرامپت عمداً دامنه بزرگی دارد. بهتر است Google AI Studio پیاده‌سازی را مرحله‌ای انجام دهد و در پایان هر فاز Build و تست بگیرد؛ نه اینکه همه قابلیت‌ها را یک‌باره و بدون کنترل در کد مخلوط کند.
+
+**هیچ تغییری در GitHub ایجاد نکرده‌ام؛ این خروجی یک پرامپت آماده اجراست.**

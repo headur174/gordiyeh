@@ -358,7 +358,11 @@ export const PodcastEngine: React.FC<PodcastEngineProps> = ({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-main)]">
               <Headphones className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
-              <span className="truncate">پادکست مقاله</span>
+              <span className="truncate">
+                {selectedVoiceId === STUDIO_WAV_ID && podcastAudioUrl
+                  ? 'پادکست صوتی مقاله'
+                  : 'دستیار روخوانی صوتی مقاله'}
+              </span>
               <span className="text-[11px] font-normal text-[var(--text-muted)] tabular-nums">
                 · {statusText}
               </span>

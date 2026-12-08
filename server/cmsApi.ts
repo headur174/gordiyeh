@@ -12,6 +12,7 @@ import { DocumentInputSchema, DocumentKind } from '../src/types/cms';
 import { getDraftPreviewToken, requireAdmin } from './security/adminAuth';
 import { getSiteUrl } from './seoEngine';
 import { maybeAutoPublishCmsDocument } from './services/socialPublishService';
+import { evaluateAndRecordArticleSync } from './services/podcastStudioService';
 
 export const cmsRouter = Router();
 
@@ -124,6 +125,27 @@ cmsRouter.post('/admin/documents', requireAdminAuth, async (req: Request, res: R
     const userIdentifier = (req.headers['x-admin-user'] as string) || 'admin';
 
     const savedDoc = await saveUnifiedDocument(docInput as any, 'ADMIN', userIdentifier);
+    if (savedDoc.kind === 'article') {
+      try {
+        const ep = evaluateAndRecordArticleSync(savedDoc, userIdentifier);
+        if (ep && savedDoc.status === 'PUBLISHED') {
+          const { getPodcastSettings, enqueuePodcastJob } = await import('./services/podcastStudioService');
+          const pSettings = getPodcastSettings();
+          if (pSettings.enabled && pSettings.modules.autoGenerateOnPublish && !ep.scriptLocked) {
+            enqueuePodcastJob({
+              episodeId: ep.id,
+              articleId: ep.articleId,
+              jobType: 'GENERATE_SCRIPT',
+              idempotencyKey: `auto_pub_script:${ep.id}:${savedDoc.version}`,
+              priority: 5,
+              payload: { actor: userIdentifier, reason: 'CMS_ARTICLE_CREATED_PUBLISHED' },
+            });
+          }
+        }
+      } catch (syncErr: any) {
+        console.warn('[CMS:PodcastSync]', syncErr?.message || syncErr);
+      }
+    }
     if (savedDoc.status === 'PUBLISHED' && !savedDoc.noindex) {
       void maybeAutoPublishCmsDocument(savedDoc, getSiteUrl(req)).catch((err) => {
         console.warn('[CMS:SocialAutoPublish]', err?.message || err);
@@ -158,6 +180,27 @@ cmsRouter.put('/admin/documents/:id', requireAdminAuth, async (req: Request, res
     const userIdentifier = (req.headers['x-admin-user'] as string) || 'admin';
 
     const savedDoc = await saveUnifiedDocument(docInput as any, 'ADMIN', userIdentifier);
+    if (savedDoc.kind === 'article') {
+      try {
+        const ep = evaluateAndRecordArticleSync(savedDoc, userIdentifier);
+        if (ep && savedDoc.status === 'PUBLISHED') {
+          const { getPodcastSettings, enqueuePodcastJob } = await import('./services/podcastStudioService');
+          const pSettings = getPodcastSettings();
+          if (pSettings.enabled && pSettings.modules.autoGenerateOnPublish && !ep.scriptLocked) {
+            enqueuePodcastJob({
+              episodeId: ep.id,
+              articleId: ep.articleId,
+              jobType: 'GENERATE_SCRIPT',
+              idempotencyKey: `auto_pub_script:${ep.id}:${savedDoc.version}`,
+              priority: 5,
+              payload: { actor: userIdentifier, reason: 'CMS_ARTICLE_PUBLISHED' },
+            });
+          }
+        }
+      } catch (syncErr: any) {
+        console.warn('[CMS:PodcastSync]', syncErr?.message || syncErr);
+      }
+    }
     if (savedDoc.status === 'PUBLISHED' && !savedDoc.noindex) {
       void maybeAutoPublishCmsDocument(savedDoc, getSiteUrl(req)).catch((err) => {
         console.warn('[CMS:SocialAutoPublish]', err?.message || err);

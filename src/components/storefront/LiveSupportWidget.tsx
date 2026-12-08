@@ -91,7 +91,6 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
   const knownCustomer = getKnownCustomerInfo();
   const hasValidPhone = Boolean(activePhone && isValidIranianPhone(activePhone));
   const activeOwnerKey = hasValidPhone ? activePhone : chatUserId;
-  const shortChatUserCode = chatUserId.slice(-6).toUpperCase();
 
   const activateProductConsultation = async (prod: CanonicalProduct) => {
     setFocusedProduct(prod);
@@ -470,17 +469,8 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="mt-0.5 flex items-center gap-1.5 flex-wrap text-[10px] text-white/85">
-                    <span>
-                      {focusedProduct ? 'پاسخ مستند از مشخصات کالا' : 'گفتگوی اختصاصی'}
-                    </span>
-                    <span
-                      dir="ltr"
-                      className="px-1.5 py-0.2 rounded bg-white/15 text-white/95 font-mono text-[9px]"
-                      title="شناسه یکتای گفتگوی شما برای تفکیک و نگهداری سابقه گفتگوها"
-                    >
-                      ID: {shortChatUserCode}
-                    </span>
+                  <div className="mt-0.5 text-[10px] text-white/85">
+                    {focusedProduct ? 'پاسخ مستند از مشخصات کالا' : 'پاسخگوی آنلاین فروشگاه گُردیه'}
                   </div>
                 )}
               </div>
@@ -643,7 +633,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                     onClick={() => void handleContinueAsGuest()}
                     className="w-full py-2.5 px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] transition-colors cursor-pointer"
                   >
-                    گفتگوی سریع بدون شماره (با شناسه یکتا)
+                    گفتگوی سریع بدون شماره
                   </button>
                 )}
 
@@ -679,9 +669,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                       تاریخچه شماره <span className="font-bold tabular-nums">{toPersianDigits(activePhone)}</span>
                     </>
                   ) : (
-                    <>
-                      تاریخچه شناسه <span dir="ltr" className="font-bold font-mono">{shortChatUserCode}</span>
-                    </>
+                    <span>تاریخچه گفتگوهای شما</span>
                   )}
                 </span>
               </div>
