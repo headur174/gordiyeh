@@ -1,0 +1,266 @@
+import { CommerceDB } from "../db";
+import { getPaymentGatewayPublicStatus } from "./paymentGatewayService";
+import { getSmsGatewayPublicStatus, sendTransactionalSms } from "./smsService";
+
+export type NotificationEventType =
+  | "ORDER_CREATED"
+  | "PAYMENT_CONFIRMED"
+  | "ORDER_SHIPPED"
+  | "REFUND_UPDATED"
+  | "MANUAL_MESSAGE";
+
+export function buildCustomerOrderMessage(params: {
+  eventType: string;
+  orderNumber: string;
+  customerName?: string;
+  totalAmount?: number;
+  carrierName?: string;
+  trackingCode?: string;
+  refundStatus?: string;
+  customMessage?: string;
+}): string {
+  const name = params.customerName ? `${params.customerName} عزیز، ` : "";
+  const ord = params.orderNumber;
+  const amountFa = Number(params.totalAmount || 0).toLocaleString("fa-IR");
+
+  if (params.customMessage && params.customMessage.trim()) {
+    return params.customMessage.trim();
+  }
+
+  switch (params.eventType) {
+    case "ORDER_CREATED":
+      return `فروشگاه گُردیه | ${name}سفارش ${ord} به مبلغ ${amountFa} تومان ثبت شد و پس از تایید پرداخت، پردازش و هماهنگی ارسال انجام می‌شود.`;
+    case "PAYMENT_CONFIRMED":
+      return `فروشگاه گُردیه | ${name}پرداخت سفارش ${ord} با موفقیت تایید شد. تیم تامین و ارسال در حال آماده‌سازی مرسوله شماست.`;
+    case "ORDER_SHIPPED":
+      return `فروشگاه گُردیه | ${name}سفارش ${ord} از طریق ${params.carrierName || "شرکت حمل‌ونقل"} ارسال شد.${params.trackingCode ? ` کد رهگیری پستی: ${params.trackingCode}` : ""}`;
+    case "REFUND_UPDATED":
+      return `فروشگاه گُردیه | ${name}وضعیت درخواست عودت وجه سفارش ${ord} به «${params.refundStatus || "به‌روزرسانی‌شده"}» تغییر یافت.`;
+    default:
+      return `فروشگاه گُردیه | اطلاع‌رسانی درباره سفارش ${ord}`;
+  }
+}
+
+export async function dispatchHybridNotification(params: {
+  orderId: string;
+  orderNumber: string;
+  eventType: string;
+  recipientPhone?: string;
+  customerName?: string;
+  totalAmount?: number;
+  carrierName?: string;
+  trackingCode?: string;
+  refundStatus?: string;
+  customMessage?: string;
+  dedupeKeyOverride?: string;
+  forceRetry?: boolean;
+}) {
+  const dedupeKey = params.dedupeKeyOverride || `${params.orderId}:${params.eventType}`;
+
+  try {
+    const existing = CommerceDB.getOrderNotificationByDedupeKey(dedupeKey);
+    if (existing && (existing.status === "SENT" || existing.status === "MANUALLY_SENT") && !params.forceRetry) {
+      return {
+        notification: existing,
+        duplicatePrevented: true,
+      };
+    }
+
+    const messageText = buildCustomerOrderMessage({
+      eventType: params.eventType,
+      orderNumber: params.orderNumber,
+      customerName: params.customerName,
+      totalAmount: params.totalAmount,
+      carrierName: params.carrierName,
+      trackingCode: params.trackingCode,
+      refundStatus: params.refundStatus,
+      customMessage: params.customMessage,
+    });
+
+    const cleanPhone = String(params.recipientPhone || existing?.recipientPhone || "").trim();
+    const attemptCount = (existing?.attemptCount || 0) + 1;
+
+    if (!cleanPhone) {
+      const saved = CommerceDB.upsertOrderNotification({
+        dedupeKey,
+        orderId: params.orderId,
+        orderNumber: params.orderNumber,
+        eventType: params.eventType,
+        channel: "SMS",
+        mode: "MANUAL",
+        recipientPhone: "",
+        messageText,
+        status: "MANUAL_REQUIRED",
+        errorMessage: "شماره تماس گیرنده برای ارسال خودکار در دسترس نیست.",
+        attemptCount,
+      });
+      return { notification: saved, duplicatePrevented: false };
+    }
+
+    const smsResult = await sendTransactionalSms(cleanPhone, messageText);
+
+    if (smsResult.ok) {
+      const saved = CommerceDB.upsertOrderNotification({
+        dedupeKey,
+        orderId: params.orderId,
+        orderNumber: params.orderNumber,
+        eventType: params.eventType,
+        channel: "SMS",
+        mode: "AUTOMATIC",
+        recipientPhone: cleanPhone,
+        messageText,
+        status: "SENT",
+        provider: smsResult.provider,
+        providerMessageId: smsResult.messageId || "",
+        errorMessage: null,
+        attemptCount,
+        sentAt: new Date().toISOString(),
+      });
+      return { notification: saved, duplicatePrevented: false };
+    }
+
+    const saved = CommerceDB.upsertOrderNotification({
+      dedupeKey,
+      orderId: params.orderId,
+      orderNumber: params.orderNumber,
+      eventType: params.eventType,
+      channel: "SMS",
+      mode: "AUTOMATIC",
+      recipientPhone: cleanPhone,
+      messageText,
+      status: smsResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
+      provider: smsResult.provider,
+      errorMessage: smsResult.error || "خطا در ارسال پیامک خودکار؛ نیاز به ارسال دستی",
+      attemptCount,
+    });
+    return { notification: saved, duplicatePrevented: false };
+  } catch (err: any) {
+    // Fail-safe for isolated unit test databases that may not run full schema init
+    return {
+      notification: null,
+      duplicatePrevented: false,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+export function getHybridCapabilitiesStatus() {
+  const gateway = getPaymentGatewayPublicStatus();
+  const sms = getSmsGatewayPublicStatus();
+  const orders = CommerceDB.getOrders();
+  const notifications = CommerceDB.listOrderNotifications({ limit: 200, includePhone: false });
+  const refunds = CommerceDB.listRefundRequests(undefined, 200);
+  const logs = CommerceDB.listAdminOperations(100);
+  const products = CommerceDB.getProducts();
+
+  const findLastOp = (types: string[]) => logs.find((l) => types.includes(l.operationType));
+
+  const pendingPayments = orders.filter((o: any) => o.status === "PENDING_PAYMENT" || o.status === "HIGH_RISK_HOLD").length;
+  const unverifiedProducts = products.filter((p) => {
+    const active = p.supplierOffers?.find((o) => o.id === p.selectedOfferId) || p.supplierOffers?.[0];
+    return !active || (active.verificationSource !== "API" && active.verificationSource !== "MANUAL");
+  }).length;
+  const awaitingDispatch = orders.filter((o: any) => o.status === "PAID" || o.status === "FULFILLING").length;
+  const pendingNotifications = notifications.filter((n: any) => n.status === "FAILED" || n.status === "MANUAL_REQUIRED").length;
+  const openRefunds = refunds.filter((r: any) => r.status === "REQUESTED" || r.status === "APPROVED" || r.status === "EXECUTED").length;
+
+  const lastPayOp = findLastOp(["MANUAL_PAYMENT_RECONCILE"]);
+  const lastSupOp = findLastOp(["MANUAL_SUPPLIER_VERIFY", "PRODUCT_SUPPLIER_CHECK"]);
+  const lastShipOp = findLastOp(["ORDER_DISPATCH_TRACKING"]);
+  const lastNtfOp = findLastOp(["NOTIFICATION_MANUAL_CONFIRM", "NOTIFICATION_RETRY", "NOTIFICATION_MANUAL_SEND"]);
+  const lastRefOp = findLastOp(["REFUND_REQUEST_CREATE", "REFUND_REQUEST_REVIEW", "REFUND_REQUEST_EXECUTE", "REFUND_REQUEST_VERIFY"]);
+
+  const capabilities = [
+    {
+      domain: "payment_gateway",
+      labelFa: "درگاه پرداخت و تایید مالی",
+      automaticAvailable: gateway.liveGatewayReady,
+      automaticProvider: gateway.liveGatewayReady ? `${gateway.provider} (${gateway.sandbox ? "sandbox" : "live"})` : "درگاه بانکی زنده متصل نیست",
+      manualAvailable: true,
+      status: gateway.liveGatewayReady ? "AUTO_READY" : pendingPayments > 0 ? "ATTENTION_NEEDED" : "MANUAL_READY",
+      lastSuccessAt: lastPayOp?.createdAt,
+      lastError: !gateway.liveGatewayReady ? "مرچنت آی‌دی درگاه پرداخت بانکی تنظیم نشده است." : undefined,
+      lastActor: lastPayOp?.actor,
+      nextActionFa: gateway.liveGatewayReady
+        ? "استعلام خودکار درگاه فعال است؛ سفارش‌های معلق قابل تطبیق دستی هستند."
+        : "در صورت قطع درگاه، سفارش حفظ شده و تطبیق دستی با کد مرجع بانکی فعال است.",
+    },
+    {
+      domain: "order_idempotency",
+      labelFa: "ثبت سفارش و بازپخش پرداخت",
+      automaticAvailable: true,
+      automaticProvider: "SQLite Unique Idempotency + 30m TTL Expiry",
+      manualAvailable: true,
+      status: pendingPayments > 0 ? "ATTENTION_NEEDED" : "AUTO_READY",
+      lastSuccessAt: orders[0]?.createdAtIso || orders[0]?.createdAt,
+      nextActionFa: pendingPayments > 0
+        ? `${pendingPayments} سفارش در انتظار پرداخت یا بررسی است.`
+        : "جلوگیری از ثبت سفارش تکراری و تکرار پرداخت با حفظ همان شناسه فعال است.",
+    },
+    {
+      domain: "supplier_availability",
+      labelFa: "تایید موجودی و قیمت تامین‌کننده",
+      automaticAvailable: false,
+      automaticProvider: "API زنده تامین‌کننده متصل نیست (داده پایه کاتالوگ)",
+      manualAvailable: true,
+      status: unverifiedProducts > 0 ? "ATTENTION_NEEDED" : "MANUAL_READY",
+      lastSuccessAt: lastSupOp?.createdAt,
+      lastError: "تامین‌کنندگان داخلی فعلاً از طریق API زنده استعلام نمی‌شوند.",
+      lastActor: lastSupOp?.actor,
+      nextActionFa: `${unverifiedProducts} محصول فقط دارای موجودی اولیه کاتالوگ هستند؛ تایید دستی تامین‌کننده آماده است.`,
+    },
+    {
+      domain: "dispatch_tracking",
+      labelFa: "ارسال کالا و کد رهگیری مرسوله",
+      automaticAvailable: false,
+      automaticProvider: "وب‌سرویس خودکار پست/تیپاکس متصل نیست",
+      manualAvailable: true,
+      status: awaitingDispatch > 0 ? "ATTENTION_NEEDED" : "MANUAL_READY",
+      lastSuccessAt: lastShipOp?.createdAt,
+      lastActor: lastShipOp?.actor,
+      nextActionFa: awaitingDispatch > 0
+        ? `${awaitingDispatch} سفارش پرداخت‌شده در انتظار ثبت ارسال و کد رهگیری واقعی است.`
+        : "ثبت دستی شرکت حمل‌ونقل و کد رهگیری واقعی فعال است.",
+    },
+    {
+      domain: "customer_notifications",
+      labelFa: "اطلاع‌رسانی مشتری (پیامک / پیام‌رسان)",
+      automaticAvailable: sms.configured,
+      automaticProvider: sms.configured ? sms.provider : "سرویس پیامک تنظیم نشده",
+      manualAvailable: true,
+      status: pendingNotifications > 0 ? "ATTENTION_NEEDED" : sms.configured ? "AUTO_READY" : "MANUAL_READY",
+      lastSuccessAt: notifications.find((n: any) => n.status === "SENT" || n.status === "MANUALLY_SENT")?.sentAt || lastNtfOp?.createdAt,
+      lastError: notifications.find((n: any) => n.errorMessage)?.errorMessage,
+      lastActor: lastNtfOp?.actor,
+      nextActionFa: pendingNotifications > 0
+        ? `${pendingNotifications} پیام آماده ارسال دستی یا تلاش مجدد است.`
+        : "تمام پیام‌های سفارش ثبت و در صورت عدم ارسال خودکار، متن آماده در دسترس است.",
+    },
+    {
+      domain: "refunds",
+      labelFa: "بازپرداخت و تسویه عودت وجه",
+      automaticAvailable: gateway.supportsRefund,
+      automaticProvider: gateway.supportsRefund ? gateway.provider : "عودت خودکار بانکی درگاه غیرفعال است",
+      manualAvailable: true,
+      status: openRefunds > 0 ? "ATTENTION_NEEDED" : "MANUAL_READY",
+      lastSuccessAt: lastRefOp?.createdAt,
+      lastActor: lastRefOp?.actor,
+      nextActionFa: openRefunds > 0
+        ? `${openRefunds} درخواست بازپرداخت در جریان بررسی، اجرا یا تایید بانکی است.`
+        : "چرخه REQUESTED -> APPROVED -> EXECUTED -> VERIFIED آماده اجراست.",
+    },
+  ];
+
+  return {
+    capabilities,
+    counts: {
+      totalOrders: orders.length,
+      pendingPayments,
+      awaitingDispatch,
+      pendingNotifications,
+      openRefunds,
+      unverifiedProducts,
+    },
+    recentOperations: logs.slice(0, 30),
+  };
+}

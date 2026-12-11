@@ -364,6 +364,12 @@ export const Navigation: React.FC<NavigationProps> = ({
   // WooCommerce-style Store Operations
   const storeOperationsMenu: SidebarNavItem[] = [
     {
+      id: 'hybrid_ops',
+      label: 'عملیات سفارش هیبریدی',
+      icon: ShieldCheck,
+      activeIds: ['hybrid_ops'],
+    },
+    {
       id: 'approvals',
       label: 'صف تأیید ناظر',
       icon: AlertCircle,

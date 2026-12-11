@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
@@ -338,7 +339,88 @@ function initSchema() {
       updated_at TEXT NOT NULL,
       last_login_at TEXT
     );
+
+    /* Hybrid Order Notifications (Automatic + Manual Fallback Ledger, Zero Plaintext Phone at Rest) */
+    CREATE TABLE IF NOT EXISTS order_notifications (
+      id TEXT PRIMARY KEY,
+      dedupe_key TEXT UNIQUE NOT NULL,
+      order_id TEXT NOT NULL,
+      order_number TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      channel TEXT NOT NULL DEFAULT 'SMS',
+      mode TEXT NOT NULL DEFAULT 'AUTOMATIC',
+      recipient_phone_enc TEXT NOT NULL DEFAULT '',
+      recipient_masked TEXT NOT NULL DEFAULT '',
+      message_text TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      provider TEXT,
+      provider_message_id TEXT,
+      error_message TEXT,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      sent_by TEXT,
+      manual_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      sent_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_notifications_order ON order_notifications(order_id, created_at DESC);
+
+    /* Hybrid Multi-Stage Refund Requests (REQUESTED -> APPROVED -> EXECUTED -> VERIFIED | REJECTED) */
+    CREATE TABLE IF NOT EXISTS refund_requests (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      order_number TEXT NOT NULL,
+      requested_amount INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      customer_note TEXT NOT NULL DEFAULT '',
+      card_or_iban_masked TEXT NOT NULL DEFAULT '',
+      requested_by_type TEXT NOT NULL DEFAULT 'CUSTOMER',
+      requested_by_actor TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'REQUESTED',
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      review_note TEXT,
+      executed_by TEXT,
+      executed_at TEXT,
+      execution_mode TEXT,
+      payment_reference TEXT,
+      evidence TEXT,
+      refund_tx_id TEXT,
+      verified_by TEXT,
+      verified_at TEXT,
+      verification_note TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_refund_requests_order ON refund_requests(order_id, created_at DESC);
+
+    /* Hybrid Critical Operations Audit Log */
+    CREATE TABLE IF NOT EXISTS admin_operation_logs (
+      id TEXT PRIMARY KEY,
+      operation_type TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'MANUAL',
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_op_logs_date ON admin_operation_logs(created_at DESC);
   `);
+
+  // Migration guards for orders idempotency_key
+  try {
+    db.exec("ALTER TABLE orders ADD COLUMN idempotency_key TEXT;");
+  } catch {
+    // Column already exists
+  }
+  try {
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key);");
+  } catch {
+    // Index already exists
+  }
 
   // Migration guard: ensure lease_token column exists in existing outbox_events tables
   try {
@@ -872,11 +954,45 @@ export const CommerceDB = {
    * ALL COMMIT ATOMICALLY TOGETHER.
    * On ANY failure, full ROLLBACK is executed.
    */
-  createOrder(order: any): any {
+  createOrderIdempotent(order: any): { order: any; reused: boolean } {
     const createdIso = order.createdAtIso || new Date().toISOString();
     order.createdAtIso = createdIso;
+    const cleanIdempotencyKey =
+      typeof order.idempotencyKey === "string" && order.idempotencyKey.trim()
+        ? order.idempotencyKey.trim().slice(0, 128)
+        : null;
+    if (cleanIdempotencyKey) {
+      order.idempotencyKey = cleanIdempotencyKey;
+    }
+
     db.exec("BEGIN IMMEDIATE;");
     try {
+      // 0. Check idempotency key inside lock BEFORE stock decrement
+      if (cleanIdempotencyKey) {
+        const existingRow = db
+          .prepare("SELECT data, status FROM orders WHERE idempotency_key = ? LIMIT 1")
+          .get(cleanIdempotencyKey) as { data: string; status: string } | undefined;
+        if (existingRow) {
+          const parsedExisting = CryptoVault.decryptJson<any>(existingRow.data);
+          db.exec("COMMIT;");
+          if (parsedExisting) {
+            return {
+              order: { ...parsedExisting, status: existingRow.status || parsedExisting.status },
+              reused: true,
+            };
+          }
+        }
+      }
+
+      // Ensure unique orderNumber even under high volume / random collision
+      let candidateNumber = String(order.orderNumber || `ORD-${crypto.randomInt(100000, 999999)}`);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const dup = db.prepare("SELECT id FROM orders WHERE orderNumber = ? LIMIT 1").get(candidateNumber);
+        if (!dup) break;
+        candidateNumber = `ORD-${crypto.randomInt(100000, 999999)}${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+      }
+      order.orderNumber = candidateNumber;
+
       // 1. Verify and decrement exact active supplierOffer stock atomically with concurrency protection
       if (Array.isArray(order.items)) {
         for (const item of order.items) {
@@ -939,8 +1055,8 @@ export const CommerceDB = {
 
       const insertOrderStmt = db.prepare(`
         INSERT INTO orders (
-          id, orderNumber, customerName, phone, phone_blind_index, totalAmount, status, riskScore, createdAt, created_at_iso, stock_released, financial_settled, data
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+          id, orderNumber, customerName, phone, phone_blind_index, totalAmount, status, riskScore, createdAt, created_at_iso, stock_released, financial_settled, idempotency_key, data
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
       `);
       insertOrderStmt.run(
         order.id,
@@ -953,6 +1069,7 @@ export const CommerceDB = {
         order.riskScore || 0,
         order.createdAt,
         createdIso,
+        cleanIdempotencyKey,
         encryptedData
       );
 
@@ -1063,11 +1180,15 @@ export const CommerceDB = {
       }
 
       db.exec("COMMIT;");
-      return order;
+      return { order, reused: false };
     } catch (err) {
       db.exec("ROLLBACK;");
       throw err;
     }
+  },
+
+  createOrder(order: any): any {
+    return this.createOrderIdempotent(order).order;
   },
 
   updateOrderStatus(id: string, status: string): boolean {
@@ -2410,11 +2531,422 @@ export const CommerceDB = {
     `).run(nowIso, row.id);
     if (Number(res.changes || 0) === 0) return null;
     return this.getPodcastJobById(row.id);
+  },
+
+  // ============================================================================
+  // Hybrid Operations Helpers (Orders, Payment Txs, Notifications, Refunds, Logs)
+  // ============================================================================
+
+  getOrderByIdOrNumber(idOrNumber: string): any | null {
+    const clean = String(idOrNumber || "").trim();
+    if (!clean) return null;
+    const row = db
+      .prepare("SELECT status, stock_released, financial_settled, data FROM orders WHERE id = ? OR orderNumber = ? LIMIT 1")
+      .get(clean, clean) as { status: string; stock_released: number; financial_settled: number; data: string } | undefined;
+    if (!row || !row.data) return null;
+    const parsed = CryptoVault.decryptJson<any>(row.data);
+    if (!parsed) return null;
+    return {
+      ...parsed,
+      status: row.status || parsed.status,
+      stockReleased: Boolean(row.stock_released),
+      financialSettled: Boolean(row.financial_settled),
+    };
+  },
+
+  updateOrderDataAtomic(
+    idOrNumber: string,
+    updater: (current: any) => { order: any; status?: string; releaseStock?: boolean }
+  ): any | null {
+    const clean = String(idOrNumber || "").trim();
+    if (!clean) return null;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const row = db
+        .prepare("SELECT id, status, stock_released, financial_settled, totalAmount, data FROM orders WHERE id = ? OR orderNumber = ? LIMIT 1")
+        .get(clean, clean) as { id: string; status: string; stock_released: number; financial_settled: number; totalAmount: number; data: string } | undefined;
+      if (!row || !row.data) {
+        db.exec("ROLLBACK;");
+        return null;
+      }
+      const current = CryptoVault.decryptJson<any>(row.data);
+      if (!current) {
+        db.exec("ROLLBACK;");
+        return null;
+      }
+      const hydrated = { ...current, status: row.status || current.status };
+      const outcome = updater(hydrated);
+      const nextStatus = outcome.status || outcome.order.status || row.status;
+      outcome.order.status = nextStatus;
+
+      if (outcome.releaseStock && Number(row.stock_released || 0) === 0) {
+        paymentStateMachine.restockOrderItems(db, row.id, row.data);
+        db.prepare("UPDATE orders SET stock_released = 1 WHERE id = ?").run(row.id);
+        if (row.status === "PENDING_PAYMENT" || row.status === "HIGH_RISK_HOLD") {
+          const sumRow = db.prepare("SELECT value FROM kv_store WHERE key = 'financial_summary'").get() as
+            | { value: string }
+            | undefined;
+          if (sumRow) {
+            const summary = { ...INITIAL_FINANCIAL_SUMMARY, ...JSON.parse(sumRow.value) };
+            summary.pendingOrdersCount = Math.max(0, Number(summary.pendingOrdersCount || 0) - 1);
+            db.prepare("UPDATE kv_store SET value = ? WHERE key = 'financial_summary'").run(JSON.stringify(summary));
+          }
+        }
+      }
+
+      const encrypted = CryptoVault.encryptJson(outcome.order);
+      db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(nextStatus, encrypted, row.id);
+      db.exec("COMMIT;");
+      return outcome.order;
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  },
+
+  getPaymentTransactionsByOrder(idOrNumber: string): any[] {
+    const clean = String(idOrNumber || "").trim();
+    if (!clean) return [];
+    const orderRow = db
+      .prepare("SELECT id FROM orders WHERE id = ? OR orderNumber = ? LIMIT 1")
+      .get(clean, clean) as { id: string } | undefined;
+    const targetId = orderRow?.id || clean;
+    return db
+      .prepare("SELECT * FROM payment_transactions WHERE order_id = ? ORDER BY created_at DESC")
+      .all(targetId) as any[];
+  },
+
+  recordAdminOperation(entry: {
+    operationType: string;
+    mode?: "AUTOMATIC" | "MANUAL" | "FALLBACK";
+    targetType: string;
+    targetId: string;
+    actor: string;
+    actorRole: string;
+    reason?: string;
+    details?: Record<string, any>;
+  }) {
+    const id = `aop_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO admin_operation_logs (
+        id, operation_type, mode, target_type, target_id, actor, actor_role, reason, details_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      entry.operationType,
+      entry.mode || "MANUAL",
+      entry.targetType,
+      entry.targetId,
+      entry.actor || "admin",
+      entry.actorRole || "SUPER_ADMIN",
+      entry.reason || "",
+      JSON.stringify(entry.details || {}),
+      createdAt
+    );
+    return {
+      id,
+      operationType: entry.operationType,
+      mode: entry.mode || "MANUAL",
+      targetType: entry.targetType,
+      targetId: entry.targetId,
+      actor: entry.actor || "admin",
+      actorRole: entry.actorRole || "SUPER_ADMIN",
+      reason: entry.reason || "",
+      details: entry.details || {},
+      createdAt,
+    };
+  },
+
+  listAdminOperations(limit = 100): any[] {
+    const rows = db
+      .prepare("SELECT * FROM admin_operation_logs ORDER BY created_at DESC LIMIT ?")
+      .all(Math.min(500, Math.max(1, limit))) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      operationType: r.operation_type,
+      mode: r.mode,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      actor: r.actor,
+      actorRole: r.actor_role,
+      reason: r.reason,
+      details: JSON.parse(r.details_json || "{}"),
+      createdAt: r.created_at,
+    }));
+  },
+
+  mapNotificationRow(r: any, includeDecryptedPhone: boolean = false) {
+    return {
+      id: r.id,
+      dedupeKey: r.dedupe_key,
+      orderId: r.order_id,
+      orderNumber: r.order_number,
+      eventType: r.event_type,
+      channel: r.channel,
+      mode: r.mode,
+      recipientMasked: r.recipient_masked,
+      ...(includeDecryptedPhone && r.recipient_phone_enc
+        ? { recipientPhone: CryptoVault.decryptString(r.recipient_phone_enc) }
+        : {}),
+      messageText: r.message_text,
+      status: r.status,
+      provider: r.provider || undefined,
+      providerMessageId: r.provider_message_id || undefined,
+      errorMessage: r.error_message || undefined,
+      attemptCount: Number(r.attempt_count || 0),
+      sentBy: r.sent_by || undefined,
+      manualNote: r.manual_note || undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      sentAt: r.sent_at || undefined,
+    };
+  },
+
+  upsertOrderNotification(entry: {
+    id?: string;
+    dedupeKey: string;
+    orderId: string;
+    orderNumber: string;
+    eventType: string;
+    channel?: string;
+    mode?: "AUTOMATIC" | "MANUAL";
+    recipientPhone?: string;
+    messageText: string;
+    status: string;
+    provider?: string;
+    providerMessageId?: string;
+    errorMessage?: string | null;
+    attemptCount?: number;
+    sentBy?: string;
+    manualNote?: string;
+    sentAt?: string | null;
+  }) {
+    const nowIso = new Date().toISOString();
+    const id = entry.id || `ntf_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const cleanPhone = String(entry.recipientPhone || "").trim();
+    const phoneEnc = cleanPhone ? CryptoVault.encryptString(cleanPhone) : "";
+    const phoneMasked = cleanPhone ? CryptoVault.maskPhone(cleanPhone) : "ثبت نشده";
+
+    db.prepare(`
+      INSERT INTO order_notifications (
+        id, dedupe_key, order_id, order_number, event_type, channel, mode,
+        recipient_phone_enc, recipient_masked, message_text, status,
+        provider, provider_message_id, error_message, attempt_count,
+        sent_by, manual_note, created_at, updated_at, sent_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(dedupe_key) DO UPDATE SET
+        channel = excluded.channel,
+        mode = excluded.mode,
+        recipient_phone_enc = CASE WHEN excluded.recipient_phone_enc != '' THEN excluded.recipient_phone_enc ELSE order_notifications.recipient_phone_enc END,
+        recipient_masked = CASE WHEN excluded.recipient_masked != 'ثبت نشده' THEN excluded.recipient_masked ELSE order_notifications.recipient_masked END,
+        message_text = excluded.message_text,
+        status = excluded.status,
+        provider = excluded.provider,
+        provider_message_id = excluded.provider_message_id,
+        error_message = excluded.error_message,
+        attempt_count = excluded.attempt_count,
+        sent_by = excluded.sent_by,
+        manual_note = excluded.manual_note,
+        updated_at = excluded.updated_at,
+        sent_at = COALESCE(excluded.sent_at, order_notifications.sent_at)
+    `).run(
+      id,
+      entry.dedupeKey,
+      entry.orderId,
+      entry.orderNumber,
+      entry.eventType,
+      entry.channel || "SMS",
+      entry.mode || "AUTOMATIC",
+      phoneEnc,
+      phoneMasked,
+      entry.messageText,
+      entry.status,
+      entry.provider || null,
+      entry.providerMessageId || null,
+      entry.errorMessage ?? null,
+      Math.max(0, Number(entry.attemptCount || 0)),
+      entry.sentBy || null,
+      entry.manualNote || null,
+      nowIso,
+      nowIso,
+      entry.sentAt ?? null
+    );
+    const saved = db.prepare("SELECT * FROM order_notifications WHERE dedupe_key = ? LIMIT 1").get(entry.dedupeKey) as any;
+    return saved ? this.mapNotificationRow(saved, true) : null;
+  },
+
+  getOrderNotificationById(id: string, includeDecryptedPhone: boolean = true) {
+    const row = db.prepare("SELECT * FROM order_notifications WHERE id = ? LIMIT 1").get(id) as any;
+    return row ? this.mapNotificationRow(row, includeDecryptedPhone) : null;
+  },
+
+  getOrderNotificationByDedupeKey(dedupeKey: string) {
+    const row = db.prepare("SELECT * FROM order_notifications WHERE dedupe_key = ? LIMIT 1").get(dedupeKey) as any;
+    return row ? this.mapNotificationRow(row, true) : null;
+  },
+
+  listOrderNotifications(opts?: { orderId?: string; limit?: number; includePhone?: boolean }): any[] {
+    const limit = Math.min(300, Math.max(1, opts?.limit || 120));
+    const includePhone = opts?.includePhone !== false;
+    const rows = opts?.orderId
+      ? (db
+          .prepare("SELECT * FROM order_notifications WHERE order_id = ? OR order_number = ? ORDER BY created_at DESC LIMIT ?")
+          .all(opts.orderId, opts.orderId, limit) as any[])
+      : (db.prepare("SELECT * FROM order_notifications ORDER BY created_at DESC LIMIT ?").all(limit) as any[]);
+    return rows.map((r) => this.mapNotificationRow(r, includePhone));
+  },
+
+  createRefundRequest(entry: {
+    id?: string;
+    orderId: string;
+    orderNumber: string;
+    requestedAmount: number;
+    reason: string;
+    customerNote?: string;
+    cardOrIbanMasked?: string;
+    requestedByType: "CUSTOMER" | "ADMIN";
+    requestedByActor: string;
+    status?: string;
+  }) {
+    const nowIso = new Date().toISOString();
+    const id = entry.id || `refreq_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    db.prepare(`
+      INSERT INTO refund_requests (
+        id, order_id, order_number, requested_amount, reason, customer_note,
+        card_or_iban_masked, requested_by_type, requested_by_actor, status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      entry.orderId,
+      entry.orderNumber,
+      Math.max(1, Math.round(entry.requestedAmount)),
+      entry.reason,
+      entry.customerNote || "",
+      entry.cardOrIbanMasked || "",
+      entry.requestedByType,
+      entry.requestedByActor,
+      entry.status || "REQUESTED",
+      nowIso,
+      nowIso
+    );
+    return this.getRefundRequestById(id);
+  },
+
+  mapRefundRow(r: any) {
+    return {
+      id: r.id,
+      orderId: r.order_id,
+      orderNumber: r.order_number,
+      requestedAmount: Number(r.requested_amount || 0),
+      reason: r.reason,
+      customerNote: r.customer_note || undefined,
+      cardOrIbanMasked: r.card_or_iban_masked || undefined,
+      requestedByType: r.requested_by_type,
+      requestedByActor: r.requested_by_actor,
+      status: r.status,
+      reviewedBy: r.reviewed_by || undefined,
+      reviewedAt: r.reviewed_at || undefined,
+      reviewNote: r.review_note || undefined,
+      executedBy: r.executed_by || undefined,
+      executedAt: r.executed_at || undefined,
+      executionMode: r.execution_mode || undefined,
+      paymentReference: r.payment_reference || undefined,
+      evidence: r.evidence || undefined,
+      refundTxId: r.refund_tx_id || undefined,
+      verifiedBy: r.verified_by || undefined,
+      verifiedAt: r.verified_at || undefined,
+      verificationNote: r.verification_note || undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  },
+
+  getRefundRequestById(id: string) {
+    const row = db.prepare("SELECT * FROM refund_requests WHERE id = ? LIMIT 1").get(id) as any;
+    return row ? this.mapRefundRow(row) : null;
+  },
+
+  listRefundRequests(orderIdOrNumber?: string, limit = 150) {
+    const clean = String(orderIdOrNumber || "").trim();
+    const rows = clean
+      ? (db
+          .prepare("SELECT * FROM refund_requests WHERE order_id = ? OR order_number = ? ORDER BY created_at DESC LIMIT ?")
+          .all(clean, clean, limit) as any[])
+      : (db.prepare("SELECT * FROM refund_requests ORDER BY created_at DESC LIMIT ?").all(limit) as any[]);
+    return rows.map((r) => this.mapRefundRow(r));
+  },
+
+  updateRefundRequest(
+    id: string,
+    patch: Partial<{
+      status: string;
+      reviewedBy: string;
+      reviewedAt: string;
+      reviewNote: string;
+      executedBy: string;
+      executedAt: string;
+      executionMode: string;
+      paymentReference: string;
+      evidence: string;
+      refundTxId: string;
+      verifiedBy: string;
+      verifiedAt: string;
+      verificationNote: string;
+    }>
+  ) {
+    const existing = db.prepare("SELECT * FROM refund_requests WHERE id = ? LIMIT 1").get(id) as any;
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      UPDATE refund_requests
+      SET status = ?,
+          reviewed_by = ?,
+          reviewed_at = ?,
+          review_note = ?,
+          executed_by = ?,
+          executed_at = ?,
+          execution_mode = ?,
+          payment_reference = ?,
+          evidence = ?,
+          refund_tx_id = ?,
+          verified_by = ?,
+          verified_at = ?,
+          verification_note = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      patch.status ?? existing.status,
+      patch.reviewedBy ?? existing.reviewed_by,
+      patch.reviewedAt ?? existing.reviewed_at,
+      patch.reviewNote ?? existing.review_note,
+      patch.executedBy ?? existing.executed_by,
+      patch.executedAt ?? existing.executed_at,
+      patch.executionMode ?? existing.execution_mode,
+      patch.paymentReference ?? existing.payment_reference,
+      patch.evidence ?? existing.evidence,
+      patch.refundTxId ?? existing.refund_tx_id,
+      patch.verifiedBy ?? existing.verified_by,
+      patch.verifiedAt ?? existing.verified_at,
+      patch.verificationNote ?? existing.verification_note,
+      nowIso,
+      id
+    );
+    return this.getRefundRequestById(id);
   }
 };
 
 // Export durable background processors and services
 export const outboxProcessor = new OutboxProcessor(() => db);
+outboxProcessor.setNotificationHook(async (params) => {
+  const { dispatchHybridNotification } = await import("./services/hybridOperationsService");
+  return dispatchHybridNotification(params);
+});
 export const paymentStateMachine = new PaymentStateMachine(() => db);
 
 // Automatically start outbox worker if not in test runner

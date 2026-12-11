@@ -203,8 +203,9 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             id: o.id || o.orderNumber,
             orderNumber: o.orderNumber || o.id,
             date: o.createdAt ? String(o.createdAt) : 'ثبت‌شده',
-            status: o.status || 'PROCESSING',
-            trackingCode: o.trackingNumber || o.trackingCode || 'TRK-PENDING',
+            status: o.status || 'PENDING_PAYMENT',
+            trackingCode: o.carrierTrackingCode || o.trackingCode || null,
+            carrierName: o.carrierName || o.fulfillment?.carrierName || undefined,
             totalAmount: Number(o.totalAmount || 0),
             items: Array.isArray(o.items) ? o.items : [],
           }))
@@ -547,8 +548,9 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     id: string;
     orderNumber: string;
     date: string;
-    status: 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
-    trackingCode: string;
+    status: string;
+    trackingCode: string | null;
+    carrierName?: string;
     totalAmount: number;
     items: Array<{ id?: string; title: string; image?: string; quantity?: number; count?: number; unitPrice?: number; price?: number }>;
   }>>(() => {
@@ -561,8 +563,12 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             id: o.id || o.orderNumber,
             orderNumber: o.orderNumber || o.id,
             date: o.createdAt ? new Date(o.createdAt).toLocaleDateString('fa-IR') : 'امروز',
-            status: o.status || 'PROCESSING',
-            trackingCode: o.trackingNumber || o.trackingCode || 'TRK-PENDING',
+            status: o.status || 'PENDING_PAYMENT',
+            trackingCode:
+              o.carrierTrackingCode ||
+              (o.trackingNumber && o.trackingNumber !== o.orderNumber ? o.trackingNumber : null) ||
+              (o.trackingCode && o.trackingCode !== o.orderNumber && o.trackingCode !== 'TRK-PENDING' ? o.trackingCode : null),
+            carrierName: o.carrierName || undefined,
             totalAmount: o.totalAmount || 0,
             items: o.items || []
           }));
@@ -572,21 +578,115 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     return [];
   });
 
+  const [orderRefunds, setOrderRefunds] = useState<any[]>([]);
+  const [refundReason, setRefundReason] = useState('');
+  const [refundCard, setRefundCard] = useState('');
+  const [refundNote, setRefundNote] = useState('');
+  const [refundSubmitting, setRefundSubmitting] = useState(false);
+  const [retryingOrderPay, setRetryingOrderPay] = useState(false);
+  const [orderActionMessage, setOrderActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOrderActionMessage(null);
+    setOrderRefunds([]);
+    if (!selectedOrderDetail?.orderNumber) return;
+    fetch(`/api/v1/customer/orders/${encodeURIComponent(selectedOrderDetail.orderNumber)}/refund-requests`, {
+      headers: getCustomerAuthHeaders({}, supportPhone || undefined),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.refundRequests)) {
+          setOrderRefunds(d.refundRequests);
+        }
+      })
+      .catch(() => {});
+  }, [selectedOrderDetail?.orderNumber, supportPhone]);
+
+  const handleCustomerRetryPayment = async (orderNumber: string) => {
+    setRetryingOrderPay(true);
+    setOrderActionMessage(null);
+    try {
+      let verifyTok = '';
+      try {
+        verifyTok = sessionStorage.getItem(`gordiyeh_pay_verify_${orderNumber}`) || '';
+      } catch {}
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(orderNumber)}/retry-payment`, {
+        method: 'POST',
+        headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, supportPhone || undefined),
+        body: JSON.stringify({
+          ...(verifyTok ? { paymentVerifyToken: verifyTok } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.session?.liveGateway && data?.session?.gatewayUrl) {
+        window.location.assign(data.session.gatewayUrl);
+        return;
+      }
+      setOrderActionMessage(
+        data?.session?.gatewayNotice || data?.error || 'سفارش شما محفوظ است؛ در حال حاضر امکان انتقال خودکار به درگاه وجود ندارد.'
+      );
+    } catch {
+      setOrderActionMessage('خطا در اتصال به درگاه پرداخت؛ لطفاً کمی بعد دوباره تلاش کنید.');
+    } finally {
+      setRetryingOrderPay(false);
+    }
+  };
+
+  const handleCustomerSubmitRefund = async (order: any) => {
+    if (refundReason.trim().length < 4) {
+      setOrderActionMessage('لطفاً دلیل درخواست عودت وجه (حداقل ۴ کاراکتر) را بنویسید.');
+      return;
+    }
+    setRefundSubmitting(true);
+    setOrderActionMessage(null);
+    try {
+      let verifyTok = '';
+      try {
+        verifyTok = sessionStorage.getItem(`gordiyeh_pay_verify_${order.orderNumber}`) || '';
+      } catch {}
+      const res = await fetch(`/api/v1/customer/orders/${encodeURIComponent(order.orderNumber)}/refund-request`, {
+        method: 'POST',
+        headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, supportPhone || undefined),
+        body: JSON.stringify({
+          reason: refundReason.trim(),
+          cardOrIban: refundCard.trim(),
+          customerNote: refundNote.trim(),
+          ...(verifyTok ? { paymentVerifyToken: verifyTok } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.refundRequest) {
+        setOrderActionMessage(data?.error || 'ثبت درخواست بازپرداخت ناموفق بود.');
+        return;
+      }
+      setOrderRefunds([data.refundRequest]);
+      setRefundReason('');
+      setRefundNote('');
+      setOrderActionMessage('درخواست عودت وجه با موفقیت ثبت شد و در صف بررسی مالی قرار گرفت.');
+    } catch {
+      setOrderActionMessage('خطا در ارتباط با سرور برای ثبت درخواست بازپرداخت.');
+    } finally {
+      setRefundSubmitting(false);
+    }
+  };
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const processingOrdersCount = orders.filter(
-    (o) => o.status === 'PROCESSING' || o.status === 'SHIPPED'
+  const processingOrdersCount = orders.filter((o) =>
+    ['PROCESSING', 'PENDING_PAYMENT', 'HIGH_RISK_HOLD', 'PAID', 'FULFILLING', 'SHIPPED'].includes(o.status)
   ).length;
   const deliveredOrdersCount = orders.filter((o) => o.status === 'DELIVERED').length;
-  const cancelledOrdersCount = orders.filter((o) => o.status === 'CANCELLED').length;
+  const cancelledOrdersCount = orders.filter((o) => o.status === 'CANCELLED' || o.status === 'REFUNDED').length;
 
   const filteredOrders = orders.filter(o => {
-    if (orderSubFilter === 'processing') return o.status === 'PROCESSING' || o.status === 'SHIPPED';
+    if (orderSubFilter === 'processing') {
+      return ['PROCESSING', 'PENDING_PAYMENT', 'HIGH_RISK_HOLD', 'PAID', 'FULFILLING', 'SHIPPED'].includes(o.status);
+    }
     if (orderSubFilter === 'delivered') return o.status === 'DELIVERED';
-    if (orderSubFilter === 'cancelled') return o.status === 'CANCELLED';
+    if (orderSubFilter === 'cancelled') return o.status === 'CANCELLED' || o.status === 'REFUNDED';
     return true;
   });
 
@@ -1134,40 +1234,140 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             </div>
           )}
 
-          {/* ORDER DETAIL VIEW WITH TIMELINE */}
+          {/* ORDER DETAIL VIEW WITH TIMELINE & HYBRID ACTIONS */}
           {selectedOrderDetail && (
             <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-6 space-y-6 shadow-md">
-              <div className="flex items-center justify-between pb-4 border-b border-[var(--border-color)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-color)]">
                 <button
                   onClick={() => setSelectedOrderDetail(null)}
                   className="text-xs text-[var(--accent-primary)] hover:underline flex items-center gap-1 font-bold"
                 >
                   <ArrowRight className="w-4 h-4" />
-                  <span>بازگشت به لیست بارنامه‌ها</span>
+                  <span>بازگشت به لیست سفارش‌ها</span>
                 </button>
-                <div className="text-xs text-[var(--text-muted)] font-mono">
-                  شناسه رهگیری: {selectedOrderDetail.trackingCode || 'TRK-PENDING'}
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+                  <span>
+                    شماره سفارش: <strong className="font-mono text-[var(--text-main)]">{selectedOrderDetail.orderNumber}</strong>
+                  </span>
+                  <span>
+                    کد رهگیری مرسوله:{' '}
+                    <strong className="font-mono text-[var(--text-main)]">
+                      {selectedOrderDetail.trackingCode || 'پس از ارسال صادر می‌شود'}
+                    </strong>
+                  </span>
+                  {selectedOrderDetail.carrierName && (
+                    <span>شرکت ارسال: <strong className="text-[var(--text-main)]">{selectedOrderDetail.carrierName}</strong></span>
+                  )}
                 </div>
               </div>
 
               {/* Status Timeline */}
               <div className="space-y-3">
-                <h4 className="text-xs font-bold text-[var(--text-main)]">تایملاین ترابری و تحویل:</h4>
-                <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                <h4 className="text-xs font-bold text-[var(--text-main)]">وضعیت سفارش و ترابری ({selectedOrderDetail.status}):</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                   <div className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-main)] font-bold">
                     ۱. ثبت سفارش
                   </div>
-                  <div className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-main)] font-bold">
-                    ۲. تأیید مالی شاپرک
+                  <div className={`p-2.5 rounded-xl border font-bold ${
+                    ['PAID', 'FULFILLING', 'SHIPPED', 'DELIVERED'].includes(selectedOrderDetail.status)
+                      ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'
+                  }`}>
+                    ۲. تایید پرداخت
                   </div>
-                  <div className="p-2.5 rounded-xl border border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)] font-bold">
-                    ۳. فرزکاری و بسته‌بندی
+                  <div className={`p-2.5 rounded-xl border font-bold ${
+                    ['SHIPPED', 'DELIVERED'].includes(selectedOrderDetail.status)
+                      ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'
+                  }`}>
+                    ۳. ارسال و کد رهگیری
                   </div>
-                  <div className="p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]/50 text-[var(--text-muted)]">
-                    ۴. تحویل به ستاپ
+                  <div className={`p-2.5 rounded-xl border font-bold ${
+                    selectedOrderDetail.status === 'DELIVERED'
+                      ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-color)] bg-[var(--bg-main)]/50 text-[var(--text-muted)]'
+                  }`}>
+                    ۴. تحویل‌شده
                   </div>
                 </div>
               </div>
+
+              {/* Payment Retry Action if PENDING_PAYMENT */}
+              {selectedOrderDetail.status === 'PENDING_PAYMENT' && (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
+                  <div className="font-bold text-[var(--text-main)]">سفارش در انتظار تایید پرداخت است</div>
+                  <p className="text-[var(--text-muted)]">
+                    بدون ثبت سفارش تکراری می‌توانید پرداخت همین سفارش ({selectedOrderDetail.orderNumber}) را دوباره انجام دهید.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={retryingOrderPay}
+                    onClick={() => void handleCustomerRetryPayment(selectedOrderDetail.orderNumber)}
+                    className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {retryingOrderPay ? 'در حال بررسی درگاه...' : 'تلاش مجدد پرداخت همین سفارش'}
+                  </button>
+                </div>
+              )}
+
+              {/* Refund Request Section for Paid/Fulfilled Orders */}
+              {['PAID', 'FULFILLING', 'SHIPPED', 'DELIVERED'].includes(selectedOrderDetail.status) && (
+                <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs">
+                  <div className="font-bold text-[var(--text-main)]">درخواست بازپرداخت / عودت وجه</div>
+                  {orderRefunds.length > 0 ? (
+                    <div className="space-y-2">
+                      {orderRefunds.map((rf) => (
+                        <div key={rf.id} className="p-3 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold">وضعیت پرونده: <span className="font-mono text-[var(--accent-primary)]">{rf.status}</span></span>
+                            <span className="tabular-nums font-bold">{formatCurrency(rf.requestedAmount, currency)}</span>
+                          </div>
+                          <div className="text-[var(--text-muted)]">دلیل: {rf.reason}</div>
+                          {rf.paymentReference && <div className="font-mono text-[var(--text-muted)]">مرجع عودت بانکی: {rf.paymentReference}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                        placeholder="دلیل درخواست عودت وجه (الزامی)"
+                        className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)]"
+                      />
+                      <input
+                        type="text"
+                        value={refundCard}
+                        onChange={(e) => setRefundCard(e.target.value)}
+                        placeholder="شماره کارت یا شبا جهت واریز (اختیاری)"
+                        className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)] font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={refundNote}
+                        onChange={(e) => setRefundNote(e.target.value)}
+                        placeholder="توضیحات تکمیلی مشتری (اختیاری)"
+                        className="sm:col-span-2 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={refundSubmitting}
+                        onClick={() => void handleCustomerSubmitRefund(selectedOrderDetail)}
+                        className="sm:col-span-2 px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        {refundSubmitting ? 'در حال ثبت درخواست...' : 'ثبت درخواست بازپرداخت'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {orderActionMessage && (
+                <div className="p-3 rounded-xl bg-[var(--badge-bg)] border border-[var(--accent-primary)]/40 text-xs font-medium text-[var(--text-main)]">
+                  {orderActionMessage}
+                </div>
+              )}
 
               {/* Items in this Order */}
               {selectedOrderDetail.items && selectedOrderDetail.items.length > 0 && (

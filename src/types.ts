@@ -56,6 +56,10 @@ export interface SupplierOffer {
   returnRate: number; // %
   complaintRate: number; // %
   isActive: boolean;
+  verificationSource?: 'SEED' | 'MANUAL' | 'API';
+  lastCheckedAt?: string;
+  verifiedBy?: string;
+  verificationNote?: string;
 }
 
 export interface Supplier {
@@ -288,6 +292,42 @@ export interface Order {
   deliveryTimeSlot?: string;
   paymentMethod?: string;
   trackingNumber?: string;
+  trackingCode?: string | null;
+  carrierTrackingCode?: string | null;
+  carrierName?: string;
+  supplierReference?: string;
+  paymentReference?: string;
+  idempotencyKey?: string;
+  paymentMode?: 'AUTOMATIC' | 'MANUAL' | 'SANDBOX';
+  requiresPaymentVerification?: boolean;
+  paymentReconciliation?: {
+    mode: 'AUTOMATIC' | 'MANUAL';
+    reference: string;
+    evidence?: string;
+    reason?: string;
+    reconciledBy: string;
+    reconciledAt: string;
+  };
+  supplierVerification?: {
+    status: 'UNVERIFIED' | 'API_CONFIRMED' | 'MANUAL_CONFIRMED' | 'UNAVAILABLE';
+    source: 'SEED' | 'MANUAL' | 'API';
+    confirmedStock?: number;
+    confirmedPurchasePrice?: number;
+    contactMethod?: string;
+    note?: string;
+    verifiedBy?: string;
+    verifiedAt?: string;
+    lastError?: string;
+  };
+  fulfillment?: {
+    mode: 'AUTOMATIC' | 'MANUAL';
+    carrierName: string;
+    trackingCode: string;
+    supplierReference?: string;
+    dispatchedAt: string;
+    updatedBy: string;
+    note?: string;
+  };
   totalAmount: number;
   shippingCost: number;
   paymentFee: number;
@@ -296,11 +336,89 @@ export interface Order {
   marketingAllocation: number;
   contributionProfit: number;
   marginPercent: number;
-  status: 'PENDING_PAYMENT' | 'PAID' | 'FULFILLING' | 'DELIVERED' | 'HIGH_RISK_HOLD' | 'REFUNDED' | 'CANCELLED';
+  status: 'PENDING_PAYMENT' | 'PAID' | 'FULFILLING' | 'SHIPPED' | 'DELIVERED' | 'HIGH_RISK_HOLD' | 'REFUNDED' | 'CANCELLED';
   riskScore: number;
   routingSupplier: string;
   items: OrderItem[];
   createdAt: string;
+}
+
+export interface OrderNotificationRecord {
+  id: string;
+  dedupeKey: string;
+  orderId: string;
+  orderNumber: string;
+  eventType: string;
+  channel: 'SMS' | 'WHATSAPP' | 'EITAA' | 'BALE' | 'PHONE' | 'MANUAL';
+  mode: 'AUTOMATIC' | 'MANUAL';
+  recipientMasked: string;
+  recipientPhone?: string;
+  messageText: string;
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'MANUAL_REQUIRED' | 'MANUALLY_SENT';
+  provider?: string;
+  providerMessageId?: string;
+  errorMessage?: string;
+  attemptCount: number;
+  sentBy?: string;
+  manualNote?: string;
+  createdAt: string;
+  updatedAt: string;
+  sentAt?: string;
+}
+
+export type RefundWorkflowStatus = 'REQUESTED' | 'APPROVED' | 'EXECUTED' | 'VERIFIED' | 'REJECTED';
+
+export interface RefundRequestRecord {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  requestedAmount: number;
+  reason: string;
+  customerNote?: string;
+  cardOrIbanMasked?: string;
+  requestedByType: 'CUSTOMER' | 'ADMIN';
+  requestedByActor: string;
+  status: RefundWorkflowStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  executedBy?: string;
+  executedAt?: string;
+  executionMode?: 'AUTOMATIC' | 'MANUAL' | 'SANDBOX';
+  paymentReference?: string;
+  evidence?: string;
+  refundTxId?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  verificationNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminOperationLogRecord {
+  id: string;
+  operationType: string;
+  mode: 'AUTOMATIC' | 'MANUAL' | 'FALLBACK';
+  targetType: string;
+  targetId: string;
+  actor: string;
+  actorRole: string;
+  reason: string;
+  details: Record<string, any>;
+  createdAt: string;
+}
+
+export interface HybridCapabilityRow {
+  domain: string;
+  labelFa: string;
+  automaticAvailable: boolean;
+  automaticProvider: string;
+  manualAvailable: boolean;
+  status: 'AUTO_READY' | 'MANUAL_READY' | 'ATTENTION_NEEDED';
+  lastSuccessAt?: string;
+  lastError?: string;
+  lastActor?: string;
+  nextActionFa: string;
 }
 
 export interface CalendarEvent {

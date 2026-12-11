@@ -128,10 +128,9 @@ class CommerceEventBus extends EventEmitter {
   }
 
   private registerCoreSubscribers() {
-    // 1. Asynchronous SMS / Customer Notification Dispatcher
+    // 1. Order Created telemetry (actual SMS + manual fallback persisted via Outbox + hybridOperationsService)
     this.on("order:created", (payload) => {
-      // Simulate non-blocking carrier SMS queue
-      console.log(`[EventBus:SMS] Async dispatching SMS to ${payload.phone} for ${payload.orderNumber} (Status: ${payload.status})`);
+      console.log(`[EventBus] Order created event queued for ${payload.orderNumber} (Status: ${payload.status})`);
     });
 
     // 2. High-Risk Alert Queue -> forward to unified supervisor:alert stream

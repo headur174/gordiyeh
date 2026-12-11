@@ -8,6 +8,7 @@ import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
+import { hybridRouter } from "./hybridRouter";
 import {
   applyPronunciationDictionary,
   assertBudgetAndModuleAllowed,
@@ -340,11 +341,31 @@ function sanitizeOrderForPublic(order: any, isOwnerVerified: boolean): any {
       }))
     : [];
 
+  const resolvedTracking = order.carrierTrackingCode || order.trackingCode || null;
   const baseOrder: Record<string, any> = {
     ...(isOwnerVerified ? { id: order.id } : {}),
     orderNumber: order.orderNumber,
-    trackingCode: order.trackingCode,
-    trackingNumber: order.trackingNumber || order.trackingCode,
+    trackingCode: resolvedTracking,
+    carrierTrackingCode: resolvedTracking,
+    trackingNumber: resolvedTracking || undefined,
+    carrierName: order.carrierName || order.fulfillment?.carrierName || undefined,
+    paymentMode: order.paymentMode || undefined,
+    requiresPaymentVerification: Boolean(order.requiresPaymentVerification),
+    supplierVerification: order.supplierVerification
+      ? {
+          status: order.supplierVerification.status,
+          source: order.supplierVerification.source,
+          verifiedAt: order.supplierVerification.verifiedAt,
+        }
+      : undefined,
+    fulfillment: order.fulfillment
+      ? {
+          mode: order.fulfillment.mode,
+          carrierName: order.fulfillment.carrierName,
+          trackingCode: order.fulfillment.trackingCode,
+          dispatchedAt: order.fulfillment.dispatchedAt,
+        }
+      : undefined,
     status: order.status,
     province: order.province,
     city: order.city,
@@ -364,6 +385,7 @@ function sanitizeOrderForPublic(order: any, isOwnerVerified: boolean): any {
       postalCode: order.postalCode,
       plaque: order.plaque,
       unit: order.unit,
+      ...(order.supplierReference ? { supplierReference: order.supplierReference } : {}),
     };
   }
 
@@ -1311,6 +1333,8 @@ v1Router.post("/orders", async (req, res) => {
     const dbProducts = await commerceRepo.products.getProducts();
     let totalItemsPrice = 0;
     const verifiedItems: any[] = [];
+    let allApiVerified = true;
+    let allManualOrApiVerified = true;
 
     for (const clientItem of items) {
       const dbProd = dbProducts.find(p => p.id === clientItem.id || p.sku === clientItem.sku);
@@ -1325,15 +1349,24 @@ v1Router.post("/orders", async (req, res) => {
       const parsedQty = Math.trunc(Number(clientItem.quantity ?? 1));
       const qty = Math.min(100, Math.max(1, Number.isFinite(parsedQty) ? parsedQty : 1));
       const unitPrice = dbProd.retailPrice;
+      const targetOfferId =
+        typeof clientItem.offerId === "string" && clientItem.offerId.trim()
+          ? clientItem.offerId.trim()
+          : dbProd.selectedOfferId || dbProd.supplierOffers?.[0]?.id;
+      const targetOffer = dbProd.supplierOffers?.find((o: any) => o.id === targetOfferId);
+      const offerSrc = targetOffer?.verificationSource || "SEED";
+      if (offerSrc !== "API") allApiVerified = false;
+      if (offerSrc !== "API" && offerSrc !== "MANUAL") allManualOrApiVerified = false;
+
       totalItemsPrice += unitPrice * qty;
       verifiedItems.push({
         id: dbProd.id,
         title: dbProd.title,
         sku: dbProd.sku,
-        offerId: typeof clientItem.offerId === "string" && clientItem.offerId.trim() ? clientItem.offerId.trim() : undefined,
+        offerId: targetOfferId,
         quantity: qty,
         unitPrice,
-        unitCost: dbProd.baseCost || Math.round(unitPrice * 0.75),
+        unitCost: targetOffer?.offerPrice || dbProd.baseCost || Math.round(unitPrice * 0.75),
       });
     }
 
@@ -1351,15 +1384,43 @@ v1Router.post("/orders", async (req, res) => {
     const isHighValue = totalAmount > 5000000;
     const isHighRisk = isHighValue;
 
-    const orderNumber = `ORD-${crypto.randomInt(10000, 100000)}`;
-    const trackingCode = `SHP-${crypto.randomInt(100000, 1000000)}`;
+    const rawIdemKey = req.body?.idempotencyKey ?? req.headers["x-idempotency-key"];
+    const idempotencyKey =
+      typeof rawIdemKey === "string" && rawIdemKey.trim()
+        ? rawIdemKey.trim().slice(0, 128)
+        : undefined;
+
+    const orderNumber = `ORD-${crypto.randomInt(100000, 999999)}`;
+
+    const supplierVerification = allApiVerified
+      ? {
+          status: "API_CONFIRMED" as const,
+          source: "API" as const,
+          verifiedAt: new Date().toISOString(),
+          note: "موجودی و قیمت از API زنده تامین‌کننده استعلام شد.",
+        }
+      : allManualOrApiVerified
+      ? {
+          status: "MANUAL_CONFIRMED" as const,
+          source: "MANUAL" as const,
+          verifiedAt: new Date().toISOString(),
+          note: "موجودی و قیمت از قبل توسط اپراتور تایید شده است.",
+        }
+      : {
+          status: "UNVERIFIED" as const,
+          source: "SEED" as const,
+          note: "موجودی بر اساس دیتابیس پایه کاتالوگ رزرو شده و نیازمند تایید نهایی تامین‌کننده پس از پرداخت است.",
+        };
 
     // Gate 3: Initial order status. An order NEVER becomes PAID from client-side success claim alone!
+    // Never fabricate carrier tracking codes before fulfillment & carrier dispatch.
     const initialStatus = isHighRisk ? "HIGH_RISK_HOLD" : "PENDING_PAYMENT";
     const orderData = {
       id: `ord_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
       orderNumber,
-      trackingCode,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      trackingCode: null,
+      carrierTrackingCode: null,
       customerName: customer.fullName.slice(0, 100),
       phone: customer.phone.slice(0, 25),
       email: customer.email ? String(customer.email).trim().slice(0, 120) : undefined,
@@ -1370,6 +1431,7 @@ v1Router.post("/orders", async (req, res) => {
       postalCode: customer.postalCode ? normalizeDigits(customer.postalCode).slice(0, 12) : undefined,
       plaque: customer.plaque ? String(customer.plaque).trim().slice(0, 20) : undefined,
       unit: customer.unit ? String(customer.unit).trim().slice(0, 20) : undefined,
+      paymentMethod: typeof customer.paymentMethod === "string" ? customer.paymentMethod : "SHAPARAK",
       items: verifiedItems,
       totalAmount,
       shippingCost,
@@ -1381,6 +1443,7 @@ v1Router.post("/orders", async (req, res) => {
       status: initialStatus,
       riskScore: isHighRisk ? 72 : 18,
       routingSupplier: isHighRisk ? "در انتظار تایید ناظر" : "انبار مرکزی تهران (تأمین‌کننده A)",
+      supplierVerification,
       requireApproval: isHighRisk,
       approvalReason: isHighRisk 
         ? `سفارش به ارزش ${totalAmount.toLocaleString()} تومان فراتر از سقف مجاز خودکار (۵M تومان) است.` 
@@ -1388,79 +1451,85 @@ v1Router.post("/orders", async (req, res) => {
       createdAt: new Date().toLocaleString("fa-IR"),
     };
 
-      // 1. ATOMIC PERSISTENT TRANSACTION:
-      // Order + Conditional Stock Decrement + Pending Order Counter + Approvals + Outbox Event
-      await commerceRepo.orders.createOrder(orderData);
+      // 1. ATOMIC PERSISTENT TRANSACTION WITH IDEMPOTENCY:
+      const { order: savedOrder, reused } = CommerceDB.createOrderIdempotent(orderData);
 
-      // Non-blocking best-seller inventory depletion check after checkout
-      try {
-        const updatedProducts = await commerceRepo.products.getProducts();
-        for (const orderedItem of verifiedItems) {
-          const prod = updatedProducts.find((p: any) => p.id === orderedItem.id || p.sku === orderedItem.sku);
-          if (!prod) continue;
-          const activeOffer = prod.supplierOffers?.find((o: any) => o.id === prod.selectedOfferId) || prod.supplierOffers?.[0];
-          const remaining = Number(activeOffer?.stock ?? 0);
-          const isBestseller = Number(prod.winnerScore || 0) >= 85 || Boolean(prod.isFeatured) || Number(prod.totalSold30d || 0) >= 80;
-          if (isBestseller && remaining <= 5) {
-            const fallbackOffer = prod.supplierOffers?.find((o: any) => o.id !== prod.selectedOfferId && Number(o.stock || 0) > 5);
-            eventBus.publish("inventory:depleted", {
-              productId: prod.id,
-              sku: prod.sku,
-              remainingStock: remaining,
-            });
-            eventBus.publish("supervisor:alert", {
-              id: `srv_stock_${prod.id}_${remaining}`,
-              dedupeKey: `bestseller_stock:${prod.id}`,
-              category: "BESTSELLER_OUT_OF_STOCK",
-              severity: remaining <= 0 ? "CRITICAL" : "HIGH",
-              title: remaining <= 0
-                ? `اتمام موجودی کالای پرفروش پس از سفارش #${orderNumber}`
-                : `کاهش شدید موجودی کالای پرفروش (${remaining} عدد باقی‌مانده)`,
-              message: `کالای «${prod.title}» با فروش بالا به موجودی ${remaining} عدد رسید.${fallbackOffer ? ` تأمین‌کننده جایگزین (${fallbackOffer.supplierName}) موجودی ${fallbackOffer.stock} عدد دارد.` : ""}`,
-              productId: prod.id,
-              productTitle: prod.title,
-              sku: prod.sku,
-              metrics: {
-                currentStock: remaining,
-                thresholdStock: 5,
-                orderNumber,
-                fallbackOfferId: fallbackOffer?.id,
-                fallbackSupplierName: fallbackOffer?.supplierName,
-                fallbackStock: fallbackOffer?.stock,
-              },
-              recommendedActionLabel: fallbackOffer ? "سوئیچ فوری تأمین‌کننده" : "مشاهده در کاتالوگ",
-              targetTab: "catalog",
-              timestamp: new Date().toISOString(),
-            });
+      // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
+      if (!reused) {
+        try {
+          const updatedProducts = await commerceRepo.products.getProducts();
+          for (const orderedItem of verifiedItems) {
+            const prod = updatedProducts.find((p: any) => p.id === orderedItem.id || p.sku === orderedItem.sku);
+            if (!prod) continue;
+            const activeOffer = prod.supplierOffers?.find((o: any) => o.id === prod.selectedOfferId) || prod.supplierOffers?.[0];
+            const remaining = Number(activeOffer?.stock ?? 0);
+            const isBestseller = Number(prod.winnerScore || 0) >= 85 || Boolean(prod.isFeatured) || Number(prod.totalSold30d || 0) >= 80;
+            if (isBestseller && remaining <= 5) {
+              const fallbackOffer = prod.supplierOffers?.find((o: any) => o.id !== prod.selectedOfferId && Number(o.stock || 0) > 5);
+              eventBus.publish("inventory:depleted", {
+                productId: prod.id,
+                sku: prod.sku,
+                remainingStock: remaining,
+              });
+              eventBus.publish("supervisor:alert", {
+                id: `srv_stock_${prod.id}_${remaining}`,
+                dedupeKey: `bestseller_stock:${prod.id}`,
+                category: "BESTSELLER_OUT_OF_STOCK",
+                severity: remaining <= 0 ? "CRITICAL" : "HIGH",
+                title: remaining <= 0
+                  ? `اتمام موجودی کالای پرفروش پس از سفارش #${savedOrder.orderNumber}`
+                  : `کاهش شدید موجودی کالای پرفروش (${remaining} عدد باقی‌مانده)`,
+                message: `کالای «${prod.title}» با فروش بالا به موجودی ${remaining} عدد رسید.${fallbackOffer ? ` تأمین‌کننده جایگزین (${fallbackOffer.supplierName}) موجودی ${fallbackOffer.stock} عدد دارد.` : ""}`,
+                productId: prod.id,
+                productTitle: prod.title,
+                sku: prod.sku,
+                metrics: {
+                  currentStock: remaining,
+                  thresholdStock: 5,
+                  orderNumber: savedOrder.orderNumber,
+                  fallbackOfferId: fallbackOffer?.id,
+                  fallbackSupplierName: fallbackOffer?.supplierName,
+                  fallbackStock: fallbackOffer?.stock,
+                },
+                recommendedActionLabel: fallbackOffer ? "سوئیچ فوری تأمین‌کننده" : "مشاهده در کاتالوگ",
+                targetTab: "catalog",
+                timestamp: new Date().toISOString(),
+              });
+            }
           }
+        } catch {
+          // Never fail checkout response on alert broadcast error
         }
-      } catch {
-        // Never fail checkout response on alert broadcast error
       }
 
-      const normOrderPhone = normalizeSupportPhone(orderData.phone);
+      const normOrderPhone = normalizeSupportPhone(savedOrder.phone);
       const guestToken = normOrderPhone ? signGuestPhoneToken(normOrderPhone) : undefined;
       if (guestToken && !isAdminRequest(req)) {
         setGuestSessionCookie(res, guestToken, req);
       }
-      const paymentVerifyToken = signPaymentVerifyToken(orderData.orderNumber, normOrderPhone || orderData.phone);
+      const paymentVerifyToken = signPaymentVerifyToken(savedOrder.orderNumber, normOrderPhone || savedOrder.phone);
 
       const responseOrder = isAdminRequest(req)
-        ? orderData
+        ? savedOrder
         : (() => {
-            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = orderData;
+            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = savedOrder;
             return {
               ...rest,
-              items: rest.items.map(({ unitCost: _uc, ...safeItem }: any) => safeItem),
+              items: Array.isArray(rest.items)
+                ? rest.items.map(({ unitCost: _uc, ...safeItem }: any) => safeItem)
+                : [],
             };
           })();
 
-      return res.status(201).json({
+      return res.status(reused ? 200 : 201).json({
         success: true,
+        idempotentReused: reused,
         order: responseOrder,
         paymentVerifyToken,
         ...(guestToken ? { guestToken } : {}),
-        message: isHighRisk
+        message: reused
+          ? "سفارش قبلی شما با همین شناسه بازیابی شد و سفارش تکراری ثبت نگردید."
+          : isHighRisk
           ? "سفارش ثبت شد و به دلیل مبلغ بالا جهت بررسی امنیتی به صف تأیید ناظر ارسال شد."
           : "سفارش با موفقیت ثبت شد و در انتظار پرداخت یا تایید درگاه بانکی قرار دارد.",
       });
@@ -1532,6 +1601,24 @@ v1Router.post("/payment/initiate", async (req, res) => {
     }
     const paymentVerifyToken = signPaymentVerifyToken(existingOrder?.orderNumber || session.orderId, orderPhone);
 
+    const isProd = process.env.NODE_ENV === "production";
+    const manualPaymentRequired = !liveResult.ok;
+    const effectiveGatewayUrl = liveResult.ok && liveResult.gatewayUrl
+      ? liveResult.gatewayUrl
+      : isProd
+      ? null
+      : session.gatewayUrl;
+
+    if (!liveResult.ok && existingOrder) {
+      CommerceDB.updateOrderDataAtomic(existingOrder.id, (curr) => ({
+        order: {
+          ...curr,
+          paymentMode: isProd ? "MANUAL" : curr.paymentMode || "SANDBOX",
+          requiresPaymentVerification: true,
+        },
+      }));
+    }
+
     res.json({
       success: true,
       paymentVerifyToken,
@@ -1541,12 +1628,13 @@ v1Router.post("/payment/initiate", async (req, res) => {
         paymentVerifyToken,
         provider: liveResult.provider || gatewayStatus.provider,
         liveGateway: Boolean(liveResult.ok && liveResult.gatewayUrl),
-        gatewayUrl: liveResult.ok && liveResult.gatewayUrl ? liveResult.gatewayUrl : session.gatewayUrl,
+        manualPaymentRequired,
+        gatewayUrl: effectiveGatewayUrl,
         authority: liveResult.authority,
-        gatewayNotice:
-          !liveResult.ok && gatewayStatus.configured && gatewayStatus.provider !== "sandbox"
-            ? liveResult.error
-            : undefined,
+        gatewayNotice: !liveResult.ok
+          ? liveResult.error ||
+            "درگاه پرداخت بانکی در حال حاضر پاسخ نداد یا تنظیم نشده است. سفارش شما حفظ شده و می‌توانید دوباره پرداخت را امتحان کنید یا اطلاعات تراکنش را جهت تطبیق دستی ثبت نمایید."
+          : undefined,
       },
     });
   } catch (err: any) {
@@ -4224,31 +4312,36 @@ v1Router.get("/dropshipping/dispatch-slip/:orderId", async (req, res) => {
     const { orderId } = req.params;
     const order = await commerceRepo.orders.lookupOrder(orderId, { allowSubstring: true });
 
+    if (!order) {
+      return res.status(404).json({ error: "سفارش برای چاپ حواله ارسال یافت نشد." });
+    }
+
+    const tracking = order.carrierTrackingCode || order.trackingCode || null;
     const slipData = {
-      slipNumber: `DS-IR-${order ? order.orderNumber : Date.now()}`,
-      generatedAt: new Date().toLocaleDateString('fa-IR') + ' ' + new Date().toLocaleTimeString('fa-IR'),
+      slipNumber: `DS-IR-${order.orderNumber}`,
+      generatedAt: new Date().toLocaleDateString("fa-IR") + " " + new Date().toLocaleTimeString("fa-IR"),
       storeBrand: "فروشگاه گُردیه (ارسال مستقیم)",
-      fulfillmentNotice: "حواله ارسال مستقیم تأمین‌کننده • لطفاً بسته رو با بسته‌بندی ضربه‌گیر به نشانی گیرنده بفرستید.",
-      orderId: order?.id || orderId,
-      orderNumber: order?.orderNumber || `ORD-${orderId.slice(-6)}`,
+      fulfillmentNotice: "حواله ارسال مستقیم تأمین‌کننده • لطفاً بسته را با بسته‌بندی ایمن به نشانی گیرنده بفرستید.",
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      orderStatus: order.status,
       customer: {
-        fullName: order?.customerName || "گیرنده نامشخص",
-        phone: order?.phone || "ثبت نشده",
-        province: order?.province || "تهران",
-        city: order?.city || "تهران",
-        address: order?.address || "نشانی ثبت‌شده در سفارش",
-        postalCode: order?.postalCode || "ثبت نشده",
+        fullName: order.customerName || "گیرنده ثبت‌شده",
+        phone: order.phone || "ثبت نشده",
+        province: order.province || "تهران",
+        city: order.city || "تهران",
+        address: order.address || "نشانی ثبت‌شده در سفارش",
+        postalCode: order.postalCode || "ثبت نشده",
       },
-      shippingProvider: "پست پیشتاز / پیک",
-      trackingNumber: order?.trackingCode || "در انتظار ثبت کد رهگیری",
-      items: order?.items || [
-        { sku: "SKU-TECH-101", title: "کالای سفارش داده شده", quantity: 1 }
-      ],
-      specialInstructions: "تحویل به گیرنده‌ی سفارش • پیش از تحویل با شماره‌ی تماس گیرنده هماهنگ بشه."
+      shippingProvider: order.carrierName || order.fulfillment?.carrierName || "در انتظار انتخاب شرکت حمل‌ونقل",
+      trackingNumber: tracking,
+      supplierReference: order.supplierReference || order.fulfillment?.supplierReference || null,
+      items: Array.isArray(order.items) ? order.items : [],
+      specialInstructions: "تحویل به گیرنده‌ی سفارش • پیش از تحویل با شماره‌ی تماس گیرنده هماهنگ شود.",
     };
 
     return res.json({ success: true, slip: slipData });
-  } catch (err: any) {
+  } catch {
     return res.status(500).json({ error: "خطا در تولید حواله ارسال مستقیم" });
   }
 });
@@ -6194,6 +6287,9 @@ v1Router.delete("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
   });
   return res.json({ success: ok });
 });
+
+v1Router.use(hybridRouter);
+
 
 
 

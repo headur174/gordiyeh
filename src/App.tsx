@@ -53,6 +53,7 @@ const WpPluginsPanel = React.lazy(() => import('./components/admin/WpPluginsPane
 const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPanel').then(m => ({ default: m.WpRankMathPanel })));
 const FinancesAndGovernanceView = React.lazy(() => import('./components/FinancesAndGovernanceView').then(m => ({ default: m.FinancesAndGovernanceView })));
 const PodcastMediaHubView = React.lazy(() => import('./components/admin/PodcastMediaHubView').then(m => ({ default: m.PodcastMediaHubView })));
+const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
 
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
@@ -953,6 +954,10 @@ export default function App() {
                     if (approvals[0]) handleApprove(approvals[0].id);
                   }}
                 />
+              )}
+
+              {activeTab === 'hybrid_ops' && (
+                <HybridOperationsView />
               )}
 
               {activeTab === 'manual_tasks' && (

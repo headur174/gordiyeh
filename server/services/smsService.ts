@@ -304,3 +304,136 @@ export async function sendVerificationSms(phone: string, code: string): Promise<
     };
   }
 }
+
+export async function sendTransactionalSms(phone: string, message: string): Promise<SmsSendResult> {
+  const cfg = resolveSmsGatewayConfig();
+  if (!cfg.enabled || !cfg.apiKey) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      code: "SMS_PROVIDER_NOT_CONFIGURED",
+      error: "سرویس پیامک خودکار روی سرور پیکربندی نشده است؛ از ارسال دستی استفاده کنید.",
+    };
+  }
+
+  const cleanPhone = String(phone || "").trim();
+  const cleanMessage = String(message || "").trim();
+  if (!cleanPhone || !cleanMessage) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      code: "SMS_SEND_FAILED",
+      error: "شماره تماس یا متن پیامک خالی است.",
+    };
+  }
+
+  try {
+    if (cfg.provider === "smsir") {
+      if (!cfg.lineNumber) {
+        return {
+          ok: false,
+          provider: "smsir",
+          code: "SMS_PROVIDER_NOT_CONFIGURED",
+          error: "برای ارسال پیامک متنی سفارش در SMS.ir، شماره خط اختصاصی (lineNumber) تنظیم نشده است.",
+        };
+      }
+      const resp = await fetch("https://api.sms.ir/v1/send/bulk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "x-api-key": cfg.apiKey,
+        },
+        body: JSON.stringify({
+          lineNumber: Number(cfg.lineNumber),
+          messageText: cleanMessage,
+          mobiles: [cleanPhone],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data: any = await resp.json().catch(() => ({}));
+      if (resp.ok && Number(data?.status) === 1) {
+        return {
+          ok: true,
+          provider: "smsir",
+          messageId: String(data?.data?.packId || ""),
+        };
+      }
+      return {
+        ok: false,
+        provider: "smsir",
+        code: "SMS_SEND_FAILED",
+        error: data?.message || `خطای ارسال خط اختصاصی SMS.ir (کد HTTP ${resp.status})`,
+      };
+    }
+
+    if (cfg.provider === "kavenegar") {
+      const url = `https://api.kavenegar.com/v1/${encodeURIComponent(cfg.apiKey)}/sms/send.json?receptor=${encodeURIComponent(cleanPhone)}&message=${encodeURIComponent(cleanMessage)}${cfg.lineNumber ? `&sender=${encodeURIComponent(cfg.lineNumber)}` : ""}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      const data: any = await resp.json().catch(() => ({}));
+      if (resp.ok && Number(data?.return?.status) === 200) {
+        return {
+          ok: true,
+          provider: "kavenegar",
+          messageId: String(data?.entries?.[0]?.messageid || ""),
+        };
+      }
+      return {
+        ok: false,
+        provider: "kavenegar",
+        code: "SMS_SEND_FAILED",
+        error: data?.return?.message || `خطای سرویس کاوه‌نگار (کد ${resp.status})`,
+      };
+    }
+
+    if (cfg.provider === "custom" && cfg.customUrl) {
+      const ssrf = validateWebhookUrl(cfg.customUrl);
+      if (!ssrf.isSafe) {
+        return {
+          ok: false,
+          provider: "custom",
+          code: "SMS_SEND_FAILED",
+          error: ssrf.reason || "آدرس وب‌سرویس پیامک سفارشی نامعتبر یا مسدود است.",
+        };
+      }
+      const resp = await fetch(cfg.customUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${cfg.apiKey}`,
+          "x-api-key": cfg.apiKey,
+        },
+        body: JSON.stringify({
+          phone: cleanPhone,
+          message: cleanMessage,
+          lineNumber: cfg.lineNumber,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (resp.ok) {
+        return { ok: true, provider: "custom" };
+      }
+      return {
+        ok: false,
+        provider: "custom",
+        code: "SMS_SEND_FAILED",
+        error: `پاسخ ناموفق از وب‌سرویس پیامک سفارشی (${resp.status})`,
+      };
+    }
+
+    return {
+      ok: false,
+      provider: cfg.provider,
+      code: "SMS_PROVIDER_NOT_CONFIGURED",
+      error: `ارسال متنی مستقیم برای سرویس ${cfg.provider} تنظیم نشده است؛ از ارسال دستی استفاده کنید.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      code: "SMS_SEND_FAILED",
+      error: err?.message || "خطا در برقراری ارتباط با سرویس‌دهنده پیامک",
+    };
+  }
+}
+

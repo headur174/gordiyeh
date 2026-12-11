@@ -224,9 +224,34 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setStep('payment');
   };
 
+  const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
+    try {
+      const existing = sessionStorage.getItem('gordiyeh_checkout_idem');
+      if (existing) return existing;
+    } catch {}
+    return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  });
+  const [gatewayNoticeMsg, setGatewayNoticeMsg] = useState<string | null>(null);
+  const [isRetryingPayment, setIsRetryingPayment] = useState(false);
+
+  const rotateCheckoutIdemKey = () => {
+    const next = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    setCheckoutIdemKey(next);
+    try {
+      sessionStorage.setItem('gordiyeh_checkout_idem', next);
+    } catch {}
+  };
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('gordiyeh_checkout_idem', checkoutIdemKey);
+    } catch {}
+  }, [checkoutIdemKey]);
+
   const handleCompleteOrder = async () => {
     if (isSubmittingOrder) return;
     setCheckoutError(null);
+    setGatewayNoticeMsg(null);
     setIsSubmittingOrder(true);
 
     const cleanPhone = normalizeIranianPhoneStrict(customerPhone) || customerPhone || '09120000000';
@@ -246,8 +271,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     try {
       const orderRes = await fetch('/api/v1/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-idempotency-key': checkoutIdemKey,
+        },
         body: JSON.stringify({
+          idempotencyKey: checkoutIdemKey,
           items: requestItems,
           customer: {
             fullName: customerName,
@@ -334,7 +363,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         shippingMethod: 'post',
         deliveryTimeSlot: 'morning',
         paymentMethod: 'gateway',
-        trackingNumber: persistedOrder.trackingCode || persistedOrder.orderNumber,
+        trackingCode: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || null,
+        trackingNumber: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || undefined,
         createdAt: persistedOrder.createdAt || new Date().toISOString(),
       };
 
@@ -372,7 +402,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         const minimalSummary = {
           id: newOrder.id,
           orderNumber: newOrder.orderNumber,
-          trackingNumber: newOrder.trackingNumber,
+          trackingNumber: newOrder.trackingNumber || null,
           status: newOrder.status,
           totalAmount: newOrder.totalAmount,
           createdAt: new Date().toISOString(),
@@ -385,7 +415,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
           })),
         };
         const existingOrders = JSON.parse(localStorage.getItem('commerce_os_orders') || '[]');
-        localStorage.setItem('commerce_os_orders', JSON.stringify([minimalSummary, ...(Array.isArray(existingOrders) ? existingOrders : [])].slice(0, 30)));
+        const dedupedOrders = (Array.isArray(existingOrders) ? existingOrders : []).filter(
+          (o: any) => o.orderNumber !== minimalSummary.orderNumber
+        );
+        localStorage.setItem('commerce_os_orders', JSON.stringify([minimalSummary, ...dedupedOrders].slice(0, 30)));
         localStorage.removeItem('commerce_os_last_customer');
       } catch (e) {
         console.warn('Error saving order summary to localStorage:', e);
@@ -393,9 +426,11 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
       setCreatedOrder(newOrder);
       setIsSandboxReceipt(!isLiveGateway);
-      setGatewayRedirectUrl(isLiveGateway ? payData.session.gatewayUrl : null);
+      setGatewayRedirectUrl(payData.session.gatewayUrl || null);
+      setGatewayNoticeMsg(payData.session.gatewayNotice || null);
       setStep('receipt');
       onOrderCompleted(newOrder);
+      rotateCheckoutIdemKey();
 
       if (!isLiveGateway) {
         onClearCart();
@@ -407,6 +442,40 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setCheckoutError('خطا در برقراری ارتباط با سرور برای ثبت سفارش و انتقال به درگاه.');
     } finally {
       setIsSubmittingOrder(false);
+    }
+  };
+
+  const handleRetryReceiptPayment = async () => {
+    if (!createdOrder || isRetryingPayment) return;
+    setIsRetryingPayment(true);
+    setGatewayNoticeMsg(null);
+    try {
+      const cleanPhone = normalizeIranianPhoneStrict(customerPhone) || customerPhone || '';
+      let storedVerify = '';
+      try {
+        storedVerify = sessionStorage.getItem(`gordiyeh_pay_verify_${createdOrder.orderNumber}`) || '';
+      } catch {}
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(createdOrder.orderNumber)}/retry-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: cleanPhone || undefined,
+          paymentVerifyToken: storedVerify || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.session?.liveGateway && data?.session?.gatewayUrl) {
+        window.location.assign(data.session.gatewayUrl);
+        return;
+      }
+      setGatewayRedirectUrl(data?.session?.gatewayUrl || null);
+      setGatewayNoticeMsg(
+        data?.session?.gatewayNotice || data?.error || 'درگاه بانکی آنلاین هنوز در دسترس نیست؛ سفارش شما محفوظ است.'
+      );
+    } catch {
+      setGatewayNoticeMsg('خطا در تلاش مجدد برای اتصال به درگاه پرداخت.');
+    } finally {
+      setIsRetryingPayment(false);
     }
   };
 
@@ -960,8 +1029,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <span className="text-[var(--text-main)] font-bold font-mono">{createdOrder.orderNumber}</span>
               </div>
               <div className="flex justify-between text-[var(--text-secondary)]">
-                <span>کد پیگیری ارسال:</span>
-                <span className="text-[var(--text-main)] font-bold font-mono">{createdOrder.trackingNumber}</span>
+                <span>کد رهگیری مرسوله پستی:</span>
+                <span className="text-[var(--text-muted)] font-mono">
+                  {createdOrder.trackingCode || createdOrder.trackingNumber || 'پس از ارسال بسته صادر می‌شود'}
+                </span>
               </div>
               <div className="flex justify-between text-[var(--text-secondary)]">
                 <span>{gatewayRedirectUrl ? 'مبلغ قابل پرداخت:' : 'مبلغ سفارش:'}</span>
@@ -969,7 +1040,13 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </div>
             </div>
 
-            {gatewayRedirectUrl && (
+            {gatewayNoticeMsg && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs text-right leading-relaxed">
+                {gatewayNoticeMsg}
+              </div>
+            )}
+
+            {gatewayRedirectUrl ? (
               <a
                 href={gatewayRedirectUrl}
                 className="w-full py-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
@@ -977,6 +1054,18 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <CreditCard className="w-4 h-4" />
                 <span>انتقال به صفحه پرداخت بانکی</span>
               </a>
+            ) : (
+              createdOrder.status === 'PENDING_PAYMENT' && (
+                <button
+                  type="button"
+                  disabled={isRetryingPayment}
+                  onClick={() => void handleRetryReceiptPayment()}
+                  className="w-full py-3 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer disabled:opacity-60"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>{isRetryingPayment ? 'در حال بررسی درگاه...' : 'تلاش مجدد پرداخت همین سفارش'}</span>
+                </button>
+              )
             )}
 
             <button

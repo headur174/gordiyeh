@@ -684,6 +684,9 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/contact"),
   rule(["GET"], `/contact/track/${SEG}`),
   rule(["POST"], "/orders"),
+  rule(["POST"], `/orders/${SEG}/retry-payment`),
+  rule(["GET", "POST"], `/customer/orders/${SEG}/refund-requests`),
+  rule(["POST"], `/customer/orders/${SEG}/refund-request`),
   rule(["POST"], "/payment/initiate"),
   rule(["POST"], "/payment/verify"),   // verifies bank transaction server-to-server with gateway
   rule(["POST"], "/payment/callback"), // signature enforced inside the handler

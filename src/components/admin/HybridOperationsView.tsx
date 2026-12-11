@@ -1,0 +1,1169 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  CreditCard,
+  History,
+  Loader2,
+  MessageSquare,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import {
+  AdminOperationLogRecord,
+  HybridCapabilityRow,
+  OrderNotificationRecord,
+  RefundRequestRecord,
+} from '../../types';
+
+type SubTab = 'orders' | 'notifications' | 'refunds' | 'audit';
+
+export const HybridOperationsView: React.FC = () => {
+  const [subTab, setSubTab] = useState<SubTab>('orders');
+  const [loading, setLoading] = useState(true);
+  const [capabilities, setCapabilities] = useState<HybridCapabilityRow[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [recentOps, setRecentOps] = useState<AdminOperationLogRecord[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
+  const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
+
+  const [selectedOrderKey, setSelectedOrderKey] = useState<string>('');
+  const [orderDetails, setOrderDetails] = useState<{
+    order: any;
+    transactions: any[];
+    notifications: OrderNotificationRecord[];
+    refundRequests: RefundRequestRecord[];
+    operations: AdminOperationLogRecord[];
+  } | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+
+  const [orderSearch, setOrderSearch] = useState('');
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Payment reconcile form
+  const [payRef, setPayRef] = useState('');
+  const [payEvidence, setPayEvidence] = useState('');
+  const [payReason, setPayReason] = useState('');
+
+  // Order override state form
+  const [overrideReason, setOverrideReason] = useState('');
+
+  // Supplier verification form
+  const [supStatus, setSupStatus] = useState<'MANUAL_CONFIRMED' | 'UNAVAILABLE'>('MANUAL_CONFIRMED');
+  const [supStock, setSupStock] = useState('1');
+  const [supCost, setSupCost] = useState('');
+  const [supContact, setSupContact] = useState('تماس تلفنی / واتساپ');
+  const [supNote, setSupNote] = useState('');
+
+  // Dispatch tracking form
+  const [carrierName, setCarrierName] = useState('پست پیشتاز');
+  const [trackingCode, setTrackingCode] = useState('');
+  const [supplierRef, setSupplierRef] = useState('');
+  const [dispatchNote, setDispatchNote] = useState('');
+  const [allowCodOverride, setAllowCodOverride] = useState(false);
+
+  // Notification manual send / confirm
+  const [manualChannels, setManualChannels] = useState<Record<string, string>>({});
+  const [manualNotes, setManualNotes] = useState<Record<string, string>>({});
+  const [customMsgOrder, setCustomMsgOrder] = useState('');
+  const [customMsgText, setCustomMsgText] = useState('');
+  const [customMsgMode, setCustomMsgMode] = useState<'AUTOMATIC' | 'MANUAL'>('MANUAL');
+  const [customMsgChannel, setCustomMsgChannel] = useState('WHATSAPP');
+
+  // Refund management forms
+  const [newRefundOrder, setNewRefundOrder] = useState('');
+  const [newRefundAmount, setNewRefundAmount] = useState('');
+  const [newRefundReason, setNewRefundReason] = useState('');
+  const [refundActionInputs, setRefundActionInputs] = useState<
+    Record<string, { note?: string; paymentRef?: string; evidence?: string }>
+  >({});
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [statusRes, ordersRes, notifRes, refundRes] = await Promise.all([
+        fetch('/api/v1/admin/hybrid-operations/status', { credentials: 'include' }),
+        fetch('/api/v1/orders', { credentials: 'include' }),
+        fetch('/api/v1/admin/notifications', { credentials: 'include' }),
+        fetch('/api/v1/admin/refund-requests', { credentials: 'include' }),
+      ]);
+
+      const [statusJson, ordersJson, notifJson, refundJson] = await Promise.all([
+        statusRes.json().catch(() => ({})),
+        ordersRes.json().catch(() => ({})),
+        notifRes.json().catch(() => ({})),
+        refundRes.json().catch(() => ({})),
+      ]);
+
+      if (statusJson?.success) {
+        setCapabilities(statusJson.capabilities || []);
+        setCounts(statusJson.counts || {});
+        setRecentOps(statusJson.recentOperations || []);
+      }
+      if (ordersJson?.success && Array.isArray(ordersJson.orders)) {
+        setOrders(ordersJson.orders);
+        if (!selectedOrderKey && ordersJson.orders.length > 0) {
+          setSelectedOrderKey(ordersJson.orders[0].orderNumber || ordersJson.orders[0].id);
+        }
+      }
+      if (notifJson?.success && Array.isArray(notifJson.notifications)) {
+        setNotifications(notifJson.notifications);
+      }
+      if (refundJson?.success && Array.isArray(refundJson.refundRequests)) {
+        setRefunds(refundJson.refundRequests);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedOrderKey]);
+
+  const loadOrderDetails = useCallback(async (orderKey: string) => {
+    if (!orderKey) {
+      setOrderDetails(null);
+      return;
+    }
+    setDetailsLoading(true);
+    try {
+      const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderKey)}/details`, {
+        credentials: 'include',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success && json?.order) {
+        setOrderDetails({
+          order: json.order,
+          transactions: json.transactions || [],
+          notifications: json.notifications || [],
+          refundRequests: json.refundRequests || [],
+          operations: json.operations || [],
+        });
+        setSupCost(String(json.order.supplierCost || ''));
+        setTrackingCode(json.order.carrierTrackingCode || json.order.trackingCode || '');
+        if (json.order.carrierName) setCarrierName(json.order.carrierName);
+        setSupplierRef(json.order.supplierReference || '');
+      }
+    } finally {
+      setDetailsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (selectedOrderKey) {
+      void loadOrderDetails(selectedOrderKey);
+    }
+  }, [selectedOrderKey, loadOrderDetails]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    if (!q) return orders;
+    return orders.filter(
+      (o) =>
+        String(o.orderNumber || '').toLowerCase().includes(q) ||
+        String(o.customerName || '').toLowerCase().includes(q) ||
+        String(o.phone || '').toLowerCase().includes(q) ||
+        String(o.status || '').toLowerCase().includes(q)
+    );
+  }, [orders, orderSearch]);
+
+  const handleCopy = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const runAction = async (key: string, url: string, body: Record<string, any>, successMsg: string) => {
+    setBusyKey(key);
+    setFeedback(null);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        setFeedback({ ok: false, text: data?.error || 'عملیات ناموفق بود.' });
+        return false;
+      }
+      setFeedback({ ok: true, text: successMsg });
+      await loadAll();
+      if (selectedOrderKey) {
+        await loadOrderDetails(selectedOrderKey);
+      }
+      return true;
+    } catch {
+      setFeedback({ ok: false, text: 'خطا در ارتباط با سرور.' });
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6 text-[var(--text-main)] font-sans text-right">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 sm:p-5">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[var(--accent-primary)]" />
+            <h1 className="text-base sm:text-lg font-black">
+              مرکز عملیات فروش هیبریدی (Hybrid Operations Console)
+            </h1>
+          </div>
+          <p className="text-xs text-[var(--text-muted)]">
+            مدیریت یکپارچه مسیر خودکار و دستی برای پرداخت، سفارش تکراری، تایید تامین‌کننده، کد رهگیری ارسال، پیام‌رسانی و عودت وجه
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadAll()}
+          className="px-4 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold flex items-center gap-2 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>بروزرسانی زنده</span>
+        </button>
+      </div>
+
+      {/* Phase 8 Operational Capability Matrix */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-black">
+            <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
+            <span>ماتریس آمادگی عملیاتی (خودکار + پشتیبان دستی)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+            <span>کل سفارش‌ها: {counts.totalOrders ?? 0}</span>
+            <span>•</span>
+            <span>در انتظار پرداخت: {counts.pendingPayments ?? 0}</span>
+            <span>•</span>
+            <span>آماده ارسال: {counts.awaitingDispatch ?? 0}</span>
+            <span>•</span>
+            <span>پیام نیازمند بررسی: {counts.pendingNotifications ?? 0}</span>
+            <span>•</span>
+            <span>بازپرداخت باز: {counts.openRefunds ?? 0}</span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[780px] text-xs text-right border border-[var(--border-color)] rounded-xl overflow-hidden">
+            <thead className="bg-[var(--bg-card)] text-[var(--text-muted)]">
+              <tr>
+                <th className="p-2.5 border-b border-[var(--border-color)]">بخش عملیاتی</th>
+                <th className="p-2.5 border-b border-[var(--border-color)]">حالت خودکار</th>
+                <th className="p-2.5 border-b border-[var(--border-color)]">پشتیبان دستی</th>
+                <th className="p-2.5 border-b border-[var(--border-color)]">وضعیت فعلی</th>
+                <th className="p-2.5 border-b border-[var(--border-color)]">آخرین عامل / خطا</th>
+                <th className="p-2.5 border-b border-[var(--border-color)]">اقدام بعدی</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-color)]">
+              {capabilities.map((cap) => (
+                <tr key={cap.domain} className="hover:bg-[var(--bg-card)]/40">
+                  <td className="p-2.5 font-bold">{cap.labelFa}</td>
+                  <td className="p-2.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                        cap.automaticAvailable
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {cap.automaticAvailable ? 'فعال' : 'غیرفعال / قطع'}
+                    </span>
+                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{cap.automaticProvider}</div>
+                  </td>
+                  <td className="p-2.5">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                      آماده اجرا
+                    </span>
+                  </td>
+                  <td className="p-2.5 font-mono text-[11px] font-bold">
+                    {cap.status === 'AUTO_READY' && <span className="text-emerald-600 dark:text-emerald-400">AUTO_READY</span>}
+                    {cap.status === 'MANUAL_READY' && <span className="text-sky-600 dark:text-sky-400">MANUAL_READY</span>}
+                    {cap.status === 'ATTENTION_NEEDED' && <span className="text-amber-600 dark:text-amber-400">ATTENTION_NEEDED</span>}
+                  </td>
+                  <td className="p-2.5 text-[11px] text-[var(--text-muted)]">
+                    {cap.lastActor && <div>اپراتور: <span className="font-mono">{cap.lastActor}</span></div>}
+                    {cap.lastError && <div className="text-amber-700 dark:text-amber-300">{cap.lastError}</div>}
+                    {!cap.lastActor && !cap.lastError && '—'}
+                  </td>
+                  <td className="p-2.5 text-[11px]">{cap.nextActionFa}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Sub-navigation tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {[
+          { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
+          { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
+          { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
+          { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSubTab(tab.id as SubTab)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border-color)] hover:bg-[var(--bg-card)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+            feedback.ok
+              ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {feedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* TAB 1: ORDERS WORKBENCH */}
+      {subTab === 'orders' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left column: orders list */}
+          <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3">
+            <input
+              type="text"
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+              placeholder="جستجو با شماره سفارش، نام، موبایل یا وضعیت..."
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)]"
+            />
+            <div className="space-y-2 max-h-[640px] overflow-y-auto">
+              {filteredOrders.length === 0 ? (
+                <div className="text-xs text-[var(--text-muted)] text-center py-8">سفارشی یافت نشد.</div>
+              ) : (
+                filteredOrders.map((ord) => {
+                  const key = ord.orderNumber || ord.id;
+                  const active = key === selectedOrderKey;
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setSelectedOrderKey(key)}
+                      className={`w-full text-right p-3 rounded-xl border text-xs space-y-1 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-main)] border-[var(--border-color)] hover:bg-[var(--bg-card)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono font-black">{ord.orderNumber}</span>
+                        <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-color)]">
+                          {ord.status}
+                        </span>
+                      </div>
+                      <div className="text-[var(--text-muted)] flex items-center justify-between">
+                        <span>{ord.customerName}</span>
+                        <span className="tabular-nums font-bold text-[var(--text-main)]">
+                          {Number(ord.totalAmount || 0).toLocaleString('fa-IR')} تومان
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Right column: selected order full hybrid controls */}
+          <div className="lg:col-span-8 space-y-4">
+            {detailsLoading ? (
+              <div className="p-10 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl flex items-center justify-center gap-2 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>در حال بارگذاری پرونده عملیاتی سفارش...</span>
+              </div>
+            ) : !orderDetails?.order ? (
+              <div className="p-10 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                یک سفارش را از فهرست سمت راست انتخاب کنید تا ابزارهای پرداخت، تامین، ارسال و پیگیری باز شوند.
+              </div>
+            ) : (
+              <>
+                {/* Identity Summary Card */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] pb-3">
+                    <div>
+                      <span className="font-mono font-black text-sm">{orderDetails.order.orderNumber}</span>
+                      <span className="mx-2 opacity-40">•</span>
+                      <span className="font-mono text-[11px] text-[var(--text-muted)]">ID: {orderDetails.order.id}</span>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-[var(--badge-bg)] text-[var(--accent-primary)] font-mono font-bold">
+                      {orderDetails.order.status}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    <div>
+                      <span className="text-[var(--text-muted)] block">خریدار و تماس</span>
+                      <span className="font-bold">{orderDetails.order.customerName}</span>
+                      <div className="font-mono">{orderDetails.order.phone}</div>
+                    </div>
+                    <div>
+                      <span className="text-[var(--text-muted)] block">کد رهگیری مرسوله (جدا از شماره سفارش)</span>
+                      <span className="font-mono font-bold">
+                        {orderDetails.order.carrierTrackingCode || orderDetails.order.trackingCode || 'هنوز صادر نشده'}
+                      </span>
+                      {orderDetails.order.carrierName && (
+                        <div className="text-[11px] text-[var(--text-muted)]">{orderDetails.order.carrierName}</div>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-[var(--text-muted)] block">وضعیت تامین‌کننده و مرجع مالی</span>
+                      <span className="font-mono font-bold">
+                        {orderDetails.order.supplierVerification?.status || 'UNVERIFIED'}
+                      </span>
+                      {orderDetails.order.paymentReference && (
+                        <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                          Ref: {orderDetails.order.paymentReference}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Phase 1 & 2: Payment Reconcile + State Override */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center gap-2 font-black">
+                    <CreditCard className="w-4 h-4 text-[var(--accent-primary)]" />
+                    <span>تطبیق دستی پرداخت و کنترل وضعیت سفارش</span>
+                  </div>
+
+                  {(orderDetails.order.status === 'PENDING_PAYMENT' || orderDetails.order.status === 'HIGH_RISK_HOLD') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={payRef}
+                        onChange={(e) => setPayRef(e.target.value)}
+                        placeholder="شماره پیگیری بانکی / کارت‌به‌کارت (الزامی)"
+                        className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={payEvidence}
+                        onChange={(e) => setPayEvidence(e.target.value)}
+                        placeholder="مدرک / ساعت و شماره کارت واریزی"
+                        className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={payReason}
+                        onChange={(e) => setPayReason(e.target.value)}
+                        placeholder="دلیل تایید دستی پرداخت (الزامی)"
+                        className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyKey === 'reconcile'}
+                        onClick={async () => {
+                          const ok = await runAction(
+                            'reconcile',
+                            `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/payment/reconcile`,
+                            {
+                              providerRef: payRef,
+                              evidence: payEvidence,
+                              reason: payReason || 'تطبیق و تایید واریز بانکی توسط مدیر',
+                              releaseHighRiskHold: true,
+                            },
+                            'پرداخت سفارش با ثبت مرجع بانکی تایید و وضعیت به PAID به‌روزرسانی شد.'
+                          );
+                          if (ok) {
+                            setPayRef('');
+                            setPayEvidence('');
+                            setPayReason('');
+                          }
+                        }}
+                        className="sm:col-span-3 px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        تطبیق و تایید دستی پرداخت (ثبت مرجع بانکی + PAID)
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-color)]">
+                    <input
+                      type="text"
+                      value={overrideReason}
+                      onChange={(e) => setOverrideReason(e.target.value)}
+                      placeholder="دلیل تغییر وضعیت دستی (برای لغو، آزادسازی Hold یا تحویل)"
+                      className="flex-1 min-w-[220px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    />
+                    {orderDetails.order.status === 'HIGH_RISK_HOLD' && (
+                      <button
+                        type="button"
+                        disabled={busyKey === 'release'}
+                        onClick={() =>
+                          void runAction(
+                            'release',
+                            `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/state`,
+                            { action: 'RELEASE_HOLD', reason: overrideReason },
+                            'توقف امنیتی سفارش با موفقیت آزاد شد.'
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-sky-600 text-white font-bold cursor-pointer"
+                      >
+                        آزادسازی Hold امنیتی
+                      </button>
+                    )}
+                    {orderDetails.order.status === 'SHIPPED' && (
+                      <button
+                        type="button"
+                        disabled={busyKey === 'deliver'}
+                        onClick={() =>
+                          void runAction(
+                            'deliver',
+                            `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/state`,
+                            { action: 'MARK_DELIVERED', reason: overrideReason || 'تحویل به مشتری تایید شد' },
+                            'وضعیت سفارش به DELIVERED تغییر یافت.'
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                      >
+                        ثبت تحویل نهایی
+                      </button>
+                    )}
+                    {(orderDetails.order.status === 'PENDING_PAYMENT' || orderDetails.order.status === 'HIGH_RISK_HOLD') && (
+                      <button
+                        type="button"
+                        disabled={busyKey === 'cancel'}
+                        onClick={() =>
+                          void runAction(
+                            'cancel',
+                            `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/state`,
+                            { action: 'CANCEL', reason: overrideReason },
+                            'سفارش لغو و موجودی انبار آزاد شد.'
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer"
+                      >
+                        لغو دستی و آزادسازی موجودی
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Phase 3: Supplier Availability & Cost Verification */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center gap-2 font-black">
+                    <ClipboardCheck className="w-4 h-4 text-[var(--accent-primary)]" />
+                    <span>تایید موجودی و قیمت تمام‌شده تامین‌کننده</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <select
+                      value={supStatus}
+                      onChange={(e) => setSupStatus(e.target.value as any)}
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    >
+                      <option value="MANUAL_CONFIRMED">موجود و تاییدشده</option>
+                      <option value="UNAVAILABLE">ناموجود نزد تامین‌کننده</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      value={supStock}
+                      onChange={(e) => setSupStock(e.target.value)}
+                      placeholder="موجودی تاییدشده"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={supCost}
+                      onChange={(e) => setSupCost(e.target.value)}
+                      placeholder="قیمت خرید واقعی (تومان)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={supContact}
+                      onChange={(e) => setSupContact(e.target.value)}
+                      placeholder="روش استعلام (تلفن/واتساپ)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={supNote}
+                      onChange={(e) => setSupNote(e.target.value)}
+                      placeholder="یادداشت استعلام تامین‌کننده (مثلاً نام پاسخگو و زمان ارسال)"
+                      className="sm:col-span-4 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyKey === 'supplier'}
+                      onClick={() =>
+                        void runAction(
+                          'supplier',
+                          `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/supplier-verify`,
+                          {
+                            status: supStatus,
+                            confirmedStock: Number(supStock || 0),
+                            confirmedPurchasePrice: Number(supCost || 0),
+                            contactMethod: supContact,
+                            note: supNote || 'استعلام دستی تامین‌کننده ثبت شد',
+                          },
+                          'استعلام تامین‌کننده و بررسی حاشیه سود با موفقیت ثبت شد.'
+                        )
+                      }
+                      className="sm:col-span-4 px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                    >
+                      ثبت نتیجه استعلام تامین‌کننده
+                    </button>
+                  </div>
+                </div>
+
+                {/* Phase 4 & 6: Unified Dispatch & Tracking Code */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center gap-2 font-black">
+                    <Truck className="w-4 h-4 text-[var(--accent-primary)]" />
+                    <span>ثبت ارسال کالا و کد رهگیری واقعی مرسوله (تغییر وضعیت به SHIPPED + اطلاع‌رسانی)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={carrierName}
+                      onChange={(e) => setCarrierName(e.target.value)}
+                      placeholder="نام شرکت حمل‌ونقل (مثلاً پست پیشتاز / تیپاکس)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={trackingCode}
+                      onChange={(e) => setTrackingCode(e.target.value)}
+                      placeholder="کد رهگیری واقعی مرسوله (جدا از شماره سفارش)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={supplierRef}
+                      onChange={(e) => setSupplierRef(e.target.value)}
+                      placeholder="مرجع حواله تامین‌کننده (اختیاری)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={dispatchNote}
+                      onChange={(e) => setDispatchNote(e.target.value)}
+                      placeholder="یادداشت تحویل مرسوله (اختیاری)"
+                      className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                    />
+                  </div>
+                  {orderDetails.order.status === 'PENDING_PAYMENT' && (
+                    <label className="flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowCodOverride}
+                        onChange={(e) => setAllowCodOverride(e.target.checked)}
+                      />
+                      <span>سفارش پرداخت در محل (COD) است</span>
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyKey === 'dispatch'}
+                    onClick={() =>
+                      void runAction(
+                        'dispatch',
+                        `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/dispatch`,
+                        {
+                          carrierName,
+                          trackingCode,
+                          supplierReference: supplierRef || undefined,
+                          note: dispatchNote || undefined,
+                          allowCodOverride,
+                          mode: 'MANUAL',
+                        },
+                        'اطلاعات ارسال و کد رهگیری با موفقیت ذخیره و پیام اطلاع‌رسانی ایجاد شد.'
+                      )
+                    }
+                    className="w-full px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer"
+                  >
+                    ثبت ارسال، ذخیره کد رهگیری واقعی و اطلاع‌رسانی به مشتری
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: HYBRID NOTIFICATIONS */}
+      {subTab === 'notifications' && (
+        <div className="space-y-4">
+          {/* Manual / Custom Send Composer */}
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+            <div className="flex items-center gap-2 font-black">
+              <Send className="w-4 h-4 text-[var(--accent-primary)]" />
+              <span>ارسال پیام جدید به مشتری (خودکار پیامکی یا ثبت ارسال دستی)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <select
+                value={customMsgOrder}
+                onChange={(e) => setCustomMsgOrder(e.target.value)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+              >
+                <option value="">انتخاب سفارش...</option>
+                {orders.map((o) => (
+                  <option key={o.id} value={o.orderNumber}>
+                    {o.orderNumber} ({o.customerName})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={customMsgMode}
+                onChange={(e) => setCustomMsgMode(e.target.value as any)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+              >
+                <option value="MANUAL">ثبت ارسال دستی</option>
+                <option value="AUTOMATIC">تلاش ارسال خودکار پیامک</option>
+              </select>
+              <select
+                value={customMsgChannel}
+                onChange={(e) => setCustomMsgChannel(e.target.value)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+              >
+                <option value="WHATSAPP">واتساپ</option>
+                <option value="EITAA">ایتا</option>
+                <option value="BALE">بله</option>
+                <option value="SMS">پیامک موبایل</option>
+                <option value="PHONE">تماس تلفنی</option>
+              </select>
+              <button
+                type="button"
+                disabled={busyKey === 'custom-msg'}
+                onClick={async () => {
+                  const ok = await runAction(
+                    'custom-msg',
+                    '/api/v1/admin/notifications/send',
+                    {
+                      orderId: customMsgOrder,
+                      mode: customMsgMode,
+                      channel: customMsgChannel,
+                      messageText: customMsgText,
+                      markSent: customMsgMode === 'MANUAL',
+                    },
+                    'پیام مشتری در سیستم ثبت و پردازش شد.'
+                  );
+                  if (ok) setCustomMsgText('');
+                }}
+                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+              >
+                ثبت / ارسال پیام
+              </button>
+              <textarea
+                rows={2}
+                value={customMsgText}
+                onChange={(e) => setCustomMsgText(e.target.value)}
+                placeholder="متن پیام ارسالی به مشتری..."
+                className="sm:col-span-4 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Notifications List */}
+          <div className="space-y-3">
+            {notifications.length === 0 ? (
+              <div className="p-8 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                هنوز هیچ پیام سفارش ثبت نشده است.
+              </div>
+            ) : (
+              notifications.map((n) => (
+                <div
+                  key={n.id}
+                  className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-black">{n.orderNumber}</span>
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-color)] font-mono text-[10px]">
+                        {n.eventType}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                          n.status === 'SENT' || n.status === 'MANUALLY_SENT'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {n.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[11px]">
+                      <span>{n.recipientPhone || n.recipientMasked}</span>
+                      {n.recipientPhone && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(`ph_${n.id}`, n.recipientPhone!)}
+                          className="p-1 rounded bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] cursor-pointer"
+                          title="کپی شماره"
+                        >
+                          {copiedId === `ph_${n.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex items-start justify-between gap-2 leading-relaxed">
+                    <span>{n.messageText}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`msg_${n.id}`, n.messageText)}
+                      className="p-1.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] shrink-0 cursor-pointer"
+                      title="کپی متن آماده"
+                    >
+                      {copiedId === `msg_${n.id}` ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+
+                  {n.errorMessage && (
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300">{n.errorMessage}</div>
+                  )}
+
+                  {(n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={busyKey === `retry_${n.id}`}
+                        onClick={() =>
+                          void runAction(
+                            `retry_${n.id}`,
+                            `/api/v1/admin/notifications/retry/${encodeURIComponent(n.id)}`,
+                            {},
+                            'تلاش مجدد ارسال پیامک انجام شد.'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:bg-[var(--bg-card-hover)] font-bold cursor-pointer"
+                      >
+                        تلاش مجدد پیامک خودکار
+                      </button>
+
+                      <select
+                        value={manualChannels[n.id] || 'WHATSAPP'}
+                        onChange={(e) => setManualChannels((p) => ({ ...p, [n.id]: e.target.value }))}
+                        className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="WHATSAPP">واتساپ</option>
+                        <option value="EITAA">ایتا</option>
+                        <option value="BALE">بله</option>
+                        <option value="SMS">پیامک دستی</option>
+                        <option value="PHONE">تماس</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={manualNotes[n.id] || ''}
+                        onChange={(e) => setManualNotes((p) => ({ ...p, [n.id]: e.target.value }))}
+                        placeholder="یادداشت ارسال دستی"
+                        className="flex-1 min-w-[160px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyKey === `man_${n.id}`}
+                        onClick={() =>
+                          void runAction(
+                            `man_${n.id}`,
+                            `/api/v1/admin/notifications/${encodeURIComponent(n.id)}/manual-confirm`,
+                            {
+                              channel: manualChannels[n.id] || 'WHATSAPP',
+                              note: manualNotes[n.id] || 'ارسال دستی انجام شد',
+                            },
+                            'ارسال دستی پیام با موفقیت تایید و ثبت شد.'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                      >
+                        تایید ارسال دستی
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: REFUNDS WORKFLOW */}
+      {subTab === 'refunds' && (
+        <div className="space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
+            <div className="font-black">ثبت پرونده جدید عودت وجه (توسط مدیر)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <select
+                value={newRefundOrder}
+                onChange={(e) => setNewRefundOrder(e.target.value)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+              >
+                <option value="">انتخاب سفارش پرداخت‌شده...</option>
+                {orders
+                  .filter((o) => ['PAID', 'FULFILLING', 'SHIPPED', 'DELIVERED'].includes(o.status))
+                  .map((o) => (
+                    <option key={o.id} value={o.orderNumber}>
+                      {o.orderNumber} ({Number(o.totalAmount).toLocaleString('fa-IR')} تومان)
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="number"
+                value={newRefundAmount}
+                onChange={(e) => setNewRefundAmount(e.target.value)}
+                placeholder="مبلغ عودت (اختیاری = کل سفارش)"
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+              />
+              <input
+                type="text"
+                value={newRefundReason}
+                onChange={(e) => setNewRefundReason(e.target.value)}
+                placeholder="دلیل عودت وجه"
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                disabled={busyKey === 'new-refund'}
+                onClick={async () => {
+                  const ok = await runAction(
+                    'new-refund',
+                    '/api/v1/admin/refund-requests',
+                    {
+                      orderId: newRefundOrder,
+                      ...(newRefundAmount ? { amount: Number(newRefundAmount) } : {}),
+                      reason: newRefundReason,
+                    },
+                    'درخواست بازپرداخت در سیستم ثبت شد.'
+                  );
+                  if (ok) {
+                    setNewRefundAmount('');
+                    setNewRefundReason('');
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+              >
+                ایجاد پرونده بازپرداخت
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {refunds.length === 0 ? (
+              <div className="p-8 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                پرونده بازپرداختی ثبت نشده است.
+              </div>
+            ) : (
+              refunds.map((rf) => {
+                const inp = refundActionInputs[rf.id] || {};
+                const patchInp = (patch: Partial<typeof inp>) =>
+                  setRefundActionInputs((p) => ({ ...p, [rf.id]: { ...p[rf.id], ...patch } }));
+                return (
+                  <div
+                    key={rf.id}
+                    className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black">{rf.orderNumber}</span>
+                        <span className="px-2 py-0.5 rounded bg-[var(--badge-bg)] text-[var(--accent-primary)] font-mono font-bold">
+                          {rf.status}
+                        </span>
+                      </div>
+                      <span className="font-bold tabular-nums">
+                        {rf.requestedAmount.toLocaleString('fa-IR')} تومان
+                      </span>
+                    </div>
+
+                    <div className="text-[var(--text-muted)]">
+                      دلیل: {rf.reason} {rf.cardOrIbanMasked ? `| کارت/شبا: ${rf.cardOrIbanMasked}` : ''}
+                    </div>
+                    {rf.paymentReference && (
+                      <div className="font-mono text-[11px]">
+                        مرجع بانکی عودت: {rf.paymentReference} | مدرک: {rf.evidence || '—'}
+                      </div>
+                    )}
+
+                    {rf.status === 'REQUESTED' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={inp.note || ''}
+                          onChange={(e) => patchInp({ note: e.target.value })}
+                          placeholder="توضیح بررسی مدیر (الزامی)"
+                          className="flex-1 min-w-[200px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              `rf_app_${rf.id}`,
+                              `/api/v1/admin/refund-requests/${encodeURIComponent(rf.id)}/review`,
+                              { decision: 'APPROVE', note: inp.note },
+                              'درخواست بازپرداخت تایید شد و آماده اجراست.'
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          تایید (APPROVE)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              `rf_rej_${rf.id}`,
+                              `/api/v1/admin/refund-requests/${encodeURIComponent(rf.id)}/review`,
+                              { decision: 'REJECT', note: inp.note },
+                              'درخواست بازپرداخت رد شد.'
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>رد (REJECT)</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {rf.status === 'APPROVED' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={inp.paymentRef || ''}
+                          onChange={(e) => patchInp({ paymentRef: e.target.value })}
+                          placeholder="شماره مرجع واریز عودت بانکی (الزامی)"
+                          className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={inp.evidence || ''}
+                          onChange={(e) => patchInp({ evidence: e.target.value })}
+                          placeholder="مدرک / توضیح انتقال پایا یا کارت‌به‌کارت"
+                          className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              `rf_exec_${rf.id}`,
+                              `/api/v1/admin/refund-requests/${encodeURIComponent(rf.id)}/execute`,
+                              {
+                                paymentReference: inp.paymentRef,
+                                evidence: inp.evidence,
+                                manualRefundConfirmed: true,
+                              },
+                              'بازپرداخت اجرا و دفتر کل مالی و موجودی به‌روزرسانی شد.'
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                        >
+                          اجرای عودت وجه (EXECUTE)
+                        </button>
+                      </div>
+                    )}
+
+                    {rf.status === 'EXECUTED' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={inp.note || ''}
+                          onChange={(e) => patchInp({ note: e.target.value })}
+                          placeholder="تاییدیه نهایی تسویه از صورت‌حساب بانکی (الزامی)"
+                          className="flex-1 min-w-[220px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(
+                              `rf_ver_${rf.id}`,
+                              `/api/v1/admin/refund-requests/${encodeURIComponent(rf.id)}/verify`,
+                              { note: inp.note },
+                              'پرونده عودت وجه به عنوان VERIFIED نهایی شد.'
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white font-bold cursor-pointer"
+                        >
+                          تایید نهایی بانکی (VERIFY)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: AUDIT LOGS */}
+      {subTab === 'audit' && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 overflow-x-auto">
+          <table className="w-full min-w-[700px] text-xs text-right">
+            <thead className="text-[var(--text-muted)] border-b border-[var(--border-color)]">
+              <tr>
+                <th className="p-2.5">زمان</th>
+                <th className="p-2.5">عملیات</th>
+                <th className="p-2.5">حالت</th>
+                <th className="p-2.5">هدف</th>
+                <th className="p-2.5">عامل (نقش)</th>
+                <th className="p-2.5">دلیل / شرح</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-color)]">
+              {recentOps.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                    هنوز رویدادی ثبت نشده است.
+                  </td>
+                </tr>
+              ) : (
+                recentOps.map((op) => (
+                  <tr key={op.id}>
+                    <td className="p-2.5 font-mono text-[11px]">{new Date(op.createdAt).toLocaleString('fa-IR')}</td>
+                    <td className="p-2.5 font-mono font-bold">{op.operationType}</td>
+                    <td className="p-2.5 font-mono">{op.mode}</td>
+                    <td className="p-2.5 font-mono">{op.targetId}</td>
+                    <td className="p-2.5">
+                      <span className="font-mono">{op.actor}</span>{' '}
+                      <span className="text-[10px] text-[var(--text-muted)]">({op.actorRole})</span>
+                    </td>
+                    <td className="p-2.5">{op.reason || '—'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};

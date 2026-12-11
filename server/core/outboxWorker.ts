@@ -4,6 +4,15 @@ import { safeFetchWebhook } from "../utils/ssrfGuard";
 import { eventBus } from "./eventBus";
 import { CryptoVault } from "../cryptoVault";
 
+export type OutboxNotificationHook = (params: {
+  orderId: string;
+  orderNumber: string;
+  eventType: string;
+  recipientPhone?: string;
+  customerName?: string;
+  totalAmount?: number;
+}) => Promise<unknown>;
+
 export interface OutboxRecord {
   id: string;
   topic: string;
@@ -25,8 +34,13 @@ export class OutboxProcessor {
   private isProcessing = false;
   private timer: NodeJS.Timeout | null = null;
   private readonly defaultLeaseSeconds = 30;
+  private notificationHook: OutboxNotificationHook | null = null;
 
   constructor(private readonly getDb: () => DatabaseSync) {}
+
+  public setNotificationHook(hook: OutboxNotificationHook): void {
+    this.notificationHook = hook;
+  }
 
   public start(pollIntervalMs: number = 2000): void {
     if (this.timer) return;
@@ -196,11 +210,19 @@ export class OutboxProcessor {
 
     switch (row.topic) {
       case "order:created": {
-        if (payload?.phoneEnc && !payload.phone) {
-          payload.phone = CryptoVault.decryptString(payload.phoneEnc);
-        }
+        const cleanPhone = payload?.phoneEnc ? CryptoVault.decryptString(payload.phoneEnc) : payload.phone;
         delete payload.phoneEnc;
+        delete payload.phone;
         await eventBus.dispatchSync("order:created", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "ORDER_CREATED",
+            recipientPhone: cleanPhone,
+            totalAmount: payload.totalAmount,
+          }).catch(() => {});
+        }
         break;
       }
 
@@ -212,6 +234,35 @@ export class OutboxProcessor {
       case "order:paid":
       case "payment:success": {
         await eventBus.dispatchSync("order:paid", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          let recipientPhone = "";
+          let customerName = "";
+          try {
+            const ordRow = this.getDb()
+              .prepare("SELECT data FROM orders WHERE id = ? LIMIT 1")
+              .get(payload.orderId) as { data?: string } | undefined;
+            if (ordRow?.data) {
+              const dec = CryptoVault.decryptJson<any>(ordRow.data, null);
+              recipientPhone = dec?.phone || "";
+              customerName = dec?.customerName || "";
+            }
+          } catch {
+            // ignore isolated test schemas
+          }
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "PAYMENT_CONFIRMED",
+            recipientPhone,
+            customerName,
+            totalAmount: payload.amount,
+          }).catch(() => {});
+        }
+        break;
+      }
+
+      case "order:refunded": {
+        await eventBus.dispatchSync("order:refunded", payload);
         break;
       }
 

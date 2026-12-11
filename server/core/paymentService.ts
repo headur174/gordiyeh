@@ -677,7 +677,24 @@ export class PaymentStateMachine {
 
       if (params.status === "SUCCESS") {
         targetOrderStatus = orderRow.status === "HIGH_RISK_HOLD" ? "HIGH_RISK_HOLD" : "PAID";
-        db.prepare(`UPDATE orders SET status = ? WHERE id = ?`).run(targetOrderStatus, orderRow.id);
+        let nextDataEnc = orderRow.data;
+        if (orderRow.data) {
+          const parsedOrder = CryptoVault.decryptJson<any>(orderRow.data, null);
+          if (parsedOrder && typeof parsedOrder === "object") {
+            parsedOrder.status = targetOrderStatus;
+            parsedOrder.paymentReference = providerRef || txId;
+            parsedOrder.paymentMode = effectiveProvider.toLowerCase().includes("sandbox") ? "SANDBOX" : "AUTOMATIC";
+            parsedOrder.requiresPaymentVerification = false;
+            parsedOrder.paymentReconciliation = {
+              mode: "AUTOMATIC",
+              reference: providerRef || txId,
+              reconciledBy: effectiveProvider,
+              reconciledAt: now,
+            };
+            nextDataEnc = CryptoVault.encryptJson(parsedOrder);
+          }
+        }
+        db.prepare(`UPDATE orders SET status = ?, data = ? WHERE id = ?`).run(targetOrderStatus, nextDataEnc, orderRow.id);
 
         if (Number(orderRow.financial_settled || 0) === 0) {
           this.settleOrderFinancialSummary(db, orderRow, "PAID");
@@ -742,6 +759,186 @@ export class PaymentStateMachine {
   }
 
   /**
+   * Manual admin payment reconciliation for interrupted / card-to-card / bank-verified orders.
+   * Requires verifiable reference, reason, and authenticated admin actor; prevents duplicate providerRef replay.
+   */
+  public reconcileManualPayment(params: {
+    orderId: string;
+    providerRef: string;
+    reason: string;
+    evidence?: string;
+    actor: string;
+    releaseHighRiskHold?: boolean;
+  }): {
+    success: boolean;
+    alreadyProcessed?: boolean;
+    transactionId: string;
+    orderId: string;
+    orderNumber: string;
+    orderStatus: OrderStatus;
+    providerRef: string;
+  } {
+    const db = this.getDb();
+    ensurePaymentSchema(db);
+    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const providerRef = String(params.providerRef || "").trim();
+    const reason = String(params.reason || "").trim();
+    const evidence = String(params.evidence || "").trim();
+    const actor = String(params.actor || "admin").trim();
+
+    if (providerRef.length < 4) {
+      const err = new Error("کد پیگیری / مرجع بانکی معتبر (حداقل ۴ کاراکتر) الزامی است.");
+      (err as any).statusCode = 400;
+      throw err;
+    }
+    if (reason.length < 4) {
+      const err = new Error("دلیل یا توضیح تطبیق دستی پرداخت الزامی است.");
+      (err as any).statusCode = 400;
+      throw err;
+    }
+
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const orderRow = db
+        .prepare(
+          `SELECT id, orderNumber, totalAmount, status, financial_settled, stock_released, data
+           FROM orders WHERE id = ? OR orderNumber = ? LIMIT 1`
+        )
+        .get(params.orderId, params.orderId) as any;
+
+      if (!orderRow) {
+        const err = new Error(`سفارش '${params.orderId}' یافت نشد.`);
+        (err as any).statusCode = 404;
+        throw err;
+      }
+
+      if (orderRow.status === "CANCELLED" || orderRow.status === "REFUNDED") {
+        const err = new Error(`امکان تایید پرداخت برای سفارش در وضعیت ${orderRow.status} وجود ندارد.`);
+        (err as any).statusCode = 409;
+        throw err;
+      }
+
+      const dupRefTx = db
+        .prepare(`SELECT * FROM payment_transactions WHERE provider_ref = ? AND status = 'SUCCESS' LIMIT 1`)
+        .get(providerRef) as unknown as PaymentTransactionRecord | undefined;
+
+      if (dupRefTx) {
+        if (dupRefTx.order_id !== orderRow.id) {
+          const err = new Error(`شماره مرجع بانکی '${providerRef}' قبلاً برای سفارش دیگری ثبت شده است.`);
+          (err as any).statusCode = 409;
+          throw err;
+        }
+        db.exec("COMMIT;");
+        return {
+          success: true,
+          alreadyProcessed: true,
+          transactionId: dupRefTx.id,
+          orderId: orderRow.id,
+          orderNumber: orderRow.orderNumber,
+          orderStatus: orderRow.status,
+          providerRef,
+        };
+      }
+
+      if (orderRow.status === "PAID") {
+        const err = new Error("پرداخت این سفارش قبلاً با مرجع دیگری تسویه شده است.");
+        (err as any).statusCode = 409;
+        throw err;
+      }
+
+      const idempotencyKey = `manual_reconcile_${orderRow.id}_${providerRef}`;
+      const txId = `tx_man_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
+
+      db.prepare(`
+        UPDATE payment_transactions
+        SET status = 'FAILED', error_message = COALESCE(error_message, 'Replaced by manual reconciliation'), updated_at = ?
+        WHERE order_id = ? AND status = 'INITIATED'
+      `).run(now, orderRow.id);
+
+      db.prepare(`
+        INSERT INTO payment_transactions (
+          id, order_id, idempotency_key, provider, amount, currency, status, provider_ref, error_message, created_at, updated_at
+        ) VALUES (?, ?, ?, 'MANUAL_RECONCILED', ?, 'IRT', 'SUCCESS', ?, ?, ?, ?)
+      `).run(
+        txId,
+        orderRow.id,
+        idempotencyKey,
+        orderRow.totalAmount,
+        providerRef,
+        evidence ? `${reason} | ${evidence}` : reason,
+        now,
+        now
+      );
+
+      const nextStatus: OrderStatus =
+        orderRow.status === "HIGH_RISK_HOLD" && params.releaseHighRiskHold === false ? "HIGH_RISK_HOLD" : "PAID";
+
+      let nextDataEnc = orderRow.data;
+      if (orderRow.data) {
+        const parsedOrder = CryptoVault.decryptJson<any>(orderRow.data, null);
+        if (parsedOrder && typeof parsedOrder === "object") {
+          parsedOrder.status = nextStatus;
+          parsedOrder.paymentMode = "MANUAL";
+          parsedOrder.paymentReference = providerRef;
+          parsedOrder.requiresPaymentVerification = false;
+          parsedOrder.paymentReconciliation = {
+            mode: "MANUAL",
+            reference: providerRef,
+            evidence: evidence || undefined,
+            reason,
+            reconciledBy: actor,
+            reconciledAt: now,
+          };
+          nextDataEnc = CryptoVault.encryptJson(parsedOrder);
+        }
+      }
+
+      db.prepare(`UPDATE orders SET status = ?, data = ? WHERE id = ?`).run(nextStatus, nextDataEnc, orderRow.id);
+
+      if (Number(orderRow.financial_settled || 0) === 0) {
+        this.settleOrderFinancialSummary(db, orderRow, "PAID");
+        db.prepare(`UPDATE orders SET financial_settled = 1 WHERE id = ?`).run(orderRow.id);
+      }
+
+      db.prepare(`
+        INSERT INTO outbox_events (
+          id, topic, schema_version, payload, status, next_retry_at, created_at
+        ) VALUES (?, 'payment:success', 1, ?, 'PENDING', ?, ?)
+      `).run(
+        `evt_pay_${nowMs}_${crypto.randomUUID().slice(0, 6)}`,
+        JSON.stringify({
+          orderId: orderRow.id,
+          orderNumber: orderRow.orderNumber,
+          amount: orderRow.totalAmount,
+          providerRef,
+          status: nextStatus,
+          reconciledBy: actor,
+        }),
+        now,
+        now
+      );
+
+      db.exec("COMMIT;");
+      return {
+        success: true,
+        transactionId: txId,
+        orderId: orderRow.id,
+        orderNumber: orderRow.orderNumber,
+        orderStatus: nextStatus,
+        providerRef,
+      };
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Atomically processes a refund: validates amount, rejects duplicate/unsupported bank refunds,
    * restores stock once, reverses financial ledger, and emits outbox event.
    */
@@ -751,6 +948,7 @@ export class PaymentStateMachine {
     amount: number;
     reason?: string;
     manualRefundConfirmed?: boolean;
+    providerRef?: string;
   }): {
     success: boolean;
     alreadyProcessed?: boolean;
@@ -840,6 +1038,8 @@ export class PaymentStateMachine {
       const refundSettlementMode = isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
       const txId = `tx_ref_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
 
+      const manualRef = typeof params.providerRef === "string" && params.providerRef.trim() ? params.providerRef.trim() : `ref_${txId}`;
+
       db.prepare(`
         INSERT INTO payment_transactions (
           id, order_id, idempotency_key, provider, amount, currency, status, provider_ref, error_message, created_at, updated_at
@@ -850,13 +1050,22 @@ export class PaymentStateMachine {
         params.idempotencyKey,
         refundSettlementMode,
         params.amount,
-        `ref_${txId}`,
+        manualRef,
         params.reason || "Customer refund",
         now,
         now
       );
 
-      db.prepare(`UPDATE orders SET status = 'REFUNDED' WHERE id = ?`).run(orderRow.id);
+      let nextDataEnc = orderRow.data;
+      if (orderRow.data) {
+        const parsedOrder = CryptoVault.decryptJson<any>(orderRow.data, null);
+        if (parsedOrder && typeof parsedOrder === "object") {
+          parsedOrder.status = "REFUNDED";
+          nextDataEnc = CryptoVault.encryptJson(parsedOrder);
+        }
+      }
+
+      db.prepare(`UPDATE orders SET status = 'REFUNDED', data = ? WHERE id = ?`).run(nextDataEnc, orderRow.id);
 
       if (Number(orderRow.stock_released || 0) === 0) {
         this.restockOrderItems(db, orderRow.id, orderRow.data);
