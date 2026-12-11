@@ -29,7 +29,6 @@ import {
 import { PodcastEngine } from './PodcastEngine';
 import { ContentBlock, PodcastConfig, UnifiedDocument } from '../../types/cms';
 import { stopSpeaking } from '../../utils/accessibility';
-import { exportArticleToPdf } from '../../utils/pdfExport';
 
 interface BlogViewProps {
   posts: BlogPost[];
@@ -439,6 +438,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     if (pdfExporting) return;
                     setPdfExporting(true);
                     try {
+                      const { exportArticleToPdf } = await import('../../utils/pdfExport');
                       await exportArticleToPdf({ ...selectedPost, products: productsMap });
                     } finally {
                       setPdfExporting(false);
@@ -609,6 +609,10 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     <img
                       src={connectedProduct.image}
                       alt={connectedProduct.title}
+                      width={80}
+                      height={80}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-20 h-20 object-cover rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] shrink-0"
                     />
@@ -712,6 +716,10 @@ export const BlogView: React.FC<BlogViewProps> = ({
                         <img
                           src={art.coverImage || '/assets/gordiyeh-logo.jpg'}
                           alt={art.title}
+                          width={64}
+                          height={56}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-16 h-14 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)] shrink-0"
                         />
@@ -739,6 +747,10 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     <img
                       src={spotlightProduct.image}
                       alt={spotlightProduct.title}
+                      width={400}
+                      height={300}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />

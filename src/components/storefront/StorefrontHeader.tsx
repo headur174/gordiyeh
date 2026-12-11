@@ -260,13 +260,13 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     <>
       <header className="w-full gordiyeh-sticky-header border-b border-[var(--border-color)] sticky top-0 z-30 font-sans text-right select-none transition-colors duration-200">
       {/* Single-Row Clean Header (Brand Lockup — Nav Links — Icon Actions) */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-[70px] flex items-center justify-between gap-4 lg:gap-8">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
         {/* Zone 1: Brand Lockup & Mobile Menu Trigger */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setIsMobileDrawerOpen(true)}
-            className="lg:hidden p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-main)] hover:border-[var(--border-active)] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+            className="lg:hidden p-1.5 sm:p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-main)] hover:border-[var(--border-active)] transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center"
             aria-label="منوی دسته‌بندی و صفحات"
           >
             <Menu className="w-5 h-5" />
@@ -275,7 +275,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
           <button
             type="button"
             onClick={() => onNavigateStorePage('HOME')}
-            className="flex items-end gap-2.5 cursor-pointer group shrink-0 text-center"
+            className="flex items-end gap-1.5 sm:gap-2.5 cursor-pointer group shrink-0 text-center"
           >
             <img
               src={GORDIYEH_BRAND.logoAsset}
@@ -284,15 +284,15 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
               height={48}
               fetchPriority="high"
               decoding="async"
-              className="h-11 sm:h-12 w-auto object-contain gordiyeh-adaptive-logo transition-transform group-hover:scale-105"
+              className="h-9 sm:h-12 w-auto object-contain gordiyeh-adaptive-logo transition-transform group-hover:scale-105"
             />
             <div className="flex flex-col items-center text-center leading-none pb-0.5 sm:pb-1">
-              <span className="text-lg sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap text-center">
+              <span className="text-base sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap text-center">
                 {GORDIYEH_BRAND.nameFa}
               </span>
               <span
                 dir="ltr"
-                className="text-[10px] font-mono tracking-[0.22em] pl-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap text-center"
+                className="hidden sm:block text-[10px] font-mono tracking-[0.22em] pl-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap text-center"
               >
                 GORDIYEH
               </span>
@@ -348,12 +348,12 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
         </nav>
 
         {/* Zone 3: Minimal Utility & Cart Icons */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" ref={searchPanelRef}>
+        <div className="flex items-center gap-0.5 sm:gap-2 shrink-0" ref={searchPanelRef}>
           {/* Search Trigger */}
           <button
             type="button"
             onClick={() => setIsSearchOpen(!isSearchOpen)}
-            className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+            className={`p-1.5 sm:p-2 rounded-full transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer ${
               isSearchOpen || searchTerm
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
@@ -361,7 +361,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             title="جستجو در محصولات"
             aria-label="جستجو در محصولات"
           >
-            <Search className="w-[19px] h-[19px]" strokeWidth={1.75} />
+            <Search className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} />
           </button>
 
           {/* Compare Trigger (when items selected) */}
@@ -369,18 +369,18 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             <button
               type="button"
               onClick={onOpenCompare}
-              className="relative p-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+              className="relative p-1.5 sm:p-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer"
               title="مقایسه محصول‌ها"
               aria-label="مقایسه محصول‌ها"
             >
-              <Scale className="w-[19px] h-[19px]" strokeWidth={1.75} />
+              <Scale className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} />
               <span className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {compareCount}
               </span>
             </button>
           )}
 
-          {/* Direct 1-Click Forest Day / Night Switcher (Icon-Only Sun & Moon) */}
+          {/* Direct 1-Click Forest Day / Night Switcher (compact single icon <sm, dual pill sm+) */}
           <button
             type="button"
             onClick={handleToggleForestTheme}
@@ -391,21 +391,21 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
           >
             <span
               aria-hidden="true"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
+              className={`w-7 h-7 rounded-full items-center justify-center transition-all ${
                 !isDarkTheme(currentTheme)
-                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-xs'
-                  : 'text-[var(--text-muted)] group-hover:text-[var(--text-main)]'
-              }`}
+                  ? 'hidden sm:flex bg-[var(--accent-primary)] text-[#F7F3EA] shadow-xs'
+                  : 'flex sm:flex text-[var(--text-muted)] group-hover:text-[var(--text-main)]'
+              } ${isDarkTheme(currentTheme) ? 'flex' : ''}`}
             >
               <Sun className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
             </span>
             <span
               aria-hidden="true"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
+              className={`w-7 h-7 rounded-full items-center justify-center transition-all ${
                 isDarkTheme(currentTheme)
-                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-xs'
-                  : 'text-[var(--text-muted)] group-hover:text-[var(--text-main)]'
-              }`}
+                  ? 'hidden sm:flex bg-[var(--accent-primary)] text-[#F7F3EA] shadow-xs'
+                  : 'flex sm:flex text-[var(--text-muted)] group-hover:text-[var(--text-main)]'
+              } ${!isDarkTheme(currentTheme) ? 'flex' : ''}`}
             >
               <Moon className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
             </span>
@@ -419,13 +419,13 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
               aria-expanded={showA11yMenu}
               aria-label="تنظیمات دسترس‌پذیری ویژه نابینایان و کم‌بینایان (کلید میانبر Alt+A)"
               title="دسترس‌پذیری و خوانش صوتی (Alt+A)"
-              className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+              className={`p-1.5 sm:p-2 rounded-full transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer ${
                 a11yPrefs.highContrast || a11yPrefs.largeText || a11yPrefs.voiceReadout
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-active)]'
                   : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
               }`}
             >
-              <A11yBlindIcon className="w-[19px] h-[19px]" strokeWidth={1.75} />
+              <A11yBlindIcon className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} />
             </button>
 
             {showA11yMenu && (
@@ -586,11 +586,11 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             <button
               type="button"
               onClick={() => setShowUserDropdown(!showUserDropdown)}
-              className="p-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center cursor-pointer"
               title="حساب کاربری"
               aria-label="حساب کاربری"
             >
-              <User className="w-[19px] h-[19px]" strokeWidth={1.75} />
+              <User className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} />
             </button>
 
             {showUserDropdown && (
@@ -623,11 +623,11 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCart}
-            className="relative p-2 sm:px-3 sm:py-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[40px] min-w-[40px] flex items-center gap-2 cursor-pointer"
+            className="relative p-1.5 sm:px-3 sm:py-2 rounded-full text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer"
             title={cartCount > 0 ? `سبد خرید (${formatCurrency(cartTotal, currency)})` : 'سبد خرید'}
             aria-label={cartCount > 0 ? `سبد خرید، ${cartCount} کالا، مجموع ${formatCurrency(cartTotal, currency)}` : 'سبد خرید، خالی'}
           >
-            <ShoppingBag className="w-[19px] h-[19px]" strokeWidth={1.75} aria-hidden="true" />
+            <ShoppingBag className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} aria-hidden="true" />
             {cartCount > 0 && (
               <span className="w-5 h-5 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {cartCount}
@@ -695,6 +695,9 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                 <img
                   src={GORDIYEH_BRAND.logoAsset}
                   alt={GORDIYEH_BRAND.nameFa}
+                  width={32}
+                  height={32}
+                  decoding="async"
                   className="h-8 w-auto object-contain gordiyeh-adaptive-logo"
                 />
                 <span className="text-sm font-bold text-[var(--text-main)]">{storeName}</span>

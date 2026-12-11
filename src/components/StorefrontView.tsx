@@ -72,6 +72,8 @@ import {
   CreditCard,
   Landmark,
   MapPin,
+  ShoppingBag,
+  X,
 } from 'lucide-react';
 import { formatCurrency } from '../utils';
 import {
@@ -108,6 +110,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   // Cart state
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
+  const [cartToast, setCartToast] = useState<{ title: string } | null>(null);
+  const cartToastTimerRef = useRef<number | null>(null);
 
   // Compare state
   const [compareList, setCompareList] = useState<CanonicalProduct[]>([]);
@@ -282,13 +286,32 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       message: 'در حال استعلام و تایید نهایی تراکنش از درگاه بانکی...',
     });
 
+    let paymentVerifyToken: string | undefined;
+    if (orderId) {
+      try {
+        paymentVerifyToken = sessionStorage.getItem(`gordiyeh_pay_verify_${orderId}`) || undefined;
+      } catch {}
+    }
+
     fetch('/api/v1/payment/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ authority, status, success, orderId, txId }),
+      body: JSON.stringify({
+        authority,
+        status,
+        success,
+        orderId,
+        txId,
+        ...(paymentVerifyToken ? { paymentVerifyToken } : {}),
+      }),
     })
       .then((res) => res.json().catch(() => ({})))
       .then((data) => {
+        if (orderId) {
+          try {
+            sessionStorage.removeItem(`gordiyeh_pay_verify_${orderId}`);
+          } catch {}
+        }
         const targetId = data?.orderNumber || data?.orderId || orderId;
         const isPaid = Boolean(data?.success === true && data?.orderStatus === 'PAID');
         const nextStatus = data?.orderStatus || (isPaid ? 'PAID' : 'CANCELLED');
@@ -656,6 +679,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       }
     });
     announceForScreenReader(`محصول ${product.title} به سبد خرید اضافه شد.`);
+    setCartToast({ title: product.title });
+    if (cartToastTimerRef.current) {
+      window.clearTimeout(cartToastTimerRef.current);
+    }
+    cartToastTimerRef.current = window.setTimeout(() => {
+      setCartToast(null);
+    }, 4000);
   };
 
   const handleUpdateCartQuantity = (productId: string, delta: number, selectedColor?: string) => {
@@ -1570,7 +1600,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <img
                       src={card.image}
                       alt={card.alt}
+                      width={600}
+                      height={400}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
                     />
@@ -1685,7 +1718,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <img
                         src={cat.image}
                         alt={cat.name}
+                        width={640}
+                        height={420}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
                       />
@@ -1809,7 +1845,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <img
                         src={tile.image}
                         alt={tile.title}
+                        width={540}
+                        height={360}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
                       />
@@ -2339,6 +2378,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <img
                   src={GORDIYEH_BRAND.logoAsset}
                   alt={GORDIYEH_BRAND.nameFa}
+                  width={80}
+                  height={80}
+                  loading="lazy"
+                  decoding="async"
                   className="h-16 sm:h-20 max-w-full w-auto object-contain gordiyeh-footer-logo shrink-0"
                 />
                 <div className="flex flex-col items-center text-center leading-none pb-1">
@@ -2839,6 +2882,46 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <span>دیدن نتیجه‌ها ({filteredProducts.length} محصول)</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cart Confirmation Toast */}
+      {cartToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:w-[360px] z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)] shadow-2xl p-3.5 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-2"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-main)]">به سبد خرید اضافه شد</div>
+              <div className="text-[11px] text-[var(--text-secondary)] truncate">{cartToast.title}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCartToast(null);
+                setIsCartOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>مشاهده سبد خرید</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCartToast(null)}
+              aria-label="بستن پیام سبد خرید"
+              className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-card)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}

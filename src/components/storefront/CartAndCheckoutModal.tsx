@@ -31,6 +31,7 @@ import {
   getCachedCustomerAccount,
   getSavedSupportPhone,
   identifyCustomerAccount,
+  setGuestPhoneToken,
   setSavedSupportPhone,
   toPersianDigits,
   updateCustomerProfile,
@@ -272,6 +273,16 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
       const persistedOrder = orderResp.order;
       const persistedId = persistedOrder.id || persistedOrder.orderNumber;
+      const orderNumKey = persistedOrder.orderNumber || persistedId;
+
+      if (typeof orderResp.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
+        setGuestPhoneToken(cleanPhone, orderResp.guestToken);
+      }
+      if (typeof orderResp.paymentVerifyToken === 'string' && orderNumKey) {
+        try {
+          sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, orderResp.paymentVerifyToken);
+        } catch {}
+      }
 
       const payRes = await fetch('/api/v1/payment/initiate', {
         method: 'POST',
@@ -286,6 +297,16 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       if (!payRes.ok || !payData?.session) {
         setCheckoutError(payData?.error || 'ایجاد نشست پرداخت ناموفق بود. لطفاً مجدداً اقدام کنید.');
         return;
+      }
+
+      if (typeof payData.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
+        setGuestPhoneToken(cleanPhone, payData.guestToken);
+      }
+      const verifyTok = payData.paymentVerifyToken || payData.session?.paymentVerifyToken;
+      if (typeof verifyTok === 'string' && orderNumKey) {
+        try {
+          sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, verifyTok);
+        } catch {}
       }
 
       const isLiveGateway = Boolean(payData.session.liveGateway && payData.session.gatewayUrl);

@@ -1,6 +1,7 @@
 node_modules/
 build/
 dist/
+dist-server/
 coverage/
 .DS_Store
 *.log
@@ -11,5 +12,6 @@ data/.keys/
 data/uploads/
 data/test/
 public/uploads/
+public/assets/aistudio/
 test_*.db*
 *.tmp

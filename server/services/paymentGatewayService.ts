@@ -237,6 +237,7 @@ export async function verifyLiveGatewayPayment(params: {
   orderNumber: string;
 }): Promise<{
   verified: boolean;
+  terminalFailure?: boolean;
   provider: PaymentProviderType;
   refId?: string;
   cardPan?: string;
@@ -250,12 +251,12 @@ export async function verifyLiveGatewayPayment(params: {
     : cfg.provider;
 
   if (!cfg.enabled || !cfg.merchantId || provider === "sandbox") {
-    return { verified: false, provider, error: "GATEWAY_SANDBOX_OR_UNCONFIGURED" };
+    return { verified: false, terminalFailure: false, provider, error: "GATEWAY_SANDBOX_OR_UNCONFIGURED" };
   }
 
   const authority = String(params.authority || "").trim();
   if (!authority) {
-    return { verified: false, provider, error: "کد مرجع تراکنش (Authority) از درگاه ارسال نشده است." };
+    return { verified: false, terminalFailure: true, provider, error: "کد مرجع تراکنش (Authority) از درگاه ارسال نشده است." };
   }
 
   const amountRials = Math.max(10000, Math.round(params.amountToman * 10));
@@ -280,14 +281,17 @@ export async function verifyLiveGatewayPayment(params: {
       if (res.ok && (code === 100 || code === 101)) {
         return {
           verified: true,
+          terminalFailure: false,
           provider: "zarinpal",
           refId: String(json?.data?.ref_id || authority),
           cardPan: json?.data?.card_pan,
           code,
         };
       }
+      const isTransientHttp = res.status >= 500 || res.status === 429;
       return {
         verified: false,
+        terminalFailure: !isTransientHttp && (Boolean(json?.errors) || code !== 0),
         provider: "zarinpal",
         code,
         error: json?.errors?.message || "تراکنش توسط زرین‌پال تایید نشد.",
@@ -310,14 +314,17 @@ export async function verifyLiveGatewayPayment(params: {
       if (res.ok && (result === 100 || result === 201) && (returnedAmount === 0 || returnedAmount === amountRials)) {
         return {
           verified: true,
+          terminalFailure: false,
           provider: "zibal",
           refId: String(json?.refNumber || authority),
           cardPan: json?.cardNumber,
           code: result,
         };
       }
+      const isTransientHttp = res.status >= 500 || res.status === 429;
       return {
         verified: false,
+        terminalFailure: !isTransientHttp && result !== 0,
         provider: "zibal",
         code: result,
         error: json?.message || "تراکنش توسط زیبال تایید نشد.",
@@ -342,26 +349,31 @@ export async function verifyLiveGatewayPayment(params: {
       if (res.ok && (status === 100 || status === 101 || status === 200)) {
         return {
           verified: true,
+          terminalFailure: false,
           provider: "idpay",
           refId: String(json?.track_id || json?.payment?.track_id || authority),
           cardPan: json?.payment?.card_no,
           code: status,
         };
       }
+      const isTransientHttp = res.status >= 500 || res.status === 429;
       return {
         verified: false,
+        terminalFailure: !isTransientHttp && (status !== 0 || Boolean(json?.error_code)),
         provider: "idpay",
         code: status,
         error: json?.error_message || "تراکنش توسط آیدی‌پی تایید نشد.",
       };
     }
 
-    return { verified: false, provider, error: "GATEWAY_UNSUPPORTED" };
+    return { verified: false, terminalFailure: false, provider, error: "GATEWAY_UNSUPPORTED" };
   } catch (err: any) {
+    console.error("[PaymentGateway] Verify request failed:", err?.message || err);
     return {
       verified: false,
+      terminalFailure: false,
       provider,
-      error: err?.message || "خطای شبکه هنگام تایید تراکنش با درگاه بانکی",
+      error: "خطای موقت در برقراری ارتباط با درگاه بانکی؛ سفارش در حالت انتظار باقی ماند.",
     };
   }
 }

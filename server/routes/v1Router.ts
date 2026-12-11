@@ -52,8 +52,14 @@ import {
 import {
   checkPhoneAccess,
   checkCustomerMemoryAccess,
+  extractPresentedGuestToken,
   isVerifiedCustomerAuthorized,
+  setGuestSessionCookie,
   signCustomerToken,
+  signGuestPhoneToken,
+  signPaymentVerifyToken,
+  verifyGuestPhoneToken,
+  verifyPaymentVerifyToken,
 } from "../security/customerAuth";
 import { checkDbConnection } from "../db/cmsDb";
 import { getSiteUrl } from "../seoEngine";
@@ -334,8 +340,8 @@ function sanitizeOrderForPublic(order: any, isOwnerVerified: boolean): any {
       }))
     : [];
 
-  const baseOrder = {
-    id: order.id,
+  const baseOrder: Record<string, any> = {
+    ...(isOwnerVerified ? { id: order.id } : {}),
     orderNumber: order.orderNumber,
     trackingCode: order.trackingCode,
     trackingNumber: order.trackingNumber || order.trackingCode,
@@ -1432,6 +1438,13 @@ v1Router.post("/orders", async (req, res) => {
         // Never fail checkout response on alert broadcast error
       }
 
+      const normOrderPhone = normalizeSupportPhone(orderData.phone);
+      const guestToken = normOrderPhone ? signGuestPhoneToken(normOrderPhone) : undefined;
+      if (guestToken && !isAdminRequest(req)) {
+        setGuestSessionCookie(res, guestToken, req);
+      }
+      const paymentVerifyToken = signPaymentVerifyToken(orderData.orderNumber, normOrderPhone || orderData.phone);
+
       const responseOrder = isAdminRequest(req)
         ? orderData
         : (() => {
@@ -1445,6 +1458,8 @@ v1Router.post("/orders", async (req, res) => {
       return res.status(201).json({
         success: true,
         order: responseOrder,
+        paymentVerifyToken,
+        ...(guestToken ? { guestToken } : {}),
         message: isHighRisk
           ? "سفارش ثبت شد و به دلیل مبلغ بالا جهت بررسی امنیتی به صف تأیید ناظر ارسال شد."
           : "سفارش با موفقیت ثبت شد و در انتظار پرداخت یا تایید درگاه بانکی قرار دارد.",
@@ -1452,9 +1467,9 @@ v1Router.post("/orders", async (req, res) => {
   } catch (err: any) {
     console.error("Order creation error:", err);
     const isStockError = err?.name === "InsufficientStockError" || err?.statusCode === 409;
-    return res.status(isStockError ? 409 : 500).json({ 
-      error: err?.message || "خطا در پردازش سفارش",
-      code: isStockError ? "INSUFFICIENT_STOCK" : "ORDER_CREATION_FAILED"
+    return res.status(isStockError ? 409 : 500).json({
+      error: isStockError ? err?.message || "موجودی کالا برای ثبت سفارش کافی نیست." : "خطا در پردازش سفارش",
+      code: isStockError ? "INSUFFICIENT_STOCK" : "ORDER_CREATION_FAILED",
     });
   }
 });
@@ -1509,10 +1524,21 @@ v1Router.post("/payment/initiate", async (req, res) => {
       paymentStateMachine.attachProviderRef(session.transactionId, liveResult.authority, liveResult.provider);
     }
 
+    const existingOrder = CommerceDB.lookupOrder(session.orderId);
+    const orderPhone = normalizeSupportPhone(existingOrder?.phone || (typeof phone === "string" ? phone : "")) || "";
+    const guestToken = orderPhone ? signGuestPhoneToken(orderPhone) : undefined;
+    if (guestToken && !isAdminRequest(req)) {
+      setGuestSessionCookie(res, guestToken, req);
+    }
+    const paymentVerifyToken = signPaymentVerifyToken(existingOrder?.orderNumber || session.orderId, orderPhone);
+
     res.json({
       success: true,
+      paymentVerifyToken,
+      ...(guestToken ? { guestToken } : {}),
       session: {
         ...session,
+        paymentVerifyToken,
         provider: liveResult.provider || gatewayStatus.provider,
         liveGateway: Boolean(liveResult.ok && liveResult.gatewayUrl),
         gatewayUrl: liveResult.ok && liveResult.gatewayUrl ? liveResult.gatewayUrl : session.gatewayUrl,
@@ -1524,8 +1550,13 @@ v1Router.post("/payment/initiate", async (req, res) => {
       },
     });
   } catch (err: any) {
+    console.error("Payment initiation error:", err?.message || err);
     const status = Number(err?.statusCode) || 400;
-    res.status(status).json({ error: err?.message || "Payment initiation failed", code: err?.code });
+    const isExpectedClientErr = status >= 400 && status < 500;
+    res.status(status).json({
+      error: isExpectedClientErr ? err?.message || "خطا در شروع نشست پرداخت" : "خطا در راه‌اندازی درگاه پرداخت",
+      code: err?.code,
+    });
   }
 });
 
@@ -1537,6 +1568,9 @@ v1Router.post("/payment/verify", async (req, res) => {
     const zibalSuccess = body.success !== undefined ? String(body.success) : undefined;
     const orderIdRaw = typeof body.orderId === "string" ? body.orderId.trim() : undefined;
     const txIdRaw = typeof body.txId === "string" ? body.txId.trim() : undefined;
+    const presentedPayVerifyToken = String(
+      body.paymentVerifyToken || req.headers["x-payment-verify-token"] || ""
+    ).trim();
 
     const pending = paymentStateMachine.lookupPendingTransaction({
       orderId: orderIdRaw,
@@ -1560,6 +1594,14 @@ v1Router.post("/payment/verify", async (req, res) => {
       });
     }
 
+    const ord = CommerceDB.lookupOrder(pending.orderNumber);
+    const orderPhone = normalizeSupportPhone(ord?.phone) || "";
+    const isVerifyOwnerAuthorized =
+      isAdminRequest(req) ||
+      Boolean(orderPhone && isVerifiedCustomerAuthorized(req, orderPhone)) ||
+      Boolean(orderPhone && verifyGuestPhoneToken(extractPresentedGuestToken(req), orderPhone).valid) ||
+      verifyPaymentVerifyToken(presentedPayVerifyToken, pending.orderNumber, orderPhone);
+
     const explicitlyCancelled =
       (statusParam && statusParam.toUpperCase() === "NOK") ||
       zibalSuccess === "0" ||
@@ -1568,7 +1610,56 @@ v1Router.post("/payment/verify", async (req, res) => {
     const authority = authorityRaw || pending.authority;
     const idempotencyKey = `live_${pending.provider}_${authority || pending.transaction?.id || Date.now()}`;
 
+    const gatewayStatus = getPaymentGatewayPublicStatus();
+    const isLiveGatewaySession = gatewayStatus.liveGatewayReady && pending.provider !== "sandbox";
+
     if (explicitlyCancelled) {
+      if (isLiveGatewaySession && authority) {
+        const verifyRes = await verifyLiveGatewayPayment({
+          provider: pending.provider,
+          authority,
+          amountToman: pending.amount,
+          orderNumber: pending.orderId,
+        });
+
+        if (verifyRes.verified) {
+          const finalRef = verifyRes.refId || authority;
+          const paidResult = paymentStateMachine.processCallback({
+            orderId: pending.orderId,
+            idempotencyKey,
+            status: "SUCCESS",
+            providerRef: finalRef,
+            amount: pending.amount,
+            provider: verifyRes.provider || pending.provider,
+          });
+          return res.json({
+            success: true,
+            orderId: pending.orderId,
+            orderNumber: pending.orderNumber,
+            orderStatus: paidResult.orderStatus,
+            refId: finalRef,
+            cardPan: verifyRes.cardPan,
+            amount: pending.amount,
+          });
+        }
+
+        if (!verifyRes.terminalFailure) {
+          return res.status(502).json({
+            success: false,
+            orderId: pending.orderId,
+            orderNumber: pending.orderNumber,
+            orderStatus: pending.orderStatus,
+            error: verifyRes.error || "عدم امکان استعلام وضعیت لغو از درگاه؛ سفارش در حالت انتظار باقی ماند.",
+          });
+        }
+      } else if (!isVerifyOwnerAuthorized) {
+        return res.status(401).json({
+          success: false,
+          code: "PAYMENT_CANCEL_AUTH_REQUIRED",
+          error: "برای لغو تراکنش و آزادسازی موجودی، تایید مالک سفارش یا توکن معتبر نشست پرداخت الزامی است.",
+        });
+      }
+
       const failResult = paymentStateMachine.processCallback({
         orderId: pending.orderId,
         idempotencyKey,
@@ -1599,6 +1690,15 @@ v1Router.post("/payment/verify", async (req, res) => {
     });
 
     if (!verifyRes.verified) {
+      if (!verifyRes.terminalFailure) {
+        return res.status(502).json({
+          success: false,
+          orderId: pending.orderId,
+          orderNumber: pending.orderNumber,
+          orderStatus: pending.orderStatus,
+          error: verifyRes.error || "خطای موقت در استعلام درگاه بانکی؛ سفارش در حالت انتظار باقی ماند.",
+        });
+      }
       const failResult = paymentStateMachine.processCallback({
         orderId: pending.orderId,
         idempotencyKey: `${idempotencyKey}_fail`,
@@ -1638,9 +1738,10 @@ v1Router.post("/payment/verify", async (req, res) => {
   } catch (err: any) {
     console.error("Live payment verify error:", err);
     const status = Number(err?.statusCode) || 500;
+    const isClientErr = status >= 400 && status < 500;
     return res.status(status).json({
       success: false,
-      error: err?.message || "خطا در تایید نهایی پرداخت",
+      error: isClientErr ? err?.message || "درخواست استعلام پرداخت نامعتبر است" : "خطا در تایید نهایی پرداخت",
       code: err?.code,
     });
   }
@@ -1692,7 +1793,11 @@ v1Router.post("/payment/callback", (req, res) => {
   } catch (err: any) {
     console.error("Payment callback error:", err);
     const status = Number(err?.statusCode) || 400;
-    res.status(status).json({ error: err?.message || "Payment callback processing error", code: err?.code });
+    const isClientErr = status >= 400 && status < 500;
+    res.status(status).json({
+      error: isClientErr ? err?.message || "خطا در پردازش بازگشت پرداخت" : "خطای داخلی در پردازش پرداخت",
+      code: err?.code,
+    });
   }
 });
 
@@ -1713,8 +1818,13 @@ v1Router.post("/payment/refund", (req, res) => {
 
     res.json({ success: true, ...result });
   } catch (err: any) {
+    console.error("Refund error:", err);
     const status = Number(err?.statusCode) || 400;
-    res.status(status).json({ error: err?.message || "Refund processing failed", code: err?.code });
+    const isClientErr = status >= 400 && status < 500;
+    res.status(status).json({
+      error: isClientErr ? err?.message || "Refund request invalid" : "Refund processing failed",
+      code: err?.code,
+    });
   }
 });
 
@@ -2064,7 +2174,7 @@ v1Router.post("/integrations/woocommerce/sync", async (req, res) => {
     });
   } catch (err: any) {
     console.error("WooCommerce sync error:", err);
-    res.status(500).json({ error: "خطا در همگام‌سازی با ووکامرس", details: err?.message });
+    res.status(500).json({ error: "خطا در همگام‌سازی با ووکامرس" });
   }
 });
 
@@ -2149,9 +2259,8 @@ v1Router.post("/social/webhook-publish", async (req, res) => {
     });
   } catch (err: any) {
     console.error("Webhook publish error:", err);
-    return res.status(500).json({ 
-      error: "ارسال به وب‌هوک با خطا مواجه شد.", 
-      details: err?.message 
+    return res.status(500).json({
+      error: "ارسال به وب‌هوک با خطا مواجه شد.",
     });
   }
 });
@@ -2279,7 +2388,7 @@ v1Router.get(["/integrations/torob/feed", "/torob/feed", "/torob/products"], asy
     });
   } catch (err: any) {
     console.error("Torob feed error:", err);
-    res.status(500).json({ error: "Failed to generate Torob feed", details: err?.message });
+    res.status(500).json({ error: "Failed to generate Torob feed" });
   }
 });
 
@@ -2321,7 +2430,8 @@ v1Router.get("/integrations/torob/status", async (req, res) => {
       ],
     });
   } catch (err: any) {
-    res.status(500).json({ error: "Failed to fetch Torob status", details: err?.message });
+    console.error("Torob status error:", err);
+    res.status(500).json({ error: "Failed to fetch Torob status" });
   }
 });
 
@@ -2381,7 +2491,7 @@ v1Router.get(["/integrations/emalls/feed", "/emalls/feed", "/emalls/products"], 
     });
   } catch (err: any) {
     console.error("Emalls feed error:", err);
-    res.status(500).json({ error: "Failed to generate Emalls feed", details: err?.message });
+    res.status(500).json({ error: "Failed to generate Emalls feed" });
   }
 });
 
@@ -2420,7 +2530,8 @@ v1Router.get("/integrations/emalls/status", async (req, res) => {
       ],
     });
   } catch (err: any) {
-    res.status(500).json({ error: "Failed to fetch Emalls status", details: err?.message });
+    console.error("Emalls status error:", err);
+    res.status(500).json({ error: "Failed to fetch Emalls status" });
   }
 });
 
@@ -2477,7 +2588,8 @@ v1Router.post("/social/publish", async (req, res) => {
       results,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: "خطا در انتشار خودکار پست", details: err?.message });
+    console.error("Social publish error:", err);
+    return res.status(500).json({ error: "خطا در انتشار خودکار پست" });
   }
 });
 
@@ -2596,7 +2708,8 @@ v1Router.get("/integrations/digikala/variants", async (req, res) => {
     }
     return res.json({ success: true, data: result.data });
   } catch (err: any) {
-    return res.status(500).json({ error: "خطا در دریافت تنوع‌های دیجی‌کالا", details: err?.message });
+    console.error("Digikala variants error:", err);
+    return res.status(500).json({ error: "خطا در دریافت تنوع‌های دیجی‌کالا" });
   }
 });
 
@@ -2614,7 +2727,8 @@ v1Router.post("/integrations/digikala/sync-inventory", async (req, res) => {
       results: syncRes.results,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: "خطا در همگام‌سازی موجودی و قیمت دیجی‌کالا", details: err?.message });
+    console.error("Digikala sync-inventory error:", err);
+    return res.status(500).json({ error: "خطا در همگام‌سازی موجودی و قیمت دیجی‌کالا" });
   }
 });
 
@@ -2623,11 +2737,12 @@ v1Router.post("/integrations/digikala/sync-orders", async (req, res) => {
     const page = parseInt(String(req.body?.page || req.query.page || "1"), 10) || 1;
     const result = await fetchDigikalaOrders(page);
     if (!result.ok) {
-      return res.status(result.status || 400).json({ error: result.error, details: result.data });
+      return res.status(result.status || 400).json({ error: result.error });
     }
     return res.json({ success: true, orders: result.data?.data?.items || result.data?.items || result.data });
   } catch (err: any) {
-    return res.status(500).json({ error: "خطا در دریافت سفارش‌های دیجی‌کالا", details: err?.message });
+    console.error("Digikala sync-orders error:", err);
+    return res.status(500).json({ error: "خطا در دریافت سفارش‌های دیجی‌کالا" });
   }
 });
 
@@ -2814,7 +2929,7 @@ Structure with clear headings, bullet points, and specific numbers.`;
     });
   } catch (err: any) {
     console.error("Ask Commerce error:", err);
-    return res.status(500).json({ error: "Failed to process query", details: err?.message });
+    return res.status(500).json({ error: "Failed to process query" });
   }
 });
 
@@ -2912,7 +3027,7 @@ v1Router.post("/content/generate", async (req, res) => {
     });
   } catch (err: any) {
     console.error("Content generation error:", err);
-    return res.status(500).json({ error: "خطا در تولید هوشمند محتوا", details: err?.message });
+    return res.status(500).json({ error: "خطا در تولید هوشمند محتوا" });
   }
 });
 
@@ -3232,16 +3347,25 @@ v1Router.post("/customer/account/identify", (req, res) => {
       return res.status(400).json({ error: "شماره موبایل معتبر (مانند 09123456789) الزامی است." });
     }
     const result = CommerceDB.identifyOrCreateCustomerAccount(phone);
-    const isAuthorized = isVerifiedCustomerAuthorized(req, phone) || isAdminRequest(req);
+    const isAuthorized =
+      isVerifiedCustomerAuthorized(req, phone) ||
+      isAdminRequest(req) ||
+      (!result.account.isVerified && verifyGuestPhoneToken(extractPresentedGuestToken(req), phone).valid);
+
     if (!isAuthorized) {
+      const freshGuestToken = result.isNew && !result.account.isVerified ? signGuestPhoneToken(phone) : undefined;
+      if (freshGuestToken) {
+        setGuestSessionCookie(res, freshGuestToken, req);
+      }
       return res.json({
         success: true,
         isNew: result.isNew,
         requiresOtpReauth: Boolean(result.account.isVerified),
+        ...(freshGuestToken ? { guestToken: freshGuestToken } : {}),
         account: {
           username: result.account.username,
           phone: result.account.phone,
-          preferredName: result.account.preferredName || "",
+          preferredName: result.isNew ? result.account.preferredName || "" : "",
           accountType: result.account.accountType,
           isVerified: Boolean(result.account.isVerified),
           requiresOtpReauth: Boolean(result.account.isVerified),
@@ -3796,7 +3920,10 @@ v1Router.post("/support/chat", async (req, res) => {
       });
     }
 
-    const savedAccount = normalizedPhone ? CommerceDB.getCustomerAccountByPhone(normalizedPhone) : null;
+    const savedAccount =
+      normalizedPhone && (isAdminRequest(req) || checkPhoneAccess(req, normalizedPhone).allowed)
+        ? CommerceDB.getCustomerAccountByPhone(normalizedPhone)
+        : null;
     const rawCandidateName = String(preferredName || savedAccount?.preferredName || "").trim();
     const safeNameCheck = rawCandidateName ? validateSafePreferredName(rawCandidateName) : null;
     const customerPreferredName = safeNameCheck?.ok ? safeNameCheck.cleaned : "";
@@ -4048,7 +4175,6 @@ ${JSON.stringify(catalogContext)}`;
     return res.status(status >= 400 && status < 600 ? status : 502).json({
       error: "ارتباط با سرویس هوش مصنوعی پشتیبانی موقتاً برقرار نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید.",
       code: "GEMINI_API_ERROR",
-      details: err?.message,
     });
   }
 });
@@ -6006,7 +6132,8 @@ v1Router.post("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
     });
     return res.status(201).json({ success: true, user: created });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "خطا در ایجاد حساب همکار." });
+    console.error("Staff creation error:", err);
+    return res.status(500).json({ error: "خطا در ایجاد حساب همکار." });
   }
 });
 
@@ -6049,7 +6176,8 @@ v1Router.patch("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
     });
     return res.json({ success: true, user: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "خطا در به‌روزرسانی کاربر تحریریه." });
+    console.error("Staff update error:", err);
+    return res.status(500).json({ error: "خطا در به‌روزرسانی کاربر تحریریه." });
   }
 });
 

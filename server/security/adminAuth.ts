@@ -113,10 +113,11 @@ function resolveAdminSecret(): string {
     return raw;
   }
   if (isProduction()) {
-    console.warn("[Security] ADMIN_SECRET_KEY is not set in production. Generating an ephemeral 256-bit random signing key; set ADMIN_SECRET_KEY in environment secrets for persistence across revisions.");
-  } else {
-    console.warn("[Security] ADMIN_SECRET_KEY is not set. Using an ephemeral 256-bit random signing key for this process.");
+    throw new Error(
+      "[Security] FATAL: ADMIN_SECRET_KEY is required in NODE_ENV=production (minimum 24 characters)."
+    );
   }
+  console.warn("[Security] ADMIN_SECRET_KEY is not set. Using an ephemeral 256-bit random signing key for this process.");
   return crypto.randomBytes(32).toString("hex");
 }
 
@@ -148,7 +149,9 @@ function validateProductionPaymentSecret(): void {
     return;
   }
   if (isProduction()) {
-    console.warn("[Security] PAYMENT_GATEWAY_SECRET is not set; signed payment webhooks remain disabled until configured.");
+    throw new Error(
+      "[Security] FATAL: PAYMENT_GATEWAY_SECRET is required in NODE_ENV=production (minimum 24 characters)."
+    );
   }
 }
 
@@ -158,6 +161,11 @@ export function initAdminAuth(): void {
   adminSecret = resolveAdminSecret();
   adminPassword = resolveEnvAdminPassword();
   validateProductionPaymentSecret();
+  if (isProduction() && !adminPassword) {
+    throw new Error(
+      "[Security] FATAL: ADMIN_PASSWORD is required in NODE_ENV=production (minimum 12 characters)."
+    );
+  }
   if (!adminPassword && !getClaimedAdminRecord()) {
     console.warn("[Security] ADMIN_PASSWORD is not set and no admin password has been claimed yet. Visit /admin to claim the initial password or set ADMIN_PASSWORD in environment.");
   }
@@ -562,6 +570,10 @@ const FIRST_RUN_CLAIM_HTML = `<!doctype html>
 export function handleBootstrapClaim(req: Request, res: Response): void {
   ensureInit();
   res.setHeader("Cache-Control", "no-store");
+  if (isProduction()) {
+    res.status(403).json({ error: "Bootstrap claim is disabled in production; configure ADMIN_PASSWORD in environment." });
+    return;
+  }
   if (adminPassword) {
     res.status(409).json({ error: "ADMIN_PASSWORD is already configured." });
     return;
@@ -599,8 +611,8 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
   res.setHeader("Cache-Control", "no-store");
   if (isAdminRequest(req)) return next();
 
-  // First-run claim UI when no env ADMIN_PASSWORD and no claimed DB hash exist yet
-  if (!adminPassword && !getClaimedAdminRecord()) {
+  // First-run claim UI allowed only outside production when no env ADMIN_PASSWORD and no claimed DB hash exist yet
+  if (!isProduction() && !adminPassword && !getClaimedAdminRecord()) {
     res.status(200).type("text/html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
     return;
   }

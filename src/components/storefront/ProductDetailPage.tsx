@@ -23,7 +23,6 @@ import {
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { numberToPersianWords, speakPersianText } from '../../utils/accessibility';
-import { exportProductToPdf } from '../../utils/pdfExport';
 import { ProductVideoIntelligence } from './ProductVideoIntelligence';
 import { YouTubeStylePlayer, extractIframeSrc, resolveUniversalVideoEmbed } from './YouTubeStylePlayer';
 import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
@@ -195,7 +194,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   };
 
   const content = (
-    <div className={`space-y-6 text-[var(--text-main)] font-sans text-right pb-32 lg:pb-10 ${isPage ? 'max-w-7xl mx-auto px-4 sm:px-6 pt-6' : 'p-4 sm:p-8'}`}>
+    <div className={`space-y-6 text-[var(--text-main)] font-sans text-right pb-36 lg:pb-10 ${isPage ? 'max-w-7xl mx-auto px-4 sm:px-6 pt-6' : 'p-4 sm:p-8'}`}>
       
       {/* Breadcrumbs Navigation */}
       <nav className="flex items-center justify-between text-xs text-[var(--text-muted)] pb-3 border-b border-[var(--border-color)]">
@@ -265,6 +264,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   if (pdfExporting) return;
                   setPdfExporting(true);
                   try {
+                    const { exportProductToPdf } = await import('../../utils/pdfExport');
                     await exportProductToPdf(product);
                   } finally {
                     setPdfExporting(false);
@@ -1173,8 +1173,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         </section>
       )}
 
-      {/* Sticky Mobile Buy Bar */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 p-3.5 bg-[var(--bg-surface)]/95 border-t border-[var(--border-color)] backdrop-blur-md flex items-center justify-between gap-3 z-50">
+      {/* Sticky Mobile Buy Bar (positioned cleanly above StorefrontHeader's md:hidden bottom nav) */}
+      <div className={`lg:hidden fixed ${isPage ? 'bottom-[58px] md:bottom-0' : 'bottom-0'} left-0 right-0 p-3.5 bg-[var(--bg-surface)]/95 border-t border-[var(--border-color)] backdrop-blur-md flex items-center justify-between gap-3 z-30 shadow-lg`}>
         <div>
           <div className="text-[11px] text-[var(--text-muted)]">قیمت:</div>
           <div className="text-[15px] font-bold text-[var(--text-main)] tabular-nums">

@@ -800,11 +800,12 @@ export const CommerceDB = {
 
   // Orders
   getOrders(): any[] {
-    const rows = db.prepare("SELECT data FROM orders ORDER BY createdAt DESC").all() as { data: string }[];
+    const rows = db.prepare("SELECT data, status FROM orders ORDER BY createdAt DESC").all() as { data: string; status: string }[];
     return rows
       .map(r => {
         try {
-          return CryptoVault.decryptJson(r.data);
+          const parsed = CryptoVault.decryptJson<any>(r.data);
+          return parsed ? { ...parsed, status: r.status || parsed.status } : null;
         } catch {
           return null;
         }
@@ -818,13 +819,14 @@ export const CommerceDB = {
     const phoneBlind = CryptoVault.blindIndex(clean);
 
     const row = db.prepare(`
-      SELECT data FROM orders
+      SELECT data, status FROM orders
       WHERE orderNumber = ? OR id = ? OR phone_blind_index = ?
       LIMIT 1
-    `).get(clean, clean, phoneBlind) as { data: string } | undefined;
+    `).get(clean, clean, phoneBlind) as { data: string; status: string } | undefined;
     if (row) {
       try {
-        return CryptoVault.decryptJson(row.data);
+        const parsed = CryptoVault.decryptJson<any>(row.data);
+        return parsed ? { ...parsed, status: row.status || parsed.status } : null;
       } catch {
         return null;
       }
@@ -832,11 +834,12 @@ export const CommerceDB = {
 
     const allowSubstring = Boolean(opts?.allowSubstring);
     const cleanUpper = clean.toUpperCase();
-    const allRows = db.prepare("SELECT data FROM orders ORDER BY createdAt DESC LIMIT 100").all() as { data: string }[];
+    const allRows = db.prepare("SELECT data, status FROM orders ORDER BY createdAt DESC LIMIT 100").all() as { data: string; status: string }[];
     for (const r of allRows) {
       try {
-        const o = CryptoVault.decryptJson(r.data);
-        if (!o) continue;
+        const parsed = CryptoVault.decryptJson<any>(r.data);
+        if (!parsed) continue;
+        const o = { ...parsed, status: r.status || parsed.status };
         const exactMatch =
           String(o.orderNumber || "").toUpperCase() === cleanUpper ||
           String(o.trackingCode || "").toUpperCase() === cleanUpper ||
@@ -1571,10 +1574,10 @@ export const CommerceDB = {
   } {
     const defaults = {
       enableNationalId: true,
-      requireNationalId: true,
+      requireNationalId: false,
       enableEmail: true,
       enablePostalCode: true,
-      requirePostalCode: true,
+      requirePostalCode: false,
     };
     const row = db.prepare("SELECT value FROM kv_store WHERE key = 'store_feature_settings'").get() as { value: string } | undefined;
     if (!row) return defaults;
@@ -1684,12 +1687,22 @@ export const CommerceDB = {
       return { isNew: false, account: existing };
     }
 
-    // Check if phone has any previous order to hydrate fullName while keeping preferredName explicit
+    // Check if phone has any previous order or support session so we hydrate fullName and avoid treating returning phones as brand new
     let orderName = "";
+    let hasHistoricalActivity = false;
     try {
       const priorOrder = this.lookupOrder(normalizedPhone);
-      if (priorOrder?.customerName) {
-        orderName = String(priorOrder.customerName).trim().slice(0, 80);
+      if (priorOrder) {
+        hasHistoricalActivity = true;
+        if (priorOrder.customerName) {
+          orderName = String(priorOrder.customerName).trim().slice(0, 80);
+        }
+      }
+      if (!hasHistoricalActivity) {
+        const priorSessions = this.listSupportSessionsByOwner(normalizedPhone);
+        if (priorSessions.length > 0) {
+          hasHistoricalActivity = true;
+        }
       }
     } catch {}
 
@@ -1710,7 +1723,7 @@ export const CommerceDB = {
     `).run(blind, phoneEnc, fullNameEnc, oneYearLaterIso, nowIso, nowIso);
 
     return {
-      isNew: true,
+      isNew: !hasHistoricalActivity,
       account: {
         username: normalizedPhone,
         phone: normalizedPhone,

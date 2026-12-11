@@ -63,19 +63,23 @@ WEBHOOK_ALLOW_LOOPBACK="false"
 
 ## 🧪 Testing & Verification
 
-Commerce OS includes a comprehensive test suite across three core dimensions:
+Commerce OS includes 7 modular automated test suites across security, commerce, SEO, CMS, resilience, integrations, and podcast workflows:
 
 ```bash
-# Run the entire test suite (64 automated tests)
+# Run all 7 automated test suites (run against an isolated dev/test server on port 3000)
 npm run test:all
 
 # Or run individual test suites:
+npm run test:security     # Session auth, fail-closed payment callback/verify, PII stripping
 npm run test:e2e          # E2E catalog, cart, checkout, inventory, and API parity
 npm run test:seo          # SSR hydration, JSON-LD, sitemap, meta headers, robots.txt
-npm run test:hardening    # Security gates: encryption, keys, outbox leases, SSRF, refunds
+npm run test:cms          # Editorial CMS pages, revisions, redirects
+npm run test:hardening    # Encryption, key rotation, outbox leases, SSRF, refunds
+npm run test:integrations # Marketplace feeds and connector validations
+npm run test:podcast      # Podcast studio RBAC, dictionary, budget, RSS validation
 ```
 
-All 64 tests execute in isolated environments with zero modification to production databases.
+All tests execute against isolated `/tmp` databases with zero modification to production data.
 
 ---
 

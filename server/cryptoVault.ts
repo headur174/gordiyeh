@@ -152,16 +152,9 @@ function initKeyStore(): KeyStore {
 
   if (!envKey && keys.size === 0) {
     if (isProduction) {
-      console.warn(
-        "[CryptoVault] DB_ENCRYPTION_KEY is not configured; generating a fresh 256-bit random encryption key. Set a persistent 64-char hex DB_ENCRYPTION_KEY in environment secrets to preserve encrypted records across Cloud Run revisions."
+      throw new Error(
+        "[CryptoVault] FATAL: DB_ENCRYPTION_KEY (or DB_ENCRYPTION_KEYRING) is required in NODE_ENV=production. Generate one with: openssl rand -hex 32"
       );
-      const randomProdKey = crypto.randomBytes(32);
-      keys.set("k_auto", randomProdKey);
-      if (!keys.has("k1")) {
-        keys.set("k1", randomProdKey);
-      }
-      activeKid = "k_auto";
-      persistKeyFile(randomProdKey.toString("hex"));
     } else {
       if (existingDbExists && process.env.NODE_ENV !== "test") {
         console.warn(

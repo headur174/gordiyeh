@@ -341,6 +341,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
             <img
               src="/assets/gordiyeh-logo-emblem.webp?v=7"
               alt="گُردیه"
+              width={48}
+              height={48}
+              decoding="async"
               className={`${
                 compact ? 'h-5' : 'h-6 sm:h-7'
               } w-auto object-contain shrink-0 ${
@@ -400,6 +403,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
                 <img
                   src="/assets/gordiyeh-logo-emblem.webp?v=7"
                   alt="گُردیه"
+                  width={36}
+                  height={36}
+                  decoding="async"
                   className="h-5 w-auto object-contain"
                 />
                 <span>{watermarkText}</span>
@@ -440,6 +446,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
           <img
             src={imageUrl}
             alt={alt}
+            width={800}
+            height={600}
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={onImageError}
             className={`${sizeClass} ${fitClass} ${imageClassName}`}
@@ -460,6 +469,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
         <img
           src={imageUrl}
           alt=""
+          width={800}
+          height={600}
+          decoding="async"
           aria-hidden="true"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-45"
@@ -474,6 +486,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
             <img
               src={imageUrl}
               alt={alt}
+              width={800}
+              height={600}
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={onImageError}
               className={`max-w-full max-h-full object-contain rounded-lg ${imageClassName}`}
@@ -510,6 +525,9 @@ export const GordiyehCoverFrame: React.FC<GordiyehCoverFrameProps> = ({
       <img
         src={imageUrl}
         alt={alt}
+        width={800}
+        height={600}
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={onImageError}
         className={`${sizeClass} ${fitClass} ${imageClassName}`}

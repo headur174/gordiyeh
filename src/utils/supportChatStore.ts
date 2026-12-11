@@ -187,18 +187,36 @@ export function getOrCreateChatUserId(): string {
   return freshToken;
 }
 
-// Keep verified session token strictly in memory (never localStorage/sessionStorage)
+// Keep verified session tokens strictly in memory (never localStorage/sessionStorage)
 let activeSessionToken: string | null = null;
+const guestPhoneTokens = new Map<string, string>();
+
+export function setGuestPhoneToken(rawPhone: string, token?: string | null): void {
+  const phone = normalizeIranianPhone(rawPhone);
+  if (!isValidIranianPhone(phone) || !token || typeof token !== 'string') return;
+  guestPhoneTokens.set(phone, token.trim());
+}
+
 export function getActiveCustomerSessionToken(): string | null {
   return activeSessionToken;
 }
 
-export function getCustomerAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  if (!activeSessionToken) return extra;
-  return {
-    ...extra,
-    Authorization: `Bearer ${activeSessionToken}`,
-  };
+export function getCustomerAuthHeaders(
+  extra: Record<string, string> = {},
+  rawPhone?: string | null
+): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  if (activeSessionToken) {
+    headers.Authorization = `Bearer ${activeSessionToken}`;
+  }
+  const normalized = rawPhone ? normalizeIranianPhone(rawPhone) : getSavedSupportPhone();
+  if (normalized && isValidIranianPhone(normalized)) {
+    const guestTok = guestPhoneTokens.get(normalized);
+    if (guestTok) {
+      headers['x-guest-token'] = guestTok;
+    }
+  }
+  return headers;
 }
 
 export function toPersianDigits(input: string | number): string {
@@ -360,11 +378,14 @@ export async function identifyCustomerAccount(
   try {
     const res = await fetch('/api/v1/customer/account/identify', {
       method: 'POST',
-      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, phone),
       body: JSON.stringify({ phone }),
     });
     if (res.ok) {
       const data = await res.json();
+      if (typeof data?.guestToken === 'string') {
+        setGuestPhoneToken(phone, data.guestToken);
+      }
       if (data?.account) {
         if (data.requiresOtpReauth && cached) {
           const mergedMeta = saveCachedCustomerAccount({
@@ -458,7 +479,7 @@ export async function updateCustomerProfile(
   try {
     const res = await fetch('/api/v1/customer/account', {
       method: 'PATCH',
-      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, phone),
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
@@ -623,6 +644,7 @@ export function setSavedSupportPhone(rawPhone: string): string | null {
 
 export function clearSavedSupportPhone(): void {
   activeSessionToken = null;
+  guestPhoneTokens.clear();
   try {
     localStorage.removeItem(SUPPORT_PHONE_STORAGE_KEY);
     emitSupportUpdated('');
@@ -858,10 +880,13 @@ export async function syncSessionToServer(session: SupportChatSession): Promise<
   try {
     await fetch('/api/v1/support/sessions', {
       method: 'POST',
-      headers: getCustomerAuthHeaders({
-        'Content-Type': 'application/json',
-        'x-chat-user-id': visitorId,
-      }),
+      headers: getCustomerAuthHeaders(
+        {
+          'Content-Type': 'application/json',
+          'x-chat-user-id': visitorId,
+        },
+        phone
+      ),
       body: JSON.stringify({
         ...session,
         ownerKey,
@@ -897,7 +922,7 @@ export async function fetchAndMergeSessionsByOwner(
       ? `phone=${encodeURIComponent(cleanKey)}&visitorId=${encodeURIComponent(visitorId)}`
       : `visitorId=${encodeURIComponent(visitorId)}`;
     const res = await fetch(`/api/v1/support/sessions?${query}`, {
-      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }),
+      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }, isPhone ? cleanKey : undefined),
     });
     if (!res.ok) return local;
     const data = await res.json();
@@ -966,7 +991,7 @@ export async function clearSessionsForOwner(ownerOrPhone: string): Promise<void>
       : `visitorId=${encodeURIComponent(visitorId)}`;
     await fetch(`/api/v1/support/sessions?${query}`, {
       method: 'DELETE',
-      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }),
+      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }, isPhone ? cleanKey : undefined),
     });
   } catch {}
 }
@@ -1272,10 +1297,13 @@ export async function processConversationalTurn(
   try {
     const res = await fetch('/api/v1/support/chat', {
       method: 'POST',
-      headers: getCustomerAuthHeaders({
-        'Content-Type': 'application/json',
-        'x-chat-user-id': visitorId,
-      }),
+      headers: getCustomerAuthHeaders(
+        {
+          'Content-Type': 'application/json',
+          'x-chat-user-id': visitorId,
+        },
+        phone
+      ),
       body: JSON.stringify({
         message: text,
         phone,

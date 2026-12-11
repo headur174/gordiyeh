@@ -63,13 +63,31 @@ async function startServer() {
     next();
   });
 
-  // Security & Scoped Asset Cache Headers Middleware
+  // Security, CSP & Scoped Asset Cache Headers Middleware
   app.use((req, res, next) => {
+    const isProd = process.env.NODE_ENV === "production";
+    const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").toLowerCase();
+    const isAiStudioOrLocal =
+      !isProd ||
+      forwardedHost.includes(".run.app") ||
+      forwardedHost.startsWith("localhost") ||
+      forwardedHost.startsWith("127.0.0.1");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    if (!isAiStudioOrLocal) {
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    }
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    if (process.env.NODE_ENV === "production") {
+    if (!req.path.startsWith("/api/podcast/oauth/") && !req.path.startsWith("/api/v1/podcast/oauth/")) {
+      const scriptSrc = isProd ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+      const connectSrc = isProd ? "connect-src 'self' https:" : "connect-src 'self' https: ws: wss:";
+      const frameAncestorsDirective = isAiStudioOrLocal ? "" : " frame-ancestors 'self';";
+      res.setHeader(
+        "Content-Security-Policy",
+        `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data: https: blob:; ${connectSrc}; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.aparat.com; object-src 'none';${frameAncestorsDirective} base-uri 'self'; form-action 'self'`
+      );
+    }
+    if (isProd) {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
     if (/^\/assets\/.*-[a-zA-Z0-9_-]{6,}\.(js|css|webp|woff2|svg|png|jpg)$/i.test(req.path)) {
@@ -166,7 +184,57 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const distPath = path.resolve(process.cwd(), "dist");
+    const gzipStaticCache = new Map<string, { data: Buffer; mime: string }>();
+    const COMPRESS_MIME_MAP: Record<string, string> = {
+      ".js": "application/javascript; charset=utf-8",
+      ".mjs": "application/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".svg": "image/svg+xml; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".txt": "text/plain; charset=utf-8",
+      ".xml": "application/xml; charset=utf-8",
+    };
+
+    app.use((req, res, next) => {
+      if (req.method !== "GET") return next();
+      const acceptEncoding = String(req.headers["accept-encoding"] || "");
+      if (!acceptEncoding.includes("gzip")) return next();
+      const ext = path.extname(req.path).toLowerCase();
+      const mime = COMPRESS_MIME_MAP[ext];
+      if (!mime) return next();
+
+      const relPath = req.path.replace(/^\/+/, "");
+      if (!relPath || relPath.includes("..")) return next();
+      const absFile = path.resolve(distPath, relPath);
+      if (!absFile.startsWith(distPath + path.sep)) return next();
+
+      try {
+        let cached = gzipStaticCache.get(absFile);
+        if (!cached) {
+          if (!fs.existsSync(absFile)) return next();
+          const stat = fs.statSync(absFile);
+          if (!stat.isFile() || stat.size < 1024) return next();
+          const rawBuf = fs.readFileSync(absFile);
+          cached = { data: zlib.gzipSync(rawBuf, { level: 6 }), mime };
+          if (gzipStaticCache.size < 250) {
+            gzipStaticCache.set(absFile, cached);
+          }
+        }
+        res.setHeader("Content-Type", cached.mime);
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        if (/^\/assets\/.*-[a-zA-Z0-9_-]{6,}\.(js|css|svg)$/i.test(req.path)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else {
+          res.setHeader("Cache-Control", "public, max-age=86400");
+        }
+        return res.status(200).send(cached.data);
+      } catch {
+        return next();
+      }
+    });
+
     app.use(
       express.static(distPath, {
         index: false,
@@ -231,6 +299,15 @@ async function startServer() {
       let finalHtml = seoResult.html;
       if (vite) {
         finalHtml = await vite.transformIndexHtml(url, finalHtml);
+      }
+
+      const acceptEncoding = String(req.headers["accept-encoding"] || "");
+      if (acceptEncoding.includes("gzip") && finalHtml.length >= 1024) {
+        const compressed = zlib.gzipSync(Buffer.from(finalHtml, "utf-8"), { level: 6 });
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        return res.status(seoResult.status).send(compressed);
       }
 
       return res.status(seoResult.status).send(finalHtml);

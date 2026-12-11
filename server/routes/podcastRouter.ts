@@ -267,24 +267,69 @@ podcastRouter.get('/oauth/youtube/callback', async (req: Request, res: Response)
   const state = String(req.query.state || '').trim();
   const oauthErr = String(req.query.error || '').trim();
 
-  const renderPopupHtml = (ok: boolean, message: string, channelTitle = '') => `<!doctype html>
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(getSiteUrl(req)).origin;
+  } catch {
+    targetOrigin = '';
+  }
+
+  const escapeHtml = (input: string) =>
+    String(input || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/\//g, '&#x2F;');
+
+  const safeScriptJson = (val: unknown) =>
+    JSON.stringify(val ?? '')
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+
+  const mapOAuthErrorLabel = (rawErr: string): string => {
+    const clean = rawErr.toLowerCase();
+    if (clean === 'access_denied') return 'اجازه دسترسی توسط کاربر رد شد.';
+    if (clean === 'invalid_request' || clean === 'invalid_scope') return 'درخواست احراز هویت معتبر نیست.';
+    if (clean === 'server_error' || clean === 'temporarily_unavailable') return 'سرویس یوتیوب موقتاً در دسترس نیست.';
+    return 'اتصال حساب یوتیوب لغو یا رد شد.';
+  };
+
+  const renderPopupHtml = (ok: boolean, message: string, channelTitle = '') => {
+    const safeMsg = String(message || '').slice(0, 200);
+    const safeChannel = String(channelTitle || '').slice(0, 120);
+    return `<!doctype html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8" /><title>اتصال یوتیوب</title></head>
 <body style="font-family:Tahoma,sans-serif;background:#111;color:#fff;padding:24px;text-align:center;">
-  <p>${message.replace(/</g, '&lt;')}</p>
+  <p>${escapeHtml(safeMsg)}</p>
   <script>
-    if (window.opener) {
-      window.opener.postMessage({
-        type: ${ok ? "'youtube-oauth-success'" : "'youtube-oauth-error'"},
-        channelTitle: ${JSON.stringify(channelTitle)},
-        message: ${JSON.stringify(message)}
-      }, '*');
-    }
-    setTimeout(function(){ window.close(); }, 1000);
+    (function () {
+      var targetOrigin = ${safeScriptJson(targetOrigin)};
+      if (window.opener && targetOrigin) {
+        window.opener.postMessage({
+          type: ${ok ? "'youtube-oauth-success'" : "'youtube-oauth-error'"},
+          channelTitle: ${safeScriptJson(safeChannel)},
+          message: ${safeScriptJson(safeMsg)}
+        }, targetOrigin);
+      }
+      setTimeout(function(){ window.close(); }, 1000);
+    })();
   </script>
 </body></html>`;
+  };
+
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  );
+  res.setHeader('Cache-Control', 'no-store');
 
   if (oauthErr) {
-    return res.status(400).type('text/html; charset=utf-8').send(renderPopupHtml(false, `اتصال لغو یا رد شد: ${oauthErr}`));
+    return res.status(400).type('text/html; charset=utf-8').send(renderPopupHtml(false, mapOAuthErrorLabel(oauthErr)));
   }
   const verifiedState = verifySignedYouTubeOAuthState(state);
   if (!verifiedState || !code) {
@@ -302,8 +347,9 @@ podcastRouter.get('/oauth/youtube/callback', async (req: Request, res: Response)
       renderPopupHtml(true, `کانال «${result.channelTitle || 'YouTube'}» با موفقیت متصل شد.`, result.channelTitle)
     );
   } catch (err: any) {
+    console.error('[PodcastRouter:YouTubeOAuth]', err?.message || err);
     return res.status(500).type('text/html; charset=utf-8').send(
-      renderPopupHtml(false, err?.message || 'خطا در تبادل توکن یوتیوب.')
+      renderPopupHtml(false, 'خطا در تبادل توکن یوتیوب. لطفاً تنظیمات اتصال را بررسی کنید.')
     );
   }
 });
@@ -339,7 +385,7 @@ podcastRouter.post('/admin/settings/reset', requireRole('SUPER_ADMIN'), (req: Re
 });
 
 // Encrypted Provider Credentials Status, Save & Connection Tests (SUPER_ADMIN only)
-podcastRouter.get('/admin/providers/status', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/providers/status', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
   try {
     const settings = getPodcastSettings();
     return res.json({ success: true, providers: getPublicProviderCredentialsStatus(settings) });
@@ -482,7 +528,7 @@ podcastRouter.post('/admin/pronunciation/preview', requireAdmin, (req: Request, 
 });
 
 // Finances & Governance Overview + Budget Cap / Auto-Suspension Controls (SUPER_ADMIN only for budget updates)
-podcastRouter.get('/admin/finances', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/finances', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
   try {
     const overview = getFinancesAndGovernanceOverview();
     return res.json({ success: true, ...overview });
@@ -1254,7 +1300,7 @@ podcastRouter.get('/admin/analytics', requireAdmin, async (_req: Request, res: R
   }
 });
 
-podcastRouter.get('/admin/audit-logs', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/audit-logs', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
   try {
     return res.json({ success: true, logs: CommerceDB.listPodcastAuditLogs(200) });
   } catch (err: any) {

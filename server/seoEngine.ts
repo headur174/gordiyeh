@@ -505,8 +505,8 @@ export async function renderStorefrontSeoPageAsync(
           "priceCurrency": "IRR",
           "priceSpecification": {
             "@type": "UnitPriceSpecification",
-            "price": product.retailPriceToman,
-            "priceCurrency": "TOMAN",
+            "price": product.retailPriceRial,
+            "priceCurrency": "IRR",
           },
           "itemCondition": "https://schema.org/NewCondition",
           "availability": product.inStock
@@ -751,7 +751,11 @@ export async function renderStorefrontSeoPageAsync(
   }
 
   for (const schema of jsonLdList) {
-    metaTags += `\n    <script type="application/ld+json">${JSON.stringify(schema)}</script>`;
+    const serialized = JSON.stringify(schema)
+      .replace(/</g, "\\u003c")
+      .replace(/>/g, "\\u003e")
+      .replace(/&/g, "\\u0026");
+    metaTags += `\n    <script type="application/ld+json">${serialized}</script>`;
   }
 
   if (initialDataScript) {

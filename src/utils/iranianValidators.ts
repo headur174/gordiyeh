@@ -26,10 +26,10 @@ export interface StoreFeatureSettings {
 
 export const DEFAULT_STORE_FEATURE_SETTINGS: StoreFeatureSettings = {
   enableNationalId: true,
-  requireNationalId: true,
+  requireNationalId: false,
   enableEmail: true,
   enablePostalCode: true,
-  requirePostalCode: true,
+  requirePostalCode: false,
   smsConfigured: false,
   smsProvider: 'smsir',
   paymentConfigured: false,

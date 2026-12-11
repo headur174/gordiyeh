@@ -191,7 +191,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         identifyCustomerAccount(phone),
         fetchAndMergeSessions(phone),
         fetch(`/api/v1/customer/orders?phone=${encodeURIComponent(phone)}`, {
-          headers: getCustomerAuthHeaders(),
+          headers: getCustomerAuthHeaders({}, phone),
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),

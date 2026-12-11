@@ -34,12 +34,15 @@
 NODE_ENV=production
 PORT=3000
 APP_URL=https://gordiyeh.ir
+SITE_URL=https://gordiyeh.ir
+TRUST_PROXY_HOPS=1
 COMMERCE_DB_PATH=/data/commerce.db
 UPLOADS_DIR=/data/uploads
 DB_ENCRYPTION_KEY=<خروجی openssl rand -hex 32>
 DB_ENCRYPTION_KEY_ID=k1
 ADMIN_SECRET_KEY=<خروجی openssl rand -hex 24>
 ADMIN_PASSWORD=<رمز قوی حداقل ۱۲ کاراکتر>
+SESSION_SECRET=<اختیاری: خروجی openssl rand -hex 24>
 PAYMENT_GATEWAY_SECRET=<خروجی openssl rand -hex 32>
 DATABASE_URL=<آدرس اتصال PostgreSQL لیارا>
 WEBHOOK_ALLOW_LOOPBACK=false

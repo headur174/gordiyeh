@@ -85,6 +85,72 @@ function getAudioExtension(mimetype: string, originalname: string): string {
   return '.wav';
 }
 
+function validateMediaMagicBytes(
+  buffer: Buffer,
+  kind: 'image' | 'video' | 'audio',
+  mimetype: string,
+  originalname = ''
+): boolean {
+  if (!buffer || buffer.length < 4) return false;
+
+  if (kind === 'image') {
+    if (mimetype === 'image/jpeg') {
+      return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (mimetype === 'image/png') {
+      return (
+        buffer.length >= 8 &&
+        buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      );
+    }
+    if (mimetype === 'image/webp') {
+      return (
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    }
+    return false;
+  }
+
+  if (kind === 'video') {
+    if (mimetype === 'video/webm') {
+      return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+    }
+    if (mimetype === 'video/mp4' || mimetype === 'video/quicktime') {
+      return buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+    }
+    return false;
+  }
+
+  const ext = getAudioExtension(mimetype, originalname);
+  if (ext === '.wav') {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WAVE'
+    );
+  }
+  if (ext === '.ogg') {
+    return buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'OggS';
+  }
+  if (ext === '.mp3') {
+    const isId3 = buffer.subarray(0, 3).toString('ascii') === 'ID3';
+    const isMpegSync = buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0;
+    return isId3 || isMpegSync;
+  }
+  if (ext === '.m4a') {
+    return buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (ext === '.aac') {
+    const isAdts = buffer[0] === 0xff && (buffer[1] & 0xf0) === 0xf0;
+    const isAdif = buffer.subarray(0, 4).toString('ascii') === 'ADIF';
+    const isMp4 = buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+    return isAdts || isAdif || isMp4;
+  }
+  return false;
+}
+
 export interface MediaAssetItem {
   filename: string;
   url: string;
@@ -332,12 +398,9 @@ mediaRouter.post(
         if (file.size > MAX_IMAGE_BYTES) {
           return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed image size is 5MB' });
         }
-
-        const imageInstance = sharp(file.buffer);
-        const metadata = await imageInstance.metadata();
-
-        const width = metadata.width || 800;
-        const height = metadata.height || 600;
+        if (!validateMediaMagicBytes(file.buffer, 'image', file.mimetype, file.originalname)) {
+          return res.status(400).json({ error: 'InvalidMediaSignature: Uploaded image bytes do not match declared format' });
+        }
 
         const filename = `media_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.webp`;
         const resolvedTarget = path.resolve(uploadsDir, filename);
@@ -345,7 +408,21 @@ mediaRouter.post(
           return res.status(400).json({ error: 'Invalid target path' });
         }
 
-        await imageInstance.webp({ quality: 85 }).toFile(resolvedTarget);
+        let width = 800;
+        let height = 600;
+        try {
+          const imageInstance = sharp(file.buffer);
+          const metadata = await imageInstance.metadata();
+          if (!metadata.width || !metadata.height) {
+            return res.status(400).json({ error: 'InvalidImageFile: Could not decode image dimensions' });
+          }
+          width = metadata.width;
+          height = metadata.height;
+          await imageInstance.webp({ quality: 85 }).toFile(resolvedTarget);
+        } catch {
+          return res.status(400).json({ error: 'InvalidImageFile: Corrupted or unsupported image payload' });
+        }
+
         const publicUrl = `/uploads/${filename}`;
 
         return res.status(201).json({
@@ -370,6 +447,9 @@ mediaRouter.post(
       if (VIDEO_MIMES.has(file.mimetype)) {
         if (file.size > MAX_VIDEO_BYTES) {
           return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed video size is 50MB' });
+        }
+        if (!validateMediaMagicBytes(file.buffer, 'video', file.mimetype, file.originalname)) {
+          return res.status(400).json({ error: 'InvalidMediaSignature: Uploaded video signature does not match declared format' });
         }
         const ext = getVideoExtension(file.mimetype);
         const filename = `video_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
@@ -403,6 +483,9 @@ mediaRouter.post(
       if (isAudioUpload(file.mimetype, file.originalname)) {
         if (file.size > MAX_AUDIO_BYTES) {
           return res.status(400).json({ error: 'PayloadTooLarge: Maximum allowed audio size is 60MB' });
+        }
+        if (!validateMediaMagicBytes(file.buffer, 'audio', file.mimetype, file.originalname)) {
+          return res.status(400).json({ error: 'InvalidMediaSignature: Uploaded audio signature does not match declared format' });
         }
         const ext = getAudioExtension(file.mimetype, file.originalname);
         const filename = `manual_audio_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
