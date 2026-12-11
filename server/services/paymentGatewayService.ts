@@ -1,4 +1,5 @@
 import { CommerceDB } from "../db";
+import { validateWebhookUrl } from "../utils/ssrfGuard";
 
 export type PaymentProviderType = "zarinpal" | "zibal" | "idpay" | "sandbox";
 
@@ -17,6 +18,8 @@ export interface PaymentGatewayPublicStatus {
   enabled: boolean;
   configured: boolean;
   liveGatewayReady: boolean;
+  callbackUrlValid: boolean;
+  liveReadinessIssues: string[];
   supportsRefund: boolean;
   hasMerchantId: boolean;
   maskedMerchantId: string;
@@ -37,6 +40,53 @@ function maskMerchantId(id: string): string {
   if (!clean) return "";
   if (clean.length <= 8) return "••••••••";
   return `${clean.slice(0, 4)}••••••••${clean.slice(-4)}`;
+}
+
+export function validateCallbackUrlForGateway(rawUrl: string): {
+  valid: boolean;
+  resolvedUrl: string;
+  reason?: string;
+} {
+  const candidate = String(
+    rawUrl ||
+      process.env.PAYMENT_CALLBACK_URL ||
+      (process.env.APP_URL ? `${process.env.APP_URL.trim().replace(/\/+$/, "")}/?payment_callback=1` : "")
+  ).trim();
+
+  if (!candidate) {
+    return { valid: false, resolvedUrl: "", reason: "CALLBACK_URL_MISSING" };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { valid: false, resolvedUrl: candidate, reason: "CALLBACK_URL_MALFORMED" };
+  }
+
+  const isProd = process.env.NODE_ENV === "production";
+  if (parsed.protocol !== "https:" && (isProd || parsed.protocol !== "http:")) {
+    return {
+      valid: false,
+      resolvedUrl: candidate,
+      reason: isProd ? "CALLBACK_URL_REQUIRES_HTTPS_IN_PRODUCTION" : "CALLBACK_URL_INVALID_PROTOCOL",
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (isProd && (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local"))) {
+    return { valid: false, resolvedUrl: candidate, reason: "CALLBACK_URL_LOCALHOST_FORBIDDEN_IN_PROD" };
+  }
+
+  // Only enforce strict SSRF check on public URLs; non-prod localhost callbacks are allowed for local tests
+  if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1") {
+    const ssrf = validateWebhookUrl(candidate);
+    if (!ssrf.isSafe) {
+      return { valid: false, resolvedUrl: candidate, reason: ssrf.reason || "CALLBACK_URL_UNSAFE" };
+    }
+  }
+
+  return { valid: true, resolvedUrl: candidate };
 }
 
 export function resolvePaymentGatewayConfig(): PaymentGatewayInternalConfig {
@@ -62,7 +112,8 @@ export function resolvePaymentGatewayConfig(): PaymentGatewayInternalConfig {
       ? saved.sandbox
       : true;
 
-  const callbackUrl = String(saved.callbackUrl || "").trim();
+  const envCallback = String(process.env.PAYMENT_CALLBACK_URL || "").trim();
+  const callbackUrl = envCallback || String(saved.callbackUrl || "").trim();
   const enabled = typeof saved.enabled === "boolean" ? saved.enabled : Boolean(merchantId);
 
   return {
@@ -77,8 +128,25 @@ export function resolvePaymentGatewayConfig(): PaymentGatewayInternalConfig {
 
 export function getPaymentGatewayPublicStatus(): PaymentGatewayPublicStatus {
   const cfg = resolvePaymentGatewayConfig();
-  const liveGatewayReady = cfg.enabled && cfg.provider !== "sandbox" && Boolean(cfg.merchantId);
-  const configured = cfg.enabled && (cfg.provider === "sandbox" || Boolean(cfg.merchantId));
+  const validLiveProvider = cfg.provider === "zarinpal" || cfg.provider === "zibal" || cfg.provider === "idpay";
+  const hasValidMerchant = Boolean(cfg.merchantId && cfg.merchantId.trim().length >= 8);
+  const cbCheck = validateCallbackUrlForGateway(cfg.callbackUrl);
+
+  const liveReadinessIssues: string[] = [];
+  if (!cfg.enabled) liveReadinessIssues.push("GATEWAY_DISABLED");
+  if (!validLiveProvider) liveReadinessIssues.push("INVALID_LIVE_PROVIDER");
+  if (cfg.sandbox) liveReadinessIssues.push("SANDBOX_MODE_ENABLED");
+  if (!hasValidMerchant) liveReadinessIssues.push("MERCHANT_CREDENTIALS_MISSING");
+  if (!cbCheck.valid && cbCheck.reason) liveReadinessIssues.push(cbCheck.reason);
+
+  const liveGatewayReady =
+    cfg.enabled === true &&
+    cfg.sandbox === false &&
+    validLiveProvider &&
+    hasValidMerchant &&
+    cbCheck.valid;
+
+  const configured = cfg.enabled && (cfg.provider === "sandbox" || hasValidMerchant);
 
   return {
     provider: cfg.provider,
@@ -86,6 +154,8 @@ export function getPaymentGatewayPublicStatus(): PaymentGatewayPublicStatus {
     enabled: cfg.enabled,
     configured,
     liveGatewayReady,
+    callbackUrlValid: cbCheck.valid,
+    liveReadinessIssues,
     supportsRefund: supportsGatewayRefund(cfg.provider),
     hasMerchantId: Boolean(cfg.merchantId),
     maskedMerchantId: maskMerchantId(cfg.merchantId),
@@ -95,8 +165,9 @@ export function getPaymentGatewayPublicStatus(): PaymentGatewayPublicStatus {
 }
 
 /**
- * Initiates a live gateway authority URL with Zarinpal / Zibal / IDPay when configured,
- * otherwise returns null so the caller can cleanly use PaymentStateMachine sandbox mode.
+ * Initiates a gateway authority URL with Zarinpal / Zibal / IDPay when configured.
+ * Strictly blocks Sandbox execution when NODE_ENV=production so production never silently
+ * falls back to sandbox/simulated payment redirects.
  */
 export async function requestLiveGatewayRedirect(params: {
   amountToman: number;
@@ -107,8 +178,26 @@ export async function requestLiveGatewayRedirect(params: {
   fallbackCallbackUrl: string;
 }): Promise<{ ok: boolean; provider: PaymentProviderType; gatewayUrl?: string; authority?: string; error?: string }> {
   const cfg = resolvePaymentGatewayConfig();
+  const isProd = process.env.NODE_ENV === "production";
+
   if (!cfg.enabled || !cfg.merchantId || cfg.provider === "sandbox") {
     return { ok: false, provider: cfg.provider, error: "GATEWAY_SANDBOX_OR_UNCONFIGURED" };
+  }
+
+  if (isProd && cfg.sandbox) {
+    return { ok: false, provider: cfg.provider, error: "GATEWAY_SANDBOX_DISABLED_IN_PRODUCTION" };
+  }
+
+  if (cfg.callbackUrl) {
+    const explicitCb = validateCallbackUrlForGateway(cfg.callbackUrl);
+    if (!explicitCb.valid) {
+      return { ok: false, provider: cfg.provider, error: explicitCb.reason || "INVALID_CALLBACK_URL" };
+    }
+  } else if (isProd) {
+    const envCb = validateCallbackUrlForGateway("");
+    if (!envCb.valid) {
+      return { ok: false, provider: cfg.provider, error: envCb.reason || "CALLBACK_URL_MISSING" };
+    }
   }
 
   const callbackUrl = cfg.callbackUrl || params.fallbackCallbackUrl;
@@ -241,6 +330,7 @@ export async function verifyLiveGatewayPayment(params: {
   provider: PaymentProviderType;
   refId?: string;
   cardPan?: string;
+  verifiedAmountToman?: number;
   code?: number;
   error?: string;
 }> {
@@ -252,6 +342,9 @@ export async function verifyLiveGatewayPayment(params: {
 
   if (!cfg.enabled || !cfg.merchantId || provider === "sandbox") {
     return { verified: false, terminalFailure: false, provider, error: "GATEWAY_SANDBOX_OR_UNCONFIGURED" };
+  }
+  if (process.env.NODE_ENV === "production" && cfg.sandbox) {
+    return { verified: false, terminalFailure: false, provider, error: "GATEWAY_SANDBOX_DISABLED_IN_PRODUCTION" };
   }
 
   const authority = String(params.authority || "").trim();
@@ -285,6 +378,7 @@ export async function verifyLiveGatewayPayment(params: {
           provider: "zarinpal",
           refId: String(json?.data?.ref_id || authority),
           cardPan: json?.data?.card_pan,
+          verifiedAmountToman: params.amountToman,
           code,
         };
       }
@@ -311,13 +405,23 @@ export async function verifyLiveGatewayPayment(params: {
       const json = (await res.json().catch(() => ({}))) as any;
       const result = Number(json?.result || 0);
       const returnedAmount = Number(json?.amount || 0);
-      if (res.ok && (result === 100 || result === 201) && (returnedAmount === 0 || returnedAmount === amountRials)) {
+      if (returnedAmount > 0 && returnedAmount !== amountRials) {
+        return {
+          verified: false,
+          terminalFailure: true,
+          provider: "zibal",
+          code: result,
+          error: `عدم تطابق مبلغ تراکنش درگاه زیبال (${returnedAmount} با ${amountRials} ریال)`,
+        };
+      }
+      if (res.ok && (result === 100 || result === 201)) {
         return {
           verified: true,
           terminalFailure: false,
           provider: "zibal",
           refId: String(json?.refNumber || authority),
           cardPan: json?.cardNumber,
+          verifiedAmountToman: returnedAmount > 0 ? Math.round(returnedAmount / 10) : params.amountToman,
           code: result,
         };
       }
@@ -346,6 +450,16 @@ export async function verifyLiveGatewayPayment(params: {
       });
       const json = (await res.json().catch(() => ({}))) as any;
       const status = Number(json?.status || 0);
+      const returnedAmount = Number(json?.amount || json?.payment?.amount || 0);
+      if (returnedAmount > 0 && returnedAmount !== amountRials) {
+        return {
+          verified: false,
+          terminalFailure: true,
+          provider: "idpay",
+          code: status,
+          error: `عدم تطابق مبلغ تراکنش درگاه آیدی‌پی (${returnedAmount} با ${amountRials} ریال)`,
+        };
+      }
       if (res.ok && (status === 100 || status === 101 || status === 200)) {
         return {
           verified: true,
@@ -353,6 +467,7 @@ export async function verifyLiveGatewayPayment(params: {
           provider: "idpay",
           refId: String(json?.track_id || json?.payment?.track_id || authority),
           cardPan: json?.payment?.card_no,
+          verifiedAmountToman: returnedAmount > 0 ? Math.round(returnedAmount / 10) : params.amountToman,
           code: status,
         };
       }

@@ -202,6 +202,8 @@ async function runHybridSuite() {
       ZARINPAL_MERCHANT_ID: "",
       IDPAY_API_KEY: "",
       PAYMENT_GATEWAY_WEBHOOK_URL: "",
+      PAYMENT_CALLBACK_URL: "",
+      APP_URL: "",
     });
     prodServerProc = pProc;
 
@@ -230,6 +232,107 @@ async function runHybridSuite() {
         "Production unconfigured gateway returns gatewayUrl: null & manualPaymentRequired: true (no fake redirect URL)",
         JSON.stringify(prodPayJson?.session)
       );
+
+      // Missing credentials & sandbox status check
+      const prodGwStatusRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, { headers: adminHeaders() });
+      const prodGwStatusJson = await prodGwStatusRes.json();
+      assert(
+        prodGwStatusRes.status === 200 &&
+          prodGwStatusJson?.config?.liveGatewayReady === false &&
+          prodGwStatusJson?.config?.callbackUrlValid === false &&
+          Array.isArray(prodGwStatusJson?.config?.liveReadinessIssues) &&
+          prodGwStatusJson.config.liveReadinessIssues.includes("MERCHANT_CREDENTIALS_MISSING"),
+        "HYB-1.3",
+        "Live readiness reports missing credentials and invalid callback URL",
+        JSON.stringify(prodGwStatusJson?.config)
+      );
+
+      // Invalid localhost callback URL rejected in production
+      const badCbSaveRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          provider: "zarinpal",
+          merchantId: "12345678-1234-1234-1234-123456789012",
+          sandbox: false,
+          enabled: true,
+          callbackUrl: "http://localhost:3000/cb",
+        }),
+      });
+      assert(badCbSaveRes.status === 400, "HYB-1.4", "Invalid localhost/HTTP callback URL is rejected (400) in production");
+
+      // Enabling sandbox=true even with merchantId + HTTPS callback must NOT mark liveGatewayReady or bypass production sandbox block
+      const sandboxSaveRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          provider: "zarinpal",
+          merchantId: "12345678-1234-1234-1234-123456789012",
+          sandbox: true,
+          enabled: true,
+          callbackUrl: "https://gordiyeh.ir/?payment_callback=1",
+        }),
+      });
+      const sandboxSaveJson = await sandboxSaveRes.json();
+      const prodSandboxPayRes = await fetch(`${prodUrl}/api/v1/payment/initiate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: prodOrderJson.order.id, phone: "09123456789" }),
+      });
+      const prodSandboxPayJson = await prodSandboxPayRes.json();
+      assert(
+        sandboxSaveRes.status === 200 &&
+          sandboxSaveJson?.config?.liveGatewayReady === false &&
+          sandboxSaveJson?.config?.liveReadinessIssues?.includes("SANDBOX_MODE_ENABLED") &&
+          prodSandboxPayJson?.session?.liveGateway === false &&
+          prodSandboxPayJson?.session?.gatewayUrl === null,
+        "HYB-1.5",
+        "Production blocks Sandbox mode even when credentials exist (no fake/sandbox redirect)"
+      );
+
+      // Valid Live configuration becomes liveGatewayReady: true
+      const liveSaveRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          provider: "zarinpal",
+          merchantId: "12345678-1234-1234-1234-123456789012",
+          sandbox: false,
+          enabled: true,
+          callbackUrl: "https://gordiyeh.ir/?payment_callback=1",
+        }),
+      });
+      const liveSaveJson = await liveSaveRes.json();
+      assert(
+        liveSaveRes.status === 200 &&
+          liveSaveJson?.config?.liveGatewayReady === true &&
+          Array.isArray(liveSaveJson?.config?.liveReadinessIssues) &&
+          liveSaveJson.config.liveReadinessIssues.length === 0,
+        "HYB-1.6",
+        "Valid Live config (sandbox=false, enabled=true, merchantId, HTTPS callbackUrl) achieves liveGatewayReady=true"
+      );
+
+      // Verify sandbox callback in production fails closed
+      const hmacSig = crypto
+        .createHmac("sha256", paymentSecret)
+        .update(JSON.stringify({ orderId: prodOrderJson.order.id, idempotencyKey: "sb_cb_1", status: "SUCCESS", amount: prodOrderJson.order.totalAmount }))
+        .digest("hex");
+      const sbCallbackRes = await fetch(`${prodUrl}/api/v1/payment/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-payment-signature": hmacSig },
+        body: JSON.stringify({
+          orderId: prodOrderJson.order.id,
+          idempotencyKey: "sb_cb_1",
+          status: "SUCCESS",
+          amount: prodOrderJson.order.totalAmount,
+          provider: "sandbox",
+        }),
+      });
+      assert(
+        sbCallbackRes.status === 400,
+        "HYB-1.7",
+        "Sandbox provider payment callback is rejected in production (400)"
+      );
     } catch (e: any) {
       console.error("Production server logs:\n", getProdLogs());
       assert(false, "HYB-1.x", "Production fallback verification failed", e?.message);
@@ -237,6 +340,55 @@ async function runHybridSuite() {
       await stopServerProcess(prodServerProc);
       prodServerProc = null;
     }
+
+    // Isolated mock-fetch verification for Live Gateway network failure, Zibal amount mismatch, and Provider mismatch
+    let gwEdgeErr = "";
+    const gwEdgeExit = await new Promise<number>((resolve) => {
+      const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+      const helper = spawn(
+        fs.existsSync(tsxBin) ? tsxBin : "npx",
+        [
+          ...(fs.existsSync(tsxBin) ? [] : ["tsx"]),
+          "-e",
+          `import { CommerceDB, paymentStateMachine } from "./server/db";
+           import { requestLiveGatewayRedirect, verifyLiveGatewayPayment } from "./server/services/paymentGatewayService";
+           (async () => {
+             CommerceDB.saveIntegration("payment_gateway", { provider: "zibal", merchantId: "zibal-merchant-live-99", sandbox: false, enabled: true, callbackUrl: "https://gordiyeh.ir/cb" });
+             globalThis.fetch = async () => { throw new Error("ECONNRESET mock"); };
+             const netFail = await requestLiveGatewayRedirect({ amountToman: 500000, orderNumber: "ORD-11112222", description: "test", fallbackCallbackUrl: "https://gordiyeh.ir/cb" });
+             if (netFail.ok !== false) process.exit(10);
+             globalThis.fetch = async () => new Response(JSON.stringify({ result: 100, amount: 10000, refNumber: 999 }), { status: 200 });
+             const amtBad = await verifyLiveGatewayPayment({ provider: "zibal", authority: "123456", amountToman: 500000, orderNumber: "ORD-11112222" });
+             if (amtBad.verified !== false || amtBad.terminalFailure !== true) process.exit(11);
+             const pendingOrd = CommerceDB.getOrders()[0];
+             if (pendingOrd) {
+               paymentStateMachine.initiatePayment({ orderId: pendingOrd.id, provider: "zarinpal" });
+               let mismatchCaught = false;
+               try {
+                 paymentStateMachine.processCallback({ orderId: pendingOrd.id, idempotencyKey: "pm_mm_" + Date.now(), status: "SUCCESS", providerRef: "REF_MM", amount: pendingOrd.totalAmount, provider: "zibal" });
+               } catch (e: any) {
+                 if (e?.statusCode === 409 && e?.code === "PROVIDER_MISMATCH") mismatchCaught = true;
+               }
+               if (!mismatchCaught) process.exit(12);
+             }
+             process.exit(0);
+           })().catch((e) => { console.error(e); process.exit(13); });
+          `,
+        ],
+        {
+          cwd: process.cwd(),
+          env: { ...process.env, NODE_ENV: "production", COMMERCE_DB_PATH: prodDbPath, DB_ENCRYPTION_KEY: encryptionKey },
+        }
+      );
+      helper.stderr?.on("data", (d) => (gwEdgeErr += d.toString("utf8")));
+      helper.on("exit", (code) => resolve(code ?? 1));
+    });
+    assert(
+      gwEdgeExit === 0,
+      "HYB-1.8",
+      "Mocked-fetch verification confirms gateway network failure, amount mismatch & provider mismatch fail safely",
+      gwEdgeExit !== 0 ? `exit=${gwEdgeExit} ${gwEdgeErr.slice(0, 200)}` : undefined
+    );
 
     // -----------------------------------------------------------------------
     // SCENARIO 2: Payment Retry Preserves Existing Order ID (No Duplicate Order)
@@ -326,6 +478,66 @@ async function runHybridSuite() {
       `before=${stockBeforeIdem} after=${stockAfterIdem}`
     );
 
+    // Invalid idempotency key format rejected
+    const badIdemRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": "short" },
+      body: JSON.stringify(buildValidOrderPayload({ idempotencyKey: "short" })),
+    });
+    assert(badIdemRes.status === 400, "HYB-3.3", "Invalid short idempotencyKey is rejected with 400");
+
+    // Reusing key with modified cart quantity fails with 409 payload mismatch
+    const changedPayload = buildValidOrderPayload({
+      idempotencyKey: idemKey,
+      items: [{ id: "prod_ported_shaker", sku: "SKU-SHAKER-01", quantity: 2 }],
+    });
+    const mismatchRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": idemKey },
+      body: JSON.stringify(changedPayload),
+    });
+    assert(
+      mismatchRes.status === 409,
+      "HYB-3.4",
+      "Reusing same idempotencyKey with different cart/amount fails with 409 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    );
+
+    // Concurrent parallel submission with same idempotencyKey produces 1 order and 1 stock deduction
+    const raceKey = `race_idem_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const racePayload = buildValidOrderPayload({ idempotencyKey: raceKey });
+    const stockBeforeRace = stockAfterIdem;
+    const raceResponses = await Promise.all([
+      fetch(`${baseUrl}/api/v1/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-idempotency-key": raceKey },
+        body: JSON.stringify(racePayload),
+      }),
+      fetch(`${baseUrl}/api/v1/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-idempotency-key": raceKey },
+        body: JSON.stringify(racePayload),
+      }),
+      fetch(`${baseUrl}/api/v1/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-idempotency-key": raceKey },
+        body: JSON.stringify(racePayload),
+      }),
+    ]);
+    const raceJsons = await Promise.all(raceResponses.map((r) => r.json()));
+    const raceOrderIds = new Set(raceJsons.map((j) => j?.order?.id).filter(Boolean));
+    const stockAfterRace = Number(
+      (await (await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`, { headers: adminHeaders() })).json())?.product
+        ?.supplierOffers?.find((o: any) => o.id === seededProduct.selectedOfferId)?.stock ?? 0
+    );
+    assert(
+      raceResponses.every((r) => r.status === 200 || r.status === 201) &&
+        raceOrderIds.size === 1 &&
+        stockAfterRace === stockBeforeRace - 1,
+      "HYB-3.5",
+      "Concurrent Promise.all duplicate checkouts return single orderId and decrement stock once",
+      `uniqueIds=${raceOrderIds.size} stockDelta=${stockBeforeRace - stockAfterRace}`
+    );
+
     // -----------------------------------------------------------------------
     // SCENARIO 4: Unpaid Order Expiration Releases Reserved Stock
     // -----------------------------------------------------------------------
@@ -354,7 +566,7 @@ async function runHybridSuite() {
         [
           "tsx",
           "-e",
-          `import { CommerceDB } from "./server/db"; const res = CommerceDB.expireUnpaidOrders(30); if (res.cancelledCount < 1) process.exit(2);`,
+          `import { CommerceDB } from "./server/db"; const res = CommerceDB.expireUnpaidOrders(30); if (res.cancelledCount < 1) process.exit(2); process.exit(0);`,
         ],
         {
           cwd: process.cwd(),
@@ -443,7 +655,7 @@ async function runHybridSuite() {
     );
 
     // -----------------------------------------------------------------------
-    // SCENARIO 7: Supplier Confirmation & Margin Warning
+    // SCENARIO 7: Supplier Confirmation & Margin Warning & Fulfillment Gate
     // -----------------------------------------------------------------------
     console.log("\n--- SCENARIO 7: SUPPLIER AVAILABILITY & MARGIN WARNING ---");
     const highPurchasePrice = Number(okRecJson.order.totalAmount || 1000000) + 150000;
@@ -476,7 +688,30 @@ async function runHybridSuite() {
     });
     assert(supUnavailBad.status === 400, "HYB-7.2", "Marking supplier UNAVAILABLE without note is rejected");
 
-    // Re-confirm with realistic cost before dispatch
+    // Verify normalized supplier_confirmations table persistence and UNAVAILABLE blocking MARK_FULFILLING
+    await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        status: "UNAVAILABLE",
+        confirmedStock: 0,
+        confirmedPurchasePrice: Number(seededProduct.baseCost || 400000),
+        contactMethod: "تماس تلفنی",
+        note: "انبار تامین‌کننده امروز موجودی نداشت",
+      }),
+    });
+    const blockedFulfillRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تلاش برای آماده‌سازی هنگام عدم موجودی" }),
+    });
+    assert(
+      blockedFulfillRes.status === 409,
+      "HYB-7.3",
+      "MARK_FULFILLING is blocked with 409 when supplier status is UNAVAILABLE"
+    );
+
+    // Re-confirm with realistic cost before dispatch and check supplier-confirmations history
     await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
@@ -488,17 +723,33 @@ async function runHybridSuite() {
         note: "موجودی و قیمت نهایی تامین تایید شد",
       }),
     });
+    const supHistoryRes = await fetch(
+      `${baseUrl}/api/v1/admin/supplier-confirmations?orderId=${encodeURIComponent(firstOrder.id)}`,
+      { headers: adminHeaders() }
+    );
+    const supHistoryJson = await supHistoryRes.json();
+    const latestConf = supHistoryJson?.confirmations?.[0];
+    assert(
+      supHistoryRes.status === 200 &&
+        Array.isArray(supHistoryJson?.confirmations) &&
+        supHistoryJson.confirmations.length >= 2 &&
+        latestConf?.status === "MANUAL_CONFIRMED" &&
+        latestConf?.isStale === false &&
+        latestConf?.verifiedBy === "admin",
+      "HYB-7.4",
+      "Normalized supplier_confirmations records supplier, product, stock, price, method, actor & staleness"
+    );
 
     // -----------------------------------------------------------------------
     // SCENARIO 8 & 9: Real Dispatch Tracking, No 404 Fallback, & Identifier Separation
     // -----------------------------------------------------------------------
     console.log("\n--- SCENARIO 8 & 9: DISPATCH TRACKING & IDENTIFIER SEPARATION ---");
     assert(
-      firstOrder.orderNumber.startsWith("ORD-") &&
+      /^ORD-\d{8}(?:-[A-F0-9]{4})?$/.test(firstOrder.orderNumber) &&
         !firstOrder.trackingCode &&
         !firstOrder.carrierTrackingCode,
       "HYB-9.1",
-      "New checkout order separates orderNumber from carrier trackingCode (no TRK-PENDING or SHP fake code)"
+      "New checkout order uses 8-digit ORD- orderNumber separated from carrier trackingCode (no TRK-PENDING or SHP fake code)"
     );
 
     const missingSlipRes = await fetch(`${baseUrl}/api/v1/dropshipping/dispatch-slip/ORD-DOES-NOT-EXIST-999`, {
@@ -716,11 +967,25 @@ async function runHybridSuite() {
     const editorNotifsRes = await fetch(`${baseUrl}/api/v1/admin/notifications`, {
       headers: { Cookie: editorCookie },
     });
+    const editorRefundExecDirectRes = await fetch(`${baseUrl}/api/v1/payment/refund`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: editorCookie },
+      body: JSON.stringify({
+        orderId: firstOrder.id,
+        idempotencyKey: "ed_ref_block",
+        amount: 1000,
+        reason: "تلاش اپراتور بدون دسترسی مالی",
+        manualRefundConfirmed: true,
+      }),
+    });
     assert(
-      editorReconcileRes.status === 403 && editorRefundsRes.status === 403 && editorNotifsRes.status === 200,
+      editorReconcileRes.status === 403 &&
+        editorRefundsRes.status === 403 &&
+        editorRefundExecDirectRes.status === 403 &&
+        editorNotifsRes.status === 200,
       "HYB-12.4",
-      "RBAC blocks EDITOR from financial reconciliation & refunds (403) while permitting operational notifications (200)",
-      `rec=${editorReconcileRes.status} ref=${editorRefundsRes.status} notif=${editorNotifsRes.status}`
+      "RBAC blocks EDITOR from financial reconciliation, /admin/refund-requests & /payment/refund (403) while permitting operational notifications (200)",
+      `rec=${editorReconcileRes.status} ref=${editorRefundsRes.status} directRef=${editorRefundExecDirectRes.status} notif=${editorNotifsRes.status}`
     );
 
     // -----------------------------------------------------------------------

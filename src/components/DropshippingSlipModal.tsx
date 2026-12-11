@@ -28,6 +28,7 @@ export const DropshippingSlipModal: React.FC<DropshippingSlipModalProps> = ({
   const [slipData, setSlipData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [ordersLoadError, setOrdersLoadError] = useState<string | null>(null);
 
   const [carrierInput, setCarrierInput] = useState('پست پیشتاز');
   const [trackingInput, setTrackingInput] = useState('');
@@ -42,8 +43,15 @@ export const DropshippingSlipModal: React.FC<DropshippingSlipModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setSaveMessage(null);
+    setOrdersLoadError(null);
     fetch('/api/v1/orders', { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload?.error || `خطای سرور (${res.status}) در دریافت فهرست سفارش‌ها`);
+        }
+        return payload;
+      })
       .then((data) => {
         if (data?.success && Array.isArray(data.orders)) {
           setOrdersList(data.orders);
@@ -52,10 +60,14 @@ export const DropshippingSlipModal: React.FC<DropshippingSlipModalProps> = ({
           } else if (data.orders.length > 0 && !selectedOrderId) {
             setSelectedOrderId(data.orders[0].orderNumber || data.orders[0].id);
           }
+        } else {
+          setOrdersList([]);
+          setOrdersLoadError('ساختار پاسخ فهرست سفارش‌ها نامعتبر است.');
         }
       })
-      .catch(() => {
+      .catch((err: any) => {
         setOrdersList([]);
+        setOrdersLoadError(err?.message || 'خطا در برقراری ارتباط با سرور برای دریافت فهرست سفارش‌ها.');
       });
   }, [isOpen, initialOrderId]);
 
@@ -143,10 +155,11 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
+      const persistedTracking = data?.order?.carrierTrackingCode || data?.order?.trackingCode;
+      if (!res.ok || !data?.success || !persistedTracking || data?.order?.status !== 'SHIPPED') {
         setSaveMessage({
           ok: false,
-          text: data?.error || 'ثبت کد رهگیری با خطا مواجه شد.',
+          text: data?.error || 'ثبت کد رهگیری و وضعیت ارسال توسط سرور تایید نشد.',
         });
         return;
       }
@@ -159,7 +172,7 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
 
       setSaveMessage({
         ok: true,
-        text: `ارسال و کد رهگیری «${trackingInput}» با وضعیت SHIPPED در دیتابیس ثبت شد. ${notifMsg}`,
+        text: `ارسال و کد رهگیری «${persistedTracking}» با وضعیت SHIPPED در دیتابیس ثبت و تایید شد. ${notifMsg}`,
       });
       await loadSlip(selectedOrderId);
       if (onDispatched && data.order) {
@@ -203,7 +216,9 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs">
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <span className="text-[var(--text-muted)]">انتخاب سفارش واقعی:</span>
-            {ordersList.length > 0 ? (
+            {ordersLoadError ? (
+              <span className="text-rose-600 dark:text-rose-400 font-bold">{ordersLoadError}</span>
+            ) : ordersList.length > 0 ? (
               <select
                 value={selectedOrderId}
                 onChange={(e) => setSelectedOrderId(e.target.value)}
@@ -318,11 +333,27 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
             </div>
 
             <div className="border-t border-neutral-200 pt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11px] text-[#4C5A52]">
-              <div>
-                شرکت حمل‌ونقل: <span className="font-bold text-[#182B22]">{slipData.shippingProvider}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  شرکت حمل‌ونقل: <span className="font-bold text-[#182B22]">{slipData.shippingProvider}</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                    slipData.isDispatched
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border border-amber-300'
+                  }`}
+                >
+                  {slipData.isDispatched
+                    ? `ارسال تاییدشده (${slipData.dispatchedAt ? new Date(slipData.dispatchedAt).toLocaleString('fa-IR') : 'ثبت‌شده'})`
+                    : 'ارسال هنوز در سیستم ثبت نشده است'}
+                </span>
               </div>
               <div>
-                کد رهگیری مرسوله: <span className="font-mono font-bold text-[#182B22]">{slipData.trackingNumber || 'هنوز ثبت نشده'}</span>
+                کد رهگیری مرسوله:{' '}
+                <span className="font-mono font-bold text-[#182B22]">
+                  {slipData.isDispatched && slipData.trackingNumber ? slipData.trackingNumber : 'ثبت نشده'}
+                </span>
               </div>
             </div>
           </div>

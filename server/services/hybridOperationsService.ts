@@ -179,7 +179,9 @@ export function getHybridCapabilitiesStatus() {
       manualAvailable: true,
       status: gateway.liveGatewayReady ? "AUTO_READY" : pendingPayments > 0 ? "ATTENTION_NEEDED" : "MANUAL_READY",
       lastSuccessAt: lastPayOp?.createdAt,
-      lastError: !gateway.liveGatewayReady ? "مرچنت آی‌دی درگاه پرداخت بانکی تنظیم نشده است." : undefined,
+      lastError: !gateway.liveGatewayReady
+        ? `آمادگی درگاه زنده ناقص است: ${gateway.liveReadinessIssues.join("، ") || "پیکربندی درگاه کامل نیست"}`
+        : undefined,
       lastActor: lastPayOp?.actor,
       nextActionFa: gateway.liveGatewayReady
         ? "استعلام خودکار درگاه فعال است؛ سفارش‌های معلق قابل تطبیق دستی هستند."
@@ -253,6 +255,7 @@ export function getHybridCapabilitiesStatus() {
 
   return {
     capabilities,
+    gatewayReadiness: gateway,
     counts: {
       totalOrders: orders.length,
       pendingPayments,

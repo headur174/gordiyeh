@@ -31,6 +31,13 @@ export const HybridOperationsView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('orders');
   const [loading, setLoading] = useState(true);
   const [capabilities, setCapabilities] = useState<HybridCapabilityRow[]>([]);
+  const [gatewayReadiness, setGatewayReadiness] = useState<{
+    liveGatewayReady?: boolean;
+    liveReadinessIssues?: string[];
+    sandbox?: boolean;
+    provider?: string;
+    callbackUrlValid?: boolean;
+  } | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [recentOps, setRecentOps] = useState<AdminOperationLogRecord[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
@@ -43,6 +50,7 @@ export const HybridOperationsView: React.FC = () => {
     transactions: any[];
     notifications: OrderNotificationRecord[];
     refundRequests: RefundRequestRecord[];
+    supplierConfirmations: any[];
     operations: AdminOperationLogRecord[];
   } | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -109,6 +117,7 @@ export const HybridOperationsView: React.FC = () => {
 
       if (statusJson?.success) {
         setCapabilities(statusJson.capabilities || []);
+        setGatewayReadiness(statusJson.gatewayReadiness || null);
         setCounts(statusJson.counts || {});
         setRecentOps(statusJson.recentOperations || []);
       }
@@ -146,6 +155,7 @@ export const HybridOperationsView: React.FC = () => {
           transactions: json.transactions || [],
           notifications: json.notifications || [],
           refundRequests: json.refundRequests || [],
+          supplierConfirmations: json.supplierConfirmations || [],
           operations: json.operations || [],
         });
         setSupCost(String(json.order.supplierCost || ''));
@@ -261,6 +271,17 @@ export const HybridOperationsView: React.FC = () => {
             <span>بازپرداخت باز: {counts.openRefunds ?? 0}</span>
           </div>
         </div>
+
+        {gatewayReadiness && !gatewayReadiness.liveGatewayReady && (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-800 dark:text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold">
+              درگاه پرداخت زنده آماده فروش واقعی نیست ({gatewayReadiness.provider || 'unconfigured'} / {gatewayReadiness.sandbox ? 'Sandbox' : 'Live'})
+            </span>
+            <span className="font-mono text-[11px]">
+              {(gatewayReadiness.liveReadinessIssues || []).join(' • ')}
+            </span>
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] text-xs text-right border border-[var(--border-color)] rounded-xl overflow-hidden">
@@ -645,6 +666,31 @@ export const HybridOperationsView: React.FC = () => {
                       ثبت نتیجه استعلام تامین‌کننده
                     </button>
                   </div>
+
+                  {orderDetails.supplierConfirmations && orderDetails.supplierConfirmations.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--border-color)] space-y-1.5">
+                      <div className="text-[11px] font-bold text-[var(--text-muted)]">سوابق ثبت‌شده تایید تامین‌کننده:</div>
+                      {orderDetails.supplierConfirmations.map((sc: any) => (
+                        <div
+                          key={sc.id}
+                          className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold">{sc.supplierName || sc.productId}</span>
+                            <span className="font-mono px-1.5 py-0.5 rounded bg-[var(--bg-card)]">{sc.status}</span>
+                            {sc.isStale && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                                منقضی / نیازمند استعلام مجدد
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[var(--text-muted)] tabular-nums">
+                            موجودی: {sc.availableQuantity} • قیمت: {Number(sc.confirmedPrice || 0).toLocaleString('fa-IR')} تومان • {sc.verifiedBy}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Phase 4 & 6: Unified Dispatch & Tracking Code */}

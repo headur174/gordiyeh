@@ -108,9 +108,10 @@ hybridRouter.post("/orders/:orderNumber/retry-payment", async (req, res) => {
     }
 
     const isProd = process.env.NODE_ENV === "production";
-    const manualPaymentRequired = !liveResult.ok;
-    const effectiveGatewayUrl = liveResult.ok && liveResult.gatewayUrl
-      ? liveResult.gatewayUrl
+    const liveUrlReady = Boolean(liveResult.ok && liveResult.gatewayUrl && (!isProd || gatewayStatus.liveGatewayReady));
+    const manualPaymentRequired = !liveUrlReady;
+    const effectiveGatewayUrl = liveUrlReady
+      ? liveResult.gatewayUrl!
       : isProd
       ? null
       : session.gatewayUrl;
@@ -118,7 +119,7 @@ hybridRouter.post("/orders/:orderNumber/retry-payment", async (req, res) => {
     CommerceDB.updateOrderDataAtomic(order.id, (curr) => ({
       order: {
         ...curr,
-        paymentMode: liveResult.ok ? "AUTOMATIC" : isProd ? "MANUAL" : curr.paymentMode || "SANDBOX",
+        paymentMode: liveUrlReady ? "AUTOMATIC" : isProd ? "MANUAL" : curr.paymentMode || "SANDBOX",
         requiresPaymentVerification: manualPaymentRequired,
       },
     }));
@@ -140,12 +141,12 @@ hybridRouter.post("/orders/:orderNumber/retry-payment", async (req, res) => {
         ...session,
         paymentVerifyToken,
         provider: liveResult.provider || gatewayStatus.provider,
-        liveGateway: Boolean(liveResult.ok && liveResult.gatewayUrl),
+        liveGateway: liveUrlReady,
         manualPaymentRequired,
         gatewayUrl: effectiveGatewayUrl,
         authority: liveResult.authority,
         gatewayNotice:
-          !liveResult.ok
+          !liveUrlReady
             ? liveResult.error || "درگاه آنلاین در دسترس نیست؛ سفارش شما حفظ شده است و می‌توانید پرداخت را دوباره امتحان کنید یا فیش بانکی خود را برای تطبیق دستی ثبت نمایید."
             : undefined,
       },
@@ -170,6 +171,7 @@ hybridRouter.get("/admin/orders/:id/details", requireRole("SUPER_ADMIN", "PUBLIS
     const transactions = CommerceDB.getPaymentTransactionsByOrder(order.id);
     const notifications = CommerceDB.listOrderNotifications({ orderId: order.id, limit: 50, includePhone: true });
     const refundRequests = CommerceDB.listRefundRequests(order.id, 50);
+    const supplierConfirmations = CommerceDB.listSupplierConfirmations({ orderId: order.id, limit: 30 });
     const operations = CommerceDB.listAdminOperations(200).filter(
       (op) => op.targetId === order.id || op.targetId === order.orderNumber
     );
@@ -179,6 +181,7 @@ hybridRouter.get("/admin/orders/:id/details", requireRole("SUPER_ADMIN", "PUBLIS
       transactions,
       notifications,
       refundRequests,
+      supplierConfirmations,
       operations,
     });
   } catch {
@@ -322,6 +325,9 @@ hybridRouter.post("/admin/orders/:id/state", requireRole("SUPER_ADMIN", "PUBLISH
       if (order.status !== "PAID") {
         return res.status(409).json({ error: "فقط سفارش‌های پرداخت‌شده می‌توانند وارد مرحله آماده‌سازی ارسال شوند." });
       }
+      if (order.supplierVerification?.status === "UNAVAILABLE") {
+        return res.status(409).json({ error: "موجودی تامین‌کننده برای این سفارش ناموجود اعلام شده است؛ پیش از آماده‌سازی ارسال وضعیت تامین را به‌روزرسانی کنید." });
+      }
       const updated = CommerceDB.updateOrderDataAtomic(order.id, (curr) => ({
         order: { ...curr },
         status: "FULFILLING",
@@ -419,26 +425,56 @@ hybridRouter.post("/admin/orders/:id/supplier-verify", requireRole("SUPER_ADMIN"
       },
     }));
 
-    // Also stamp active offers in catalog products cleanly
+    // Also stamp active offers in catalog products & record persistent supplier_confirmations
+    const supplierConfirmationsSaved: any[] = [];
+    const requestedSupplierId = String(req.body?.supplierId || "").trim();
+    const requestedSupplierName = String(req.body?.supplierName || "").trim();
+    const suppliers = CommerceDB.getSuppliers();
+
     if (Array.isArray(order.items)) {
       const products = await commerceRepo.products.getProducts();
       for (const item of order.items) {
         const prod = products.find((p) => p.id === item.id || p.sku === item.sku);
-        if (!prod || !Array.isArray(prod.supplierOffers)) continue;
-        const targetOfferId = item.offerId || prod.selectedOfferId || prod.supplierOffers[0]?.id;
-        prod.supplierOffers = prod.supplierOffers.map((off) =>
-          off.id === targetOfferId
-            ? {
-                ...off,
-                verificationSource: "MANUAL" as const,
-                lastCheckedAt: nowIso,
-                verifiedBy: actor.username,
-                verificationNote: note || `استعلام از طریق ${contactMethod}`,
-                ...(status === "UNAVAILABLE" ? { stock: 0, isActive: false } : {}),
-              }
-            : off
+        if (!prod) continue;
+        const targetOfferId = item.offerId || prod.selectedOfferId || prod.supplierOffers?.[0]?.id;
+        const matchedOffer = prod.supplierOffers?.find((o) => o.id === targetOfferId);
+        const supId = requestedSupplierId || matchedOffer?.supplierId || "";
+        const matchedSup = suppliers.find((s) => s.id === supId || s.name === requestedSupplierName);
+        const supName = requestedSupplierName || matchedSup?.name || matchedOffer?.supplierName || order.routingSupplier || "تامین‌کننده ثبت‌شده";
+
+        if (Array.isArray(prod.supplierOffers)) {
+          prod.supplierOffers = prod.supplierOffers.map((off) =>
+            off.id === targetOfferId
+              ? {
+                  ...off,
+                  verificationSource: "MANUAL" as const,
+                  lastCheckedAt: nowIso,
+                  verifiedBy: actor.username,
+                  verificationNote: note || `استعلام از طریق ${contactMethod}`,
+                  ...(status === "UNAVAILABLE" ? { stock: 0, isActive: false } : {}),
+                }
+              : off
+          );
+          await commerceRepo.products.saveProduct(prod);
+        }
+
+        supplierConfirmationsSaved.push(
+          CommerceDB.recordSupplierConfirmation({
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            productId: prod.id,
+            offerId: targetOfferId || null,
+            supplierId: supId || null,
+            supplierName: supName,
+            confirmedPrice: confirmedPurchasePrice > 0 ? confirmedPurchasePrice : Number(matchedOffer?.offerPrice || prod.baseCost || 0),
+            availableQuantity: confirmedStock,
+            status,
+            source: "MANUAL",
+            confirmationMethod: contactMethod,
+            note: note || "استعلام دستی انجام شد",
+            verifiedBy: actor.username,
+          })
         );
-        await commerceRepo.products.saveProduct(prod);
       }
     }
 
@@ -463,11 +499,23 @@ hybridRouter.post("/admin/orders/:id/supplier-verify", requireRole("SUPER_ADMIN"
     return res.json({
       success: true,
       order: updatedOrder,
+      supplierConfirmations: supplierConfirmationsSaved,
       marginPercentAfterCheck,
       costWarning,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "خطا در ثبت تایید تامین‌کننده" });
+  }
+});
+
+hybridRouter.get("/admin/supplier-confirmations", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (req, res) => {
+  try {
+    const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
+    const productId = typeof req.query.productId === "string" ? req.query.productId.trim() : undefined;
+    const confirmations = CommerceDB.listSupplierConfirmations({ orderId, productId, limit: 150 });
+    return res.json({ success: true, confirmations });
+  } catch {
+    return res.status(500).json({ error: "خطا در دریافت سوابق تایید تامین‌کننده" });
   }
 });
 
@@ -481,9 +529,11 @@ hybridRouter.post("/admin/products/:id/supplier-check", requireRole("SUPER_ADMIN
     const offerId = String(req.body?.offerId || prod.selectedOfferId || prod.supplierOffers?.[0]?.id || "");
     const stock = Math.max(0, Math.round(Number(req.body?.stock ?? 0)));
     const offerPrice = Math.max(0, Math.round(Number(req.body?.offerPrice ?? prod.baseCost ?? 0)));
+    const contactMethod = String(req.body?.contactMethod || "تلفن / واتساپ").trim().slice(0, 60);
     const note = String(req.body?.note || "بررسی دستی موجودی و قیمت تامین‌کننده").trim().slice(0, 300);
     const nowIso = new Date().toISOString();
 
+    const matchedOffer = (prod.supplierOffers || []).find((off) => off.id === offerId);
     prod.supplierOffers = (prod.supplierOffers || []).map((off) =>
       off.id === offerId
         ? {
@@ -504,6 +554,20 @@ hybridRouter.post("/admin/products/:id/supplier-check", requireRole("SUPER_ADMIN
     }
     await commerceRepo.products.saveProduct(prod);
 
+    const confirmation = CommerceDB.recordSupplierConfirmation({
+      productId: prod.id,
+      offerId: offerId || null,
+      supplierId: matchedOffer?.supplierId || null,
+      supplierName: matchedOffer?.supplierName || null,
+      confirmedPrice: offerPrice > 0 ? offerPrice : Number(matchedOffer?.offerPrice || prod.baseCost || 0),
+      availableQuantity: stock,
+      status: stock > 0 ? "MANUAL_CONFIRMED" : "UNAVAILABLE",
+      source: "MANUAL",
+      confirmationMethod: contactMethod,
+      note,
+      verifiedBy: actor.username,
+    });
+
     CommerceDB.recordAdminOperation({
       operationType: "PRODUCT_SUPPLIER_CHECK",
       mode: "MANUAL",
@@ -512,10 +576,10 @@ hybridRouter.post("/admin/products/:id/supplier-check", requireRole("SUPER_ADMIN
       actor: actor.username,
       actorRole: actor.role,
       reason: note,
-      details: { offerId, stock, offerPrice },
+      details: { offerId, stock, offerPrice, confirmationId: confirmation.id },
     });
 
-    return res.json({ success: true, product: prod });
+    return res.json({ success: true, product: prod, confirmation });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "خطا در به‌روزرسانی استعلام تامین‌کننده محصول" });
   }

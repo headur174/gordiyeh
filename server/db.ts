@@ -43,6 +43,7 @@ const db = new DatabaseSync(dbConfig.dbPath);
 
 // Enable WAL for performance, concurrent reads, and durability
 db.exec("PRAGMA journal_mode = WAL;");
+db.exec("PRAGMA busy_timeout = 5000;");
 db.exec("PRAGMA foreign_keys = ON;");
 
 // Initialize Database Schema with Portable SQL Patterns
@@ -408,6 +409,29 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_admin_op_logs_date ON admin_operation_logs(created_at DESC);
+
+    /* Persistent Supplier Availability & Cost Confirmations */
+    CREATE TABLE IF NOT EXISTS supplier_confirmations (
+      id TEXT PRIMARY KEY,
+      order_id TEXT,
+      order_number TEXT,
+      product_id TEXT NOT NULL,
+      offer_id TEXT,
+      supplier_id TEXT,
+      supplier_name TEXT,
+      confirmed_price INTEGER NOT NULL DEFAULT 0,
+      available_quantity INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'MANUAL',
+      confirmation_method TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      verified_by TEXT NOT NULL,
+      verified_at TEXT NOT NULL,
+      expires_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_supplier_conf_order ON supplier_confirmations(order_id, verified_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_supplier_conf_prod ON supplier_confirmations(product_id, verified_at DESC);
   `);
 
   // Migration guards for orders idempotency_key
@@ -445,6 +469,31 @@ function initSchema() {
     } catch {
       // Column already exists
     }
+  }
+
+  // Safe one-time migration: scrub legacy fabricated tracking values on un-dispatched orders
+  try {
+    const migrated = db.prepare("SELECT value FROM kv_store WHERE key = 'migrated_clean_tracking_v1'").get() as { value: string } | undefined;
+    if (!migrated) {
+      const orderRows = db.prepare("SELECT id, status, data FROM orders").all() as Array<{ id: string; status: string; data: string | null }>;
+      const updStmt = db.prepare("UPDATE orders SET data = ? WHERE id = ?");
+      for (const row of orderRows) {
+        if (!row.data) continue;
+        const parsed = CryptoVault.decryptJson<any>(row.data, null);
+        if (!parsed || typeof parsed !== "object") continue;
+        const trk = String(parsed.trackingCode || parsed.carrierTrackingCode || "").trim();
+        const isDummy = trk === "TRK-PENDING" || (trk.startsWith("SHP-") && !parsed.fulfillment?.dispatchedAt);
+        if (isDummy) {
+          parsed.trackingCode = null;
+          parsed.carrierTrackingCode = null;
+          delete parsed.trackingNumber;
+          updStmt.run(CryptoVault.encryptJson(parsed), row.id);
+        }
+      }
+      db.prepare("INSERT OR REPLACE INTO kv_store (key, value) VALUES ('migrated_clean_tracking_v1', ?)").run(new Date().toISOString());
+    }
+  } catch {
+    // Safe non-fatal migration guard
   }
 
   // Ensure Phase 4 payment & stock recovery schema migrations are present on existing DBs
@@ -976,6 +1025,16 @@ export const CommerceDB = {
           const parsedExisting = CryptoVault.decryptJson<any>(existingRow.data);
           db.exec("COMMIT;");
           if (parsedExisting) {
+            if (
+              order.idempotencyFingerprint &&
+              parsedExisting.idempotencyFingerprint &&
+              parsedExisting.idempotencyFingerprint !== order.idempotencyFingerprint
+            ) {
+              const err = new Error("کلید هم‌ترازی (Idempotency Key) تکراری با سبد یا مشخصات متفاوت ارسال شده است.");
+              (err as any).statusCode = 409;
+              (err as any).code = "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH";
+              throw err;
+            }
             return {
               order: { ...parsedExisting, status: existingRow.status || parsedExisting.status },
               reused: true,
@@ -984,12 +1043,15 @@ export const CommerceDB = {
         }
       }
 
-      // Ensure unique orderNumber even under high volume / random collision
-      let candidateNumber = String(order.orderNumber || `ORD-${crypto.randomInt(100000, 999999)}`);
-      for (let attempt = 0; attempt < 5; attempt++) {
+      // Ensure unique collision-resistant customer-facing orderNumber
+      let candidateNumber = String(order.orderNumber || `ORD-${crypto.randomInt(10000000, 99999999)}`);
+      for (let attempt = 0; attempt < 8; attempt++) {
         const dup = db.prepare("SELECT id FROM orders WHERE orderNumber = ? LIMIT 1").get(candidateNumber);
         if (!dup) break;
-        candidateNumber = `ORD-${crypto.randomInt(100000, 999999)}${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+        candidateNumber =
+          attempt < 5
+            ? `ORD-${crypto.randomInt(10000000, 99999999)}`
+            : `ORD-${crypto.randomInt(10000000, 99999999)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
       }
       order.orderNumber = candidateNumber;
 
@@ -1181,8 +1243,23 @@ export const CommerceDB = {
 
       db.exec("COMMIT;");
       return { order, reused: false };
-    } catch (err) {
-      db.exec("ROLLBACK;");
+    } catch (err: any) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback if transaction closed
+      }
+      if (cleanIdempotencyKey && String(err?.message || "").includes("idempotency_key")) {
+        const raced = db
+          .prepare("SELECT data, status FROM orders WHERE idempotency_key = ? LIMIT 1")
+          .get(cleanIdempotencyKey) as { data: string; status: string } | undefined;
+        if (raced) {
+          const parsed = CryptoVault.decryptJson<any>(raced.data);
+          if (parsed) {
+            return { order: { ...parsed, status: raced.status || parsed.status }, reused: true };
+          }
+        }
+      }
       throw err;
     }
   },
@@ -2938,6 +3015,114 @@ export const CommerceDB = {
       id
     );
     return this.getRefundRequestById(id);
+  },
+
+  recordSupplierConfirmation(entry: {
+    orderId?: string | null;
+    orderNumber?: string | null;
+    productId: string;
+    offerId?: string | null;
+    supplierId?: string | null;
+    supplierName?: string | null;
+    confirmedPrice: number;
+    availableQuantity: number;
+    status: string;
+    source: string;
+    confirmationMethod: string;
+    note?: string;
+    verifiedBy: string;
+    ttlHours?: number;
+  }) {
+    const id = `supconf_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const nowIso = new Date().toISOString();
+    const ttlHours = Number.isFinite(entry.ttlHours) ? Math.max(1, Number(entry.ttlHours)) : 24;
+    const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
+    db.prepare(`
+      INSERT INTO supplier_confirmations (
+        id, order_id, order_number, product_id, offer_id, supplier_id, supplier_name,
+        confirmed_price, available_quantity, status, source, confirmation_method,
+        note, verified_by, verified_at, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      entry.orderId || null,
+      entry.orderNumber || null,
+      entry.productId,
+      entry.offerId || null,
+      entry.supplierId || null,
+      entry.supplierName || null,
+      Math.max(0, Math.round(entry.confirmedPrice)),
+      Math.max(0, Math.round(entry.availableQuantity)),
+      entry.status,
+      entry.source,
+      entry.confirmationMethod,
+      entry.note || "",
+      entry.verifiedBy,
+      nowIso,
+      expiresAt,
+      nowIso
+    );
+    return {
+      id,
+      orderId: entry.orderId || undefined,
+      orderNumber: entry.orderNumber || undefined,
+      productId: entry.productId,
+      offerId: entry.offerId || undefined,
+      supplierId: entry.supplierId || undefined,
+      supplierName: entry.supplierName || undefined,
+      confirmedPrice: Math.max(0, Math.round(entry.confirmedPrice)),
+      availableQuantity: Math.max(0, Math.round(entry.availableQuantity)),
+      status: entry.status,
+      source: entry.source,
+      confirmationMethod: entry.confirmationMethod,
+      note: entry.note || "",
+      verifiedBy: entry.verifiedBy,
+      verifiedAt: nowIso,
+      expiresAt,
+      isStale: false,
+    };
+  },
+
+  listSupplierConfirmations(filter?: { orderId?: string; productId?: string; limit?: number }) {
+    const limit = Math.min(200, Math.max(1, filter?.limit || 100));
+    let rows: any[] = [];
+    if (filter?.orderId) {
+      rows = db
+        .prepare("SELECT * FROM supplier_confirmations WHERE order_id = ? OR order_number = ? ORDER BY verified_at DESC LIMIT ?")
+        .all(filter.orderId, filter.orderId, limit) as any[];
+    } else if (filter?.productId) {
+      rows = db
+        .prepare("SELECT * FROM supplier_confirmations WHERE product_id = ? ORDER BY verified_at DESC LIMIT ?")
+        .all(filter.productId, limit) as any[];
+    } else {
+      rows = db
+        .prepare("SELECT * FROM supplier_confirmations ORDER BY verified_at DESC LIMIT ?")
+        .all(limit) as any[];
+    }
+    const nowMs = Date.now();
+    return rows.map((r) => {
+      const expMs = r.expires_at ? new Date(r.expires_at).getTime() : 0;
+      const isExpired = expMs > 0 && nowMs > expMs;
+      return {
+        id: r.id,
+        orderId: r.order_id || undefined,
+        orderNumber: r.order_number || undefined,
+        productId: r.product_id,
+        offerId: r.offer_id || undefined,
+        supplierId: r.supplier_id || undefined,
+        supplierName: r.supplier_name || undefined,
+        confirmedPrice: Number(r.confirmed_price || 0),
+        availableQuantity: Number(r.available_quantity || 0),
+        status: r.status,
+        source: r.source,
+        confirmationMethod: r.confirmation_method || "",
+        note: r.note || "",
+        verifiedBy: r.verified_by,
+        verifiedAt: r.verified_at,
+        expiresAt: r.expires_at || undefined,
+        isStale: r.source === "SEED" || isExpired,
+      };
+    });
   }
 };
 

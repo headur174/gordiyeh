@@ -620,6 +620,29 @@ export class PaymentStateMachine {
       }
 
       if (params.status === "SUCCESS") {
+        const provLower = effectiveProvider.toLowerCase();
+        if (process.env.NODE_ENV === "production" && (provLower === "sandbox" || provLower === "shaparak_sandbox")) {
+          const err = new Error("پرداخت آزمایشی (Sandbox) در محیط عملیاتی تولید مجاز نیست.");
+          (err as any).statusCode = 400;
+          (err as any).code = "SANDBOX_FORBIDDEN_IN_PRODUCTION";
+          throw err;
+        }
+
+        const activeInitTx = db
+          .prepare(
+            `SELECT provider FROM payment_transactions WHERE order_id = ? AND status = 'INITIATED' ORDER BY created_at DESC LIMIT 1`
+          )
+          .get(orderRow.id) as { provider?: string } | undefined;
+
+        const initProv = String(activeInitTx?.provider || "").toLowerCase();
+        const isSpecificLive = (p: string) => p === "zarinpal" || p === "zibal" || p === "idpay";
+        if (initProv && isSpecificLive(initProv) && isSpecificLive(provLower) && initProv !== provLower) {
+          const err = new Error(`عدم تطابق درگاه پرداخت: نشست با «${initProv}» باز شده اما تایید از «${provLower}» ارسال شده است.`);
+          (err as any).statusCode = 409;
+          (err as any).code = "PROVIDER_MISMATCH";
+          throw err;
+        }
+
         if (orderRow.status === "CANCELLED" || orderRow.status === "REFUNDED") {
           const err = new Error(`Cannot confirm SUCCESS callback for ${orderRow.status} order '${orderRow.id}'`);
           (err as any).statusCode = 409;

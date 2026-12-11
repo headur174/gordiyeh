@@ -29,6 +29,7 @@ import {
   getPaymentGatewayPublicStatus,
   PaymentProviderType,
   requestLiveGatewayRedirect,
+  validateCallbackUrlForGateway,
   verifyLiveGatewayPayment,
 } from "../services/paymentGatewayService";
 import {
@@ -1385,12 +1386,28 @@ v1Router.post("/orders", async (req, res) => {
     const isHighRisk = isHighValue;
 
     const rawIdemKey = req.body?.idempotencyKey ?? req.headers["x-idempotency-key"];
-    const idempotencyKey =
-      typeof rawIdemKey === "string" && rawIdemKey.trim()
-        ? rawIdemKey.trim().slice(0, 128)
-        : undefined;
+    let idempotencyKey: string | undefined;
+    if (rawIdemKey !== undefined && rawIdemKey !== null && String(rawIdemKey).trim() !== "") {
+      const candidateKey = String(rawIdemKey).trim();
+      if (!/^[a-zA-Z0-9:_-]{8,128}$/.test(candidateKey)) {
+        return res.status(400).json({
+          error: "فرمت کلید هم‌ترازی سفارش (Idempotency Key) نامعتبر است.",
+          code: "INVALID_IDEMPOTENCY_KEY",
+        });
+      }
+      idempotencyKey = candidateKey;
+    }
 
-    const orderNumber = `ORD-${crypto.randomInt(100000, 999999)}`;
+    const fingerprintSource = JSON.stringify({
+      items: verifiedItems
+        .map((i) => ({ id: i.id, offerId: i.offerId || "", quantity: i.quantity }))
+        .sort((a, b) => `${a.id}:${a.offerId}`.localeCompare(`${b.id}:${b.offerId}`)),
+      totalAmount,
+      phone: normalizeDigits(String(customer.phone)).slice(0, 25),
+    });
+    const idempotencyFingerprint = crypto.createHash("sha256").update(fingerprintSource).digest("hex");
+
+    const orderNumber = `ORD-${crypto.randomInt(10000000, 99999999)}`;
 
     const supplierVerification = allApiVerified
       ? {
@@ -1419,6 +1436,7 @@ v1Router.post("/orders", async (req, res) => {
       id: `ord_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
       orderNumber,
       ...(idempotencyKey ? { idempotencyKey } : {}),
+      idempotencyFingerprint,
       trackingCode: null,
       carrierTrackingCode: null,
       customerName: customer.fullName.slice(0, 100),
@@ -1535,10 +1553,11 @@ v1Router.post("/orders", async (req, res) => {
       });
   } catch (err: any) {
     console.error("Order creation error:", err);
-    const isStockError = err?.name === "InsufficientStockError" || err?.statusCode === 409;
-    return res.status(isStockError ? 409 : 500).json({
-      error: isStockError ? err?.message || "موجودی کالا برای ثبت سفارش کافی نیست." : "خطا در پردازش سفارش",
-      code: isStockError ? "INSUFFICIENT_STOCK" : "ORDER_CREATION_FAILED",
+    const status = Number(err?.statusCode) || (err?.name === "InsufficientStockError" ? 409 : 500);
+    const isClientConflict = status >= 400 && status < 500;
+    return res.status(status).json({
+      error: isClientConflict ? err?.message || "موجودی یا کلید ثبت سفارش نامعتبر است." : "خطا در پردازش سفارش",
+      code: err?.code || (status === 409 ? "INSUFFICIENT_STOCK" : "ORDER_CREATION_FAILED"),
     });
   }
 });
@@ -1602,14 +1621,15 @@ v1Router.post("/payment/initiate", async (req, res) => {
     const paymentVerifyToken = signPaymentVerifyToken(existingOrder?.orderNumber || session.orderId, orderPhone);
 
     const isProd = process.env.NODE_ENV === "production";
-    const manualPaymentRequired = !liveResult.ok;
-    const effectiveGatewayUrl = liveResult.ok && liveResult.gatewayUrl
-      ? liveResult.gatewayUrl
+    const liveUrlReady = Boolean(liveResult.ok && liveResult.gatewayUrl && (!isProd || gatewayStatus.liveGatewayReady));
+    const manualPaymentRequired = !liveUrlReady;
+    const effectiveGatewayUrl = liveUrlReady
+      ? liveResult.gatewayUrl!
       : isProd
       ? null
       : session.gatewayUrl;
 
-    if (!liveResult.ok && existingOrder) {
+    if (!liveUrlReady && existingOrder) {
       CommerceDB.updateOrderDataAtomic(existingOrder.id, (curr) => ({
         order: {
           ...curr,
@@ -1627,13 +1647,15 @@ v1Router.post("/payment/initiate", async (req, res) => {
         ...session,
         paymentVerifyToken,
         provider: liveResult.provider || gatewayStatus.provider,
-        liveGateway: Boolean(liveResult.ok && liveResult.gatewayUrl),
+        liveGateway: liveUrlReady,
         manualPaymentRequired,
         gatewayUrl: effectiveGatewayUrl,
         authority: liveResult.authority,
-        gatewayNotice: !liveResult.ok
+        gatewayNotice: !liveUrlReady
           ? liveResult.error ||
-            "درگاه پرداخت بانکی در حال حاضر پاسخ نداد یا تنظیم نشده است. سفارش شما حفظ شده و می‌توانید دوباره پرداخت را امتحان کنید یا اطلاعات تراکنش را جهت تطبیق دستی ثبت نمایید."
+            (gatewayStatus.liveReadinessIssues.length > 0
+              ? `درگاه آنلاین برای حالت عملیاتی آماده نیست (${gatewayStatus.liveReadinessIssues.join("، ")})؛ سفارش شما حفظ شده است و می‌توانید دوباره پرداخت را امتحان کنید یا اطلاعات تراکنش را جهت تطبیق دستی ثبت نمایید.`
+              : "درگاه پرداخت بانکی در حال حاضر پاسخ نداد؛ سفارش شما حفظ شده است.")
           : undefined,
       },
     });
@@ -1804,6 +1826,26 @@ v1Router.post("/payment/verify", async (req, res) => {
       });
     }
 
+    const verifiedProvider = String(verifyRes.provider || pending.provider).toLowerCase();
+    const pendingProvLower = String(pending.provider || "").toLowerCase();
+    if (
+      (pendingProvLower === "zarinpal" || pendingProvLower === "zibal" || pendingProvLower === "idpay") &&
+      verifiedProvider !== pendingProvLower
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: "PROVIDER_MISMATCH",
+        error: `عدم تطابق درگاه تاییدکننده (${verifiedProvider}) با تراکنش آغازشده (${pendingProvLower}).`,
+      });
+    }
+    if (verifyRes.verifiedAmountToman !== undefined && verifyRes.verifiedAmountToman !== pending.amount) {
+      return res.status(400).json({
+        success: false,
+        code: "AMOUNT_MISMATCH",
+        error: `مبلغ تاییدشده درگاه (${verifyRes.verifiedAmountToman}) با مبلغ سفارش (${pending.amount}) مطابقت ندارد.`,
+      });
+    }
+
     const finalRef = verifyRes.refId || authority;
     const paidResult = paymentStateMachine.processCallback({
       orderId: pending.orderId,
@@ -1811,7 +1853,7 @@ v1Router.post("/payment/verify", async (req, res) => {
       status: "SUCCESS",
       providerRef: finalRef,
       amount: pending.amount,
-      provider: verifyRes.provider || pending.provider,
+      provider: verifiedProvider,
     });
 
     return res.json({
@@ -1822,6 +1864,7 @@ v1Router.post("/payment/verify", async (req, res) => {
       refId: finalRef,
       cardPan: verifyRes.cardPan,
       amount: pending.amount,
+      provider: verifiedProvider,
     });
   } catch (err: any) {
     console.error("Live payment verify error:", err);
@@ -1889,7 +1932,7 @@ v1Router.post("/payment/callback", (req, res) => {
   }
 });
 
-v1Router.post("/payment/refund", (req, res) => {
+v1Router.post("/payment/refund", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, res) => {
   try {
     const { orderId, idempotencyKey, amount, reason, manualRefundConfirmed } = req.body;
     if (!orderId || !idempotencyKey) {
@@ -3319,11 +3362,21 @@ v1Router.put("/admin/integrations/payment", (req, res) => {
       typeof body.callbackUrl === "string"
         ? body.callbackUrl.trim()
         : String(existing.callbackUrl || "");
+    const nextSandbox = typeof body.sandbox === "boolean" ? body.sandbox : Boolean(existing.sandbox ?? true);
+    const nextEnabled = typeof body.enabled === "boolean" ? body.enabled : Boolean(existing.enabled ?? true);
+
     if (callbackUrl) {
-      const ssrf = validateWebhookUrl(callbackUrl);
-      if (!ssrf.isSafe) {
+      const cbCheck = validateCallbackUrlForGateway(callbackUrl);
+      if (!cbCheck.valid) {
         return res.status(400).json({
-          error: ssrf.reason || "آدرس بازگشت درگاه (Callback URL) نامعتبر یا ناامن است.",
+          error: `آدرس بازگشت درگاه (Callback URL) نامعتبر یا ناامن است (${cbCheck.reason || "INVALID_CALLBACK_URL"}).`,
+        });
+      }
+    } else if (nextEnabled && !nextSandbox && provider !== "sandbox") {
+      const envCb = validateCallbackUrlForGateway("");
+      if (!envCb.valid) {
+        return res.status(400).json({
+          error: "برای فعال‌سازی حالت واقعی (Live) درگاه، وارد کردن آدرس بازگشت معتبر (HTTPS Callback URL) الزامی است.",
         });
       }
     }
@@ -3331,9 +3384,9 @@ v1Router.put("/admin/integrations/payment", (req, res) => {
     const updated = {
       provider,
       merchantId: nextMerchantId,
-      sandbox: typeof body.sandbox === "boolean" ? body.sandbox : Boolean(existing.sandbox ?? true),
+      sandbox: nextSandbox,
       callbackUrl,
-      enabled: typeof body.enabled === "boolean" ? body.enabled : Boolean(existing.enabled ?? true),
+      enabled: nextEnabled,
     };
 
     CommerceDB.saveIntegration("payment_gateway", updated);
@@ -4336,6 +4389,11 @@ v1Router.get("/dropshipping/dispatch-slip/:orderId", async (req, res) => {
       shippingProvider: order.carrierName || order.fulfillment?.carrierName || "در انتظار انتخاب شرکت حمل‌ونقل",
       trackingNumber: tracking,
       supplierReference: order.supplierReference || order.fulfillment?.supplierReference || null,
+      isDispatched: Boolean(order.fulfillment?.dispatchedAt && (order.status === "SHIPPED" || order.status === "DELIVERED")),
+      dispatchedAt: order.fulfillment?.dispatchedAt || null,
+      dispatchedBy: order.fulfillment?.updatedBy || null,
+      dispatchMode: order.fulfillment?.mode || null,
+      supplierVerification: order.supplierVerification || null,
       items: Array.isArray(order.items) ? order.items : [],
       specialInstructions: "تحویل به گیرنده‌ی سفارش • پیش از تحویل با شماره‌ی تماس گیرنده هماهنگ شود.",
     };

@@ -99,6 +99,70 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [isSandboxReceipt, setIsSandboxReceipt] = useState(false);
   const [gatewayRedirectUrl, setGatewayRedirectUrl] = useState<string | null>(null);
+  const [gatewayNoticeMsg, setGatewayNoticeMsg] = useState<string | null>(null);
+  const [isRetryingPayment, setIsRetryingPayment] = useState(false);
+
+  const checkoutPayloadSignature = React.useMemo(() => {
+    const itemSig = cart
+      .map((i) => `${i.product.id}:${i.quantity}:${i.unitPrice}`)
+      .sort()
+      .join('|');
+    const cleanPhoneSig = normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim();
+    return `${itemSig}#${discountAmount}#${cleanPhoneSig}`;
+  }, [cart, discountAmount, customerPhone]);
+
+  const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
+    const freshKey = () => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    try {
+      const raw = sessionStorage.getItem('gordiyeh_checkout_idem_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.key === 'string' && parsed.key.length >= 8) {
+          return parsed.key;
+        }
+      }
+    } catch {}
+    return freshKey();
+  });
+
+  const rotateCheckoutIdemKey = (sigOverride?: string) => {
+    const next = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    setCheckoutIdemKey(next);
+    try {
+      sessionStorage.setItem(
+        'gordiyeh_checkout_idem_v2',
+        JSON.stringify({ key: next, sig: sigOverride ?? checkoutPayloadSignature })
+      );
+    } catch {}
+    return next;
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    try {
+      const raw = sessionStorage.getItem('gordiyeh_checkout_idem_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.key === 'string' && parsed.key.length >= 8) {
+          if (parsed.sig && parsed.sig !== checkoutPayloadSignature) {
+            rotateCheckoutIdemKey(checkoutPayloadSignature);
+            return;
+          }
+          if (!parsed.sig) {
+            sessionStorage.setItem(
+              'gordiyeh_checkout_idem_v2',
+              JSON.stringify({ key: parsed.key, sig: checkoutPayloadSignature })
+            );
+          }
+          return;
+        }
+      }
+      sessionStorage.setItem(
+        'gordiyeh_checkout_idem_v2',
+        JSON.stringify({ key: checkoutIdemKey, sig: checkoutPayloadSignature })
+      );
+    } catch {}
+  }, [isOpen, checkoutPayloadSignature, checkoutIdemKey]);
 
   const applySavedAddress = (addr: CustomerAddress) => {
     setSelectedAddressId(addr.id);
@@ -224,30 +288,6 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setStep('payment');
   };
 
-  const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
-    try {
-      const existing = sessionStorage.getItem('gordiyeh_checkout_idem');
-      if (existing) return existing;
-    } catch {}
-    return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  });
-  const [gatewayNoticeMsg, setGatewayNoticeMsg] = useState<string | null>(null);
-  const [isRetryingPayment, setIsRetryingPayment] = useState(false);
-
-  const rotateCheckoutIdemKey = () => {
-    const next = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    setCheckoutIdemKey(next);
-    try {
-      sessionStorage.setItem('gordiyeh_checkout_idem', next);
-    } catch {}
-  };
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem('gordiyeh_checkout_idem', checkoutIdemKey);
-    } catch {}
-  }, [checkoutIdemKey]);
-
   const handleCompleteOrder = async () => {
     if (isSubmittingOrder) return;
     setCheckoutError(null);
@@ -296,6 +336,9 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
       const orderResp = await orderRes.json().catch(() => ({}));
       if (!orderRes.ok || !orderResp?.order) {
+        if (orderRes.status === 409 && orderResp?.code === 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH') {
+          rotateCheckoutIdemKey(checkoutPayloadSignature);
+        }
         setCheckoutError(orderResp?.error || 'ثبت سفارش در سرور با خطا مواجه شد. لطفاً دوباره تلاش کنید.');
         return;
       }
