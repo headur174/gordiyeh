@@ -128,6 +128,8 @@ const PAYMENT_PROVIDER_OPTIONS: Array<{
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewLoader }) => {
   const [activeSettingsTab, setActiveSettingsTab] = useState<'general' | 'pronunciation' | 'rbac'>('general');
+  const [canManageSystem, setCanManageSystem] = useState<boolean>(true);
+  const [canManagePronunciation, setCanManagePronunciation] = useState<boolean>(true);
   const [features, setFeatures] = useState<StoreFeatureSettings>(DEFAULT_STORE_FEATURE_SETTINGS);
   const [isSavingFeatures, setIsSavingFeatures] = useState(false);
   const [featureStatus, setFeatureStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -183,14 +185,42 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
   const loadAllSettings = async () => {
     try {
+      const meRes = await fetch('/api/v1/admin/me', { credentials: 'include' });
+      const meData = await meRes.json().catch(() => null);
+      let allowSystem = true;
+      let allowPron = true;
+      if (meRes.ok && meData?.actor) {
+        const isSuper = Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN');
+        const perms = new Set<string>(Array.isArray(meData.permissions) ? meData.permissions : []);
+        allowSystem = isSuper || perms.has('settings.system');
+        allowPron =
+          isSuper ||
+          perms.has('settings.system') ||
+          perms.has('podcast.edit') ||
+          perms.has('podcast.produce') ||
+          perms.has('podcast.publish');
+        setCanManageSystem(allowSystem);
+        setCanManagePronunciation(allowPron);
+        if (!allowSystem) {
+          setActiveSettingsTab((prev) =>
+            prev === 'general' ? (allowPron ? 'pronunciation' : 'rbac') : prev
+          );
+        }
+      }
+
+      if (!allowSystem) {
+        setAuthRequired(false);
+        return;
+      }
+
       const [featRes, smsRes, payRes, tktRes, nlRes] = await Promise.all([
-        fetch('/api/v1/settings/store-features'),
-        fetch('/api/v1/admin/integrations/sms'),
-        fetch('/api/v1/admin/integrations/payment'),
-        fetch('/api/v1/admin/tickets'),
-        fetch('/api/v1/admin/newsletter'),
+        fetch('/api/v1/settings/store-features', { credentials: 'include' }),
+        fetch('/api/v1/admin/integrations/sms', { credentials: 'include' }),
+        fetch('/api/v1/admin/integrations/payment', { credentials: 'include' }),
+        fetch('/api/v1/admin/tickets', { credentials: 'include' }),
+        fetch('/api/v1/admin/newsletter', { credentials: 'include' }),
       ]);
-      if (smsRes.status === 401 || smsRes.status === 403 || payRes.status === 401 || payRes.status === 403) {
+      if (smsRes.status === 401 || payRes.status === 401) {
         setAuthRequired(true);
       } else {
         setAuthRequired(false);
@@ -482,31 +512,35 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
       {/* Admin Settings Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-color)] pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveSettingsTab('general')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
-            activeSettingsTab === 'general'
-              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
-              : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
-          }`}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>تنظیمات عمومی، درگاه‌ها و هوش مصنوعی</span>
-        </button>
+        {canManageSystem && (
+          <button
+            type="button"
+            onClick={() => setActiveSettingsTab('general')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+              activeSettingsTab === 'general'
+                ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+                : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>تنظیمات عمومی، درگاه‌ها و هوش مصنوعی</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => setActiveSettingsTab('pronunciation')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
-            activeSettingsTab === 'pronunciation'
-              ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
-              : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
-          }`}
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>فرهنگ تلفظ فارسی (TTS)</span>
-        </button>
+        {canManagePronunciation && (
+          <button
+            type="button"
+            onClick={() => setActiveSettingsTab('pronunciation')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+              activeSettingsTab === 'pronunciation'
+                ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
+                : 'bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-active)]'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>فرهنگ تلفظ فارسی (TTS)</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -518,7 +552,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>تیم تحریریه و سطوح دسترسی (RBAC)</span>
+          <span>تیم، نقش‌ها و سطوح دسترسی (RBAC)</span>
         </button>
       </div>
 

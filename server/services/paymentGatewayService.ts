@@ -20,6 +20,7 @@ export interface PaymentGatewayPublicStatus {
   liveGatewayReady: boolean;
   callbackUrlValid: boolean;
   liveReadinessIssues: string[];
+  expectedCredentialEnvVar: string;
   supportsRefund: boolean;
   hasMerchantId: boolean;
   maskedMerchantId: string;
@@ -78,7 +79,6 @@ export function validateCallbackUrlForGateway(rawUrl: string): {
     return { valid: false, resolvedUrl: candidate, reason: "CALLBACK_URL_LOCALHOST_FORBIDDEN_IN_PROD" };
   }
 
-  // Only enforce strict SSRF check on public URLs; non-prod localhost callbacks are allowed for local tests
   if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1") {
     const ssrf = validateWebhookUrl(candidate);
     if (!ssrf.isSafe) {
@@ -89,14 +89,21 @@ export function validateCallbackUrlForGateway(rawUrl: string): {
   return { valid: true, resolvedUrl: candidate };
 }
 
+function getExpectedEnvVarForProvider(provider: PaymentProviderType): string {
+  switch (provider) {
+    case "zarinpal":
+      return "ZARINPAL_MERCHANT_ID";
+    case "zibal":
+      return "ZIBAL_MERCHANT_ID";
+    case "idpay":
+      return "IDPAY_API_KEY";
+    default:
+      return "NONE";
+  }
+}
+
 export function resolvePaymentGatewayConfig(): PaymentGatewayInternalConfig {
   const saved = (CommerceDB.getIntegration("payment_gateway")?.config || {}) as Record<string, any>;
-
-  const envMerchantId = String(
-    process.env.ZARINPAL_MERCHANT_ID || process.env.PAYMENT_MERCHANT_ID || ""
-  ).trim();
-  const dbMerchantId = String(saved.merchantId || "").trim();
-  const merchantId = envMerchantId || dbMerchantId;
 
   const envProvider = String(process.env.PAYMENT_PROVIDER || "").trim().toLowerCase();
   const providerRaw = (envProvider || String(saved.provider || "zarinpal").trim().toLowerCase()) as PaymentProviderType;
@@ -104,10 +111,31 @@ export function resolvePaymentGatewayConfig(): PaymentGatewayInternalConfig {
     ? providerRaw
     : "zarinpal";
 
-  const envSandbox = process.env.ZARINPAL_SANDBOX;
+  const genericEnvMerchant = String(process.env.PAYMENT_MERCHANT_ID || "").trim();
+  let providerSpecificEnvMerchant = "";
+  if (provider === "zarinpal") {
+    providerSpecificEnvMerchant = String(process.env.ZARINPAL_MERCHANT_ID || "").trim();
+  } else if (provider === "zibal") {
+    providerSpecificEnvMerchant = String(process.env.ZIBAL_MERCHANT_ID || "").trim();
+  } else if (provider === "idpay") {
+    providerSpecificEnvMerchant = String(process.env.IDPAY_API_KEY || "").trim();
+  }
+
+  const envMerchantId = provider === "sandbox" ? "" : providerSpecificEnvMerchant || genericEnvMerchant;
+  const savedProvider = String(saved.provider || "").trim().toLowerCase();
+  const dbMerchantId =
+    provider !== "sandbox" && (!savedProvider || savedProvider === provider)
+      ? String(saved.merchantId || "").trim()
+      : "";
+  const merchantId = envMerchantId || dbMerchantId;
+
+  const rawEnvSandbox =
+    process.env.PAYMENT_SANDBOX !== undefined
+      ? process.env.PAYMENT_SANDBOX
+      : process.env.ZARINPAL_SANDBOX;
   const sandbox =
-    typeof envSandbox === "string"
-      ? envSandbox === "true" || envSandbox === "1"
+    typeof rawEnvSandbox === "string" && rawEnvSandbox.trim() !== ""
+      ? rawEnvSandbox.trim() === "true" || rawEnvSandbox.trim() === "1"
       : typeof saved.sandbox === "boolean"
       ? saved.sandbox
       : true;
@@ -131,12 +159,18 @@ export function getPaymentGatewayPublicStatus(): PaymentGatewayPublicStatus {
   const validLiveProvider = cfg.provider === "zarinpal" || cfg.provider === "zibal" || cfg.provider === "idpay";
   const hasValidMerchant = Boolean(cfg.merchantId && cfg.merchantId.trim().length >= 8);
   const cbCheck = validateCallbackUrlForGateway(cfg.callbackUrl);
+  const expectedCredentialEnvVar = getExpectedEnvVarForProvider(cfg.provider);
 
   const liveReadinessIssues: string[] = [];
   if (!cfg.enabled) liveReadinessIssues.push("GATEWAY_DISABLED");
   if (!validLiveProvider) liveReadinessIssues.push("INVALID_LIVE_PROVIDER");
   if (cfg.sandbox) liveReadinessIssues.push("SANDBOX_MODE_ENABLED");
-  if (!hasValidMerchant) liveReadinessIssues.push("MERCHANT_CREDENTIALS_MISSING");
+  if (!hasValidMerchant) {
+    liveReadinessIssues.push("MERCHANT_CREDENTIALS_MISSING");
+    if (expectedCredentialEnvVar !== "NONE") {
+      liveReadinessIssues.push(`MISSING_${expectedCredentialEnvVar}`);
+    }
+  }
   if (!cbCheck.valid && cbCheck.reason) liveReadinessIssues.push(cbCheck.reason);
 
   const liveGatewayReady =
@@ -156,6 +190,7 @@ export function getPaymentGatewayPublicStatus(): PaymentGatewayPublicStatus {
     liveGatewayReady,
     callbackUrlValid: cbCheck.valid,
     liveReadinessIssues,
+    expectedCredentialEnvVar,
     supportsRefund: supportsGatewayRefund(cfg.provider),
     hasMerchantId: Boolean(cfg.merchantId),
     maskedMerchantId: maskMerchantId(cfg.merchantId),

@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import {
+  actorHasPermission,
   getRequestAuthActor,
-  requireAdmin,
-  requireRole,
+  requirePermission,
 } from '../security/adminAuth';
 import { CommerceDB } from '../db';
 import { listAllDocuments, getDocumentBySlug } from '../db/cmsDb';
@@ -358,7 +358,7 @@ podcastRouter.get('/oauth/youtube/callback', async (req: Request, res: Response)
 // 2. ADMIN SETTINGS, PROVIDERS VAULT, PRONUNCIATION & FINANCES
 // ============================================================================
 
-podcastRouter.get('/admin/settings', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/settings', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     return res.json({ success: true, settings: getPodcastSettings() });
   } catch (err: any) {
@@ -366,7 +366,7 @@ podcastRouter.get('/admin/settings', requireAdmin, (_req: Request, res: Response
   }
 });
 
-podcastRouter.put('/admin/settings', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.put('/admin/settings', requirePermission('settings.system', 'EDIT'), (req: Request, res: Response) => {
   try {
     const updated = savePodcastSettings(req.body || {}, getActorName(req));
     return res.json({ success: true, settings: updated });
@@ -375,7 +375,7 @@ podcastRouter.put('/admin/settings', requireRole('SUPER_ADMIN'), (req: Request, 
   }
 });
 
-podcastRouter.post('/admin/settings/reset', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/settings/reset', requirePermission('settings.system', 'DELETE'), (req: Request, res: Response) => {
   try {
     const fresh = resetPodcastSettings(getActorName(req));
     return res.json({ success: true, settings: fresh });
@@ -384,8 +384,8 @@ podcastRouter.post('/admin/settings/reset', requireRole('SUPER_ADMIN'), (req: Re
   }
 });
 
-// Encrypted Provider Credentials Status, Save & Connection Tests (SUPER_ADMIN only)
-podcastRouter.get('/admin/providers/status', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
+// Encrypted Provider Credentials Status, Save & Connection Tests
+podcastRouter.get('/admin/providers/status', requirePermission(['podcast.publish', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     const settings = getPodcastSettings();
     return res.json({ success: true, providers: getPublicProviderCredentialsStatus(settings) });
@@ -394,7 +394,7 @@ podcastRouter.get('/admin/providers/status', requireRole('SUPER_ADMIN', 'PUBLISH
   }
 });
 
-podcastRouter.put('/admin/providers/credentials', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.put('/admin/providers/credentials', requirePermission('settings.system', 'EDIT'), (req: Request, res: Response) => {
   try {
     const b = req.body || {};
     saveProviderSecrets({
@@ -426,7 +426,7 @@ podcastRouter.put('/admin/providers/credentials', requireRole('SUPER_ADMIN'), (r
   }
 });
 
-podcastRouter.post('/admin/providers/:provider/test', requireRole('SUPER_ADMIN'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/providers/:provider/test', requirePermission('settings.system', 'EDIT'), async (req: Request, res: Response) => {
   try {
     const provider = String(req.params.provider || '').toLowerCase();
     const settings = getPodcastSettings();
@@ -461,7 +461,7 @@ podcastRouter.post('/admin/providers/:provider/test', requireRole('SUPER_ADMIN')
   }
 });
 
-podcastRouter.get('/admin/oauth/youtube/url', requireRole('SUPER_ADMIN', 'PUBLISHER'), (req: Request, res: Response) => {
+podcastRouter.get('/admin/oauth/youtube/url', requirePermission(['podcast.publish', 'settings.system'], 'VIEW'), (req: Request, res: Response) => {
   try {
     const data = getYouTubeOAuthAuthorizeUrl(req, getActorName(req));
     return res.json({ success: true, ...data });
@@ -470,7 +470,7 @@ podcastRouter.get('/admin/oauth/youtube/url', requireRole('SUPER_ADMIN', 'PUBLIS
   }
 });
 
-podcastRouter.post('/admin/providers/youtube/disconnect', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/providers/youtube/disconnect', requirePermission('settings.system', 'EDIT'), (req: Request, res: Response) => {
   try {
     clearYouTubeOAuthTokens();
     CommerceDB.appendPodcastAuditLog(getActorName(req), 'YOUTUBE_OAUTH_DISCONNECTED', null, {});
@@ -481,7 +481,7 @@ podcastRouter.post('/admin/providers/youtube/disconnect', requireRole('SUPER_ADM
 });
 
 // Pronunciation Dictionary Management
-podcastRouter.get('/admin/pronunciation', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/pronunciation', requirePermission(['podcast.edit', 'podcast.produce', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     const settings = getPodcastSettings();
     return res.json({ success: true, entries: settings.pronunciationDictionary });
@@ -490,7 +490,7 @@ podcastRouter.get('/admin/pronunciation', requireAdmin, (_req: Request, res: Res
   }
 });
 
-podcastRouter.put('/admin/pronunciation', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), (req: Request, res: Response) => {
+podcastRouter.put('/admin/pronunciation', requirePermission(['podcast.produce', 'settings.system'], 'EDIT'), (req: Request, res: Response) => {
   try {
     const rawEntries = Array.isArray(req.body?.entries) ? req.body.entries : null;
     if (!rawEntries) {
@@ -513,7 +513,7 @@ podcastRouter.put('/admin/pronunciation', requireRole('SUPER_ADMIN', 'PUBLISHER'
   }
 });
 
-podcastRouter.post('/admin/pronunciation/preview', requireAdmin, (req: Request, res: Response) => {
+podcastRouter.post('/admin/pronunciation/preview', requirePermission(['podcast.edit', 'podcast.produce', 'settings.system'], 'VIEW'), (req: Request, res: Response) => {
   try {
     const text = String(req.body?.text || '').trim();
     if (!text) {
@@ -527,8 +527,8 @@ podcastRouter.post('/admin/pronunciation/preview', requireAdmin, (req: Request, 
   }
 });
 
-// Finances & Governance Overview + Budget Cap / Auto-Suspension Controls (SUPER_ADMIN only for budget updates)
-podcastRouter.get('/admin/finances', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
+// Finances & Governance Overview + Budget Cap / Auto-Suspension Controls
+podcastRouter.get('/admin/finances', requirePermission(['finances.governance', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     const overview = getFinancesAndGovernanceOverview();
     return res.json({ success: true, ...overview });
@@ -537,7 +537,7 @@ podcastRouter.get('/admin/finances', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_
   }
 });
 
-podcastRouter.put('/admin/finances/budget', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.put('/admin/finances/budget', requirePermission('settings.system', 'EDIT'), (req: Request, res: Response) => {
   try {
     const current = getPodcastSettings();
     const b = req.body || {};
@@ -593,7 +593,7 @@ podcastRouter.put('/admin/finances/budget', requireRole('SUPER_ADMIN'), (req: Re
 // 3. ADMIN EPISODES, 3-LEVEL RESOLUTION, WORKFLOW, ASYNC GENERATION & PUBLISH
 // ============================================================================
 
-podcastRouter.get('/admin/episodes', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/episodes', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     const episodes = CommerceDB.listPodcastEpisodes();
     return res.json({ success: true, episodes });
@@ -602,7 +602,7 @@ podcastRouter.get('/admin/episodes', requireAdmin, (_req: Request, res: Response
   }
 });
 
-podcastRouter.get('/admin/episodes/:id', requireAdmin, (req: Request, res: Response) => {
+podcastRouter.get('/admin/episodes/:id', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), (req: Request, res: Response) => {
   try {
     const episode = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!episode) {
@@ -615,7 +615,7 @@ podcastRouter.get('/admin/episodes/:id', requireAdmin, (req: Request, res: Respo
   }
 });
 
-podcastRouter.post('/admin/episodes/from-article/:articleId', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/from-article/:articleId', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const key = decodeURIComponent(String(req.params.articleId || '').trim());
     const allArticles = await listAllDocuments('article', true);
@@ -634,7 +634,7 @@ podcastRouter.post('/admin/episodes/from-article/:articleId', requireRole('SUPER
   }
 });
 
-podcastRouter.post('/admin/episodes/sync-all', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/sync-all', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const actor = getActorName(req);
     const articles = await listAllDocuments('article', true);
@@ -663,7 +663,7 @@ podcastRouter.post('/admin/episodes/sync-all', requireRole('SUPER_ADMIN', 'PUBLI
   }
 });
 
-podcastRouter.patch('/admin/episodes/:id', requireAdmin, (req: Request, res: Response) => {
+podcastRouter.patch('/admin/episodes/:id', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'EDIT'), (req: Request, res: Response) => {
   try {
     const existing = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!existing) {
@@ -676,22 +676,24 @@ podcastRouter.patch('/admin/episodes/:id', requireAdmin, (req: Request, res: Res
     const patch = req.body || {};
     const nowIso = new Date().toISOString();
 
-    // Multi-Role RBAC Guard inside PATCH:
-    // 1. Author cannot change script/audio/video approval to APPROVED or REJECTED (only DRAFT or PENDING_REVIEW)
-    if (patch.approvals && actorRole === 'AUTHOR') {
+    // Multi-Role RBAC Guard inside PATCH using dynamic section + action permissions:
+    // 1. Changing script/audio/video approvals to APPROVED/REJECTED requires podcast.produce/publish APPROVE permission
+    if (patch.approvals) {
       const stages = ['script', 'audio', 'video'] as const;
       for (const st of stages) {
         const nextStatus = patch.approvals?.[st]?.status;
         if (nextStatus && nextStatus !== existing.approvals[st].status && (nextStatus === 'APPROVED' || nextStatus === 'REJECTED')) {
-          return res.status(403).json({
-            error: 'نقش «نویسنده» مجاز به تأیید نهایی مراحل نیست؛ تنها می‌تواند وضعیت را به «در انتظار بازبینی» ارسال کند.',
-            code: 'RBAC_AUTHOR_APPROVAL_DENIED',
-          });
+          if (!actorHasPermission(actorInfo, ['podcast.produce', 'podcast.publish'], 'APPROVE')) {
+            return res.status(403).json({
+              error: 'حساب یا نقش شما مجوز تأیید/رد مراحل تولید پادکست را ندارد؛ تنها می‌توانید وضعیت را به «در انتظار بازبینی» ارسال کنید.',
+              code: 'RBAC_AUTHOR_APPROVAL_DENIED',
+            });
+          }
         }
       }
     }
 
-    // 2. Only PUBLISHER or SUPER_ADMIN can change 'publish' approval, toggle website publish status/enabled, or change scheduledPublishAt
+    // 2. Changing 'publish' approval, website publish status/enabled, or scheduledPublishAt requires podcast.publish APPROVE permission
     const isPublishMutation =
       (patch.approvals?.publish?.status && patch.approvals.publish.status !== existing.approvals.publish.status) ||
       (patch.publications?.website?.status && patch.publications.website.status !== existing.publications.website.status) ||
@@ -699,9 +701,9 @@ podcastRouter.patch('/admin/episodes/:id', requireAdmin, (req: Request, res: Res
         patch.publications.website.enabled !== existing.publications.website.enabled) ||
       (patch.scheduledPublishAt !== undefined && patch.scheduledPublishAt !== existing.scheduledPublishAt);
 
-    if (isPublishMutation && actorRole !== 'PUBLISHER' && actorRole !== 'SUPER_ADMIN') {
+    if (isPublishMutation && !actorHasPermission(actorInfo, 'podcast.publish', 'APPROVE')) {
       return res.status(403).json({
-        error: 'تنها «ناشر / سردبیر (PUBLISHER)» یا «مدیر کل» مجاز به تغییر وضعیت انتشار یا زمان‌بندی اپیزود است.',
+        error: 'حساب یا نقش شما مجوز انتشار نهایی یا زمان‌بندی اپیزود (podcast.publish) را ندارد.',
         code: 'RBAC_PUBLISHER_REQUIRED',
       });
     }
@@ -837,7 +839,7 @@ podcastRouter.patch('/admin/episodes/:id', requireAdmin, (req: Request, res: Res
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/sync-override', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/sync-override', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), (req: Request, res: Response) => {
   try {
     const existing = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!existing) {
@@ -889,7 +891,7 @@ podcastRouter.post('/admin/episodes/:id/sync-override', requireRole('SUPER_ADMIN
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/script/generate', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/script/generate', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   const actor = getActorName(req);
   const existing = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
   if (!existing) {
@@ -942,7 +944,7 @@ podcastRouter.post('/admin/episodes/:id/script/generate', requireRole('SUPER_ADM
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/segments/:segId/tts', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/segments/:segId/tts', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   const actor = getActorName(req);
   const existing = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
   if (!existing) {
@@ -992,7 +994,7 @@ podcastRouter.post('/admin/episodes/:id/segments/:segId/tts', requireRole('SUPER
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/assemble', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/assemble', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   const actor = getActorName(req);
   const existing = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
   if (!existing) {
@@ -1045,7 +1047,7 @@ podcastRouter.post('/admin/episodes/:id/assemble', requireRole('SUPER_ADMIN', 'P
 });
 
 // Studio Cover Artwork Generation (Sharp 1400x1400 WebP)
-podcastRouter.post('/admin/episodes/:id/cover/generate', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/cover/generate', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const updated = await generateBrandedEpisodeCover(req.params.id, getActorName(req));
     return res.json({ success: true, episode: updated });
@@ -1055,7 +1057,7 @@ podcastRouter.post('/admin/episodes/:id/cover/generate', requireRole('SUPER_ADMI
 });
 
 // External Video API Dispatch & Poll
-podcastRouter.post('/admin/episodes/:id/video/dispatch', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/video/dispatch', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const ep = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!ep) {
@@ -1083,7 +1085,7 @@ podcastRouter.post('/admin/episodes/:id/video/dispatch', requireRole('SUPER_ADMI
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/video/poll', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/video/poll', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const ep = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!ep) return res.status(404).json({ error: 'اپیزود مورد نظر یافت نشد.' });
@@ -1110,7 +1112,7 @@ podcastRouter.post('/admin/episodes/:id/video/poll', requireRole('SUPER_ADMIN', 
 });
 
 // Publish via RSS.com REST API & YouTube OAuth Data API v3
-podcastRouter.post('/admin/episodes/:id/publish/rss-com', requireRole('SUPER_ADMIN', 'PUBLISHER'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/publish/rss-com', requirePermission('podcast.publish', 'APPROVE'), async (req: Request, res: Response) => {
   try {
     const ep = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!ep) return res.status(404).json({ error: 'اپیزود یافت نشد.' });
@@ -1141,7 +1143,7 @@ podcastRouter.post('/admin/episodes/:id/publish/rss-com', requireRole('SUPER_ADM
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/publish/youtube', requireRole('SUPER_ADMIN', 'PUBLISHER'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/publish/youtube', requirePermission('podcast.publish', 'APPROVE'), async (req: Request, res: Response) => {
   try {
     const ep = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!ep) return res.status(404).json({ error: 'اپیزود یافت نشد.' });
@@ -1189,7 +1191,7 @@ podcastRouter.post('/admin/episodes/:id/publish/youtube', requireRole('SUPER_ADM
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/youtube/privacy', requireRole('SUPER_ADMIN', 'PUBLISHER'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/youtube/privacy', requirePermission('podcast.publish', 'APPROVE'), async (req: Request, res: Response) => {
   try {
     const ep = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!ep || !ep.publications.youtube.videoId) {
@@ -1203,7 +1205,7 @@ podcastRouter.post('/admin/episodes/:id/youtube/privacy', requireRole('SUPER_ADM
   }
 });
 
-podcastRouter.post('/admin/episodes/:id/rollback', requireRole('SUPER_ADMIN', 'PUBLISHER'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/episodes/:id/rollback', requirePermission('podcast.publish', 'APPROVE'), (req: Request, res: Response) => {
   try {
     const targetVersion = Number(req.body?.version);
     if (!Number.isFinite(targetVersion) || targetVersion < 1) {
@@ -1216,7 +1218,7 @@ podcastRouter.post('/admin/episodes/:id/rollback', requireRole('SUPER_ADMIN', 'P
   }
 });
 
-podcastRouter.get('/admin/episodes/:id/package', requireAdmin, (req: Request, res: Response) => {
+podcastRouter.get('/admin/episodes/:id/package', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), (req: Request, res: Response) => {
   try {
     const episode = CommerceDB.getPodcastEpisodeById(req.params.id) as PodcastEpisode | null;
     if (!episode) {
@@ -1233,7 +1235,7 @@ podcastRouter.get('/admin/episodes/:id/package', requireAdmin, (req: Request, re
 // 4. ADMIN JOBS WORKER QUEUE, ANALYTICS, AUDIT LOGS, RSS & BACKUP/RESTORE
 // ============================================================================
 
-podcastRouter.get('/admin/jobs', requireAdmin, (_req: Request, res: Response) => {
+podcastRouter.get('/admin/jobs', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     return res.json({ success: true, jobs: CommerceDB.listPodcastJobs(200) });
   } catch (err: any) {
@@ -1241,7 +1243,7 @@ podcastRouter.get('/admin/jobs', requireAdmin, (_req: Request, res: Response) =>
   }
 });
 
-podcastRouter.post('/admin/jobs/process-next', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (_req: Request, res: Response) => {
+podcastRouter.post('/admin/jobs/process-next', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (_req: Request, res: Response) => {
   try {
     const processed = await processNextPodcastJob(async (articleId, slug) => {
       const docs = await listAllDocuments('article', true);
@@ -1253,7 +1255,7 @@ podcastRouter.post('/admin/jobs/process-next', requireRole('SUPER_ADMIN', 'PUBLI
   }
 });
 
-podcastRouter.post('/admin/jobs/:jobId/retry', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), async (req: Request, res: Response) => {
+podcastRouter.post('/admin/jobs/:jobId/retry', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const job = CommerceDB.getPodcastJobById(req.params.jobId) as PodcastJobRecord | null;
     if (!job) {
@@ -1273,7 +1275,7 @@ podcastRouter.post('/admin/jobs/:jobId/retry', requireRole('SUPER_ADMIN', 'PUBLI
   }
 });
 
-podcastRouter.post('/admin/jobs/:jobId/cancel', requireRole('SUPER_ADMIN', 'PUBLISHER', 'EDITOR'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/jobs/:jobId/cancel', requirePermission(['podcast.produce', 'podcast.publish'], 'EDIT'), (req: Request, res: Response) => {
   try {
     const job = CommerceDB.getPodcastJobById(req.params.jobId) as PodcastJobRecord | null;
     if (!job) {
@@ -1291,7 +1293,7 @@ podcastRouter.post('/admin/jobs/:jobId/cancel', requireRole('SUPER_ADMIN', 'PUBL
   }
 });
 
-podcastRouter.get('/admin/analytics', requireAdmin, async (_req: Request, res: Response) => {
+podcastRouter.get('/admin/analytics', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), async (_req: Request, res: Response) => {
   try {
     const data = await getPodcastStudioAnalytics();
     return res.json({ success: true, ...data });
@@ -1300,7 +1302,7 @@ podcastRouter.get('/admin/analytics', requireAdmin, async (_req: Request, res: R
   }
 });
 
-podcastRouter.get('/admin/audit-logs', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
+podcastRouter.get('/admin/audit-logs', requirePermission(['podcast.publish', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     return res.json({ success: true, logs: CommerceDB.listPodcastAuditLogs(200) });
   } catch (err: any) {
@@ -1308,7 +1310,7 @@ podcastRouter.get('/admin/audit-logs', requireRole('SUPER_ADMIN', 'PUBLISHER'), 
   }
 });
 
-podcastRouter.get('/admin/rss/validate', requireAdmin, (req: Request, res: Response) => {
+podcastRouter.get('/admin/rss/validate', requirePermission(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW'), (req: Request, res: Response) => {
   try {
     return res.json({ success: true, ...validatePodcastRssFeed(getSiteUrl(req)) });
   } catch (err: any) {
@@ -1316,7 +1318,7 @@ podcastRouter.get('/admin/rss/validate', requireAdmin, (req: Request, res: Respo
   }
 });
 
-podcastRouter.get('/admin/backup', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_req: Request, res: Response) => {
+podcastRouter.get('/admin/backup', requirePermission(['podcast.publish', 'settings.system'], 'VIEW'), (_req: Request, res: Response) => {
   try {
     const backup = exportFullPodcastBackup();
     return res.json({ success: true, backup });
@@ -1325,7 +1327,7 @@ podcastRouter.get('/admin/backup', requireRole('SUPER_ADMIN', 'PUBLISHER'), (_re
   }
 });
 
-podcastRouter.post('/admin/backup/restore', requireRole('SUPER_ADMIN'), (req: Request, res: Response) => {
+podcastRouter.post('/admin/backup/restore', requirePermission('settings.system', 'APPROVE'), (req: Request, res: Response) => {
   try {
     const payload = req.body?.backup || req.body;
     const result = restorePodcastBackup(payload, getActorName(req));

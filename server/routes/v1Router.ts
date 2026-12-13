@@ -46,11 +46,35 @@ import {
   handleStaffLoginAttempt,
   hashScryptPassword,
   isAdminRequest,
+  isAdminRole,
+  isValidRoleIdFormat,
   isValidStaffPassword,
   requireAdmin,
+  requirePermission,
   requireRole,
-  VALID_ADMIN_ROLES,
+  resolveActorPermissionDetails,
+  resolveActorPermissions,
+  resolveRoleEffectiveGrants,
+  resolveActorPermissionGrants,
 } from "../security/adminAuth";
+import {
+  ACCESS_ACTION_LABELS_FA,
+  ACCESS_LEVEL_LABELS_FA,
+  AccessActionType,
+  AccessLevel,
+  actionsForLevel,
+  ALL_PERMISSION_KEYS,
+  BUILTIN_ROLE_DEFINITIONS,
+  BUILTIN_ROLE_IDS,
+  inferLevelFromActions,
+  isValidPermissionKey,
+  normalizeAccessActions,
+  normalizeAccessLevel,
+  PERMISSION_CATEGORIES,
+  PERMISSIONS_CATALOG,
+  VALID_ACCESS_ACTIONS,
+  VALID_ACCESS_LEVELS,
+} from "../security/permissionsCatalog";
 import {
   checkPhoneAccess,
   checkCustomerMemoryAccess,
@@ -242,8 +266,9 @@ v1Router.get("/health", async (_req, res) => {
   const paymentGateway = getPaymentGatewayPublicStatus();
   const webhookSecretConfigured = Boolean((process.env.PAYMENT_GATEWAY_SECRET || "").trim());
 
+  const cmsConfigured = Boolean((process.env.DATABASE_URL || process.env.LIARA_POSTGRES_URL || "").trim());
   const isProd = process.env.NODE_ENV === "production";
-  const cmsDegradedInProd = isProd && !cmsHealth.connected;
+  const cmsDegradedInProd = isProd && cmsConfigured && !cmsHealth.connected;
   const ok = integrity.ok && !cmsDegradedInProd;
 
   res.status(ok ? 200 : 503).json({
@@ -502,7 +527,7 @@ v1Router.get("/products/:id", async (req, res) => {
   }
 });
 
-v1Router.put("/products/:id", async (req, res) => {
+v1Router.put("/products/:id", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     const prevProduct = await commerceRepo.products.getProductById(req.params.id).catch(() => null);
     await commerceRepo.products.saveProduct(req.body);
@@ -598,7 +623,7 @@ v1Router.put("/products/:id", async (req, res) => {
   }
 });
 
-v1Router.post("/products", async (req, res) => {
+v1Router.post("/products", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     await commerceRepo.products.saveProduct(req.body);
     res.status(201).json({ success: true, product: req.body });
@@ -1253,13 +1278,28 @@ v1Router.post("/a11y/tts", async (req, res) => {
 // ============================================================================
 // 4. ORDERS & TRANSACTIONAL ATOMIC CHECKOUT PIPELINE
 // ============================================================================
-v1Router.get("/orders", async (_req, res) => {
-  try {
-    res.json({ success: true, orders: await commerceRepo.orders.getOrders() });
-  } catch (err: any) {
-    res.status(500).json({ error: "Failed to fetch orders" });
+v1Router.get(
+  "/orders",
+  requirePermission(
+    [
+      "orders.operations",
+      "orders.state_manage",
+      "orders.payments_refunds",
+      "orders.manager_approve",
+      "orders.notifications",
+      "dashboard.briefing",
+      "catalog.manage",
+    ],
+    "VIEW"
+  ),
+  async (_req, res) => {
+    try {
+      res.json({ success: true, orders: await commerceRepo.orders.getOrders() });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to fetch orders" });
+    }
   }
-});
+);
 
 v1Router.get("/orders/track/:query", async (req, res) => {
   try {
@@ -1563,10 +1603,7 @@ v1Router.post("/orders", async (req, res) => {
 });
 
 // Admin-only order deletion (for test cleanup / order hygiene)
-v1Router.delete("/orders/:id", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.delete("/orders/:id", requirePermission("orders.state_manage", "DELETE"), (req, res) => {
   try {
     const deleted = CommerceDB.deleteOrderById(req.params.id);
     if (!deleted) {
@@ -1932,7 +1969,7 @@ v1Router.post("/payment/callback", (req, res) => {
   }
 });
 
-v1Router.post("/payment/refund", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, res) => {
+v1Router.post("/payment/refund", requirePermission("orders.payments_refunds", "APPROVE"), (req, res) => {
   try {
     const { orderId, idempotencyKey, amount, reason, manualRefundConfirmed } = req.body;
     if (!orderId || !idempotencyKey) {
@@ -1945,6 +1982,7 @@ v1Router.post("/payment/refund", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, 
       amount: parseInt(amount, 10) || 0,
       reason,
       manualRefundConfirmed: Boolean(manualRefundConfirmed),
+      allowFulfilledStatuses: true,
     });
 
     res.json({ success: true, ...result });
@@ -1962,7 +2000,7 @@ v1Router.post("/payment/refund", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, 
 // ============================================================================
 // 6. SUPERVISOR RULES & AUTOMATION MATRIX
 // ============================================================================
-v1Router.put("/rules", async (req, res) => {
+v1Router.put("/rules", requirePermission("rules.automation", "EDIT"), async (req, res) => {
   try {
     await commerceRepo.rules.saveRules(req.body.rules);
     res.json({ success: true, rules: req.body.rules });
@@ -1971,7 +2009,7 @@ v1Router.put("/rules", async (req, res) => {
   }
 });
 
-v1Router.put("/rules/:id", async (req, res) => {
+v1Router.put("/rules/:id", requirePermission("rules.automation", "EDIT"), async (req, res) => {
   try {
     const updated = await commerceRepo.rules.updateRule(req.params.id, req.body);
     res.json({ success: true, rule: updated });
@@ -1980,7 +2018,7 @@ v1Router.put("/rules/:id", async (req, res) => {
   }
 });
 
-v1Router.put("/automation-matrix", async (req, res) => {
+v1Router.put("/automation-matrix", requirePermission("rules.automation", "EDIT"), async (req, res) => {
   try {
     await commerceRepo.rules.saveAutomationMatrix(req.body);
     res.json({ success: true, matrix: req.body });
@@ -1989,7 +2027,7 @@ v1Router.put("/automation-matrix", async (req, res) => {
   }
 });
 
-v1Router.put("/approvals/:id", async (req, res) => {
+v1Router.put("/approvals/:id", requirePermission(["catalog.manage", "orders.manager_approve"], "APPROVE"), async (req, res) => {
   try {
     const { status, reason } = req.body;
     await commerceRepo.rules.updateApprovalStatus(req.params.id, status, reason);
@@ -2055,7 +2093,7 @@ v1Router.delete("/customer/memory/:customerId", async (req, res) => {
 // ============================================================================
 // 8. MANUAL FALLBACK TASKS (Iran Sovereign Resilience)
 // ============================================================================
-v1Router.get("/manual-tasks", async (_req, res) => {
+v1Router.get("/manual-tasks", requirePermission(["catalog.manage", "orders.operations", "dashboard.briefing"], "VIEW"), async (_req, res) => {
   try {
     res.json({ success: true, tasks: await commerceRepo.manualTasks.getManualTasks() });
   } catch (err: any) {
@@ -2063,7 +2101,7 @@ v1Router.get("/manual-tasks", async (_req, res) => {
   }
 });
 
-v1Router.post("/manual-tasks", async (req, res) => {
+v1Router.post("/manual-tasks", requirePermission(["catalog.manage", "orders.operations"], "EDIT"), async (req, res) => {
   try {
     const task = req.body;
     if (!task.id) task.id = `task_${Date.now()}`;
@@ -2076,7 +2114,7 @@ v1Router.post("/manual-tasks", async (req, res) => {
   }
 });
 
-v1Router.put("/manual-tasks/:id", async (req, res) => {
+v1Router.put("/manual-tasks/:id", requirePermission(["catalog.manage", "orders.operations"], "EDIT"), async (req, res) => {
   try {
     const { status, note } = req.body;
     await commerceRepo.manualTasks.updateManualTaskStatus(req.params.id, status, note);
@@ -2097,7 +2135,7 @@ v1Router.get("/site-config", async (_req, res) => {
   }
 });
 
-v1Router.put("/site-config", async (req, res) => {
+v1Router.put("/site-config", requirePermission("cms.design", "EDIT"), async (req, res) => {
   try {
     await commerceRepo.siteConfig.saveSiteConfig(req.body);
     res.json({ success: true, config: req.body });
@@ -2106,7 +2144,7 @@ v1Router.put("/site-config", async (req, res) => {
   }
 });
 
-v1Router.post("/blog-posts", async (req, res) => {
+v1Router.post("/blog-posts", requirePermission("cms.content", "EDIT"), async (req, res) => {
   try {
     await commerceRepo.siteConfig.saveBlogPost(req.body);
     res.json({ success: true, post: req.body });
@@ -2115,7 +2153,7 @@ v1Router.post("/blog-posts", async (req, res) => {
   }
 });
 
-v1Router.delete("/blog-posts/:id", async (req, res) => {
+v1Router.delete("/blog-posts/:id", requirePermission("cms.content", "DELETE"), async (req, res) => {
   try {
     await commerceRepo.siteConfig.deleteBlogPost(req.params.id);
     res.json({ success: true });
@@ -2124,7 +2162,7 @@ v1Router.delete("/blog-posts/:id", async (req, res) => {
   }
 });
 
-v1Router.post("/static-pages", async (req, res) => {
+v1Router.post("/static-pages", requirePermission("cms.content", "EDIT"), async (req, res) => {
   try {
     CommerceDB.saveStaticPage(req.body);
     res.json({ success: true, page: req.body });
@@ -2133,7 +2171,7 @@ v1Router.post("/static-pages", async (req, res) => {
   }
 });
 
-v1Router.post("/categories", async (req, res) => {
+v1Router.post("/categories", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     CommerceDB.saveCategory(req.body);
     res.json({ success: true, category: req.body });
@@ -2145,7 +2183,7 @@ v1Router.post("/categories", async (req, res) => {
 // ============================================================================
 // 10. INTEGRATIONS (WooCommerce / Tamineto Sync & Outgoing Webhooks)
 // ============================================================================
-v1Router.get("/integrations", async (_req, res) => {
+v1Router.get("/integrations", requirePermission("settings.system", "VIEW"), async (_req, res) => {
   try {
     const b = await commerceRepo.getBootstrap();
     res.json({ success: true, integrations: b.integrations, webhooks: b.webhooks });
@@ -2154,7 +2192,7 @@ v1Router.get("/integrations", async (_req, res) => {
   }
 });
 
-v1Router.post("/integrations/woocommerce/config", (req, res) => {
+v1Router.post("/integrations/woocommerce/config", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const { storeUrl, consumerKey, consumerSecret } = req.body;
     const current = (CommerceDB.getIntegration("woocommerce")?.config || {}) as any;
@@ -2172,7 +2210,7 @@ v1Router.post("/integrations/woocommerce/config", (req, res) => {
   }
 });
 
-v1Router.post("/integrations/woocommerce/sync", async (req, res) => {
+v1Router.post("/integrations/woocommerce/sync", requirePermission("settings.system", "EDIT"), async (req, res) => {
   try {
     const { storeUrl, consumerKey, consumerSecret } = req.body;
     const savedConfig = (CommerceDB.getIntegration("woocommerce")?.config || {}) as any;
@@ -2310,7 +2348,7 @@ v1Router.post("/integrations/woocommerce/sync", async (req, res) => {
 });
 
 // Outgoing Webhooks with SSRF Defense
-v1Router.get("/social/webhooks", (_req, res) => {
+v1Router.get("/social/webhooks", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     res.json({ success: true, webhooks: CommerceDB.getWebhooks() });
   } catch (err: any) {
@@ -2318,7 +2356,7 @@ v1Router.get("/social/webhooks", (_req, res) => {
   }
 });
 
-v1Router.post("/social/webhooks", (req, res) => {
+v1Router.post("/social/webhooks", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const { name, url } = req.body;
     if (!url) return res.status(400).json({ error: "Webhook URL is required" });
@@ -2336,7 +2374,7 @@ v1Router.post("/social/webhooks", (req, res) => {
   }
 });
 
-v1Router.delete("/social/webhooks/:id", (req, res) => {
+v1Router.delete("/social/webhooks/:id", requirePermission("settings.system", "DELETE"), (req, res) => {
   try {
     CommerceDB.deleteWebhook(req.params.id);
     res.json({ success: true });
@@ -2345,7 +2383,7 @@ v1Router.delete("/social/webhooks/:id", (req, res) => {
   }
 });
 
-v1Router.post("/social/webhook-publish", async (req, res) => {
+v1Router.post("/social/webhook-publish", requirePermission("settings.system", "EDIT"), async (req, res) => {
   try {
     const { webhookUrl, payload } = req.body;
     const targetUrl = webhookUrl || CommerceDB.getWebhooks().find((h: any) => h.enabled)?.url;
@@ -2523,7 +2561,7 @@ v1Router.get(["/integrations/torob/feed", "/torob/feed", "/torob/products"], asy
   }
 });
 
-v1Router.get("/integrations/torob/status", async (req, res) => {
+v1Router.get("/integrations/torob/status", requirePermission(["settings.system", "catalog.manage"], "VIEW"), async (req, res) => {
   try {
     const allProducts = await commerceRepo.products.getProducts();
     const baseUrl = getSiteUrl(req);
@@ -2626,7 +2664,7 @@ v1Router.get(["/integrations/emalls/feed", "/emalls/feed", "/emalls/products"], 
   }
 });
 
-v1Router.get("/integrations/emalls/status", async (req, res) => {
+v1Router.get("/integrations/emalls/status", requirePermission(["settings.system", "catalog.manage"], "VIEW"), async (req, res) => {
   try {
     const allProducts = await commerceRepo.products.getProducts();
     const baseUrl = getSiteUrl(req);
@@ -2669,7 +2707,7 @@ v1Router.get("/integrations/emalls/status", async (req, res) => {
 // ============================================================================
 // 11C. SOCIAL AUTO-PUBLISHING CHANNELS & SCHEDULER (TELEGRAM/BALE/EITAA/IG)
 // ============================================================================
-v1Router.get("/admin/integrations/social", (_req, res) => {
+v1Router.get("/admin/integrations/social", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, config: getSocialChannelsPublicStatus() });
   } catch (err: any) {
@@ -2677,7 +2715,7 @@ v1Router.get("/admin/integrations/social", (_req, res) => {
   }
 });
 
-v1Router.put("/admin/integrations/social", (req, res) => {
+v1Router.put("/admin/integrations/social", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const config = saveSocialChannelsConfig(req.body || {});
     return res.json({ success: true, config });
@@ -2686,7 +2724,7 @@ v1Router.put("/admin/integrations/social", (req, res) => {
   }
 });
 
-v1Router.post("/social/publish", async (req, res) => {
+v1Router.post("/social/publish", requirePermission("settings.system", "EDIT"), async (req, res) => {
   try {
     const { channels, title, caption, targetUrl, imageUrl, kind, productId, documentId } = req.body || {};
     if (!caption || typeof caption !== "string" || !caption.trim()) {
@@ -2724,7 +2762,7 @@ v1Router.post("/social/publish", async (req, res) => {
   }
 });
 
-v1Router.get("/social/schedule", (_req, res) => {
+v1Router.get("/social/schedule", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, items: CommerceDB.listScheduledSocialPosts(50) });
   } catch (err: any) {
@@ -2732,7 +2770,7 @@ v1Router.get("/social/schedule", (_req, res) => {
   }
 });
 
-v1Router.post("/social/schedule", (req, res) => {
+v1Router.post("/social/schedule", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const { channels, scheduledAt, title, caption, targetUrl, imageUrl, kind, productId } = req.body || {};
     if (!caption || typeof caption !== "string" || !caption.trim()) {
@@ -2768,7 +2806,7 @@ v1Router.post("/social/schedule", (req, res) => {
   }
 });
 
-v1Router.delete("/social/schedule/:id", (req, res) => {
+v1Router.delete("/social/schedule/:id", requirePermission("settings.system", "DELETE"), (req, res) => {
   try {
     const deleted = CommerceDB.deleteScheduledSocialPost(req.params.id);
     if (!deleted) {
@@ -2780,7 +2818,7 @@ v1Router.delete("/social/schedule/:id", (req, res) => {
   }
 });
 
-v1Router.post("/social/schedule/run-due", async (_req, res) => {
+v1Router.post("/social/schedule/run-due", requirePermission("settings.system", "EDIT"), async (_req, res) => {
   try {
     const summary = await processDueScheduledSocialPosts();
     return res.json({ success: true, ...summary });
@@ -2792,7 +2830,7 @@ v1Router.post("/social/schedule/run-due", async (_req, res) => {
 // ============================================================================
 // 11D. DIGIKALA SELLER CENTER API INTEGRATION & VARIANT SYNC
 // ============================================================================
-v1Router.get("/admin/integrations/digikala", (_req, res) => {
+v1Router.get("/admin/integrations/digikala", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({
       success: true,
@@ -2804,7 +2842,7 @@ v1Router.get("/admin/integrations/digikala", (_req, res) => {
   }
 });
 
-v1Router.put("/admin/integrations/digikala", (req, res) => {
+v1Router.put("/admin/integrations/digikala", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const body = req.body || {};
     if (body.baseUrl && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
@@ -2820,7 +2858,7 @@ v1Router.put("/admin/integrations/digikala", (req, res) => {
   }
 });
 
-v1Router.put("/admin/integrations/digikala/mappings", (req, res) => {
+v1Router.put("/admin/integrations/digikala/mappings", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const items = Array.isArray(req.body?.mappings) ? req.body.mappings : [];
     const saved = saveDigikalaVariantMappings(items);
@@ -2830,7 +2868,7 @@ v1Router.put("/admin/integrations/digikala/mappings", (req, res) => {
   }
 });
 
-v1Router.get("/integrations/digikala/variants", async (req, res) => {
+v1Router.get("/integrations/digikala/variants", requirePermission("settings.system", "VIEW"), async (req, res) => {
   try {
     const page = parseInt(String(req.query.page || "1"), 10) || 1;
     const result = await fetchDigikalaVariants(page);
@@ -2844,7 +2882,7 @@ v1Router.get("/integrations/digikala/variants", async (req, res) => {
   }
 });
 
-v1Router.post("/integrations/digikala/sync-inventory", async (req, res) => {
+v1Router.post("/integrations/digikala/sync-inventory", requirePermission("settings.system", "EDIT"), async (req, res) => {
   try {
     const productIds = Array.isArray(req.body?.productIds) ? req.body.productIds : undefined;
     const syncRes = await syncDigikalaInventory(productIds);
@@ -2863,7 +2901,7 @@ v1Router.post("/integrations/digikala/sync-inventory", async (req, res) => {
   }
 });
 
-v1Router.post("/integrations/digikala/sync-orders", async (req, res) => {
+v1Router.post("/integrations/digikala/sync-orders", requirePermission("settings.system", "EDIT"), async (req, res) => {
   try {
     const page = parseInt(String(req.body?.page || req.query.page || "1"), 10) || 1;
     const result = await fetchDigikalaOrders(page);
@@ -2880,7 +2918,7 @@ v1Router.post("/integrations/digikala/sync-orders", async (req, res) => {
 // ============================================================================
 // 12. AI DIAGNOSTICS & ASSISTANTS (Ask Commerce, Content Studio, Support Chat)
 // ============================================================================
-v1Router.post("/ask-commerce", async (req, res) => {
+v1Router.post("/ask-commerce", requirePermission(["rules.automation", "dashboard.briefing"], "VIEW"), async (req, res) => {
   try {
     const { query, persona = "CRO_PRICING", storeContext, networkMode } = req.body;
     if (!query) {
@@ -3064,7 +3102,7 @@ Structure with clear headings, bullet points, and specific numbers.`;
   }
 });
 
-v1Router.post("/content/generate", async (req, res) => {
+v1Router.post("/content/generate", requirePermission(["cms.content", "rules.automation"], "EDIT"), async (req, res) => {
   try {
     const { 
       targetType = "PRODUCT",
@@ -3162,7 +3200,7 @@ v1Router.post("/content/generate", async (req, res) => {
   }
 });
 
-v1Router.post("/social/publish-preview", async (req, res) => {
+v1Router.post("/social/publish-preview", requirePermission(["cms.content", "rules.automation", "settings.system"], "VIEW"), async (req, res) => {
   try {
     const { channel, format, product, customOffer } = req.body;
     const baseUrl = getSiteUrl(req);
@@ -3300,10 +3338,7 @@ v1Router.get("/settings/store-features", (_req, res) => {
   }
 });
 
-v1Router.put("/admin/settings/store-features", (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز به تنظیمات مدیریت" });
-  }
+v1Router.put("/admin/settings/store-features", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const body = req.body || {};
     const saved = CommerceDB.saveStoreFeatureSettings({
@@ -3330,10 +3365,7 @@ v1Router.put("/admin/settings/store-features", (req, res) => {
   }
 });
 
-v1Router.get("/admin/integrations/payment", (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/integrations/payment", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, config: getPaymentGatewayPublicStatus() });
   } catch {
@@ -3341,10 +3373,7 @@ v1Router.get("/admin/integrations/payment", (req, res) => {
   }
 });
 
-v1Router.put("/admin/integrations/payment", (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/integrations/payment", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const body = req.body || {};
     const existing = (CommerceDB.getIntegration("payment_gateway")?.config || {}) as Record<string, any>;
@@ -3400,10 +3429,7 @@ v1Router.put("/admin/integrations/payment", (req, res) => {
   }
 });
 
-v1Router.get("/admin/integrations/sms", (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/integrations/sms", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, config: getSmsGatewayPublicStatus() });
   } catch {
@@ -3411,10 +3437,7 @@ v1Router.get("/admin/integrations/sms", (req, res) => {
   }
 });
 
-v1Router.put("/admin/integrations/sms", (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "EDIT"), (req, res) => {
   try {
     const body = req.body || {};
     const existing = (CommerceDB.getIntegration("sms_gateway")?.config || {}) as Record<string, any>;
@@ -3456,10 +3479,7 @@ v1Router.put("/admin/integrations/sms", (req, res) => {
   }
 });
 
-v1Router.post("/admin/integrations/sms/test", async (req, res) => {
-  if (!checkSystemAccess(req)) {
-    return res.status(403).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/integrations/sms/test", requirePermission("settings.system", "EDIT"), async (req, res) => {
   const phone = normalizeSupportPhone(req.body?.phone);
   if (!phone) {
     return res.status(400).json({ error: "لطفاً شماره موبایل معتبر ۱۱ رقمی (مانند 09123456789) وارد کنید." });
@@ -4360,7 +4380,7 @@ v1Router.post("/companion/recommend", async (req, res) => {
   }
 });
 
-v1Router.get("/dropshipping/dispatch-slip/:orderId", async (req, res) => {
+v1Router.get("/dropshipping/dispatch-slip/:orderId", requirePermission(["orders.operations", "orders.manager_approve"], "VIEW"), async (req, res) => {
   try {
     const { orderId } = req.params;
     const order = await commerceRepo.orders.lookupOrder(orderId, { allowSubstring: true });
@@ -4394,6 +4414,7 @@ v1Router.get("/dropshipping/dispatch-slip/:orderId", async (req, res) => {
       dispatchedBy: order.fulfillment?.updatedBy || null,
       dispatchMode: order.fulfillment?.mode || null,
       supplierVerification: order.supplierVerification || null,
+      fulfillmentApproval: order.fulfillmentApproval || order.fulfillment?.approvedBy || null,
       items: Array.isArray(order.items) ? order.items : [],
       specialInstructions: "تحویل به گیرنده‌ی سفارش • پیش از تحویل با شماره‌ی تماس گیرنده هماهنگ شود.",
     };
@@ -4485,7 +4506,7 @@ async function evaluateCatalogAndRulesAlerts() {
   return alerts;
 }
 
-v1Router.get("/supervisor/notifications/stream", async (req, res) => {
+v1Router.get("/supervisor/notifications/stream", requirePermission(["dashboard.briefing", "catalog.manage", "orders.operations"], "VIEW"), async (req, res) => {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
@@ -4533,7 +4554,7 @@ v1Router.get("/supervisor/notifications/stream", async (req, res) => {
   });
 });
 
-v1Router.post("/supervisor/alerts/scan", async (_req, res) => {
+v1Router.post("/supervisor/alerts/scan", requirePermission(["dashboard.briefing", "catalog.manage", "orders.operations"], "VIEW"), async (_req, res) => {
   try {
     const alerts = await evaluateCatalogAndRulesAlerts();
     for (const alert of alerts) {
@@ -4550,7 +4571,7 @@ v1Router.post("/supervisor/alerts/scan", async (_req, res) => {
   }
 });
 
-v1Router.post("/supervisor/products/:id/competitor-price", async (req, res) => {
+v1Router.post("/supervisor/products/:id/competitor-price", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     const { id } = req.params;
     const newMarketMedian = Number(req.body?.marketMedianPrice);
@@ -4625,7 +4646,7 @@ v1Router.post("/supervisor/products/:id/competitor-price", async (req, res) => {
   }
 });
 
-v1Router.post("/supervisor/products/:id/stock-adjust", async (req, res) => {
+v1Router.post("/supervisor/products/:id/stock-adjust", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     const { id } = req.params;
     const nextStock = Math.max(0, Math.floor(Number(req.body?.stock)));
@@ -4719,18 +4740,12 @@ interface CodeStudioRequestRecord {
 
 const CODE_STUDIO_KV_KEY = "gordiyeh_code_studio_requests_v1";
 
-v1Router.get("/admin/code-studio/requests", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/code-studio/requests", requirePermission("cms.design", "VIEW"), (_req, res) => {
   const items = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
   return res.json({ requests: items });
 });
 
-v1Router.delete("/admin/code-studio/requests/:id", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.delete("/admin/code-studio/requests/:id", requirePermission("cms.design", "DELETE"), (req, res) => {
   const id = String(req.params.id || "").trim();
   const existing = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
   const next = existing.filter((r) => r.id !== id);
@@ -4738,10 +4753,7 @@ v1Router.delete("/admin/code-studio/requests/:id", (req, res) => {
   return res.json({ success: true, requests: next });
 });
 
-v1Router.patch("/admin/code-studio/requests/:id", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.patch("/admin/code-studio/requests/:id", requirePermission("cms.design", "EDIT"), (req, res) => {
   const id = String(req.params.id || "").trim();
   const status = req.body?.status === "APPLIED" ? "APPLIED" : "OPEN";
   const existing = CommerceDB.getKvJson(CODE_STUDIO_KV_KEY, []) as CodeStudioRequestRecord[];
@@ -4750,10 +4762,7 @@ v1Router.patch("/admin/code-studio/requests/:id", (req, res) => {
   return res.json({ success: true, requests: next });
 });
 
-v1Router.post("/admin/code-studio/generate", async (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/code-studio/generate", requirePermission("cms.design", "EDIT"), async (req, res) => {
 
   const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
   const targetArea = typeof req.body?.targetArea === "string" ? req.body.targetArea.trim().slice(0, 80) : "storefront";
@@ -5085,10 +5094,7 @@ function getPluginsWithServerFlags(): WpPluginRecord[] {
   }));
 }
 
-v1Router.get("/admin/plugins", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/plugins", requirePermission("cms.design", "VIEW"), (_req, res) => {
   const plugins = getPluginsWithServerFlags().map((p) => ({
     ...p,
     envConfigured: p.requiredEnvVars
@@ -5098,10 +5104,7 @@ v1Router.get("/admin/plugins", (req, res) => {
   return res.json({ plugins });
 });
 
-v1Router.put("/admin/plugins", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/plugins", requirePermission("cms.design", "EDIT"), (req, res) => {
   const current = getPluginsWithServerFlags();
   const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
   const bulkList = Array.isArray(req.body?.plugins) ? req.body.plugins : null;
@@ -5274,17 +5277,11 @@ function getAiRoutingSnapshot() {
   return { config, providers };
 }
 
-v1Router.get("/admin/ai-providers", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/ai-providers", requirePermission("settings.system", "VIEW"), (_req, res) => {
   return res.json(getAiRoutingSnapshot());
 });
 
-v1Router.put("/admin/ai-providers", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/ai-providers", requirePermission("settings.system", "EDIT"), (req, res) => {
   const validIds = new Set(AI_PROVIDER_CATALOG.map((p) => p.id));
   const body = req.body || {};
 
@@ -5414,10 +5411,7 @@ const DEFAULT_RANK_MATH_CONFIG: RankMathConfig = {
   ],
 };
 
-v1Router.get("/admin/rank-math", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/rank-math", requirePermission("cms.design", "VIEW"), (_req, res) => {
   const saved = CommerceDB.getKvJson(RANK_MATH_KV_KEY, DEFAULT_RANK_MATH_CONFIG) as Partial<RankMathConfig>;
   const config: RankMathConfig = {
     modules: { ...DEFAULT_RANK_MATH_CONFIG.modules, ...(saved.modules || {}) },
@@ -5427,10 +5421,7 @@ v1Router.get("/admin/rank-math", (req, res) => {
   return res.json({ config });
 });
 
-v1Router.put("/admin/rank-math", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/rank-math", requirePermission("cms.design", "EDIT"), (req, res) => {
   const current = CommerceDB.getKvJson(RANK_MATH_KV_KEY, DEFAULT_RANK_MATH_CONFIG) as Partial<RankMathConfig>;
   const body = req.body || {};
 
@@ -5469,10 +5460,7 @@ v1Router.put("/admin/rank-math", (req, res) => {
 // ============================================================================
 // 18. SUPPLIERS & CAMPAIGN EVENTS CREATE / UPDATE ROUTES
 // ============================================================================
-v1Router.post("/admin/suppliers", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/suppliers", requirePermission("suppliers.manage", "EDIT"), (req, res) => {
   const body = req.body || {};
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name.length < 2) {
@@ -5500,10 +5488,7 @@ v1Router.post("/admin/suppliers", (req, res) => {
   return res.status(201).json({ success: true, supplier, suppliers: CommerceDB.getSuppliers() });
 });
 
-v1Router.put("/admin/suppliers/:id", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.put("/admin/suppliers/:id", requirePermission("suppliers.manage", "EDIT"), (req, res) => {
   const existing = CommerceDB.getSuppliers().find((s) => s.id === req.params.id);
   if (!existing) {
     return res.status(404).json({ error: "تأمین‌کننده یافت نشد." });
@@ -5513,10 +5498,7 @@ v1Router.put("/admin/suppliers/:id", (req, res) => {
   return res.json({ success: true, supplier: updated });
 });
 
-v1Router.post("/admin/campaigns", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/campaigns", requirePermission("rules.automation", "EDIT"), (req, res) => {
   const body = req.body || {};
   const nameFa = typeof body.nameFa === "string" ? body.nameFa.trim() : "";
   if (nameFa.length < 2) {
@@ -5658,25 +5640,16 @@ v1Router.post("/contact", (req, res) => {
   }
 });
 
-v1Router.get("/admin/suppliers/sourced", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/suppliers/sourced", requirePermission(["suppliers.manage", "orders.operations"], "VIEW"), (_req, res) => {
   return res.json({ success: true, items: SOURCED_SUPPLIERS_DATA });
 });
 
-v1Router.get("/admin/tickets", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/tickets", requirePermission(["settings.system", "dashboard.briefing"], "VIEW"), (_req, res) => {
   const tickets = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
   return res.json({ success: true, tickets: Array.isArray(tickets) ? tickets : [] });
 });
 
-v1Router.patch("/admin/tickets/:id", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.patch("/admin/tickets/:id", requirePermission("settings.system", "EDIT"), (req, res) => {
   const ticketId = String(req.params.id || "").trim();
   const body = req.body || {};
   const allowedStatuses = new Set(["OPEN", "IN_PROGRESS", "RESOLVED"]);
@@ -5726,10 +5699,7 @@ v1Router.get("/contact/track/:ticketNumber", (req, res) => {
   });
 });
 
-v1Router.get("/admin/newsletter", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.get("/admin/newsletter", requirePermission(["settings.system", "dashboard.briefing"], "VIEW"), (_req, res) => {
   const list = CommerceDB.getKvJson("newsletter_subscribers_v1", []) as Array<{ email: string; subscribedAt: string }>;
   return res.json({ success: true, subscribers: Array.isArray(list) ? list : [] });
 });
@@ -5810,10 +5780,7 @@ v1Router.post("/products/:id/reviews", (req, res) => {
 // EXCEL BULK PRODUCT IMPORT & ARTICLE PODCAST STUDIO ENDPOINTS
 // ============================================================================
 
-v1Router.post("/admin/products/import", (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز: نشست مدیریت معتبر نیست." });
-  }
+v1Router.post("/admin/products/import", requirePermission("catalog.manage", "EDIT"), (req, res) => {
   try {
     const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     if (rawRows.length === 0) {
@@ -5991,10 +5958,7 @@ v1Router.post("/admin/products/import", (req, res) => {
 
 const ALLOWED_TTS_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
-v1Router.post("/admin/cms/podcast/script", async (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/cms/podcast/script", requirePermission(["podcast.edit", "podcast.produce", "cms.content"], "EDIT"), async (req, res) => {
   const ai = getGenAI();
   if (!ai) {
     return res.status(503).json({ error: "کلید Gemini روی سرور تنظیم نشده است." });
@@ -6059,10 +6023,7 @@ ${plainText}`;
   }
 });
 
-v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "دسترسی غیرمجاز" });
-  }
+v1Router.post("/admin/cms/podcast/generate", requirePermission(["podcast.edit", "podcast.produce", "cms.content"], "EDIT"), async (req, res) => {
   const ttsClient = getTtsGenAI();
   if (!ttsClient) {
     return res.status(503).json({ error: "سرویس ساخت صدای Gemini روی سرور تنظیم نشده است." });
@@ -6206,8 +6167,59 @@ v1Router.post("/admin/cms/podcast/generate", async (req, res) => {
 });
 
 // ============================================================================
-// EDITORIAL RBAC AUTHENTICATION & STAFF MANAGEMENT (SUPER_ADMIN)
+// DYNAMIC RBAC ROLES, SECTION PERMISSIONS & STAFF MANAGEMENT (SUPER_ADMIN)
 // ============================================================================
+
+function buildAllRoleDefinitions() {
+  const customRoles = CommerceDB.listCustomRoles();
+  return [...BUILTIN_ROLE_DEFINITIONS, ...customRoles];
+}
+
+function buildRbacSnapshot() {
+  const rolesMeta = buildAllRoleDefinitions();
+  const staffList = CommerceDB.listStaffUsers();
+  const overrides = CommerceDB.listPermissionOverrides();
+
+  const roles = rolesMeta.map((r) => {
+    const effectiveGrants = resolveRoleEffectiveGrants(r.id);
+    const permissions = ALL_PERMISSION_KEYS.filter(
+      (k) => effectiveGrants[k].level !== "NONE" && effectiveGrants[k].actions.length > 0
+    );
+    const userCount = staffList.filter((u) => String(u.role).toUpperCase() === r.id).length;
+    return {
+      ...r,
+      userCount,
+      permissions,
+      effectiveGrants,
+    };
+  });
+
+  const staff = staffList.map((u) => {
+    const effectiveGrants = resolveActorPermissionGrants({ username: u.username, role: u.role });
+    const permissions = ALL_PERMISSION_KEYS.filter(
+      (k) => effectiveGrants[k].level !== "NONE" && effectiveGrants[k].actions.length > 0
+    );
+    const userOverrides = overrides.filter(
+      (ov) => ov.targetType === "USER" && ov.targetId.toLowerCase() === u.username.toLowerCase()
+    );
+    return {
+      ...u,
+      permissions,
+      effectiveGrants,
+      overrideCount: userOverrides.length,
+    };
+  });
+
+  return {
+    sections: PERMISSIONS_CATALOG,
+    categories: PERMISSION_CATEGORIES,
+    accessLevels: VALID_ACCESS_LEVELS.map((id) => ({ id, label: ACCESS_LEVEL_LABELS_FA[id] })),
+    accessActions: VALID_ACCESS_ACTIONS.map((id) => ({ id, label: ACCESS_ACTION_LABELS_FA[id] })),
+    roles,
+    staff,
+    overrides,
+  };
+}
 
 v1Router.post("/admin/login", (req, res) => {
   handleStaffLoginAttempt(req, res);
@@ -6223,7 +6235,15 @@ v1Router.get("/admin/me", requireAdmin, (req, res) => {
   if (!actor) {
     return res.status(401).json({ error: "Unauthorized" });
   }
-  return res.json({ success: true, actor });
+  const permissions = resolveActorPermissions(actor);
+  const permissionDetails = resolveActorPermissionDetails(actor);
+  return res.json({
+    success: true,
+    actor,
+    isSuperAdmin: actor.role === "SUPER_ADMIN",
+    permissions,
+    permissionDetails,
+  });
 });
 
 v1Router.get("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
@@ -6233,12 +6253,7 @@ v1Router.get("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
     success: true,
     actor,
     staff,
-    roles: [
-      { id: "SUPER_ADMIN", label: "مدیر کل (Super Admin)", desc: "دسترسی کامل به بودجه، کلیدهای امنیتی، تنظیمات، تیم و انتشار" },
-      { id: "PUBLISHER", label: "ناشر / سردبیر (Publisher)", desc: "انتشار نهایی، زمان‌بندی، بازگشت نسخه، انتشار یوتیوب و RSS" },
-      { id: "EDITOR", label: "ویراستار (Editor)", desc: "بازبینی و تایید اسکریپت، صوت و ویدئو و اجرای تولید TTS" },
-      { id: "AUTHOR", label: "نویسنده (Author)", desc: "ویرایش متن بخش‌ها، یادداشت‌های برنامه و ارسال برای بازبینی" },
-    ],
+    roles: buildAllRoleDefinitions(),
   });
 });
 
@@ -6255,7 +6270,7 @@ v1Router.post("/admin/staff", requireRole("SUPER_ADMIN"), (req, res) => {
     if (!displayName || displayName.length < 2) {
       return res.status(400).json({ error: "نام نمایشی همکار تحریریه الزامی است." });
     }
-    if (!(VALID_ADMIN_ROLES as readonly string[]).includes(role)) {
+    if (!isAdminRole(role)) {
       return res.status(400).json({ error: "نقش انتخاب‌شده معتبر نیست." });
     }
     if (!isValidStaffPassword(password)) {
@@ -6301,7 +6316,7 @@ v1Router.patch("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
     }
     if (typeof req.body?.role === "string") {
       const nextRole = req.body.role.trim().toUpperCase();
-      if (!(VALID_ADMIN_ROLES as readonly string[]).includes(nextRole)) {
+      if (!isAdminRole(nextRole)) {
         return res.status(400).json({ error: "نقش انتخاب‌شده معتبر نیست." });
       }
       patch.role = nextRole;
@@ -6344,6 +6359,396 @@ v1Router.delete("/admin/staff/:id", requireRole("SUPER_ADMIN"), (req, res) => {
     targetUsername: existing.username,
   });
   return res.json({ success: ok });
+});
+
+v1Router.get("/admin/rbac", requireRole("SUPER_ADMIN"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  return res.json({
+    success: true,
+    actor,
+    ...buildRbacSnapshot(),
+  });
+});
+
+v1Router.post("/admin/rbac/roles", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const rawId = String(req.body?.id || "").trim().toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    const label = String(req.body?.label || "").trim().slice(0, 80);
+    const desc = String(req.body?.desc || "").trim().slice(0, 250);
+
+    if (!isValidRoleIdFormat(rawId)) {
+      return res.status(400).json({
+        error: "شناسه نقش باید به انگلیسی بزرگ، شامل ۳ تا ۳۲ کاراکتر (حروف انگلیسی، عدد یا زیرخط و شروع با حرف) باشد؛ مثلاً ACCOUNTANT.",
+      });
+    }
+    if (BUILTIN_ROLE_IDS.has(rawId) || CommerceDB.getCustomRole(rawId)) {
+      return res.status(409).json({ error: `نقش با شناسه «${rawId}» از قبل وجود دارد.` });
+    }
+    if (label.length < 2) {
+      return res.status(400).json({ error: "عنوان فارسی نقش (حداقل ۲ کاراکتر) الزامی است." });
+    }
+
+    const createdRole = CommerceDB.createCustomRole({
+      id: rawId,
+      label,
+      desc,
+      createdBy: actor?.username || "admin",
+    });
+
+    // Optional initial grants
+    const initialGrants: Array<{
+      permissionKey: string;
+      mode: "SET";
+      level: AccessLevel;
+      actions: AccessActionType[];
+      expiresAt?: string | null;
+    }> = [];
+
+    if (Array.isArray(req.body?.grants)) {
+      for (const g of req.body.grants) {
+        if (!g || !isValidPermissionKey(g.permissionKey)) continue;
+        const level = g.level ? normalizeAccessLevel(g.level) : "WRITE";
+        const actions = Array.isArray(g.actions)
+          ? normalizeAccessActions(g.actions, level)
+          : actionsForLevel(level);
+        initialGrants.push({
+          permissionKey: g.permissionKey,
+          mode: "SET",
+          level: actions.length === 0 ? "NONE" : g.level ? level : inferLevelFromActions(actions),
+          actions: level === "NONE" ? [] : actions,
+          expiresAt: typeof g.expiresAt === "string" && g.expiresAt.trim() ? g.expiresAt.trim() : null,
+        });
+      }
+    } else if (Array.isArray(req.body?.permissions)) {
+      for (const pk of req.body.permissions) {
+        if (isValidPermissionKey(pk)) {
+          initialGrants.push({
+            permissionKey: pk,
+            mode: "SET",
+            level: "FULL",
+            actions: [...VALID_ACCESS_ACTIONS],
+          });
+        }
+      }
+    }
+
+    if (initialGrants.length > 0) {
+      CommerceDB.setTargetPermissionsBatch({
+        targetType: "ROLE",
+        targetId: rawId,
+        grants: initialGrants,
+        updatedBy: actor?.username || "admin",
+      });
+    }
+
+    CommerceDB.recordAdminOperation({
+      operationType: "RBAC_ROLE_CREATED",
+      mode: "MANUAL",
+      targetType: "ROLE",
+      targetId: rawId,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "SUPER_ADMIN",
+      reason: `ایجاد نقش سفارشی «${label}» (${rawId})`,
+      details: { initialGrantsCount: initialGrants.length },
+    });
+
+    return res.status(201).json({
+      success: true,
+      role: createdRole,
+      snapshot: buildRbacSnapshot(),
+    });
+  } catch (err: any) {
+    console.error("Create custom role error:", err);
+    return res.status(500).json({ error: "خطا در ایجاد نقش جدید." });
+  }
+});
+
+v1Router.patch("/admin/rbac/roles/:roleId", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const roleId = String(req.params.roleId || "").trim().toUpperCase();
+    if (BUILTIN_ROLE_IDS.has(roleId)) {
+      return res.status(400).json({ error: "نام و مشخصات پایه نقش‌های استاندارد سیستم قابل تغییر نیست؛ دسترسی بخش‌های آن‌ها از ماتریس زیر قابل تنظیم است." });
+    }
+    const label = typeof req.body?.label === "string" ? req.body.label.trim().slice(0, 80) : undefined;
+    const desc = typeof req.body?.desc === "string" ? req.body.desc.trim().slice(0, 250) : undefined;
+    const updated = CommerceDB.updateCustomRole(roleId, { label, desc });
+    if (!updated) {
+      return res.status(404).json({ error: "نقش سفارشی یافت نشد." });
+    }
+    CommerceDB.recordAdminOperation({
+      operationType: "RBAC_ROLE_UPDATED",
+      mode: "MANUAL",
+      targetType: "ROLE",
+      targetId: roleId,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "SUPER_ADMIN",
+      reason: `ویرایش مشخصات نقش «${updated.label}»`,
+    });
+    return res.json({ success: true, role: updated, snapshot: buildRbacSnapshot() });
+  } catch (err: any) {
+    console.error("Update custom role error:", err);
+    return res.status(500).json({ error: "خطا در ویرایش نقش." });
+  }
+});
+
+v1Router.delete("/admin/rbac/roles/:roleId", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const roleId = String(req.params.roleId || "").trim().toUpperCase();
+    if (BUILTIN_ROLE_IDS.has(roleId)) {
+      return res.status(400).json({ error: "نقش‌های پایه سیستم (مدیر کل، ناشر، ویراستار، نویسنده) قابل حذف نیستند." });
+    }
+    const existing = CommerceDB.getCustomRole(roleId);
+    if (!existing) {
+      return res.status(404).json({ error: "نقش سفارشی موردنظر یافت نشد." });
+    }
+    const reassignToRole = String(req.body?.reassignToRole || req.query?.reassignToRole || "AUTHOR").trim().toUpperCase();
+    if (reassignToRole === roleId || !isAdminRole(reassignToRole)) {
+      return res.status(400).json({ error: "نقش مقصد برای انتقال کاربران این نقش معتبر نیست." });
+    }
+
+    const result = CommerceDB.deleteCustomRole(roleId, reassignToRole);
+    CommerceDB.recordAdminOperation({
+      operationType: "RBAC_ROLE_DELETED",
+      mode: "MANUAL",
+      targetType: "ROLE",
+      targetId: roleId,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "SUPER_ADMIN",
+      reason: `حذف نقش «${existing.label}» و انتقال ${result.reassignedUsers} کاربر به ${reassignToRole}`,
+      details: { reassignToRole, reassignedUsers: result.reassignedUsers },
+    });
+    return res.json({
+      success: true,
+      reassignedUsers: result.reassignedUsers,
+      reassignToRole,
+      snapshot: buildRbacSnapshot(),
+    });
+  } catch (err: any) {
+    console.error("Delete custom role error:", err);
+    return res.status(500).json({ error: "خطا در حذف نقش سفارشی." });
+  }
+});
+
+v1Router.put("/admin/rbac/target", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const targetType = String(req.body?.targetType || "").trim().toUpperCase();
+    const rawTargetId = String(req.body?.targetId || "").trim();
+
+    if (targetType !== "ROLE" && targetType !== "USER") {
+      return res.status(400).json({ error: "نوع هدف (targetType) باید ROLE یا USER باشد." });
+    }
+
+    let normalizedTargetId = rawTargetId;
+    if (targetType === "ROLE") {
+      normalizedTargetId = rawTargetId.toUpperCase();
+      if (normalizedTargetId === "SUPER_ADMIN") {
+        return res.status(400).json({ error: "دسترسی نقش مدیر کل (SUPER_ADMIN) همیشه کامل و قفل‌نشدنی است." });
+      }
+      if (!isAdminRole(normalizedTargetId)) {
+        return res.status(404).json({ error: "نقش موردنظر یافت نشد." });
+      }
+    } else {
+      normalizedTargetId = rawTargetId.toLowerCase();
+      if (normalizedTargetId === "admin") {
+        return res.status(400).json({ error: "دسترسی کاربر اصلی مدیر کل قابل محدودسازی نیست." });
+      }
+      const staffUser = CommerceDB.getStaffUserByUsername(normalizedTargetId);
+      if (!staffUser) {
+        return res.status(404).json({ error: "حساب کاربری همکار یافت نشد." });
+      }
+    }
+
+    if (req.body?.resetToDefault === true) {
+      const clearAll = ALL_PERMISSION_KEYS.map((k) => ({
+        permissionKey: k,
+        mode: "INHERIT" as const,
+      }));
+      CommerceDB.setTargetPermissionsBatch({
+        targetType,
+        targetId: normalizedTargetId,
+        grants: clearAll,
+        updatedBy: actor?.username || "admin",
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "RBAC_TARGET_RESET",
+        mode: "MANUAL",
+        targetType,
+        targetId: normalizedTargetId,
+        actor: actor?.username || "admin",
+        actorRole: actor?.role || "SUPER_ADMIN",
+        reason: `بازنشانی دسترسی‌های ${targetType === "ROLE" ? "نقش" : "کاربر"} به حالت پیش‌فرض`,
+      });
+      return res.json({ success: true, snapshot: buildRbacSnapshot() });
+    }
+
+    const rawGrants = Array.isArray(req.body?.grants) ? req.body.grants : null;
+    if (!rawGrants || rawGrants.length === 0) {
+      return res.status(400).json({ error: "فهرست دسترسی بخش‌ها (grants) الزامی است." });
+    }
+
+    const parsedGrants: Array<{
+      permissionKey: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }> = [];
+
+    for (const g of rawGrants) {
+      if (!g || !isValidPermissionKey(g.permissionKey)) {
+        return res.status(400).json({ error: `کلید بخش نامعتبر: ${String(g?.permissionKey || "")}` });
+      }
+      const mode = String(g.mode || "SET").trim().toUpperCase() === "INHERIT" ? "INHERIT" : "SET";
+      if (mode === "INHERIT") {
+        parsedGrants.push({ permissionKey: g.permissionKey, mode: "INHERIT" });
+        continue;
+      }
+      const level = g.level ? normalizeAccessLevel(g.level) : undefined;
+      const actions = Array.isArray(g.actions)
+        ? normalizeAccessActions(g.actions, level || "NONE")
+        : actionsForLevel(level || "NONE");
+      const finalActions = level === "NONE" ? [] : actions;
+      const finalLevel = finalActions.length === 0 ? "NONE" : level && level !== "NONE" ? level : inferLevelFromActions(finalActions);
+
+      let expiresAt: string | null = null;
+      if (typeof g.expiresAt === "string" && g.expiresAt.trim()) {
+        const ts = Date.parse(g.expiresAt.trim());
+        if (!Number.isFinite(ts)) {
+          return res.status(400).json({ error: `تاریخ انقضای نامعتبر برای بخش ${g.permissionKey}.` });
+        }
+        expiresAt = new Date(ts).toISOString();
+      }
+
+      parsedGrants.push({
+        permissionKey: g.permissionKey,
+        mode: "SET",
+        level: finalLevel,
+        actions: finalActions,
+        expiresAt,
+      });
+    }
+
+    CommerceDB.setTargetPermissionsBatch({
+      targetType,
+      targetId: normalizedTargetId,
+      grants: parsedGrants,
+      updatedBy: actor?.username || "admin",
+    });
+
+    CommerceDB.recordAdminOperation({
+      operationType: "RBAC_TARGET_PERMISSIONS_UPDATED",
+      mode: "MANUAL",
+      targetType,
+      targetId: normalizedTargetId,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "SUPER_ADMIN",
+      reason: `تنظیم دسترسی ${parsedGrants.length} بخش برای ${normalizedTargetId}`,
+      details: { count: parsedGrants.length },
+    });
+
+    return res.json({ success: true, snapshot: buildRbacSnapshot() });
+  } catch (err: any) {
+    console.error("RBAC target update error:", err);
+    return res.status(500).json({ error: "خطا در ذخیره سطح دسترسی نقش یا کاربر." });
+  }
+});
+
+v1Router.put("/admin/rbac/section", requireRole("SUPER_ADMIN"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const permissionKey = String(req.body?.permissionKey || "").trim();
+    if (!isValidPermissionKey(permissionKey)) {
+      return res.status(400).json({ error: "بخش انتخاب‌شده معتبر نیست." });
+    }
+    const assignments = Array.isArray(req.body?.assignments) ? req.body.assignments : null;
+    if (!assignments || assignments.length === 0) {
+      return res.status(400).json({ error: "فهرست انتساب نقش‌ها/کاربران (assignments) الزامی است." });
+    }
+
+    const roleGrants: Array<{
+      roleId: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }> = [];
+    const userGrants: Array<{
+      username: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }> = [];
+
+    for (const item of assignments) {
+      const targetType = String(item?.targetType || "").trim().toUpperCase();
+      const rawId = String(item?.targetId || "").trim();
+      const mode = String(item?.mode || "SET").trim().toUpperCase() === "INHERIT" ? "INHERIT" : "SET";
+
+      let level = item?.level ? normalizeAccessLevel(item.level) : undefined;
+      let actions = Array.isArray(item?.actions)
+        ? normalizeAccessActions(item.actions, level || "NONE")
+        : actionsForLevel(level || "NONE");
+      if (level === "NONE") actions = [];
+      level = actions.length === 0 ? "NONE" : level && level !== "NONE" ? level : inferLevelFromActions(actions);
+
+      let expiresAt: string | null = null;
+      if (typeof item?.expiresAt === "string" && item.expiresAt.trim()) {
+        const ts = Date.parse(item.expiresAt.trim());
+        if (!Number.isFinite(ts)) {
+          return res.status(400).json({ error: `تاریخ انقضای نامعتبر برای ${rawId}.` });
+        }
+        expiresAt = new Date(ts).toISOString();
+      }
+
+      if (targetType === "ROLE") {
+        const roleId = rawId.toUpperCase();
+        if (roleId === "SUPER_ADMIN") {
+          continue; // Never override SUPER_ADMIN
+        }
+        if (!isAdminRole(roleId)) {
+          return res.status(404).json({ error: `نقش «${roleId}» یافت نشد.` });
+        }
+        roleGrants.push({ roleId, mode, level, actions, expiresAt });
+      } else if (targetType === "USER") {
+        const username = rawId.toLowerCase();
+        if (username === "admin") continue;
+        if (!CommerceDB.getStaffUserByUsername(username)) {
+          return res.status(404).json({ error: `کاربر «${username}» یافت نشد.` });
+        }
+        userGrants.push({ username, mode, level, actions, expiresAt });
+      } else {
+        return res.status(400).json({ error: "نوع هدف در assignment باید ROLE یا USER باشد." });
+      }
+    }
+
+    CommerceDB.setSectionAssignmentsBatch({
+      permissionKey,
+      roleGrants,
+      userGrants,
+      updatedBy: actor?.username || "admin",
+    });
+
+    CommerceDB.recordAdminOperation({
+      operationType: "RBAC_SECTION_ASSIGNMENTS_UPDATED",
+      mode: "MANUAL",
+      targetType: "SECTION",
+      targetId: permissionKey,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "SUPER_ADMIN",
+      reason: `تنظیم معکوس دسترسی‌های بخش «${permissionKey}» برای ${roleGrants.length} نقش و ${userGrants.length} کاربر`,
+      details: { roleGrants: roleGrants.length, userGrants: userGrants.length },
+    });
+
+    return res.json({ success: true, snapshot: buildRbacSnapshot() });
+  } catch (err: any) {
+    console.error("RBAC section update error:", err);
+    return res.status(500).json({ error: "خطا در ذخیره دسترسی‌های بخش." });
+  }
 });
 
 v1Router.use(hybridRouter);

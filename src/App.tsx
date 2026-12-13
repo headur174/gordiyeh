@@ -99,8 +99,110 @@ export default function App() {
     return () => window.removeEventListener('popstate', handleLocationChange);
   }, []);
 
-  // Supervisor Tab State
+  // Supervisor Tab State & RBAC Session Info
   const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+  const [adminMe, setAdminMe] = useState<{
+    actor: { username: string; displayName: string; role: string };
+    isSuperAdmin: boolean;
+    permissions: string[];
+  } | null>(null);
+
+  const canAccessAdminTab = useCallback(
+    (tabId: string): boolean => {
+      if (tabId === 'settings') return true;
+      if (!adminMe) return true; // loading
+      if (adminMe.isSuperAdmin || adminMe.actor?.role === 'SUPER_ADMIN') return true;
+      const set = new Set(adminMe.permissions || []);
+      const hasAny = (...keys: string[]) => keys.some((k) => set.has(k));
+      switch (tabId) {
+        case 'briefing':
+          return hasAny('dashboard.briefing');
+        case 'cms':
+        case 'cms_dashboard':
+          return hasAny('cms.content', 'cms.design');
+        case 'cms_posts':
+        case 'cms_pages':
+        case 'cms_media':
+        case 'cms_tools':
+          return hasAny('cms.content');
+        case 'podcast_hub':
+          return hasAny('podcast.edit', 'podcast.produce', 'podcast.publish');
+        case 'cms_appearance':
+        case 'themes':
+        case 'elementor':
+        case 'plugins':
+        case 'rank_math':
+        case 'builder':
+          return hasAny('cms.design');
+        case 'hybrid_ops':
+          return hasAny(
+            'orders.operations',
+            'orders.state_manage',
+            'orders.notifications',
+            'orders.payments_refunds',
+            'orders.manager_approve'
+          );
+        case 'approvals':
+        case 'manual_tasks':
+        case 'catalog':
+          return hasAny('catalog.manage');
+        case 'suppliers':
+          return hasAny('suppliers.manage');
+        case 'campaigns':
+        case 'rules':
+        case 'decisions':
+        case 'ask':
+          return hasAny('rules.automation');
+        case 'finances':
+          return hasAny('finances.governance');
+        case 'security':
+          return hasAny('settings.system');
+        default:
+          return true;
+      }
+    },
+    [adminMe]
+  );
+
+  useEffect(() => {
+    if (currentView !== 'SUPERVISOR') return;
+    let cancelled = false;
+    fetch('/api/v1/admin/me', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.actor) return;
+        setAdminMe({
+          actor: data.actor,
+          isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
+          permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView]);
+
+  useEffect(() => {
+    if (!adminMe || adminMe.isSuperAdmin) return;
+    if (activeTab === 'briefing' && !canAccessAdminTab('briefing')) {
+      const candidateTabs = [
+        'hybrid_ops',
+        'cms_posts',
+        'cms_pages',
+        'podcast_hub',
+        'catalog',
+        'suppliers',
+        'rules',
+        'finances',
+        'themes',
+        'settings',
+      ];
+      const next = candidateTabs.find((t) => canAccessAdminTab(t)) || 'settings';
+      setActiveTab(next);
+    }
+  }, [adminMe, activeTab, canAccessAdminTab]);
+
   const [cmsCreateTrigger, setCmsCreateTrigger] = useState<{ kind: 'article' | 'page'; seq: number }>({
     kind: 'article',
     seq: 0,
@@ -942,8 +1044,29 @@ export default function App() {
             setIsSiteEditorOpen(true);
           }}
           onQuickCreateDocument={handleQuickCreateDocument}
+          adminRole={adminMe?.actor?.role || null}
+          adminPermissions={adminMe?.permissions || null}
         >
           <main className="flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
+            {adminMe && !canAccessAdminTab(activeTab) ? (
+              <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">
+                <div className="text-sm font-black text-amber-700 dark:text-amber-300">
+                  دسترسی شما به این بخش محدود شده است
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  مطابق تنظیمات سطوح دسترسی (RBAC)، حساب «{adminMe.actor.displayName}» مجوز ورود به این بخش را ندارد. در صورت نیاز از مدیر کل درخواست دسترسی کنید یا به بخش دسترسی‌های خود بروید.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSupervisorTabChange('settings')}
+                    className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold cursor-pointer"
+                  >
+                    مشاهده دسترسی‌های من / تغییر حساب
+                  </button>
+                </div>
+              </div>
+            ) : (
             <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری ماژول مدیریت..." />}>
               {activeTab === 'briefing' && (
                 <DailyBriefing
@@ -1101,6 +1224,7 @@ export default function App() {
                 <WpSectionCodeStudio />
               )}
             </React.Suspense>
+            )}
           </main>
         </Navigation>
       ) : (

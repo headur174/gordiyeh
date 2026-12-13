@@ -390,6 +390,116 @@ async function runHybridSuite() {
       gwEdgeExit !== 0 ? `exit=${gwEdgeExit} ${gwEdgeErr.slice(0, 200)}` : undefined
     );
 
+    // Provider-specific env var verification (ZARINPAL_MERCHANT_ID, ZIBAL_MERCHANT_ID, IDPAY_API_KEY, PAYMENT_SANDBOX, cross-provider isolation)
+    const providerEnvCases = [
+      {
+        id: "HYB-1.9",
+        desc: "PAYMENT_PROVIDER=zarinpal reads ZARINPAL_MERCHANT_ID cleanly and masks secret",
+        env: {
+          PAYMENT_PROVIDER: "zarinpal",
+          ZARINPAL_MERCHANT_ID: "12345678-1234-1234-1234-123456789012",
+          ZIBAL_MERCHANT_ID: "",
+          IDPAY_API_KEY: "",
+          PAYMENT_MERCHANT_ID: "",
+          PAYMENT_SANDBOX: "false",
+          PAYMENT_CALLBACK_URL: "https://gordiyeh.ir/?payment_callback=1",
+        },
+        checkExpr: `s.provider === "zarinpal" && s.liveGatewayReady === true && s.hasMerchantId === true && s.expectedCredentialEnvVar === "ZARINPAL_MERCHANT_ID" && !JSON.stringify(s).includes("12345678-1234-1234-1234-123456789012")`,
+      },
+      {
+        id: "HYB-1.10",
+        desc: "PAYMENT_PROVIDER=zibal reads ZIBAL_MERCHANT_ID cleanly",
+        env: {
+          PAYMENT_PROVIDER: "zibal",
+          ZARINPAL_MERCHANT_ID: "",
+          ZIBAL_MERCHANT_ID: "zibal-merchant-live-9876",
+          IDPAY_API_KEY: "",
+          PAYMENT_MERCHANT_ID: "",
+          PAYMENT_SANDBOX: "false",
+          PAYMENT_CALLBACK_URL: "https://gordiyeh.ir/?payment_callback=1",
+        },
+        checkExpr: `s.provider === "zibal" && s.liveGatewayReady === true && s.hasMerchantId === true && s.expectedCredentialEnvVar === "ZIBAL_MERCHANT_ID" && !JSON.stringify(s).includes("zibal-merchant-live-9876")`,
+      },
+      {
+        id: "HYB-1.11",
+        desc: "PAYMENT_PROVIDER=idpay reads IDPAY_API_KEY cleanly",
+        env: {
+          PAYMENT_PROVIDER: "idpay",
+          ZARINPAL_MERCHANT_ID: "",
+          ZIBAL_MERCHANT_ID: "",
+          IDPAY_API_KEY: "idpay-api-key-live-54321",
+          PAYMENT_MERCHANT_ID: "",
+          PAYMENT_SANDBOX: "false",
+          PAYMENT_CALLBACK_URL: "https://gordiyeh.ir/?payment_callback=1",
+        },
+        checkExpr: `s.provider === "idpay" && s.liveGatewayReady === true && s.hasMerchantId === true && s.expectedCredentialEnvVar === "IDPAY_API_KEY" && !JSON.stringify(s).includes("idpay-api-key-live-54321")`,
+      },
+      {
+        id: "HYB-1.12",
+        desc: "PAYMENT_PROVIDER=idpay does NOT fall back to ZARINPAL_MERCHANT_ID and reports MISSING_IDPAY_API_KEY",
+        env: {
+          PAYMENT_PROVIDER: "idpay",
+          ZARINPAL_MERCHANT_ID: "12345678-1234-1234-1234-123456789012",
+          ZIBAL_MERCHANT_ID: "",
+          IDPAY_API_KEY: "",
+          PAYMENT_MERCHANT_ID: "",
+          PAYMENT_SANDBOX: "false",
+          PAYMENT_CALLBACK_URL: "https://gordiyeh.ir/?payment_callback=1",
+        },
+        checkExpr: `s.provider === "idpay" && s.hasMerchantId === false && s.liveGatewayReady === false && s.expectedCredentialEnvVar === "IDPAY_API_KEY" && s.liveReadinessIssues.includes("MISSING_IDPAY_API_KEY")`,
+      },
+      {
+        id: "HYB-1.13",
+        desc: "PAYMENT_SANDBOX=true blocks liveGatewayReady in production even with IDPAY_API_KEY",
+        env: {
+          PAYMENT_PROVIDER: "idpay",
+          ZARINPAL_MERCHANT_ID: "",
+          ZIBAL_MERCHANT_ID: "",
+          IDPAY_API_KEY: "idpay-api-key-live-54321",
+          PAYMENT_MERCHANT_ID: "",
+          PAYMENT_SANDBOX: "true",
+          PAYMENT_CALLBACK_URL: "https://gordiyeh.ir/?payment_callback=1",
+        },
+        checkExpr: `s.provider === "idpay" && s.sandbox === true && s.liveGatewayReady === false && s.liveReadinessIssues.includes("SANDBOX_MODE_ENABLED")`,
+      },
+    ];
+
+    for (const tc of providerEnvCases) {
+      const caseDbPath = path.join(tempRoot, `env_case_${tc.id}.db`);
+      let caseErr = "";
+      const caseExit = await new Promise<number>((resolve) => {
+        const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+        const helper = spawn(
+          fs.existsSync(tsxBin) ? tsxBin : "npx",
+          [
+            ...(fs.existsSync(tsxBin) ? [] : ["tsx"]),
+            "-e",
+            `import { getPaymentGatewayPublicStatus } from "./server/services/paymentGatewayService";
+             const s = getPaymentGatewayPublicStatus();
+             if (!(${tc.checkExpr})) {
+               console.error("Unexpected status:", JSON.stringify(s));
+               process.exit(15);
+             }
+             process.exit(0);
+            `,
+          ],
+          {
+            cwd: process.cwd(),
+            env: {
+              ...process.env,
+              NODE_ENV: "production",
+              COMMERCE_DB_PATH: caseDbPath,
+              DB_ENCRYPTION_KEY: encryptionKey,
+              ...tc.env,
+            },
+          }
+        );
+        helper.stderr?.on("data", (d) => (caseErr += d.toString("utf8")));
+        helper.on("exit", (code) => resolve(code ?? 1));
+      });
+      assert(caseExit === 0, tc.id, tc.desc, caseExit !== 0 ? `exit=${caseExit} ${caseErr.slice(0, 200)}` : undefined);
+    }
+
     // -----------------------------------------------------------------------
     // SCENARIO 2: Payment Retry Preserves Existing Order ID (No Duplicate Order)
     // -----------------------------------------------------------------------
@@ -657,7 +767,48 @@ async function runHybridSuite() {
     // -----------------------------------------------------------------------
     // SCENARIO 7: Supplier Confirmation & Margin Warning & Fulfillment Gate
     // -----------------------------------------------------------------------
-    console.log("\n--- SCENARIO 7: SUPPLIER AVAILABILITY & MARGIN WARNING ---");
+    console.log("\n--- SCENARIO 7: SUPPLIER AVAILABILITY, MARGIN WARNING & FULFILLMENT GATE ---");
+    // 7.0: Before any supplier confirmation, MARK_FULFILLING AND both dispatch endpoints must fail with 409
+    const unverifiedFulfillRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تلاش پیش از تایید تامین‌کننده" }),
+    });
+    const unverifiedFulfillJson = await unverifiedFulfillRes.json();
+    const unverifiedDirectDispatchRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ carrierName: "پست پیشتاز", trackingCode: "TRK-UNVERIFIED-1" }),
+    });
+    const unverifiedSlipDispatchRes = await fetch(`${baseUrl}/api/v1/dropshipping/dispatch-slip/${firstOrder.id}/tracking`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ carrierName: "پست پیشتاز", trackingCode: "TRK-UNVERIFIED-2" }),
+    });
+    assert(
+      unverifiedFulfillRes.status === 409 &&
+        unverifiedFulfillJson?.code === "SUPPLIER_VERIFICATION_REQUIRED" &&
+        unverifiedDirectDispatchRes.status === 409 &&
+        unverifiedSlipDispatchRes.status === 409,
+      "HYB-7.0",
+      "MARK_FULFILLING and both dispatch endpoints block with 409 SUPPLIER_VERIFICATION_REQUIRED before confirmation",
+      `fulfill=${unverifiedFulfillRes.status} directDispatch=${unverifiedDirectDispatchRes.status} slipDispatch=${unverifiedSlipDispatchRes.status}`
+    );
+
+    // Reject SEED source attempt in /supplier-verify
+    const seedVerifyRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        status: "SEED",
+        source: "SEED",
+        confirmedStock: 5,
+        confirmedPurchasePrice: 400000,
+        note: "تلاش برای ثبت داده اولیه به جای تایید",
+      }),
+    });
+    assert(seedVerifyRes.status === 400, "HYB-7.0b", "Endpoint rejects SEED confirmation source/status with 400");
+
     const highPurchasePrice = Number(okRecJson.order.totalAmount || 1000000) + 150000;
     const supLossRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
       method: "POST",
@@ -688,7 +839,7 @@ async function runHybridSuite() {
     });
     assert(supUnavailBad.status === 400, "HYB-7.2", "Marking supplier UNAVAILABLE without note is rejected");
 
-    // Verify normalized supplier_confirmations table persistence and UNAVAILABLE blocking MARK_FULFILLING
+    // Verify normalized supplier_confirmations table persistence and UNAVAILABLE blocking MARK_FULFILLING + dispatch
     await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
@@ -705,10 +856,15 @@ async function runHybridSuite() {
       headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تلاش برای آماده‌سازی هنگام عدم موجودی" }),
     });
+    const blockedDispatchOnUnavail = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ carrierName: "پست پیشتاز", trackingCode: "TRK-UNAVAIL-99" }),
+    });
     assert(
-      blockedFulfillRes.status === 409,
+      blockedFulfillRes.status === 409 && blockedDispatchOnUnavail.status === 409,
       "HYB-7.3",
-      "MARK_FULFILLING is blocked with 409 when supplier status is UNAVAILABLE"
+      "MARK_FULFILLING and dispatch are blocked with 409 when supplier status is UNAVAILABLE"
     );
 
     // Re-confirm with realistic cost before dispatch and check supplier-confirmations history
@@ -738,6 +894,306 @@ async function runHybridSuite() {
         latestConf?.verifiedBy === "admin",
       "HYB-7.4",
       "Normalized supplier_confirmations records supplier, product, stock, price, method, actor & staleness"
+    );
+
+    // Expired confirmation & SEED database row & multi-product partial verification tests
+    const multiOrdRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        buildValidOrderPayload({
+          items: [
+            { id: "prod_ported_astronaut_lamp", sku: "LMP-ASTRO-GALAXY-06", quantity: 2 },
+            { id: "prod_ported_g_lamp", sku: "LMP-GLAMP-RGB-05", quantity: 1 },
+          ],
+        })
+      ),
+    });
+    const multiOrdJson = await multiOrdRes.json();
+    const multiOrder = multiOrdJson?.order;
+    if (!multiOrder?.id) {
+      throw new Error(`Multi-product order creation failed (${multiOrdRes.status}): ${JSON.stringify(multiOrdJson)}`);
+    }
+    const multiReconcileRes = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/payment/reconcile`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        providerRef: `TRX-MULTI-${Date.now()}`,
+        reason: "تطبیق سفارش چندکالایی برای تست تایید تامین‌کننده",
+        evidence: "فیش بانکی تایید شد",
+      }),
+    });
+    assert(multiOrdRes.status === 201 && multiReconcileRes.status === 200, "HYB-7.5", "Created and paid multi-product order");
+
+    // Insert a SEED confirmation directly in SQLite for multiOrder and verify it is blocked
+    const seedGateDb = new DatabaseSync(testDbPath);
+    const nowSeedIso = new Date().toISOString();
+    seedGateDb
+      .prepare(
+        `INSERT INTO supplier_confirmations (
+          id, order_id, product_id, supplier_id, offer_id, status, source, confirmed_price, available_quantity, verified_by, verified_at, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, 'SEED', 'SEED', ?, ?, 'seed', ?, ?, ?)`
+      )
+      .run(
+        `supconf_seed_${Date.now()}`,
+        multiOrder.id,
+        "prod_ported_astronaut_lamp",
+        multiOrder.items[0].selectedSupplierId || "sup_seed",
+        multiOrder.items[0].selectedOfferId || "off_seed",
+        620000,
+        10,
+        nowSeedIso,
+        new Date(Date.now() + 3600_000).toISOString(),
+        nowSeedIso
+      );
+    seedGateDb.close();
+
+    const seedBlockedRes = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تست رد تایید SEED" }),
+    });
+    assert(seedBlockedRes.status === 409, "HYB-7.6", "SEED confirmation in supplier_confirmations is rejected (409)");
+
+    // Confirm item 1 with insufficient stock (confirmedStock=1 < ordered qty=2) -> blocked 409
+    await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        productId: "prod_ported_astronaut_lamp",
+        status: "MANUAL_CONFIRMED",
+        confirmedStock: 1,
+        confirmedPurchasePrice: 620000,
+        contactMethod: "تماس تلفنی",
+        note: "موجودی ناکافی برای ۲ عدد",
+      }),
+    });
+    const lowStockDispatchRes = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ carrierName: "پست پیشتاز", trackingCode: "TRK-LOWSTOCK-1" }),
+    });
+    assert(lowStockDispatchRes.status === 409, "HYB-7.7", "Dispatch blocked (409) when confirmedStock < ordered quantity");
+
+    // Confirm item 1 with sufficient stock, but backdate expires_at -> expired blocks 409
+    await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        productId: "prod_ported_astronaut_lamp",
+        status: "MANUAL_CONFIRMED",
+        confirmedStock: 5,
+        confirmedPurchasePrice: 620000,
+        contactMethod: "تماس تلفنی",
+        note: "تایید برای تست انقضا",
+      }),
+    });
+    await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        productId: "prod_ported_g_lamp",
+        status: "MANUAL_CONFIRMED",
+        confirmedStock: 4,
+        confirmedPurchasePrice: 590000,
+        contactMethod: "تماس تلفنی",
+        note: "تایید کالای دوم",
+      }),
+    });
+    const expireDb = new DatabaseSync(testDbPath);
+    expireDb
+      .prepare("UPDATE supplier_confirmations SET expires_at = ? WHERE order_id = ? AND product_id = 'prod_ported_astronaut_lamp'")
+      .run(new Date(Date.now() - 3600_000).toISOString(), multiOrder.id);
+    expireDb.close();
+
+    const expiredBlockedRes = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ carrierName: "پست پیشتاز", trackingCode: "TRK-EXPIRED-1" }),
+    });
+    assert(expiredBlockedRes.status === 409, "HYB-7.8", "Expired supplier confirmation is blocked (409)");
+
+    // Confirm item 1 fresh while deleting item 2 confirmation row to verify multi-product partial confirmation blocks and names unverified item
+    await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        productId: "prod_ported_astronaut_lamp",
+        status: "MANUAL_CONFIRMED",
+        confirmedStock: 5,
+        confirmedPurchasePrice: 620000,
+        contactMethod: "تماس تلفنی",
+        note: "تایید مجدد کالای اول",
+      }),
+    });
+    const partialCleanDb = new DatabaseSync(testDbPath);
+    partialCleanDb
+      .prepare("DELETE FROM supplier_confirmations WHERE order_id = ? AND product_id = 'prod_ported_g_lamp'")
+      .run(multiOrder.id);
+    partialCleanDb.close();
+
+    const partialOrderFulfillRes = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تست سفارش دوکالایی ناقص" }),
+    });
+    const partialOrderFulfillJson = await partialOrderFulfillRes.json();
+    assert(
+      partialOrderFulfillRes.status === 409 &&
+        Array.isArray(partialOrderFulfillJson?.failures) &&
+        partialOrderFulfillJson.failures.some((f: any) => f.productId === "prod_ported_g_lamp"),
+      "HYB-7.9",
+      "Multi-product order blocks MARK_FULFILLING when 2nd item lacks confirmation and names unverified product"
+    );
+
+    // Now confirm 2nd item and verify MARK_FULFILLING + direct dispatch succeed cleanly!
+    await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        productId: "prod_ported_g_lamp",
+        status: "MANUAL_CONFIRMED",
+        confirmedStock: 3,
+        confirmedPurchasePrice: 590000,
+        contactMethod: "واتساپ تامین‌کننده",
+        note: "موجودی کالای دوم تایید شد",
+      }),
+    });
+    const multiFulfillOk = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "هر دو کالا تایید شدند" }),
+    });
+    const multiDispatchOk = await fetch(`${baseUrl}/api/v1/admin/orders/${multiOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        carrierName: "پست پیشتاز",
+        trackingCode: "99881122334455667788",
+        note: "ارسال سفارش دوکالایی",
+      }),
+    });
+    const multiDispatchOkJson = await multiDispatchOk.json();
+    assert(
+      multiFulfillOk.status === 200 &&
+        multiDispatchOk.status === 200 &&
+        multiDispatchOkJson?.order?.status === "SHIPPED",
+      "HYB-7.10",
+      "Multi-product order passes MARK_FULFILLING and direct dispatch (SHIPPED) once all items are verified"
+    );
+
+    // HYB-7.11..7.13: Direct SUPER_ADMIN Manager Approval (instead of supplier confirmation) with exact WHO-approved tracking
+    const mgrOrdRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        buildValidOrderPayload({
+          items: [{ id: "prod_ported_shaker", sku: seededProduct.sku, quantity: 1 }],
+        })
+      ),
+    });
+    const mgrOrdJson = await mgrOrdRes.json();
+    const mgrOrder = mgrOrdJson?.order;
+    if (!mgrOrder?.id) {
+      throw new Error(`Manager approval order creation failed (${mgrOrdRes.status}): ${JSON.stringify(mgrOrdJson)}`);
+    }
+    const mgrReconcileRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/payment/reconcile`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        providerRef: `TRX-MGR-${Date.now()}`,
+        reason: "تطبیق پرداخت سفارش برای تست تایید مستقیم مدیر",
+        evidence: "رسید بانکی تایید شد",
+      }),
+    });
+    assert(mgrOrdRes.status === 201 && mgrReconcileRes.status === 200, "HYB-7.11", "Created and paid order without supplier inquiry for Manager direct approval");
+
+    // 7.12: Insufficient stock / empty note on MANAGER_APPROVED are safely rejected; valid SUPER_ADMIN approval records actor identity clearly
+    const shortNoteMgrRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json", "x-admin-user": "boss_reza" }),
+      body: JSON.stringify({ reason: "ok" }),
+    });
+    const zeroStockMgrRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json", "x-admin-user": "boss_reza" }),
+      body: JSON.stringify({ reason: "تست موجودی صفر در تایید مدیر", confirmedStock: 0 }),
+    });
+    const zeroStockFulfillRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "تست عدم دور زدن موجودی صفر" }),
+    });
+
+    const mgrApproveRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json", "x-admin-user": "boss_reza" }),
+      body: JSON.stringify({
+        reason: "موجودی انبار همکار تلفنی بررسی شد؛ ارسال مستقیم با مسئولیت مدیر کل",
+      }),
+    });
+    const mgrApproveJson = await mgrApproveRes.json();
+    const mgrConfirmRow = mgrApproveJson?.supplierConfirmations?.[0];
+    assert(
+      shortNoteMgrRes.status === 400 &&
+        zeroStockMgrRes.status === 200 &&
+        zeroStockFulfillRes.status === 409 &&
+        mgrApproveRes.status === 200 &&
+        mgrConfirmRow?.status === "MANAGER_APPROVED" &&
+        mgrConfirmRow?.source === "MANAGER" &&
+        mgrConfirmRow?.approvedByType === "MANAGER" &&
+        mgrConfirmRow?.verifiedBy === "boss_reza" &&
+        mgrConfirmRow?.verifiedByRole === "SUPER_ADMIN" &&
+        mgrApproveJson?.order?.supplierVerification?.status === "MANAGER_APPROVED" &&
+        mgrApproveJson?.order?.supplierVerification?.verifiedBy === "boss_reza" &&
+        mgrApproveJson?.order?.supplierVerification?.verifiedByRole === "SUPER_ADMIN",
+      "HYB-7.12",
+      "SUPER_ADMIN /manager-approve requires valid reason, enforces stock check, and persists MANAGER_APPROVED with exact actor & role"
+    );
+
+    // 7.13: MARK_FULFILLING, dispatch (SHIPPED), slip & audit log all pass on Manager approval and preserve WHO approved
+    const mgrFulfillRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/state`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ action: "MARK_FULFILLING", reason: "آماده‌سازی با تایید مستقیم مدیر" }),
+    });
+    const mgrDispatchRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/dispatch`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        carrierName: "تیپاکس",
+        trackingCode: "TPX-MGR-77889911",
+        note: "ارسال پس از تایید مدیر کل",
+      }),
+    });
+    const mgrDispatchJson = await mgrDispatchRes.json();
+    const mgrSlipRes = await fetch(`${baseUrl}/api/v1/dropshipping/dispatch-slip/${mgrOrder.orderNumber}`, {
+      headers: adminHeaders(),
+    });
+    const mgrSlipJson = await mgrSlipRes.json();
+    const mgrDetailsRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/details`, {
+      headers: adminHeaders(),
+    });
+    const mgrDetailsJson = await mgrDetailsRes.json();
+    const hasMgrAudit = (mgrDetailsJson?.operations || []).some(
+      (op: any) =>
+        op.operationType === "MANAGER_FULFILLMENT_APPROVE" &&
+        op.actor === "boss_reza" &&
+        op.actorRole === "SUPER_ADMIN"
+    );
+    assert(
+      mgrFulfillRes.status === 200 &&
+        mgrDispatchRes.status === 200 &&
+        mgrDispatchJson?.order?.status === "SHIPPED" &&
+        mgrDispatchJson?.order?.fulfillmentApproval?.approvedByType === "MANAGER" &&
+        mgrDispatchJson?.order?.fulfillmentApproval?.verifiedBy === "boss_reza" &&
+        mgrDispatchJson?.order?.fulfillmentApproval?.verifiedByRole === "SUPER_ADMIN" &&
+        mgrDispatchJson?.order?.fulfillment?.approvedBy?.verifiedBy === "boss_reza" &&
+        mgrSlipJson?.slip?.fulfillmentApproval?.approvedByType === "MANAGER" &&
+        mgrSlipJson?.slip?.fulfillmentApproval?.verifiedBy === "boss_reza" &&
+        hasMgrAudit,
+      "HYB-7.13",
+      "MARK_FULFILLING, SHIPPED dispatch, dispatch slip, and audit logs succeed on Manager approval and preserve exact approver identity"
     );
 
     // -----------------------------------------------------------------------
@@ -840,9 +1296,57 @@ async function runHybridSuite() {
     );
 
     // -----------------------------------------------------------------------
-    // SCENARIO 11: 4-Stage Refund Workflow (REQUESTED -> APPROVED -> EXECUTED -> VERIFIED)
+    // SCENARIO 11: 4-Stage Refund Workflow (REQUESTED -> APPROVED -> EXECUTED -> VERIFIED) & Full-Refund-Only / Atomicity
     // -----------------------------------------------------------------------
-    console.log("\n--- SCENARIO 11: 4-STAGE REFUND WORKFLOW & GUARDRAILS ---");
+    console.log("\n--- SCENARIO 11: 4-STAGE REFUND WORKFLOW, FULL-ONLY ENFORCEMENT & ATOMICITY ---");
+    // 11.0: Partial refunds must be rejected across customer, admin, and direct payment/refund endpoints
+    const partialCustRefundRes = await fetch(`${baseUrl}/api/v1/customer/orders/${firstOrder.orderNumber}/refund-request`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-payment-verify-token": ownerVerifyToken,
+      },
+      body: JSON.stringify({
+        reason: "تلاش برای استرداد جزئی مشتری",
+        requestedAmount: Math.max(1000, Math.floor(Number(firstOrder.totalAmount) / 2)),
+      }),
+    });
+    const partialAdminReqRes = await fetch(`${baseUrl}/api/v1/admin/refund-requests`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderId: firstOrder.id,
+        reason: "تلاش برای ایجاد درخواست استرداد جزئی",
+        requestedAmount: Math.max(1000, Math.floor(Number(firstOrder.totalAmount) / 2)),
+      }),
+    });
+    const partialDirectExecRes = await fetch(`${baseUrl}/api/v1/payment/refund`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderId: firstOrder.id,
+        idempotencyKey: `partial_block_${Date.now()}`,
+        amount: Math.max(1000, Math.floor(Number(firstOrder.totalAmount) / 2)),
+        reason: "تلاش مستقیم استرداد جزئی",
+        manualRefundConfirmed: true,
+      }),
+    });
+    const [pCustJson, pAdminJson, pDirectJson] = await Promise.all([
+      partialCustRefundRes.json(),
+      partialAdminReqRes.json(),
+      partialDirectExecRes.json(),
+    ]);
+    assert(
+      partialCustRefundRes.status === 400 &&
+        pCustJson?.code === "PARTIAL_REFUND_DISABLED" &&
+        partialAdminReqRes.status === 400 &&
+        pAdminJson?.code === "PARTIAL_REFUND_DISABLED" &&
+        partialDirectExecRes.status === 400 &&
+        pDirectJson?.code === "PARTIAL_REFUND_DISABLED",
+      "HYB-11.0",
+      "Partial refunds are rejected (400 PARTIAL_REFUND_DISABLED) across customer, admin, and direct refund endpoints"
+    );
+
     const custRefundRes = await fetch(`${baseUrl}/api/v1/customer/orders/${firstOrder.orderNumber}/refund-request`, {
       method: "POST",
       headers: {
@@ -882,6 +1386,39 @@ async function runHybridSuite() {
       "Admin review moves refund request to APPROVED"
     );
 
+    // Record stock and financial summary right before failed & successful refund execution
+    const stockBeforeRefund = Number(
+      (await (await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`, { headers: adminHeaders() })).json())?.product
+        ?.supplierOffers?.find((o: any) => o.id === seededProduct.selectedOfferId)?.stock ?? 0
+    );
+    const finBeforeRefund = await (await fetch(`${baseUrl}/api/bootstrap`, { headers: adminHeaders() })).json();
+
+    // Failed refund execution (missing settlement reference/evidence) on a SHIPPED order MUST NOT corrupt order status to PAID or alter stock/ledger
+    const failedExecRes = await fetch(`${baseUrl}/api/v1/admin/refund-requests/${refundReq.id}/execute`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        paymentReference: "",
+        evidence: "",
+        manualRefundConfirmed: true,
+      }),
+    });
+    const orderAfterFailedExec = await (
+      await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/details`, { headers: adminHeaders() })
+    ).json();
+    const stockAfterFailedExec = Number(
+      (await (await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`, { headers: adminHeaders() })).json())?.product
+        ?.supplierOffers?.find((o: any) => o.id === seededProduct.selectedOfferId)?.stock ?? 0
+    );
+    assert(
+      failedExecRes.status === 400 &&
+        orderAfterFailedExec?.order?.status === "SHIPPED" &&
+        stockAfterFailedExec === stockBeforeRefund,
+      "HYB-11.3b",
+      "Failed refund execution on SHIPPED order preserves SHIPPED status (never reverts to PAID) and keeps stock unchanged",
+      `status=${orderAfterFailedExec?.order?.status} stockBefore=${stockBeforeRefund} stockAfterFail=${stockAfterFailedExec}`
+    );
+
     const execRefundRes = await fetch(`${baseUrl}/api/v1/admin/refund-requests/${refundReq.id}/execute`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
@@ -892,12 +1429,47 @@ async function runHybridSuite() {
       }),
     });
     const execRefundJson = await execRefundRes.json();
+    const stockAfterRefund = Number(
+      (await (await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`, { headers: adminHeaders() })).json())?.product
+        ?.supplierOffers?.find((o: any) => o.id === seededProduct.selectedOfferId)?.stock ?? 0
+    );
+    const finAfterRefund = await (await fetch(`${baseUrl}/api/bootstrap`, { headers: adminHeaders() })).json();
+    const beforeSummary = finBeforeRefund?.data?.financialSummary || {};
+    const afterSummary = finAfterRefund?.data?.financialSummary || {};
+    const refundDelta = Number(afterSummary.refunds || 0) - Number(beforeSummary.refunds || 0);
+    const netRevenueDelta = Number(afterSummary.netRevenue || 0) - Number(beforeSummary.netRevenue || 0);
     assert(
       execRefundRes.status === 200 &&
         execRefundJson?.refundRequest?.status === "EXECUTED" &&
-        execRefundJson?.order?.status === "REFUNDED",
+        execRefundJson?.order?.status === "REFUNDED" &&
+        stockAfterRefund === stockBeforeRefund + 1 &&
+        refundDelta === Number(firstOrder.totalAmount) &&
+        netRevenueDelta === -Number(firstOrder.totalAmount),
       "HYB-11.4",
-      "Executing refund updates request to EXECUTED and order status to REFUNDED"
+      "Executing full refund sets EXECUTED -> REFUNDED, restores stock strictly once, and updates financial ledger accurately",
+      `stockDelta=${stockAfterRefund - stockBeforeRefund} refundDelta=${refundDelta} netDelta=${netRevenueDelta} expected=${firstOrder.totalAmount}`
+    );
+
+    // Duplicate refund execution attempt on already REFUNDED order must fail cleanly with 409 without double stock/ledger change
+    const dupRefundDirectRes = await fetch(`${baseUrl}/api/v1/payment/refund`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderId: firstOrder.id,
+        idempotencyKey: `dup_refund_${Date.now()}`,
+        amount: Number(firstOrder.totalAmount),
+        reason: "تلاش برای بازپرداخت مجدد سفارش مستردشده",
+        manualRefundConfirmed: true,
+      }),
+    });
+    const stockAfterDupAttempt = Number(
+      (await (await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`, { headers: adminHeaders() })).json())?.product
+        ?.supplierOffers?.find((o: any) => o.id === seededProduct.selectedOfferId)?.stock ?? 0
+    );
+    assert(
+      dupRefundDirectRes.status === 409 && stockAfterDupAttempt === stockAfterRefund,
+      "HYB-11.4b",
+      "Duplicate refund execution on already REFUNDED order is blocked (409) without restoring stock again"
     );
 
     const verifyRefundRes = await fetch(`${baseUrl}/api/v1/admin/refund-requests/${refundReq.id}/verify`, {
@@ -988,6 +1560,25 @@ async function runHybridSuite() {
       `rec=${editorReconcileRes.status} ref=${editorRefundsRes.status} directRef=${editorRefundExecDirectRes.status} notif=${editorNotifsRes.status}`
     );
 
+    const editorMgrApproveEndpointRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: editorCookie },
+      body: JSON.stringify({ reason: "تلاش اپراتور برای تایید مستقیم مدیر" }),
+    });
+    const editorMgrApproveVerifyRes = await fetch(`${baseUrl}/api/v1/admin/orders/${firstOrder.id}/supplier-verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: editorCookie },
+      body: JSON.stringify({
+        status: "MANAGER_APPROVED",
+        reason: "تلاش دور زدن دسترسی مدیر از طریق supplier-verify",
+      }),
+    });
+    assert(
+      editorMgrApproveEndpointRes.status === 403 && editorMgrApproveVerifyRes.status === 403,
+      "HYB-12.5",
+      "RBAC strictly blocks non-SUPER_ADMIN (EDITOR) from /manager-approve and MANAGER_APPROVED status (403)"
+    );
+
     // -----------------------------------------------------------------------
     // SCENARIO 13: Hybrid Readiness Overview & Complete Audit Trail
     // -----------------------------------------------------------------------
@@ -1017,6 +1608,217 @@ async function runHybridSuite() {
       statusRes.status === 200 && hasAllDomains && hasAuditEvents,
       "HYB-13.1",
       "Hybrid readiness overview reports all 6 operational domains and complete audit log trail"
+    );
+
+    // -----------------------------------------------------------------------
+    // SCENARIO 14: Bidirectional Dynamic RBAC, Custom Roles, Levels, Actions & Expiry
+    // -----------------------------------------------------------------------
+    console.log("\n--- SCENARIO 14: BIDIRECTIONAL DYNAMIC RBAC, CUSTOM ROLES, ACCESS LEVELS & ACTIONS ---");
+
+    const editorRbacDenyRes = await fetch(`${baseUrl}/api/v1/admin/rbac`, {
+      headers: { Cookie: editorCookie },
+    });
+    const rbacSnapRes = await fetch(`${baseUrl}/api/v1/admin/rbac`, {
+      headers: adminHeaders(),
+    });
+    const rbacSnapJson = await rbacSnapRes.json();
+    const deleteBuiltinRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/EDITOR`, {
+      method: "DELETE",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ reassignToRole: "AUTHOR" }),
+    });
+    const restrictSuperAdminRes = await fetch(`${baseUrl}/api/v1/admin/rbac/target`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        targetType: "ROLE",
+        targetId: "SUPER_ADMIN",
+        grants: [{ permissionKey: "orders.operations", mode: "SET", level: "NONE", actions: [] }],
+      }),
+    });
+    assert(
+      editorRbacDenyRes.status === 403 &&
+        rbacSnapRes.status === 200 &&
+        Array.isArray(rbacSnapJson?.sections) &&
+        rbacSnapJson.sections.length >= 16 &&
+        deleteBuiltinRes.status === 400 &&
+        restrictSuperAdminRes.status === 400,
+      "HYB-14.1",
+      "SUPER_ADMIN fetches full RBAC catalog while non-admin is 403; built-in deletion & SUPER_ADMIN restriction blocked (400)"
+    );
+
+    // 14.2: Create custom role WAREHOUSE_LEAD with READ-only on orders.operations & orders.notifications
+    const createCustomRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        id: "WAREHOUSE_LEAD",
+        label: "مسئول انبار و پیگیری",
+        desc: "مشاهده سفارش‌ها و پیام‌ها با سطح قابل ارتقا",
+        grants: [
+          { permissionKey: "orders.operations", level: "READ", actions: ["VIEW"] },
+          { permissionKey: "orders.notifications", level: "READ", actions: ["VIEW"] },
+        ],
+      }),
+    });
+    const warehousePass = "WarehousePass#2026";
+    const createWhUserRes = await fetch(`${baseUrl}/api/v1/admin/staff`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        username: "ali_warehouse",
+        displayName: "علی انباردار",
+        role: "WAREHOUSE_LEAD",
+        password: warehousePass,
+      }),
+    });
+    const whLoginRes = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "ali_warehouse", password: warehousePass }),
+    });
+    const whCookie = (whLoginRes.headers.get("set-cookie") || "").split(";")[0];
+
+    const whMeRes = await fetch(`${baseUrl}/api/v1/admin/me`, { headers: { Cookie: whCookie } });
+    const whMeJson = await whMeRes.json();
+    const whGetSupRes = await fetch(`${baseUrl}/api/v1/admin/supplier-confirmations`, {
+      headers: { Cookie: whCookie },
+    });
+    const whEditNotifDeniedRes = await fetch(`${baseUrl}/api/v1/admin/notifications/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: whCookie },
+      body: JSON.stringify({ orderId: mgrOrder.id, channel: "WHATSAPP", messageText: "تست فقط خواندنی" }),
+    });
+    const whRefundDeniedRes = await fetch(`${baseUrl}/api/v1/admin/refund-requests`, {
+      headers: { Cookie: whCookie },
+    });
+    assert(
+      createCustomRoleRes.status === 201 &&
+        createWhUserRes.status === 201 &&
+        whLoginRes.status === 200 &&
+        whMeJson?.actor?.role === "WAREHOUSE_LEAD" &&
+        whMeJson?.permissionDetails?.["orders.operations"]?.level === "READ" &&
+        whGetSupRes.status === 200 &&
+        whEditNotifDeniedRes.status === 403 &&
+        whRefundDeniedRes.status === 403,
+      "HYB-14.2",
+      "Custom role WAREHOUSE_LEAD with READ level allows GET (200), blocks EDIT mutations (403), and blocks ungranted sections (403)"
+    );
+
+    // 14.3: Target -> Sections update promotes WAREHOUSE_LEAD orders.notifications to WRITE (VIEW + EDIT) -> POST succeeds
+    const promoteWhRes = await fetch(`${baseUrl}/api/v1/admin/rbac/target`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        targetType: "ROLE",
+        targetId: "WAREHOUSE_LEAD",
+        grants: [
+          { permissionKey: "orders.notifications", mode: "SET", level: "WRITE", actions: ["VIEW", "EDIT"] },
+        ],
+      }),
+    });
+    const whEditNotifOkRes = await fetch(`${baseUrl}/api/v1/admin/notifications/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: whCookie },
+      body: JSON.stringify({
+        orderId: mgrOrder.id,
+        mode: "MANUAL",
+        channel: "WHATSAPP",
+        messageText: "پیام پیگیری پس از ارتقای سطح دسترسی به WRITE",
+        markSent: true,
+      }),
+    });
+    assert(
+      promoteWhRes.status === 200 && whEditNotifOkRes.status === 200,
+      "HYB-14.3",
+      "Target -> Sections WRITE upgrade immediately allows WAREHOUSE_LEAD to send manual notifications (200)"
+    );
+
+    // 14.4: Bidirectional Section -> Targets (reverse): grant orders.manager_approve (FULL) to EDITOR -> works -> revoke -> blocked 403
+    const grantMgrApproveReverseRes = await fetch(`${baseUrl}/api/v1/admin/rbac/section`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        permissionKey: "orders.manager_approve",
+        assignments: [
+          { targetType: "ROLE", targetId: "EDITOR", mode: "SET", level: "FULL", actions: ["VIEW", "EDIT", "APPROVE", "DELETE"] },
+        ],
+      }),
+    });
+    const editorMgrApproveGrantedRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: editorCookie },
+      body: JSON.stringify({ reason: "تایید پس از اعطای دسترسی بخش به نقش ویراستار" }),
+    });
+    const editorMgrApproveGrantedJson = await editorMgrApproveGrantedRes.json();
+
+    const revokeMgrApproveReverseRes = await fetch(`${baseUrl}/api/v1/admin/rbac/section`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        permissionKey: "orders.manager_approve",
+        assignments: [{ targetType: "ROLE", targetId: "EDITOR", mode: "INHERIT" }],
+      }),
+    });
+    const editorMgrApproveRevokedRes = await fetch(`${baseUrl}/api/v1/admin/orders/${mgrOrder.id}/manager-approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: editorCookie },
+      body: JSON.stringify({ reason: "تلاش پس از لغو دسترسی معکوس" }),
+    });
+    assert(
+      grantMgrApproveReverseRes.status === 200 &&
+        editorMgrApproveGrantedRes.status === 200 &&
+        editorMgrApproveGrantedJson?.order?.supplierVerification?.verifiedBy === "hybrid_editor" &&
+        editorMgrApproveGrantedJson?.order?.supplierVerification?.verifiedByRole === "EDITOR" &&
+        revokeMgrApproveReverseRes.status === 200 &&
+        editorMgrApproveRevokedRes.status === 403,
+      "HYB-14.4",
+      "Reverse Section -> Roles assignment unlocks /manager-approve for EDITOR with actor tracking and revokes cleanly back to 403"
+    );
+
+    // 14.5: User-specific override with expired timestamp must be ignored (403)
+    const pastIso = new Date(Date.now() - 3600_000).toISOString();
+    const expiredGrantRes = await fetch(`${baseUrl}/api/v1/admin/rbac/target`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        targetType: "USER",
+        targetId: "ali_warehouse",
+        grants: [
+          {
+            permissionKey: "finances.governance",
+            mode: "SET",
+            level: "READ",
+            actions: ["VIEW"],
+            expiresAt: pastIso,
+          },
+        ],
+      }),
+    });
+    const whExpiredFinRes = await fetch(`${baseUrl}/api/v1/podcast/admin/finances`, {
+      headers: { Cookie: whCookie },
+    });
+    assert(
+      expiredGrantRes.status === 200 && whExpiredFinRes.status === 403,
+      "HYB-14.5",
+      "Expired temporary permission override immediately fails closed with 403"
+    );
+
+    // 14.6: Delete custom role WAREHOUSE_LEAD with safe staff reassignment to AUTHOR
+    const deleteCustomRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/WAREHOUSE_LEAD`, {
+      method: "DELETE",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ reassignToRole: "AUTHOR" }),
+    });
+    const deleteCustomRoleJson = await deleteCustomRoleRes.json();
+    const whMeAfterDeleteRes = await fetch(`${baseUrl}/api/v1/admin/me`, { headers: { Cookie: whCookie } });
+    const whMeAfterDeleteJson = await whMeAfterDeleteRes.json();
+    assert(
+      deleteCustomRoleRes.status === 200 &&
+        deleteCustomRoleJson?.reassignedUsers === 1 &&
+        whMeAfterDeleteJson?.actor?.role === "AUTHOR",
+      "HYB-14.6",
+      "Deleting custom role WAREHOUSE_LEAD cleanly reassigns its staff members to AUTHOR"
     );
   } finally {
     await stopServerProcess(prodServerProc);

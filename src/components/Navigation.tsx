@@ -67,6 +67,8 @@ interface NavigationProps {
   onOpenThemeModal?: () => void;
   onOpenSiteEditor?: () => void;
   onQuickCreateDocument?: (kind: 'article' | 'page') => void;
+  adminRole?: string | null;
+  adminPermissions?: string[] | null;
   children?: React.ReactNode;
 }
 
@@ -97,6 +99,8 @@ export const Navigation: React.FC<NavigationProps> = ({
   onOpenThemeModal,
   onOpenSiteEditor,
   onQuickCreateDocument,
+  adminRole,
+  adminPermissions,
   children,
 }) => {
   const [latency, setLatency] = useState<number>(24);
@@ -204,6 +208,61 @@ export const Navigation: React.FC<NavigationProps> = ({
       onQuickCreateDocument(kind);
     } else {
       onTabChange(kind === 'article' ? 'cms_posts' : 'cms_pages');
+    }
+  };
+
+  const canSeeTab = (tabId: string): boolean => {
+    if (tabId === 'settings') return true; // Always allow access to account/RBAC info & logout
+    if (adminRole === 'SUPER_ADMIN') return true;
+    if (!Array.isArray(adminPermissions)) return true; // Still loading
+    const set = new Set(adminPermissions);
+    const hasAny = (...keys: string[]) => keys.some((k) => set.has(k));
+
+    switch (tabId) {
+      case 'briefing':
+        return hasAny('dashboard.briefing');
+      case 'cms':
+      case 'cms_dashboard':
+        return hasAny('cms.content', 'cms.design');
+      case 'cms_posts':
+      case 'cms_pages':
+      case 'cms_media':
+      case 'cms_tools':
+        return hasAny('cms.content');
+      case 'podcast_hub':
+        return hasAny('podcast.edit', 'podcast.produce', 'podcast.publish');
+      case 'cms_appearance':
+      case 'themes':
+      case 'elementor':
+      case 'plugins':
+      case 'rank_math':
+      case 'builder':
+        return hasAny('cms.design');
+      case 'hybrid_ops':
+        return hasAny(
+          'orders.operations',
+          'orders.state_manage',
+          'orders.notifications',
+          'orders.payments_refunds',
+          'orders.manager_approve'
+        );
+      case 'approvals':
+      case 'manual_tasks':
+      case 'catalog':
+        return hasAny('catalog.manage');
+      case 'suppliers':
+        return hasAny('suppliers.manage');
+      case 'campaigns':
+      case 'rules':
+      case 'decisions':
+      case 'ask':
+        return hasAny('rules.automation');
+      case 'finances':
+        return hasAny('finances.governance');
+      case 'security':
+        return hasAny('settings.system');
+      default:
+        return true;
     }
   };
 
@@ -507,26 +566,38 @@ export const Navigation: React.FC<NavigationProps> = ({
     );
   };
 
+  const visibleWpContentMenu = wpContentMenu.filter((item) => canSeeTab(item.id));
+  const visibleStoreOperationsMenu = storeOperationsMenu.filter((item) => canSeeTab(item.id));
+  const visibleAutomationMenu = automationAndSettingsMenu.filter((item) => canSeeTab(item.id));
+
   const renderSidebarBody = (collapsed: boolean) => (
     <div className="flex flex-col h-full justify-between select-none">
       <nav className="py-2 space-y-0.5" aria-label="فهرست مدیریت وردپرسی گُردیه">
-        {wpContentMenu.map((item) => renderMenuItem(item, collapsed))}
+        {visibleWpContentMenu.map((item) => renderMenuItem(item, collapsed))}
 
-        <div className="my-2 border-t border-white/10" />
-        {!collapsed && (
-          <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
-            عملیات فروشگاه
-          </div>
+        {visibleStoreOperationsMenu.length > 0 && (
+          <>
+            <div className="my-2 border-t border-white/10" />
+            {!collapsed && (
+              <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
+                عملیات فروشگاه
+              </div>
+            )}
+            {visibleStoreOperationsMenu.map((item) => renderMenuItem(item, collapsed))}
+          </>
         )}
-        {storeOperationsMenu.map((item) => renderMenuItem(item, collapsed))}
 
-        <div className="my-2 border-t border-white/10" />
-        {!collapsed && (
-          <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
-            قوانین و تنظیمات
-          </div>
+        {visibleAutomationMenu.length > 0 && (
+          <>
+            <div className="my-2 border-t border-white/10" />
+            {!collapsed && (
+              <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
+                قوانین و تنظیمات
+              </div>
+            )}
+            {visibleAutomationMenu.map((item) => renderMenuItem(item, collapsed))}
+          </>
         )}
-        {automationAndSettingsMenu.map((item) => renderMenuItem(item, collapsed))}
       </nav>
 
       {/* Classic WordPress Collapse Menu Control (Desktop) */}
@@ -646,54 +717,75 @@ export const Navigation: React.FC<NavigationProps> = ({
 
               {showNewMenu && (
                 <div className="absolute right-0 mt-1.5 w-44 rounded border border-white/15 bg-[#182B22] shadow-xl py-1 z-50 text-right">
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerNewDoc('article')}
-                    className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
-                  >
-                    <FileText className="w-3.5 h-3.5 shrink-0" />
-                    <span>نوشته‌ی تازه</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerNewDoc('page')}
-                    className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
-                  >
-                    <Files className="w-3.5 h-3.5 shrink-0" />
-                    <span>برگه‌ی تازه</span>
-                  </button>
+                  {canSeeTab('cms_posts') && (
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerNewDoc('article')}
+                      className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>نوشته‌ی تازه</span>
+                    </button>
+                  )}
+                  {canSeeTab('cms_pages') && (
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerNewDoc('page')}
+                      className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Files className="w-3.5 h-3.5 shrink-0" />
+                      <span>برگه‌ی تازه</span>
+                    </button>
+                  )}
+                  {canSeeTab('elementor') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewMenu(false);
+                        handleSelectTab('elementor');
+                      }}
+                      className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Layout className="w-3.5 h-3.5 shrink-0" />
+                      <span>بخش المنتور جدید</span>
+                    </button>
+                  )}
+                  {canSeeTab('catalog') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewMenu(false);
+                        handleSelectTab('catalog');
+                      }}
+                      className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                      <span>محصول ووکامرس</span>
+                    </button>
+                  )}
+                  {canSeeTab('manual_tasks') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewMenu(false);
+                        handleSelectTab('manual_tasks');
+                      }}
+                      className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                      <span>کار دستی جدید</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setShowNewMenu(false);
-                      handleSelectTab('elementor');
+                      handleSelectTab('settings');
                     }}
                     className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
                   >
-                    <Layout className="w-3.5 h-3.5 shrink-0" />
-                    <span>بخش المنتور جدید</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowNewMenu(false);
-                      handleSelectTab('catalog');
-                    }}
-                    className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
-                  >
-                    <Layers className="w-3.5 h-3.5 shrink-0" />
-                    <span>محصول ووکامرس</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowNewMenu(false);
-                      handleSelectTab('manual_tasks');
-                    }}
-                    className="w-full px-3 py-2 text-xs text-[#F2EFE7] hover:bg-[var(--accent-primary)] flex items-center gap-2 cursor-pointer"
-                  >
-                    <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                    <span>کار دستی جدید</span>
+                    <Sliders className="w-3.5 h-3.5 shrink-0" />
+                    <span>تنظیمات و دسترسی‌ها</span>
                   </button>
                 </div>
               )}

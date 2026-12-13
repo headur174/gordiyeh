@@ -972,6 +972,7 @@ export class PaymentStateMachine {
     reason?: string;
     manualRefundConfirmed?: boolean;
     providerRef?: string;
+    allowFulfilledStatuses?: boolean;
   }): {
     success: boolean;
     alreadyProcessed?: boolean;
@@ -1016,28 +1017,11 @@ export class PaymentStateMachine {
         throw err;
       }
 
-      if (orderRow.status !== "PAID") {
+      const refundableStatuses = params.allowFulfilledStatuses
+        ? ["PAID", "FULFILLING", "SHIPPED", "DELIVERED"]
+        : ["PAID"];
+      if (!refundableStatuses.includes(String(orderRow.status))) {
         const err = new Error(`Only PAID orders can be refunded (current status: ${orderRow.status})`);
-        (err as any).statusCode = 409;
-        throw err;
-      }
-
-      if (!Number.isFinite(params.amount) || params.amount <= 0 || params.amount > Number(orderRow.totalAmount || 0)) {
-        const err = new Error(
-          `Invalid refund amount ${params.amount}; must be > 0 and <= order total ${orderRow.totalAmount}`
-        );
-        (err as any).statusCode = 400;
-        throw err;
-      }
-
-      const refundedAgg = db
-        .prepare(
-          `SELECT COALESCE(SUM(amount), 0) as totalRefunded FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'`
-        )
-        .get(orderRow.id) as { totalRefunded: number };
-
-      if (Number(refundedAgg?.totalRefunded || 0) + params.amount > Number(orderRow.totalAmount || 0)) {
-        const err = new Error("Refund amount exceeds remaining refundable balance for this order.");
         (err as any).statusCode = 409;
         throw err;
       }
@@ -1047,6 +1031,44 @@ export class PaymentStateMachine {
           `SELECT provider FROM payment_transactions WHERE order_id = ? AND status = 'SUCCESS' ORDER BY created_at DESC LIMIT 1`
         )
         .get(orderRow.id) as { provider: string } | undefined;
+
+      if (params.allowFulfilledStatuses && !paidTx && Number(orderRow.financial_settled || 0) === 0) {
+        const err = new Error("این سفارش هنوز تراکنش پرداخت تاییدشده ندارد و قابل بازپرداخت نیست.");
+        (err as any).statusCode = 409;
+        throw err;
+      }
+
+      const orderTotal = Math.round(Number(orderRow.totalAmount || 0));
+      const refundedAgg = db
+        .prepare(
+          `SELECT COALESCE(SUM(amount), 0) as totalRefunded FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'`
+        )
+        .get(orderRow.id) as { totalRefunded: number };
+
+      const remainingRefundable = Math.max(0, orderTotal - Number(refundedAgg?.totalRefunded || 0));
+      if (remainingRefundable <= 0) {
+        const err = new Error("مانده قابل بازپرداخت این سفارش صفر است (قبلاً مسترد شده است).");
+        (err as any).statusCode = 409;
+        throw err;
+      }
+
+      const requestedAmount = Math.round(Number(params.amount));
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > remainingRefundable) {
+        const err = new Error(
+          `Invalid refund amount ${params.amount}; must equal remaining refundable balance ${remainingRefundable}`
+        );
+        (err as any).statusCode = 400;
+        throw err;
+      }
+
+      if (requestedAmount !== remainingRefundable) {
+        const err = new Error(
+          `در نسخه فعلی فروش، بازپرداخت جزئی پشتیبانی نمی‌شود و مبلغ عودت باید دقیقاً برابر با کل مانده قابل بازپرداخت (${remainingRefundable.toLocaleString("fa-IR")} تومان) باشد.`
+        );
+        (err as any).statusCode = 400;
+        (err as any).code = "PARTIAL_REFUND_DISABLED";
+        throw err;
+      }
 
       const paidProvider = String(paidTx?.provider || "").toLowerCase();
       const isLiveBankPaid = LIVE_BANK_PROVIDERS.has(paidProvider);

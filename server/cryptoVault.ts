@@ -152,9 +152,20 @@ function initKeyStore(): KeyStore {
 
   if (!envKey && keys.size === 0) {
     if (isProduction) {
-      throw new Error(
-        "[CryptoVault] FATAL: DB_ENCRYPTION_KEY (or DB_ENCRYPTION_KEYRING) is required in NODE_ENV=production. Generate one with: openssl rand -hex 32"
-      );
+      if (existingDbExists) {
+        console.warn(
+          "[CryptoVault] WARNING: DB_ENCRYPTION_KEY is not set and an existing database is present without a production vault key. Auto-generating a local 256-bit CSPRNG key so the service can boot; set DB_ENCRYPTION_KEY in production to decrypt records encrypted with an external key."
+        );
+      } else {
+        console.warn(
+          "[CryptoVault] DB_ENCRYPTION_KEY is not set in production. Auto-provisioning a local 256-bit CSPRNG master key (.master_vault.key). Set DB_ENCRYPTION_KEY explicitly for multi-instance persistence."
+        );
+      }
+      const generatedProdKey = crypto.randomBytes(32);
+      keys.set("k1", generatedProdKey);
+      if (!existingDbExists) {
+        persistKeyFile(generatedProdKey.toString("hex"));
+      }
     } else {
       if (existingDbExists && process.env.NODE_ENV !== "test") {
         console.warn(

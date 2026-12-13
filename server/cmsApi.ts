@@ -9,7 +9,7 @@ import {
   getDocumentRevisions,
 } from './db/cmsDb';
 import { DocumentInputSchema, DocumentKind } from '../src/types/cms';
-import { getDraftPreviewToken, requireAdmin } from './security/adminAuth';
+import { getDraftPreviewToken, requireAdmin, requirePermission } from './security/adminAuth';
 import { getSiteUrl } from './seoEngine';
 import { maybeAutoPublishCmsDocument } from './services/socialPublishService';
 import { evaluateAndRecordArticleSync } from './services/podcastStudioService';
@@ -94,7 +94,7 @@ cmsRouter.get('/documents/:slug', async (req: Request, res: Response) => {
  * GET /api/admin/documents
  * Lists all documents (both published and drafts)
  */
-cmsRouter.get('/admin/documents', requireAdminAuth, async (req: Request, res: Response) => {
+cmsRouter.get('/admin/documents', requirePermission(['cms.content', 'cms.design'], 'VIEW'), async (req: Request, res: Response) => {
   try {
     const kind = (req.query.kind as DocumentKind) || 'all';
     const documents = await listAllDocuments(kind, true);
@@ -111,7 +111,7 @@ cmsRouter.get('/admin/documents', requireAdminAuth, async (req: Request, res: Re
  * POST /api/admin/documents
  * Creates a document with Zod schema validation & OCC (409 Conflict)
  */
-cmsRouter.post('/admin/documents', requireAdminAuth, async (req: Request, res: Response) => {
+cmsRouter.post('/admin/documents', requirePermission(['cms.content', 'cms.design'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const parseResult = DocumentInputSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -174,7 +174,7 @@ cmsRouter.post('/admin/documents', requireAdminAuth, async (req: Request, res: R
  * PUT /api/admin/documents/:id
  * Updates an existing document with OCC version validation
  */
-cmsRouter.put('/admin/documents/:id', requireAdminAuth, async (req: Request, res: Response) => {
+cmsRouter.put('/admin/documents/:id', requirePermission(['cms.content', 'cms.design'], 'EDIT'), async (req: Request, res: Response) => {
   try {
     const docInput = { ...req.body, id: req.params.id };
     const userIdentifier = (req.headers['x-admin-user'] as string) || 'admin';
@@ -229,7 +229,7 @@ cmsRouter.put('/admin/documents/:id', requireAdminAuth, async (req: Request, res
  * POST /api/admin/documents/:id/preview-token
  * Generates signed draft preview token for secure previewing
  */
-cmsRouter.post('/admin/documents/:id/preview-token', requireAdminAuth, async (_req: Request, res: Response) => {
+cmsRouter.post('/admin/documents/:id/preview-token', requirePermission(['cms.content', 'cms.design'], 'VIEW'), async (_req: Request, res: Response) => {
   return res.json({
     success: true,
     data: {
@@ -243,7 +243,7 @@ cmsRouter.post('/admin/documents/:id/preview-token', requireAdminAuth, async (_r
  * GET /api/admin/documents/:id/revisions
  * Returns up to 10 stored historical snapshots for a document
  */
-cmsRouter.get('/admin/documents/:id/revisions', requireAdminAuth, async (req: Request, res: Response) => {
+cmsRouter.get('/admin/documents/:id/revisions', requirePermission(['cms.content', 'cms.design'], 'VIEW'), async (req: Request, res: Response) => {
   try {
     const revisions = await getDocumentRevisions(req.params.id);
     return res.json({ success: true, data: revisions });
@@ -259,7 +259,7 @@ cmsRouter.get('/admin/documents/:id/revisions', requireAdminAuth, async (req: Re
  * POST /api/admin/documents/:id/rollback
  * Rolls back a document to a specific previous version
  */
-cmsRouter.post('/admin/documents/:id/rollback', requireAdminAuth, async (req: Request, res: Response) => {
+cmsRouter.post('/admin/documents/:id/rollback', requirePermission(['cms.content', 'cms.design'], 'APPROVE'), async (req: Request, res: Response) => {
   try {
     const documentId = req.params.id;
     const targetVersion = parseInt(req.body.version, 10);
@@ -285,7 +285,7 @@ cmsRouter.post('/admin/documents/:id/rollback', requireAdminAuth, async (req: Re
  * GET /api/admin/db-health
  * Diagnostic check for PostgreSQL / Liara connectivity
  */
-cmsRouter.get('/admin/db-health', requireAdminAuth, async (_req: Request, res: Response) => {
+cmsRouter.get('/admin/db-health', requirePermission(['cms.content', 'cms.design', 'settings.system'], 'VIEW'), async (_req: Request, res: Response) => {
   const health = await checkDbConnection();
   const isProdDown = process.env.NODE_ENV === 'production' && !health.connected;
   return res.status(isProdDown ? 503 : 200).json({

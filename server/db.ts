@@ -5,6 +5,14 @@ import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
 import {
+  AccessActionType,
+  AccessLevel,
+  actionsForLevel,
+  inferLevelFromActions,
+  normalizeAccessActions,
+  normalizeAccessLevel,
+} from "./security/permissionsCatalog";
+import {
   INITIAL_PRODUCTS,
   INITIAL_RULES,
   INITIAL_AUTOMATION_MATRIX,
@@ -341,6 +349,32 @@ function initSchema() {
       last_login_at TEXT
     );
 
+    /* Custom Dynamic RBAC Roles (created/managed by SUPER_ADMIN) */
+    CREATE TABLE IF NOT EXISTS rbac_roles (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT 'admin',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    /* Granular Section-Level Permission Overrides (Role & Individual User, Level + Action Types + Expiry) */
+    CREATE TABLE IF NOT EXISTS rbac_permission_overrides (
+      id TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      permission_key TEXT NOT NULL,
+      access_level TEXT NOT NULL,
+      actions_json TEXT NOT NULL,
+      expires_at TEXT,
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(target_type, target_id, permission_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_rbac_overrides_target ON rbac_permission_overrides(target_type, target_id);
+    CREATE INDEX IF NOT EXISTS idx_rbac_overrides_perm ON rbac_permission_overrides(permission_key);
+
     /* Hybrid Order Notifications (Automatic + Manual Fallback Ledger, Zero Plaintext Phone at Rest) */
     CREATE TABLE IF NOT EXISTS order_notifications (
       id TEXT PRIMARY KEY,
@@ -426,6 +460,7 @@ function initSchema() {
       confirmation_method TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
       verified_by TEXT NOT NULL,
+      verified_by_role TEXT NOT NULL DEFAULT '',
       verified_at TEXT NOT NULL,
       expires_at TEXT,
       created_at TEXT NOT NULL
@@ -433,6 +468,13 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_supplier_conf_order ON supplier_confirmations(order_id, verified_at DESC);
     CREATE INDEX IF NOT EXISTS idx_supplier_conf_prod ON supplier_confirmations(product_id, verified_at DESC);
   `);
+
+  // Migration guard for supplier_confirmations.verified_by_role
+  try {
+    db.exec("ALTER TABLE supplier_confirmations ADD COLUMN verified_by_role TEXT NOT NULL DEFAULT '';");
+  } catch {
+    // Column already exists
+  }
 
   // Migration guards for orders idempotency_key
   try {
@@ -2586,8 +2628,290 @@ export const CommerceDB = {
   },
 
   deleteStaffUser(id: string): boolean {
+    const existing = this.getStaffUserById(id);
     const res = db.prepare(`DELETE FROM staff_users WHERE id = ?`).run(id);
+    if (existing && Number(res.changes || 0) > 0) {
+      db.prepare(`DELETE FROM rbac_permission_overrides WHERE target_type = 'USER' AND target_id = ?`).run(
+        existing.username.toLowerCase()
+      );
+    }
     return Number(res.changes || 0) > 0;
+  },
+
+  // Dynamic Custom Roles & Bidirectional Section-Level RBAC Overrides
+  listCustomRoles(): Array<{
+    id: string;
+    label: string;
+    desc: string;
+    isBuiltin: false;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+  }> {
+    const rows = db
+      .prepare(`SELECT id, label, description, created_by, created_at, updated_at FROM rbac_roles ORDER BY created_at ASC`)
+      .all() as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      label: r.label,
+      desc: r.description || "",
+      isBuiltin: false as const,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  },
+
+  getCustomRole(id: string) {
+    const clean = String(id || "").trim().toUpperCase();
+    if (!clean) return null;
+    const r = db
+      .prepare(`SELECT id, label, description, created_by, created_at, updated_at FROM rbac_roles WHERE id = ? LIMIT 1`)
+      .get(clean) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      label: r.label,
+      desc: r.description || "",
+      isBuiltin: false as const,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  },
+
+  createCustomRole(entry: { id: string; label: string; desc?: string; createdBy: string }) {
+    const nowIso = new Date().toISOString();
+    const id = entry.id.trim().toUpperCase();
+    db.prepare(`
+      INSERT INTO rbac_roles (id, label, description, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, entry.label.trim(), String(entry.desc || "").trim(), entry.createdBy, nowIso, nowIso);
+    return this.getCustomRole(id);
+  },
+
+  updateCustomRole(id: string, patch: { label?: string; desc?: string }) {
+    const existing = this.getCustomRole(id);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      UPDATE rbac_roles
+      SET label = ?, description = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      typeof patch.label === "string" && patch.label.trim() ? patch.label.trim() : existing.label,
+      typeof patch.desc === "string" ? patch.desc.trim() : existing.desc,
+      nowIso,
+      existing.id
+    );
+    return this.getCustomRole(existing.id);
+  },
+
+  deleteCustomRole(id: string, reassignToRole: string = "AUTHOR"): { deleted: boolean; reassignedUsers: number } {
+    const clean = String(id || "").trim().toUpperCase();
+    const targetRole = String(reassignToRole || "AUTHOR").trim().toUpperCase();
+    let reassignedUsers = 0;
+    let deleted = false;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const upd = db
+        .prepare(`UPDATE staff_users SET role = ?, updated_at = ? WHERE upper(role) = ?`)
+        .run(targetRole, new Date().toISOString(), clean);
+      reassignedUsers = Number(upd.changes || 0);
+      db.prepare(`DELETE FROM rbac_permission_overrides WHERE target_type = 'ROLE' AND target_id = ?`).run(clean);
+      const del = db.prepare(`DELETE FROM rbac_roles WHERE id = ?`).run(clean);
+      deleted = Number(del.changes || 0) > 0;
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    return { deleted, reassignedUsers };
+  },
+
+  listPermissionOverrides(filter?: { targetType?: "ROLE" | "USER"; targetId?: string; permissionKey?: string }) {
+    let sql = `SELECT * FROM rbac_permission_overrides WHERE 1=1`;
+    const params: any[] = [];
+    if (filter?.targetType) {
+      sql += ` AND target_type = ?`;
+      params.push(filter.targetType);
+    }
+    if (filter?.targetId) {
+      sql += ` AND target_id = ?`;
+      params.push(
+        filter.targetType === "USER" ? filter.targetId.trim().toLowerCase() : filter.targetId.trim().toUpperCase()
+      );
+    }
+    if (filter?.permissionKey) {
+      sql += ` AND permission_key = ?`;
+      params.push(filter.permissionKey.trim());
+    }
+    sql += ` ORDER BY updated_at DESC`;
+    const rows = db.prepare(sql).all(...params) as any[];
+    return rows.map((r) => {
+      let actions: AccessActionType[] = [];
+      try {
+        actions = normalizeAccessActions(JSON.parse(r.actions_json), normalizeAccessLevel(r.access_level));
+      } catch {
+        actions = actionsForLevel(normalizeAccessLevel(r.access_level));
+      }
+      const level = normalizeAccessLevel(r.access_level);
+      const isExpired = Boolean(r.expires_at && Date.parse(r.expires_at) <= Date.now());
+      return {
+        id: r.id,
+        targetType: r.target_type as "ROLE" | "USER",
+        targetId: r.target_id as string,
+        permissionKey: r.permission_key as string,
+        level,
+        actions,
+        expiresAt: r.expires_at || undefined,
+        isExpired,
+        updatedBy: r.updated_by as string,
+        updatedAt: r.updated_at as string,
+      };
+    });
+  },
+
+  upsertPermissionOverrideInternal(input: {
+    targetType: "ROLE" | "USER";
+    targetId: string;
+    permissionKey: string;
+    mode: "SET" | "INHERIT";
+    level?: AccessLevel;
+    actions?: AccessActionType[];
+    expiresAt?: string | null;
+    updatedBy: string;
+  }) {
+    const cleanTargetId =
+      input.targetType === "USER" ? input.targetId.trim().toLowerCase() : input.targetId.trim().toUpperCase();
+    const rowId = `${input.targetType}:${cleanTargetId}:${input.permissionKey}`;
+    if (input.mode === "INHERIT") {
+      db.prepare(`DELETE FROM rbac_permission_overrides WHERE target_type = ? AND target_id = ? AND permission_key = ?`).run(
+        input.targetType,
+        cleanTargetId,
+        input.permissionKey
+      );
+      return;
+    }
+    const rawActions = Array.isArray(input.actions)
+      ? normalizeAccessActions(input.actions)
+      : actionsForLevel(normalizeAccessLevel(input.level));
+    const effectiveLevel =
+      input.level && !Array.isArray(input.actions)
+        ? normalizeAccessLevel(input.level)
+        : inferLevelFromActions(rawActions);
+    const effectiveActions = Array.isArray(input.actions) ? rawActions : actionsForLevel(effectiveLevel);
+    const nowIso = new Date().toISOString();
+    const expIso =
+      input.expiresAt && Number.isFinite(Date.parse(input.expiresAt))
+        ? new Date(input.expiresAt).toISOString()
+        : null;
+
+    db.prepare(`
+      INSERT INTO rbac_permission_overrides (
+        id, target_type, target_id, permission_key, access_level, actions_json, expires_at, updated_by, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(target_type, target_id, permission_key) DO UPDATE SET
+        access_level = excluded.access_level,
+        actions_json = excluded.actions_json,
+        expires_at = excluded.expires_at,
+        updated_by = excluded.updated_by,
+        updated_at = excluded.updated_at
+    `).run(
+      rowId,
+      input.targetType,
+      cleanTargetId,
+      input.permissionKey,
+      effectiveLevel,
+      JSON.stringify(effectiveActions),
+      expIso,
+      input.updatedBy,
+      nowIso
+    );
+  },
+
+  setTargetPermissionsBatch(input: {
+    targetType: "ROLE" | "USER";
+    targetId: string;
+    grants: Array<{
+      permissionKey: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }>;
+    updatedBy: string;
+  }) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const g of input.grants) {
+        this.upsertPermissionOverrideInternal({
+          targetType: input.targetType,
+          targetId: input.targetId,
+          permissionKey: g.permissionKey,
+          mode: g.mode,
+          level: g.level,
+          actions: g.actions,
+          expiresAt: g.expiresAt,
+          updatedBy: input.updatedBy,
+        });
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  },
+
+  setSectionAssignmentsBatch(input: {
+    permissionKey: string;
+    roleGrants: Array<{
+      roleId: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }>;
+    userGrants: Array<{
+      username: string;
+      mode: "SET" | "INHERIT";
+      level?: AccessLevel;
+      actions?: AccessActionType[];
+      expiresAt?: string | null;
+    }>;
+    updatedBy: string;
+  }) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const rg of input.roleGrants) {
+        this.upsertPermissionOverrideInternal({
+          targetType: "ROLE",
+          targetId: rg.roleId,
+          permissionKey: input.permissionKey,
+          mode: rg.mode,
+          level: rg.level,
+          actions: rg.actions,
+          expiresAt: rg.expiresAt,
+          updatedBy: input.updatedBy,
+        });
+      }
+      for (const ug of input.userGrants) {
+        this.upsertPermissionOverrideInternal({
+          targetType: "USER",
+          targetId: ug.username,
+          permissionKey: input.permissionKey,
+          mode: ug.mode,
+          level: ug.level,
+          actions: ug.actions,
+          expiresAt: ug.expiresAt,
+          updatedBy: input.updatedBy,
+        });
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
   },
 
   claimNextPendingPodcastJob(): any | null {
@@ -3031,18 +3355,26 @@ export const CommerceDB = {
     confirmationMethod: string;
     note?: string;
     verifiedBy: string;
+    verifiedByRole?: string;
     ttlHours?: number;
   }) {
     const id = `supconf_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const nowIso = new Date().toISOString();
     const ttlHours = Number.isFinite(entry.ttlHours) ? Math.max(1, Number(entry.ttlHours)) : 24;
     const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
+    const verifiedByRole = String(entry.verifiedByRole || "").trim();
+    const approvedByType =
+      entry.source === "MANAGER"
+        ? "MANAGER"
+        : entry.source === "API"
+        ? "SUPPLIER_API"
+        : "SUPPLIER_MANUAL";
     db.prepare(`
       INSERT INTO supplier_confirmations (
         id, order_id, order_number, product_id, offer_id, supplier_id, supplier_name,
         confirmed_price, available_quantity, status, source, confirmation_method,
-        note, verified_by, verified_at, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        note, verified_by, verified_by_role, verified_at, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       entry.orderId || null,
@@ -3058,6 +3390,7 @@ export const CommerceDB = {
       entry.confirmationMethod,
       entry.note || "",
       entry.verifiedBy,
+      verifiedByRole,
       nowIso,
       expiresAt,
       nowIso
@@ -3074,9 +3407,11 @@ export const CommerceDB = {
       availableQuantity: Math.max(0, Math.round(entry.availableQuantity)),
       status: entry.status,
       source: entry.source,
+      approvedByType,
       confirmationMethod: entry.confirmationMethod,
       note: entry.note || "",
       verifiedBy: entry.verifiedBy,
+      verifiedByRole: verifiedByRole || undefined,
       verifiedAt: nowIso,
       expiresAt,
       isStale: false,
@@ -3088,21 +3423,27 @@ export const CommerceDB = {
     let rows: any[] = [];
     if (filter?.orderId) {
       rows = db
-        .prepare("SELECT * FROM supplier_confirmations WHERE order_id = ? OR order_number = ? ORDER BY verified_at DESC LIMIT ?")
+        .prepare("SELECT * FROM supplier_confirmations WHERE order_id = ? OR order_number = ? ORDER BY verified_at DESC, rowid DESC LIMIT ?")
         .all(filter.orderId, filter.orderId, limit) as any[];
     } else if (filter?.productId) {
       rows = db
-        .prepare("SELECT * FROM supplier_confirmations WHERE product_id = ? ORDER BY verified_at DESC LIMIT ?")
+        .prepare("SELECT * FROM supplier_confirmations WHERE product_id = ? ORDER BY verified_at DESC, rowid DESC LIMIT ?")
         .all(filter.productId, limit) as any[];
     } else {
       rows = db
-        .prepare("SELECT * FROM supplier_confirmations ORDER BY verified_at DESC LIMIT ?")
+        .prepare("SELECT * FROM supplier_confirmations ORDER BY verified_at DESC, rowid DESC LIMIT ?")
         .all(limit) as any[];
     }
     const nowMs = Date.now();
     return rows.map((r) => {
       const expMs = r.expires_at ? new Date(r.expires_at).getTime() : 0;
       const isExpired = expMs > 0 && nowMs > expMs;
+      const approvedByType =
+        r.source === "MANAGER"
+          ? "MANAGER"
+          : r.source === "API"
+          ? "SUPPLIER_API"
+          : "SUPPLIER_MANUAL";
       return {
         id: r.id,
         orderId: r.order_id || undefined,
@@ -3115,14 +3456,190 @@ export const CommerceDB = {
         availableQuantity: Number(r.available_quantity || 0),
         status: r.status,
         source: r.source,
+        approvedByType,
         confirmationMethod: r.confirmation_method || "",
         note: r.note || "",
         verifiedBy: r.verified_by,
+        verifiedByRole: r.verified_by_role || undefined,
         verifiedAt: r.verified_at,
         expiresAt: r.expires_at || undefined,
         isStale: r.source === "SEED" || isExpired,
       };
     });
+  },
+
+  validateOrderSupplierConfirmations(order: any): {
+    ok: boolean;
+    failures: Array<{ productId: string; title: string; offerId?: string; reasonFa: string; code: string }>;
+    verifiedItems: Array<{
+      productId: string;
+      offerId?: string;
+      confirmationId: string;
+      confirmedPrice: number;
+      availableQuantity: number;
+      status: string;
+      source: string;
+      approvedByType: "MANAGER" | "SUPPLIER_MANUAL" | "SUPPLIER_API";
+      verifiedBy: string;
+      verifiedByRole?: string;
+      verifiedAt: string;
+      note?: string;
+    }>;
+  } {
+    const failures: Array<{ productId: string; title: string; offerId?: string; reasonFa: string; code: string }> = [];
+    const verifiedItems: Array<{
+      productId: string;
+      offerId?: string;
+      confirmationId: string;
+      confirmedPrice: number;
+      availableQuantity: number;
+      status: string;
+      source: string;
+      approvedByType: "MANAGER" | "SUPPLIER_MANUAL" | "SUPPLIER_API";
+      verifiedBy: string;
+      verifiedByRole?: string;
+      verifiedAt: string;
+      note?: string;
+    }> = [];
+
+    if (!order || !Array.isArray(order.items) || order.items.length === 0) {
+      failures.push({
+        productId: "ORDER_ITEMS",
+        title: "اقلام سفارش",
+        reasonFa: "هیچ قلم کالایی برای این سفارش ثبت نشده است.",
+        code: "ORDER_ITEMS_MISSING",
+      });
+      return { ok: false, failures, verifiedItems };
+    }
+
+    const confirmations = this.listSupplierConfirmations({ orderId: order.id, limit: 200 });
+    const products = this.getProducts();
+    const nowMs = Date.now();
+
+    for (const item of order.items) {
+      const prod = products.find((p) => p.id === item.id || (item.sku && p.sku === item.sku));
+      const productId = String(prod?.id || item.id || "").trim();
+      const title = String(item.title || prod?.title || productId || "نامشخص");
+      const expectedOfferId = String(
+        item.offerId || prod?.selectedOfferId || prod?.supplierOffers?.[0]?.id || ""
+      ).trim() || undefined;
+      const orderedQty = Math.max(1, Math.trunc(Number(item.quantity || 1)));
+
+      const matching = confirmations.find((c) => {
+        if (c.orderId !== order.id) return false;
+        if (c.productId !== productId) return false;
+        if (expectedOfferId && c.offerId !== expectedOfferId) return false;
+        return true;
+      });
+
+      if (!matching) {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "SUPPLIER_CONFIRMATION_MISSING",
+          reasonFa: "تأییدیه معتبر تأمین‌کننده یا تأیید مستقیم مدیر برای این کالا و آفر انتخابی ثبت نشده است.",
+        });
+        continue;
+      }
+
+      if (matching.source === "SEED" || matching.status === "SEED") {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "SEED_CONFIRMATION_FORBIDDEN",
+          reasonFa: "تأییدیه ثبت‌شده از نوع داده اولیه (SEED) است و تأیید واقعی محسوب نمی‌شود.",
+        });
+        continue;
+      }
+
+      if (matching.status === "UNAVAILABLE") {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "SUPPLIER_UNAVAILABLE",
+          reasonFa: "موجودی این کالا نزد تأمین‌کننده ناموجود اعلام شده است.",
+        });
+        continue;
+      }
+
+      const validManual = matching.status === "MANUAL_CONFIRMED" && matching.source === "MANUAL";
+      const validApi = matching.status === "API_CONFIRMED" && matching.source === "API";
+      const validManager = matching.status === "MANAGER_APPROVED" && matching.source === "MANAGER";
+      if (!validManual && !validApi && !validManager) {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "INVALID_SUPPLIER_STATUS",
+          reasonFa: `وضعیت تأیید (${matching.status}/${matching.source}) معتبر نیست.`,
+        });
+        continue;
+      }
+
+      const expMs = matching.expiresAt ? Date.parse(matching.expiresAt) : NaN;
+      if (matching.isStale || !Number.isFinite(expMs) || expMs <= nowMs) {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "SUPPLIER_CONFIRMATION_EXPIRED",
+          reasonFa: "تأییدیه ثبت‌شده منقضی شده است و باید مجدداً توسط مدیر یا تأمین‌کننده تأیید شود.",
+        });
+        continue;
+      }
+
+      if (!Number.isFinite(matching.availableQuantity) || matching.availableQuantity < orderedQty) {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "INSUFFICIENT_CONFIRMED_STOCK",
+          reasonFa: `موجودی تاییدشده (${matching.availableQuantity} عدد) برای تعداد سفارش (${orderedQty} عدد) کافی نیست.`,
+        });
+        continue;
+      }
+
+      if (!Number.isFinite(matching.confirmedPrice) || matching.confirmedPrice <= 0) {
+        failures.push({
+          productId,
+          title,
+          offerId: expectedOfferId,
+          code: "INVALID_CONFIRMED_PRICE",
+          reasonFa: "قیمت خرید تاییدشده معتبر نیست.",
+        });
+        continue;
+      }
+
+      const approvedByType: "MANAGER" | "SUPPLIER_MANUAL" | "SUPPLIER_API" = validManager
+        ? "MANAGER"
+        : validApi
+        ? "SUPPLIER_API"
+        : "SUPPLIER_MANUAL";
+
+      verifiedItems.push({
+        productId,
+        offerId: expectedOfferId,
+        confirmationId: matching.id,
+        confirmedPrice: matching.confirmedPrice,
+        availableQuantity: matching.availableQuantity,
+        status: matching.status,
+        source: matching.source,
+        approvedByType,
+        verifiedBy: matching.verifiedBy,
+        verifiedByRole: matching.verifiedByRole,
+        verifiedAt: matching.verifiedAt,
+        note: matching.note,
+      });
+    }
+
+    return {
+      ok: failures.length === 0,
+      failures,
+      verifiedItems,
+    };
   }
 };
 

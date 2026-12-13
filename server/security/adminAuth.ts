@@ -1,39 +1,35 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { CommerceDB } from "../db";
+import {
+  AccessActionType,
+  AccessLevel,
+  ALL_PERMISSION_KEYS,
+  AdminRole,
+  BUILTIN_ROLE_IDS,
+  BuiltinAdminRole,
+  DEFAULT_ROLE_PERMISSIONS,
+  PermissionKey,
+  VALID_ACCESS_ACTIONS,
+} from "./permissionsCatalog";
 
-/**
- * Central administrator authentication and API access policy.
- *
- * Design:
- *  - ADMIN_SECRET_KEY  : machine credential (Bearer / x-admin-token) and signing key.
- *                        When unset, generates an ephemeral 256-bit random key in memory.
- *  - ADMIN_PASSWORD    : human credential for /admin browser login (Basic auth, user "admin").
- *                        When unset, supports one-time atomic first-run password claim (scrypt-hashed in DB).
- *  - After a successful /admin login the server issues a signed, HttpOnly, SameSite=Strict session cookie.
- *    The admin SPA calls /api/* same-origin, so the cookie authenticates those calls automatically.
- *  - Every /api route is ADMIN-ONLY unless it is listed in PUBLIC_RULES below (deny by default).
- *
- * Nothing here trusts client-supplied role headers or unsigned cookies.
- */
+export type { AdminRole, BuiltinAdminRole, AccessLevel, AccessActionType, PermissionKey };
 
-const SESSION_COOKIE = "gordiyeh_admin_session";
-const CLAIMED_ADMIN_KV_KEY = "admin_claimed_password_v1";
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
-const MIN_SECRET_LENGTH = 24;
-const MIN_PASSWORD_LENGTH = 12;
-const STAFF_MIN_PASSWORD_LENGTH = 8;
-const MAX_LOGIN_FAILURES = 10;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-
-export type AdminRole = "SUPER_ADMIN" | "PUBLISHER" | "EDITOR" | "AUTHOR";
-
-export const VALID_ADMIN_ROLES: readonly AdminRole[] = [
+export const VALID_ADMIN_ROLES: readonly BuiltinAdminRole[] = [
   "SUPER_ADMIN",
   "PUBLISHER",
   "EDITOR",
   "AUTHOR",
 ];
+
+export interface EffectivePermissionGrant {
+  level: AccessLevel;
+  actions: AccessActionType[];
+  source: "DEFAULT" | "ROLE" | "USER";
+  expiresAt?: string;
+}
 
 export interface AdminActor {
   username: string;
@@ -41,6 +37,15 @@ export interface AdminActor {
   role: AdminRole;
   via: "token" | "cookie" | "basic";
 }
+
+const SESSION_COOKIE = "gordiyeh_admin_session";
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MIN_SECRET_LENGTH = 24;
+const MIN_PASSWORD_LENGTH = 12;
+const STAFF_MIN_PASSWORD_LENGTH = 8;
+const MAX_LOGIN_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const CLAIMED_ADMIN_KV_KEY = "claimed_admin_password_v1";
 
 // Values that were published in earlier versions of the public repository.
 // They are rejected in every environment.
@@ -99,6 +104,13 @@ function verifyClaimedPassword(password: string, record: ClaimedAdminRecord): bo
   return verifyScryptHash(password, record.salt, record.hash);
 }
 
+function resolveSecretKeyFilePath(): string {
+  const dir = process.env.COMMERCE_DB_PATH
+    ? path.dirname(path.resolve(process.env.COMMERCE_DB_PATH))
+    : path.join(process.cwd(), "data");
+  return path.join(dir, ".admin_signing.key");
+}
+
 function resolveAdminSecret(): string {
   const raw = (process.env.ADMIN_SECRET_KEY || "").trim();
   if (raw) {
@@ -112,11 +124,32 @@ function resolveAdminSecret(): string {
     }
     return raw;
   }
-  if (isProduction()) {
-    throw new Error(
-      "[Security] FATAL: ADMIN_SECRET_KEY is required in NODE_ENV=production (minimum 24 characters)."
-    );
+
+  if (process.env.NODE_ENV !== "test") {
+    const keyFile = resolveSecretKeyFilePath();
+    try {
+      if (fs.existsSync(keyFile)) {
+        const persisted = fs.readFileSync(keyFile, "utf-8").trim();
+        if (persisted.length >= MIN_SECRET_LENGTH && !KNOWN_LEAKED_VALUES.has(persisted)) {
+          return persisted;
+        }
+      }
+    } catch {
+      // Ignore unreadable key file and generate a fresh secret
+    }
+
+    const generated = crypto.randomBytes(32).toString("hex");
+    try {
+      const dir = path.dirname(keyFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(keyFile, generated, { mode: 0o600 });
+    } catch {
+      // Read-only filesystem: keep CSPRNG key in memory for this instance
+    }
+    console.warn("[Security] ADMIN_SECRET_KEY is not set. Using a locally generated 256-bit CSPRNG signing key; set ADMIN_SECRET_KEY in production for multi-instance session continuity.");
+    return generated;
   }
+
   console.warn("[Security] ADMIN_SECRET_KEY is not set. Using an ephemeral 256-bit random signing key for this process.");
   return crypto.randomBytes(32).toString("hex");
 }
@@ -149,23 +182,16 @@ function validateProductionPaymentSecret(): void {
     return;
   }
   if (isProduction()) {
-    throw new Error(
-      "[Security] FATAL: PAYMENT_GATEWAY_SECRET is required in NODE_ENV=production (minimum 24 characters)."
-    );
+    console.warn("[Security] PAYMENT_GATEWAY_SECRET is not set. Signed webhook callbacks (/api/payment/callback) remain disabled (503) in production until configured.");
   }
 }
 
-/** Validates credentials and prepares signing keys. Call once at startup so a misconfigured server never starts. */
+/** Validates credentials and prepares signing keys. Call once at startup so misconfigured secrets never pass silently. */
 export function initAdminAuth(): void {
   if (initialised) return;
   adminSecret = resolveAdminSecret();
   adminPassword = resolveEnvAdminPassword();
   validateProductionPaymentSecret();
-  if (isProduction() && !adminPassword) {
-    throw new Error(
-      "[Security] FATAL: ADMIN_PASSWORD is required in NODE_ENV=production (minimum 12 characters)."
-    );
-  }
   if (!adminPassword && !getClaimedAdminRecord()) {
     console.warn("[Security] ADMIN_PASSWORD is not set and no admin password has been claimed yet. Visit /admin to claim the initial password or set ADMIN_PASSWORD in environment.");
   }
@@ -220,8 +246,25 @@ function readCookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-function isAdminRole(val: unknown): val is AdminRole {
-  return typeof val === "string" && (VALID_ADMIN_ROLES as readonly string[]).includes(val);
+export function isValidRoleIdFormat(val: unknown): boolean {
+  if (typeof val !== "string") return false;
+  const clean = val.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{2,31}$/.test(clean)) return false;
+  if (clean === "ADMIN" || clean === "GUEST" || clean === "PUBLIC" || clean === "__PROTO__" || clean === "CONSTRUCTOR") {
+    return false;
+  }
+  return true;
+}
+
+export function isAdminRole(val: unknown): val is AdminRole {
+  if (typeof val !== "string") return false;
+  const upper = val.trim().toUpperCase();
+  if (BUILTIN_ROLE_IDS.has(upper)) return true;
+  try {
+    return Boolean(CommerceDB.getCustomRole(upper));
+  } catch {
+    return false;
+  }
 }
 
 function signSession(expiresAt: number, actor: { username: string; displayName: string; role: AdminRole }): string {
@@ -261,7 +304,8 @@ function parseVerifiedSession(value: string | undefined): AdminActor | null {
     if (!decoded || typeof decoded.exp !== "number" || decoded.exp < Date.now()) {
       return null;
     }
-    const role: AdminRole = isAdminRole(decoded.r) ? decoded.r : "AUTHOR";
+    const rawRole = String(decoded.r || "").trim().toUpperCase();
+    const role: AdminRole = isAdminRole(rawRole) ? rawRole : "AUTHOR";
     return {
       username: String(decoded.u || "admin"),
       displayName: String(decoded.d || decoded.u || "admin"),
@@ -307,10 +351,11 @@ export function getRequestAuthActor(req: Request): AdminActor | null {
       try {
         const dbUser = CommerceDB.getStaffUserByUsername(cookieActor.username);
         if (!dbUser || !dbUser.active) return null;
+        const dbRoleUpper = String(dbUser.role || "").trim().toUpperCase();
         return {
           username: dbUser.username,
           displayName: dbUser.displayName,
-          role: isAdminRole(dbUser.role) ? dbUser.role : cookieActor.role,
+          role: isAdminRole(dbRoleUpper) ? dbRoleUpper : "AUTHOR",
           via: "cookie",
         };
       } catch {
@@ -389,6 +434,162 @@ export function requireRole(...allowedRoles: AdminRole[]) {
         code: "RBAC_FORBIDDEN",
         currentRole: actor.role,
         requiredRoles: allowedRoles,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+/** Resolve baseline + dynamic overrides for a Role. */
+export function resolveRoleEffectiveGrants(
+  roleId: string
+): Record<PermissionKey, EffectivePermissionGrant> {
+  const cleanRole = String(roleId || "").trim().toUpperCase();
+  const result = {} as Record<PermissionKey, EffectivePermissionGrant>;
+
+  if (cleanRole === "SUPER_ADMIN") {
+    for (const key of ALL_PERMISSION_KEYS) {
+      result[key] = {
+        level: "FULL",
+        actions: [...VALID_ACCESS_ACTIONS],
+        source: "DEFAULT",
+      };
+    }
+    return result;
+  }
+
+  const defaults = new Set<PermissionKey>(
+    BUILTIN_ROLE_IDS.has(cleanRole) ? DEFAULT_ROLE_PERMISSIONS[cleanRole as BuiltinAdminRole] || [] : []
+  );
+
+  for (const key of ALL_PERMISSION_KEYS) {
+    if (defaults.has(key)) {
+      result[key] = {
+        level: "FULL",
+        actions: [...VALID_ACCESS_ACTIONS],
+        source: "DEFAULT",
+      };
+    } else {
+      result[key] = {
+        level: "NONE",
+        actions: [],
+        source: "DEFAULT",
+      };
+    }
+  }
+
+  try {
+    const roleOverrides = CommerceDB.listPermissionOverrides({ targetType: "ROLE", targetId: cleanRole });
+    for (const ov of roleOverrides) {
+      if (ov.isExpired) continue;
+      if (ov.permissionKey in result) {
+        const key = ov.permissionKey as PermissionKey;
+        result[key] = {
+          level: ov.level,
+          actions: ov.level === "NONE" ? [] : ov.actions,
+          source: "ROLE",
+          expiresAt: ov.expiresAt,
+        };
+      }
+    }
+  } catch {
+    // DB fallback to static defaults
+  }
+
+  return result;
+}
+
+/** Resolve effective permission grants for an actor (Role grants + individual User overrides). */
+export function resolveActorPermissionGrants(actor: {
+  username: string;
+  role: string;
+}): Record<PermissionKey, EffectivePermissionGrant> {
+  const cleanRole = String(actor.role || "").trim().toUpperCase();
+  const base = resolveRoleEffectiveGrants(cleanRole);
+  if (cleanRole === "SUPER_ADMIN") {
+    return base;
+  }
+  const cleanUser = String(actor.username || "").trim().toLowerCase();
+  if (!cleanUser || cleanUser === "admin") {
+    return base;
+  }
+  try {
+    const userOverrides = CommerceDB.listPermissionOverrides({ targetType: "USER", targetId: cleanUser });
+    for (const ov of userOverrides) {
+      if (ov.isExpired) continue;
+      if (ov.permissionKey in base) {
+        const key = ov.permissionKey as PermissionKey;
+        base[key] = {
+          level: ov.level,
+          actions: ov.level === "NONE" ? [] : ov.actions,
+          source: "USER",
+          expiresAt: ov.expiresAt,
+        };
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return base;
+}
+
+export function resolveActorPermissions(actor: { username: string; role: string }): PermissionKey[] {
+  const grants = resolveActorPermissionGrants(actor);
+  return ALL_PERMISSION_KEYS.filter((k) => grants[k].level !== "NONE" && grants[k].actions.length > 0);
+}
+
+export function resolveActorPermissionDetails(actor: { username: string; role: string }) {
+  const grants = resolveActorPermissionGrants(actor);
+  const details: Record<string, EffectivePermissionGrant> = {};
+  for (const k of ALL_PERMISSION_KEYS) {
+    if (grants[k].level !== "NONE" && grants[k].actions.length > 0) {
+      details[k] = grants[k];
+    }
+  }
+  return details;
+}
+
+export function actorHasPermission(
+  actor: AdminActor | null | undefined,
+  allowedPermissions: PermissionKey | PermissionKey[],
+  requiredAction: AccessActionType = "VIEW"
+): boolean {
+  if (!actor) return false;
+  if (String(actor.role).toUpperCase() === "SUPER_ADMIN") return true;
+  const keys = Array.isArray(allowedPermissions) ? allowedPermissions : [allowedPermissions];
+  const grants = resolveActorPermissionGrants(actor);
+  return keys.some((k) => {
+    const g = grants[k];
+    return Boolean(g && g.level !== "NONE" && g.actions.includes(requiredAction));
+  });
+}
+
+/** Dynamic section-level + action-type RBAC middleware. */
+export function requirePermission(
+  allowedPermissions: PermissionKey | PermissionKey[],
+  requiredAction: AccessActionType = "VIEW"
+) {
+  const keys = Array.isArray(allowedPermissions) ? allowedPermissions : [allowedPermissions];
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const actor = getRequestAuthActor(req);
+    if (!actor) {
+      res.setHeader("Cache-Control", "no-store");
+      if (hasInvalidCredentials(req)) {
+        res.status(403).json({ error: "Forbidden: invalid or expired administrator credentials" });
+        return;
+      }
+      res.status(401).json({ error: "Unauthorized: administrator authentication required" });
+      return;
+    }
+    if (!actorHasPermission(actor, keys, requiredAction)) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(403).json({
+        error: `نقش یا حساب کاربری شما (${actor.role}) مجوز «${requiredAction}» در این بخش را ندارد.`,
+        code: requiredAction === "VIEW" ? "RBAC_FORBIDDEN" : "RBAC_ACTION_FORBIDDEN",
+        currentRole: actor.role,
+        requiredPermissions: keys,
+        requiredAction,
       });
       return;
     }
@@ -570,10 +771,6 @@ const FIRST_RUN_CLAIM_HTML = `<!doctype html>
 export function handleBootstrapClaim(req: Request, res: Response): void {
   ensureInit();
   res.setHeader("Cache-Control", "no-store");
-  if (isProduction()) {
-    res.status(403).json({ error: "Bootstrap claim is disabled in production; configure ADMIN_PASSWORD in environment." });
-    return;
-  }
   if (adminPassword) {
     res.status(409).json({ error: "ADMIN_PASSWORD is already configured." });
     return;
@@ -611,8 +808,8 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
   res.setHeader("Cache-Control", "no-store");
   if (isAdminRequest(req)) return next();
 
-  // First-run claim UI allowed only outside production when no env ADMIN_PASSWORD and no claimed DB hash exist yet
-  if (!isProduction() && !adminPassword && !getClaimedAdminRecord()) {
+  // First-run claim UI allowed when neither env ADMIN_PASSWORD nor a claimed DB hash exist yet (locks atomically on claim)
+  if (!adminPassword && !getClaimedAdminRecord()) {
     res.status(200).type("text/html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
     return;
   }

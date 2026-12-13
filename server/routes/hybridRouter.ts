@@ -3,9 +3,12 @@ import crypto from "node:crypto";
 import { CommerceDB, paymentStateMachine } from "../db";
 import { commerceRepo } from "../core/repository";
 import {
+  actorHasPermission,
   getRequestAuthActor,
   isAdminRequest,
-  requireRole,
+  requirePermission,
+  resolveActorPermissionDetails,
+  resolveActorPermissions,
 } from "../security/adminAuth";
 import {
   extractPresentedGuestToken,
@@ -162,7 +165,10 @@ hybridRouter.post("/orders/:orderNumber/retry-payment", async (req, res) => {
 // ============================================================================
 // PHASE 1 & 2: ADMIN ORDER DETAILS, MANUAL PAYMENT RECONCILE, ORDER STATE OVERRIDE
 // ============================================================================
-hybridRouter.get("/admin/orders/:id/details", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (req, res) => {
+hybridRouter.get(
+  "/admin/orders/:id/details",
+  requirePermission(["orders.operations", "orders.payments_refunds", "orders.state_manage", "orders.manager_approve"], "VIEW"),
+  (req, res) => {
   try {
     const order = CommerceDB.getOrderByIdOrNumber(req.params.id);
     if (!order) {
@@ -189,7 +195,10 @@ hybridRouter.get("/admin/orders/:id/details", requireRole("SUPER_ADMIN", "PUBLIS
   }
 });
 
-hybridRouter.post("/admin/orders/:id/payment/reconcile", requireRole("SUPER_ADMIN", "PUBLISHER"), async (req, res) => {
+hybridRouter.post(
+  "/admin/orders/:id/payment/reconcile",
+  requirePermission("orders.payments_refunds", "EDIT"),
+  async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const providerRef = String(req.body?.providerRef || req.body?.reference || "").trim();
@@ -237,7 +246,10 @@ hybridRouter.post("/admin/orders/:id/payment/reconcile", requireRole("SUPER_ADMI
   }
 });
 
-hybridRouter.post("/admin/orders/:id/state", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, res) => {
+hybridRouter.post(
+  "/admin/orders/:id/state",
+  requirePermission("orders.state_manage", "EDIT"),
+  (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const action = String(req.body?.action || "").trim().toUpperCase();
@@ -325,11 +337,21 @@ hybridRouter.post("/admin/orders/:id/state", requireRole("SUPER_ADMIN", "PUBLISH
       if (order.status !== "PAID") {
         return res.status(409).json({ error: "فقط سفارش‌های پرداخت‌شده می‌توانند وارد مرحله آماده‌سازی ارسال شوند." });
       }
-      if (order.supplierVerification?.status === "UNAVAILABLE") {
-        return res.status(409).json({ error: "موجودی تامین‌کننده برای این سفارش ناموجود اعلام شده است؛ پیش از آماده‌سازی ارسال وضعیت تامین را به‌روزرسانی کنید." });
+      const supValidation = CommerceDB.validateOrderSupplierConfirmations(order);
+      if (!supValidation.ok) {
+        const firstFail = supValidation.failures[0];
+        return res.status(409).json({
+          error: `تأیید معتبر تأمین‌کننده یا تأیید مستقیم مدیر برای کالای «${firstFail.title}» (${firstFail.productId}) وجود ندارد: ${firstFail.reasonFa}`,
+          code: "SUPPLIER_VERIFICATION_REQUIRED",
+          failures: supValidation.failures,
+        });
       }
+      const fulfillmentApproval = buildFulfillmentApproval(supValidation.verifiedItems);
       const updated = CommerceDB.updateOrderDataAtomic(order.id, (curr) => ({
-        order: { ...curr },
+        order: {
+          ...curr,
+          ...(fulfillmentApproval ? { fulfillmentApproval } : {}),
+        },
         status: "FULFILLING",
       }));
       CommerceDB.recordAdminOperation({
@@ -340,8 +362,12 @@ hybridRouter.post("/admin/orders/:id/state", requireRole("SUPER_ADMIN", "PUBLISH
         actor: actor.username,
         actorRole: actor.role,
         reason,
+        details: {
+          verifiedItems: supValidation.verifiedItems,
+          fulfillmentApproval,
+        },
       });
-      return res.json({ success: true, order: updated });
+      return res.json({ success: true, order: updated, fulfillmentApproval });
     }
 
     if (action === "MARK_DELIVERED") {
@@ -371,9 +397,29 @@ hybridRouter.post("/admin/orders/:id/state", requireRole("SUPER_ADMIN", "PUBLISH
 });
 
 // ============================================================================
-// PHASE 3: SUPPLIER AVAILABILITY & COST VERIFICATION (MANUAL + AUDITABLE)
+// PHASE 3: SUPPLIER AVAILABILITY & MANAGER DIRECT APPROVAL (AUDITABLE)
 // ============================================================================
-hybridRouter.post("/admin/orders/:id/supplier-verify", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), async (req, res) => {
+function buildFulfillmentApproval(
+  verifiedItems: ReturnType<typeof CommerceDB.validateOrderSupplierConfirmations>["verifiedItems"]
+) {
+  const primary = verifiedItems[0];
+  if (!primary) return undefined;
+  const hasManagerApproval = verifiedItems.some((v) => v.approvedByType === "MANAGER");
+  return {
+    approvedByType: hasManagerApproval ? ("MANAGER" as const) : primary.approvedByType,
+    verifiedBy: primary.verifiedBy,
+    verifiedByRole: primary.verifiedByRole || undefined,
+    verifiedAt: primary.verifiedAt,
+    note: primary.note || undefined,
+    items: verifiedItems,
+  };
+}
+
+async function handleOrderVerifyOrManagerApprove(
+  req: express.Request,
+  res: express.Response,
+  forcedStatus?: "MANAGER_APPROVED"
+) {
   try {
     const actor = getRequestAuthActor(req);
     const order = CommerceDB.getOrderByIdOrNumber(req.params.id);
@@ -381,116 +427,238 @@ hybridRouter.post("/admin/orders/:id/supplier-verify", requireRole("SUPER_ADMIN"
       return res.status(404).json({ error: "سفارش یافت نشد." });
     }
 
-    const status = String(req.body?.status || "MANUAL_CONFIRMED").toUpperCase();
-    if (status !== "MANUAL_CONFIRMED" && status !== "UNAVAILABLE") {
-      return res.status(400).json({ error: "وضعیت تایید تامین‌کننده باید MANUAL_CONFIRMED یا UNAVAILABLE باشد." });
+    const status = forcedStatus || String(req.body?.status || "MANUAL_CONFIRMED").toUpperCase();
+    const rawSource = String(req.body?.source || (status === "MANAGER_APPROVED" ? "MANAGER" : "MANUAL")).toUpperCase();
+    if (rawSource === "SEED" || status === "SEED") {
+      return res.status(400).json({ error: "داده اولیه کاتالوگ (SEED) به عنوان تأییدیه معتبر قابل ثبت نیست." });
+    }
+    if (status !== "MANUAL_CONFIRMED" && status !== "UNAVAILABLE" && status !== "MANAGER_APPROVED") {
+      return res.status(400).json({
+        error: "وضعیت تأیید باید MANUAL_CONFIRMED، MANAGER_APPROVED یا UNAVAILABLE باشد.",
+      });
     }
 
-    const confirmedStock = Math.max(0, Math.round(Number(req.body?.confirmedStock ?? 1)));
-    const confirmedPurchasePrice = Math.max(0, Math.round(Number(req.body?.confirmedPurchasePrice ?? order.supplierCost ?? 0)));
-    const contactMethod = String(req.body?.contactMethod || "تلفن / واتساپ").trim().slice(0, 60);
-    const note = String(req.body?.note || "").trim().slice(0, 500);
+    if (status === "MANAGER_APPROVED" && !actorHasPermission(actor, "orders.manager_approve", "APPROVE")) {
+      return res.status(403).json({
+        error: "حساب یا نقش شما مجوز تأیید مستقیم به جای تأمین‌کننده (APPROVE) را ندارد.",
+        code: "MANAGER_APPROVAL_FORBIDDEN",
+      });
+    }
+    if (status !== "MANAGER_APPROVED" && !actorHasPermission(actor, "orders.operations", "EDIT")) {
+      return res.status(403).json({
+        error: "حساب یا نقش شما مجوز ثبت استعلام تأمین‌کننده (EDIT) را ندارد.",
+        code: "RBAC_ACTION_FORBIDDEN",
+      });
+    }
 
-    if (!note && status === "UNAVAILABLE") {
+    const hasExplicitStock =
+      req.body?.confirmedStock !== undefined && req.body?.confirmedStock !== null && req.body?.confirmedStock !== "";
+    const parsedStock = hasExplicitStock ? Math.max(0, Math.round(Number(req.body.confirmedStock))) : undefined;
+    const hasExplicitPrice =
+      req.body?.confirmedPurchasePrice !== undefined &&
+      req.body?.confirmedPurchasePrice !== null &&
+      req.body?.confirmedPurchasePrice !== "";
+    const parsedPrice = hasExplicitPrice ? Math.max(0, Math.round(Number(req.body.confirmedPurchasePrice))) : undefined;
+
+    const note = String(req.body?.note || req.body?.reason || "").trim().slice(0, 500);
+    const targetProductId = String(req.body?.productId || "").trim();
+
+    if (status === "UNAVAILABLE" && !note) {
       return res.status(400).json({ error: "در صورت عدم موجودی تامین‌کننده، ثبت توضیح الزامی است." });
     }
+    if (status === "MANAGER_APPROVED" && note.length < 4) {
+      return res.status(400).json({
+        error: "برای تأیید مستقیم مدیر به جای استعلام تأمین‌کننده، ثبت دلیل یا یادداشت (حداقل ۴ کاراکتر) الزامی است.",
+      });
+    }
+    if (status === "MANUAL_CONFIRMED") {
+      const checkPrice = parsedPrice ?? Math.max(0, Math.round(Number(order.supplierCost ?? 0)));
+      if (!Number.isFinite(checkPrice) || checkPrice <= 0) {
+        return res.status(400).json({ error: "برای تایید موجودی، ثبت قیمت خرید معتبر (بزرگتر از صفر) الزامی است." });
+      }
+    }
+
+    const itemsList = Array.isArray(order.items) ? order.items : [];
+    const targetItems = targetProductId
+      ? itemsList.filter((it: any) => it.id === targetProductId || it.sku === targetProductId)
+      : itemsList;
+
+    if (targetItems.length === 0) {
+      return res.status(404).json({ error: "کالای موردنظر در اقلام این سفارش یافت نشد." });
+    }
+
+    const effectiveSource = status === "MANAGER_APPROVED" ? "MANAGER" : "MANUAL";
+    const contactMethod =
+      status === "MANAGER_APPROVED"
+        ? `تایید مستقیم مدیر (${actor.displayName || actor.username})`
+        : String(req.body?.contactMethod || "تلفن / واتساپ").trim().slice(0, 60);
+
+    const nowIso = new Date().toISOString();
+    const supplierConfirmationsSaved: any[] = [];
+    const requestedSupplierId = String(req.body?.supplierId || "").trim();
+    const requestedSupplierName = String(req.body?.supplierName || "").trim();
+    const suppliers = CommerceDB.getSuppliers();
+    const products = await commerceRepo.products.getProducts();
+
+    let resolvedTotalCost = 0;
+    let minResolvedStock = Number.POSITIVE_INFINITY;
+
+    for (const item of targetItems) {
+      const prod = products.find((p) => p.id === item.id || (item.sku && p.sku === item.sku));
+      const prodId = prod?.id || String(item.id || "").trim();
+      const targetOfferId = item.offerId || prod?.selectedOfferId || prod?.supplierOffers?.[0]?.id;
+      const matchedOffer = prod?.supplierOffers?.find((o) => o.id === targetOfferId);
+      const supId = requestedSupplierId || matchedOffer?.supplierId || "";
+      const matchedSup = suppliers.find((s) => s.id === supId || s.name === requestedSupplierName);
+      const supName =
+        requestedSupplierName ||
+        matchedSup?.name ||
+        matchedOffer?.supplierName ||
+        order.routingSupplier ||
+        (status === "MANAGER_APPROVED" ? `تأیید مستقیم مدیر (${actor.username})` : "تامین‌کننده ثبت‌شده");
+
+      const orderedQty = Math.max(1, Math.trunc(Number(item.quantity || 1)));
+      const resolvedItemStock =
+        parsedStock !== undefined
+          ? parsedStock
+          : status === "MANAGER_APPROVED"
+          ? orderedQty
+          : 1;
+
+      const fallbackUnitPrice = Number(
+        matchedOffer?.offerPrice || prod?.baseCost || item.unitCost || order.supplierCost || item.unitPrice || 0
+      );
+      const resolvedItemPrice =
+        parsedPrice !== undefined && parsedPrice > 0
+          ? parsedPrice
+          : fallbackUnitPrice > 0
+          ? fallbackUnitPrice
+          : Math.max(0, Math.round(Number(order.supplierCost ?? 0)));
+
+      if ((status === "MANUAL_CONFIRMED" || status === "MANAGER_APPROVED") && (!Number.isFinite(resolvedItemPrice) || resolvedItemPrice <= 0)) {
+        return res.status(400).json({
+          error: `قیمت تمام‌شده/تأمین معتبر برای کالای «${item.title || prodId}» مشخص نیست؛ لطفاً مبلغ خرید را وارد کنید.`,
+        });
+      }
+
+      resolvedTotalCost += resolvedItemPrice * orderedQty;
+      minResolvedStock = Math.min(minResolvedStock, resolvedItemStock);
+
+      // Update catalog offer verification only when actual supplier verification (not manager direct bypass) happened
+      if (status !== "MANAGER_APPROVED" && prod && Array.isArray(prod.supplierOffers)) {
+        prod.supplierOffers = prod.supplierOffers.map((off) =>
+          off.id === targetOfferId
+            ? {
+                ...off,
+                verificationSource: "MANUAL" as const,
+                lastCheckedAt: nowIso,
+                verifiedBy: actor.username,
+                verificationNote: note || `استعلام از طریق ${contactMethod}`,
+                ...(status === "UNAVAILABLE"
+                  ? { stock: 0, isActive: false }
+                  : status === "MANUAL_CONFIRMED"
+                  ? {
+                      isActive: true,
+                      ...(resolvedItemStock > 0 ? { stock: Math.max(Number(off.stock || 0), resolvedItemStock) } : {}),
+                    }
+                  : {}),
+              }
+            : off
+        );
+        await commerceRepo.products.saveProduct(prod);
+      }
+
+      supplierConfirmationsSaved.push(
+        CommerceDB.recordSupplierConfirmation({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          productId: prodId,
+          offerId: targetOfferId || null,
+          supplierId: supId || null,
+          supplierName: supName,
+          confirmedPrice: resolvedItemPrice,
+          availableQuantity: resolvedItemStock,
+          status: status as "MANUAL_CONFIRMED" | "MANAGER_APPROVED" | "UNAVAILABLE",
+          source: effectiveSource,
+          confirmationMethod: contactMethod,
+          note: note || (status === "MANAGER_APPROVED" ? "تایید مستقیم مدیر کل" : "استعلام دستی انجام شد"),
+          verifiedBy: actor.username,
+          verifiedByRole: actor.role,
+        })
+      );
+    }
+
+    const summaryPrice = parsedPrice !== undefined && parsedPrice > 0 ? parsedPrice : resolvedTotalCost || Number(order.supplierCost || 0);
+    const summaryStock = Number.isFinite(minResolvedStock) ? minResolvedStock : parsedStock ?? 1;
 
     const revenue = Number(order.totalAmount || 0) - Number(order.shippingCost || 0);
-    const marginAfterCheck = revenue - confirmedPurchasePrice;
+    const marginAfterCheck = revenue - summaryPrice;
     const marginPercentAfterCheck = revenue > 0 ? Math.round((marginAfterCheck / revenue) * 1000) / 10 : 0;
-    const costDelta = confirmedPurchasePrice - Number(order.supplierCost || 0);
+    const costDelta = summaryPrice - Number(order.supplierCost || 0);
     const costWarning =
-      confirmedPurchasePrice > revenue
+      summaryPrice > revenue
         ? "هشدار جدی: قیمت خرید تاییدشده بالاتر از مبلغ فروش به مشتری است (زیان خالص)!"
         : costDelta > 0 && marginPercentAfterCheck < 8
         ? `هشدار حاشیه سود: با افزایش قیمت خرید، مارجین سفارش به ${marginPercentAfterCheck}٪ کاهش یافت.`
         : undefined;
 
-    const nowIso = new Date().toISOString();
+    const overallValidation = CommerceDB.validateOrderSupplierConfirmations(order);
+    const hasManagerVerified = overallValidation.verifiedItems.some((v) => v.approvedByType === "MANAGER");
+    const effectiveSummaryStatus =
+      status === "UNAVAILABLE"
+        ? "UNAVAILABLE"
+        : overallValidation.ok
+        ? hasManagerVerified || status === "MANAGER_APPROVED"
+          ? "MANAGER_APPROVED"
+          : "MANUAL_CONFIRMED"
+        : "UNVERIFIED";
+
+    const fulfillmentApproval = buildFulfillmentApproval(overallValidation.verifiedItems);
+    const approvedByType =
+      status === "MANAGER_APPROVED" || hasManagerVerified ? "MANAGER" : "SUPPLIER_MANUAL";
+
     const updatedOrder = CommerceDB.updateOrderDataAtomic(order.id, (curr) => ({
       order: {
         ...curr,
-        supplierCost: confirmedPurchasePrice > 0 ? confirmedPurchasePrice : curr.supplierCost,
+        supplierCost: summaryPrice > 0 ? summaryPrice : curr.supplierCost,
         supplierVerification: {
-          status,
-          source: "MANUAL",
-          confirmedStock,
-          confirmedPurchasePrice,
+          status: effectiveSummaryStatus,
+          source: effectiveSource,
+          approvedByType,
+          confirmedStock: summaryStock,
+          confirmedPurchasePrice: summaryPrice,
           contactMethod,
-          note: note || "استعلام دستی انجام شد",
+          note: note || (status === "MANAGER_APPROVED" ? "تایید مستقیم مدیر کل" : "استعلام دستی انجام شد"),
           verifiedBy: actor.username,
+          verifiedByDisplayName: actor.displayName || actor.username,
+          verifiedByRole: actor.role,
           verifiedAt: nowIso,
+          items: overallValidation.verifiedItems,
           ...(costWarning ? { lastError: costWarning } : {}),
         },
+        ...(fulfillmentApproval ? { fulfillmentApproval } : {}),
       },
     }));
 
-    // Also stamp active offers in catalog products & record persistent supplier_confirmations
-    const supplierConfirmationsSaved: any[] = [];
-    const requestedSupplierId = String(req.body?.supplierId || "").trim();
-    const requestedSupplierName = String(req.body?.supplierName || "").trim();
-    const suppliers = CommerceDB.getSuppliers();
-
-    if (Array.isArray(order.items)) {
-      const products = await commerceRepo.products.getProducts();
-      for (const item of order.items) {
-        const prod = products.find((p) => p.id === item.id || p.sku === item.sku);
-        if (!prod) continue;
-        const targetOfferId = item.offerId || prod.selectedOfferId || prod.supplierOffers?.[0]?.id;
-        const matchedOffer = prod.supplierOffers?.find((o) => o.id === targetOfferId);
-        const supId = requestedSupplierId || matchedOffer?.supplierId || "";
-        const matchedSup = suppliers.find((s) => s.id === supId || s.name === requestedSupplierName);
-        const supName = requestedSupplierName || matchedSup?.name || matchedOffer?.supplierName || order.routingSupplier || "تامین‌کننده ثبت‌شده";
-
-        if (Array.isArray(prod.supplierOffers)) {
-          prod.supplierOffers = prod.supplierOffers.map((off) =>
-            off.id === targetOfferId
-              ? {
-                  ...off,
-                  verificationSource: "MANUAL" as const,
-                  lastCheckedAt: nowIso,
-                  verifiedBy: actor.username,
-                  verificationNote: note || `استعلام از طریق ${contactMethod}`,
-                  ...(status === "UNAVAILABLE" ? { stock: 0, isActive: false } : {}),
-                }
-              : off
-          );
-          await commerceRepo.products.saveProduct(prod);
-        }
-
-        supplierConfirmationsSaved.push(
-          CommerceDB.recordSupplierConfirmation({
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            productId: prod.id,
-            offerId: targetOfferId || null,
-            supplierId: supId || null,
-            supplierName: supName,
-            confirmedPrice: confirmedPurchasePrice > 0 ? confirmedPurchasePrice : Number(matchedOffer?.offerPrice || prod.baseCost || 0),
-            availableQuantity: confirmedStock,
-            status,
-            source: "MANUAL",
-            confirmationMethod: contactMethod,
-            note: note || "استعلام دستی انجام شد",
-            verifiedBy: actor.username,
-          })
-        );
-      }
-    }
-
     CommerceDB.recordAdminOperation({
-      operationType: "MANUAL_SUPPLIER_VERIFY",
+      operationType: status === "MANAGER_APPROVED" ? "MANAGER_FULFILLMENT_APPROVE" : "MANUAL_SUPPLIER_VERIFY",
       mode: "MANUAL",
       targetType: "ORDER",
       targetId: order.orderNumber,
       actor: actor.username,
       actorRole: actor.role,
-      reason: note || `تایید تامین‌کننده از طریق ${contactMethod}`,
+      reason: note || (status === "MANAGER_APPROVED" ? "تایید مستقیم مدیر پیش از ارسال" : `تایید تامین‌کننده از طریق ${contactMethod}`),
       details: {
         orderId: order.id,
+        targetProductId: targetProductId || "ALL",
         status,
-        confirmedStock,
-        confirmedPurchasePrice,
+        source: effectiveSource,
+        approvedByType,
+        verifiedBy: actor.username,
+        verifiedByRole: actor.role,
+        overallConfirmed: overallValidation.ok,
+        confirmedStock: summaryStock,
+        confirmedPurchasePrice: summaryPrice,
         marginPercentAfterCheck,
         costWarning,
       },
@@ -500,15 +668,33 @@ hybridRouter.post("/admin/orders/:id/supplier-verify", requireRole("SUPER_ADMIN"
       success: true,
       order: updatedOrder,
       supplierConfirmations: supplierConfirmationsSaved,
+      fulfillmentApproval,
+      allItemsVerified: overallValidation.ok,
+      unverifiedFailures: overallValidation.failures,
       marginPercentAfterCheck,
       costWarning,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "خطا در ثبت تایید تامین‌کننده" });
+    return res.status(500).json({ error: err?.message || "خطا در ثبت تایید پیش از آماده‌سازی" });
   }
-});
+}
 
-hybridRouter.get("/admin/supplier-confirmations", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (req, res) => {
+hybridRouter.post(
+  "/admin/orders/:id/supplier-verify",
+  requirePermission(["orders.operations", "orders.manager_approve"], "EDIT"),
+  (req, res) => handleOrderVerifyOrManagerApprove(req, res)
+);
+
+hybridRouter.post(
+  "/admin/orders/:id/manager-approve",
+  requirePermission("orders.manager_approve", "APPROVE"),
+  (req, res) => handleOrderVerifyOrManagerApprove(req, res, "MANAGER_APPROVED")
+);
+
+hybridRouter.get(
+  "/admin/supplier-confirmations",
+  requirePermission(["orders.operations", "orders.manager_approve", "suppliers.manage"], "VIEW"),
+  (req, res) => {
   try {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
     const productId = typeof req.query.productId === "string" ? req.query.productId.trim() : undefined;
@@ -519,7 +705,10 @@ hybridRouter.get("/admin/supplier-confirmations", requireRole("SUPER_ADMIN", "PU
   }
 });
 
-hybridRouter.post("/admin/products/:id/supplier-check", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), async (req, res) => {
+hybridRouter.post(
+  "/admin/products/:id/supplier-check",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const prod = await commerceRepo.products.getProductById(req.params.id);
@@ -610,6 +799,17 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
       });
     }
 
+    const supValidation = CommerceDB.validateOrderSupplierConfirmations(order);
+    if (!supValidation.ok) {
+      const firstFail = supValidation.failures[0];
+      return res.status(409).json({
+        error: `ارسال سفارش بدون تأیید معتبر تأمین‌کننده یا تأیید مستقیم مدیر مجاز نیست؛ کالای «${firstFail.title}» (${firstFail.productId}): ${firstFail.reasonFa}`,
+        code: "SUPPLIER_VERIFICATION_REQUIRED",
+        failures: supValidation.failures,
+      });
+    }
+    const fulfillmentApproval = buildFulfillmentApproval(supValidation.verifiedItems);
+
     const carrierName = String(req.body?.carrierName || req.body?.shippingProvider || "").trim().slice(0, 80);
     const trackingCode = String(req.body?.trackingCode || req.body?.trackingNumber || "").trim().slice(0, 80);
     const supplierReference = String(req.body?.supplierReference || "").trim().slice(0, 80);
@@ -642,6 +842,7 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
         carrierTrackingCode: trackingCode,
         trackingNumber: trackingCode,
         ...(supplierReference ? { supplierReference } : {}),
+        ...(fulfillmentApproval ? { fulfillmentApproval } : {}),
         fulfillment: {
           mode,
           carrierName,
@@ -649,6 +850,7 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
           ...(supplierReference ? { supplierReference } : {}),
           dispatchedAt,
           updatedBy: actor.username,
+          ...(fulfillmentApproval ? { approvedBy: fulfillmentApproval } : {}),
           ...(note ? { note } : {}),
         },
       },
@@ -668,6 +870,7 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
         carrierName,
         trackingCode,
         supplierReference: supplierReference || undefined,
+        fulfillmentApproval,
       },
     });
 
@@ -685,6 +888,7 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
     return res.json({
       success: true,
       order: updatedOrder,
+      fulfillmentApproval,
       notification: notifyResult.notification,
     });
   } catch (err: any) {
@@ -692,13 +896,13 @@ async function handleOrderDispatchTracking(req: express.Request, res: express.Re
   }
 }
 
-hybridRouter.post("/admin/orders/:id/dispatch", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), handleOrderDispatchTracking);
-hybridRouter.post("/dropshipping/dispatch-slip/:orderId/tracking", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), handleOrderDispatchTracking);
+hybridRouter.post("/admin/orders/:id/dispatch", requirePermission("orders.operations", "EDIT"), handleOrderDispatchTracking);
+hybridRouter.post("/dropshipping/dispatch-slip/:orderId/tracking", requirePermission("orders.operations", "EDIT"), handleOrderDispatchTracking);
 
 // ============================================================================
 // PHASE 5: HYBRID CUSTOMER NOTIFICATIONS (SMS AUTO + MANUAL COPY/CONFIRM/SEND)
 // ============================================================================
-hybridRouter.get("/admin/notifications", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (req, res) => {
+hybridRouter.get("/admin/notifications", requirePermission("orders.notifications", "VIEW"), (req, res) => {
   try {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
     const notifications = CommerceDB.listOrderNotifications({ orderId, limit: 150, includePhone: true });
@@ -708,7 +912,7 @@ hybridRouter.get("/admin/notifications", requireRole("SUPER_ADMIN", "PUBLISHER",
   }
 });
 
-hybridRouter.post("/admin/notifications/retry/:id", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), async (req, res) => {
+hybridRouter.post("/admin/notifications/retry/:id", requirePermission("orders.notifications", "EDIT"), async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const existing = CommerceDB.getOrderNotificationById(req.params.id, true);
@@ -751,7 +955,7 @@ hybridRouter.post("/admin/notifications/retry/:id", requireRole("SUPER_ADMIN", "
   }
 });
 
-hybridRouter.post("/admin/notifications/:id/manual-confirm", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (req, res) => {
+hybridRouter.post("/admin/notifications/:id/manual-confirm", requirePermission("orders.notifications", "EDIT"), (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const existing = CommerceDB.getOrderNotificationById(req.params.id, true);
@@ -799,7 +1003,7 @@ hybridRouter.post("/admin/notifications/:id/manual-confirm", requireRole("SUPER_
   }
 });
 
-hybridRouter.post("/admin/notifications/send", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), async (req, res) => {
+hybridRouter.post("/admin/notifications/send", requirePermission("orders.notifications", "EDIT"), async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const orderIdParam = String(req.body?.orderId || req.body?.orderNumber || "").trim();
@@ -926,13 +1130,23 @@ hybridRouter.post("/customer/orders/:orderNumber/refund-request", async (req, re
         ? `${cardRaw.slice(0, 4)}••••${cardRaw.slice(-4)}`
         : cardRaw
       : "";
-    const requestedAmount = req.body?.amount ? Math.round(Number(req.body.amount)) : Number(order.totalAmount || 0);
+    const orderTotal = Math.round(Number(order.totalAmount || 0));
+    const rawAmountInput = req.body?.amount ?? req.body?.requestedAmount;
+    const hasCustomAmount =
+      rawAmountInput !== undefined && rawAmountInput !== null && String(rawAmountInput).trim() !== "";
+    const requestedAmount = hasCustomAmount ? Math.round(Number(rawAmountInput)) : orderTotal;
 
     if (reason.length < 4) {
       return res.status(400).json({ error: "ذکر دلیل درخواست عودت وجه (حداقل ۴ کاراکتر) الزامی است." });
     }
-    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > Number(order.totalAmount || 0)) {
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > orderTotal) {
       return res.status(400).json({ error: "مبلغ درخواستی بازپرداخت معتبر نیست." });
+    }
+    if (requestedAmount !== orderTotal) {
+      return res.status(400).json({
+        error: `در نسخه فعلی، بازپرداخت جزئی مجاز نیست و مبلغ درخواست باید دقیقاً برابر با کل مبلغ سفارش (${orderTotal.toLocaleString("fa-IR")} تومان) باشد.`,
+        code: "PARTIAL_REFUND_DISABLED",
+      });
     }
 
     const created = CommerceDB.createRefundRequest({
@@ -981,7 +1195,7 @@ hybridRouter.get("/customer/orders/:orderNumber/refund-requests", (req, res) => 
   }
 });
 
-hybridRouter.get("/admin/refund-requests", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, res) => {
+hybridRouter.get("/admin/refund-requests", requirePermission("orders.payments_refunds", "VIEW"), (req, res) => {
   try {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
     return res.json({ success: true, refundRequests: CommerceDB.listRefundRequests(orderId, 200) });
@@ -990,7 +1204,7 @@ hybridRouter.get("/admin/refund-requests", requireRole("SUPER_ADMIN", "PUBLISHER
   }
 });
 
-hybridRouter.post("/admin/refund-requests", requireRole("SUPER_ADMIN", "PUBLISHER"), (req, res) => {
+hybridRouter.post("/admin/refund-requests", requirePermission("orders.payments_refunds", "EDIT"), (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const orderIdParam = String(req.body?.orderId || req.body?.orderNumber || "").trim();
@@ -1002,12 +1216,22 @@ hybridRouter.post("/admin/refund-requests", requireRole("SUPER_ADMIN", "PUBLISHE
       return res.status(409).json({ error: `فقط سفارش‌های پرداخت‌شده قابل ثبت بازپرداخت هستند (وضعیت: ${order.status}).` });
     }
     const reason = String(req.body?.reason || "").trim().slice(0, 300);
-    const requestedAmount = req.body?.amount ? Math.round(Number(req.body.amount)) : Number(order.totalAmount || 0);
+    const orderTotal = Math.round(Number(order.totalAmount || 0));
+    const rawAmountInput = req.body?.amount ?? req.body?.requestedAmount;
+    const hasCustomAmount =
+      rawAmountInput !== undefined && rawAmountInput !== null && String(rawAmountInput).trim() !== "";
+    const requestedAmount = hasCustomAmount ? Math.round(Number(rawAmountInput)) : orderTotal;
     if (reason.length < 4) {
       return res.status(400).json({ error: "دلیل ثبت بازپرداخت (حداقل ۴ کاراکتر) الزامی است." });
     }
-    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > Number(order.totalAmount || 0)) {
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > orderTotal) {
       return res.status(400).json({ error: "مبلغ بازپرداخت نامعتبر است." });
+    }
+    if (requestedAmount !== orderTotal) {
+      return res.status(400).json({
+        error: `در نسخه فعلی، بازپرداخت جزئی پشتیبانی نمی‌شود و مبلغ عودت باید دقیقاً برابر با کل مبلغ سفارش (${orderTotal.toLocaleString("fa-IR")} تومان) باشد.`,
+        code: "PARTIAL_REFUND_DISABLED",
+      });
     }
 
     const created = CommerceDB.createRefundRequest({
@@ -1050,7 +1274,7 @@ hybridRouter.post("/admin/refund-requests", requireRole("SUPER_ADMIN", "PUBLISHE
   }
 });
 
-hybridRouter.post("/admin/refund-requests/:id/review", requireRole("SUPER_ADMIN", "PUBLISHER"), async (req, res) => {
+hybridRouter.post("/admin/refund-requests/:id/review", requirePermission("orders.payments_refunds", "APPROVE"), async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const existing = CommerceDB.getRefundRequestById(req.params.id);
@@ -1107,7 +1331,7 @@ hybridRouter.post("/admin/refund-requests/:id/review", requireRole("SUPER_ADMIN"
   }
 });
 
-hybridRouter.post("/admin/refund-requests/:id/execute", requireRole("SUPER_ADMIN", "PUBLISHER"), async (req, res) => {
+hybridRouter.post("/admin/refund-requests/:id/execute", requirePermission("orders.payments_refunds", "APPROVE"), async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const existing = CommerceDB.getRefundRequestById(req.params.id);
@@ -1125,9 +1349,12 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requireRole("SUPER_ADMIN
       return res.status(404).json({ error: "سفارش متناظر یافت نشد." });
     }
 
-    // Ensure order status is temporarily normalised to PAID if it was FULFILLING/SHIPPED/DELIVERED before invoking PaymentStateMachine
-    if (order.status === "FULFILLING" || order.status === "SHIPPED" || order.status === "DELIVERED") {
-      CommerceDB.updateOrderDataAtomic(order.id, (curr) => ({ order: curr, status: "PAID" }));
+    const orderTotal = Math.round(Number(order.totalAmount || 0));
+    if (Math.round(Number(existing.requestedAmount || 0)) !== orderTotal) {
+      return res.status(400).json({
+        error: `اجرای بازپرداخت جزئی مجاز نیست؛ مبلغ پرونده (${existing.requestedAmount}) با کل مبلغ سفارش (${orderTotal}) برابر نیست.`,
+        code: "PARTIAL_REFUND_DISABLED",
+      });
     }
 
     const txs = CommerceDB.getPaymentTransactionsByOrder(order.id);
@@ -1154,6 +1381,7 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requireRole("SUPER_ADMIN
       reason: `${existing.reason}${evidence ? ` | ${evidence}` : ""}`,
       manualRefundConfirmed,
       providerRef: paymentReference || undefined,
+      allowFulfilledStatuses: true,
     });
 
     const executionMode = autoRefundSupported ? "AUTOMATIC" : "MANUAL";
@@ -1208,7 +1436,7 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requireRole("SUPER_ADMIN
   }
 });
 
-hybridRouter.post("/admin/refund-requests/:id/verify", requireRole("SUPER_ADMIN", "PUBLISHER"), async (req, res) => {
+hybridRouter.post("/admin/refund-requests/:id/verify", requirePermission("orders.payments_refunds", "APPROVE"), async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const existing = CommerceDB.getRefundRequestById(req.params.id);
@@ -1265,11 +1493,31 @@ hybridRouter.post("/admin/refund-requests/:id/verify", requireRole("SUPER_ADMIN"
 // ============================================================================
 // PHASE 8: HYBRID ADMIN OPERATIONS STATUS OVERVIEW
 // ============================================================================
-hybridRouter.get("/admin/hybrid-operations/status", requireRole("SUPER_ADMIN", "PUBLISHER", "EDITOR"), (_req, res) => {
-  try {
-    const overview = getHybridCapabilitiesStatus();
-    return res.json({ success: true, ...overview });
-  } catch {
-    return res.status(500).json({ error: "خطا در دریافت وضعیت عملیات هیبریدی" });
+hybridRouter.get(
+  "/admin/hybrid-operations/status",
+  requirePermission(
+    ["orders.operations", "orders.notifications", "orders.payments_refunds", "orders.state_manage", "orders.manager_approve"],
+    "VIEW"
+  ),
+  (req, res) => {
+    try {
+      const overview = getHybridCapabilitiesStatus();
+      const actor = getRequestAuthActor(req);
+      return res.json({
+        success: true,
+        ...overview,
+        currentActor: actor
+          ? {
+              username: actor.username,
+              displayName: actor.displayName,
+              role: actor.role,
+              permissions: resolveActorPermissions(actor),
+              permissionDetails: resolveActorPermissionDetails(actor),
+            }
+          : null,
+      });
+    } catch {
+      return res.status(500).json({ error: "خطا در دریافت وضعیت عملیات هیبریدی" });
+    }
   }
-});
+);

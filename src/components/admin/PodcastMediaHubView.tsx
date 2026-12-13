@@ -50,9 +50,9 @@ interface PodcastMediaHubViewProps {
   onNavigateTab?: (tabId: string) => void;
 }
 
-type AdminRole = 'SUPER_ADMIN' | 'PUBLISHER' | 'EDITOR' | 'AUTHOR';
+type AdminRole = string;
 
-const ROLE_LABELS_FA: Record<AdminRole, string> = {
+const ROLE_LABELS_FA: Record<string, string> = {
   SUPER_ADMIN: 'مدیر کل',
   PUBLISHER: 'ناشر / سردبیر',
   EDITOR: 'ویراستار',
@@ -91,6 +91,8 @@ const MODULE_LABELS: Array<{ key: keyof PodcastSystemSettings['modules']; title:
 export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavigateTab }) => {
   const [hubTab, setHubTab] = useState<'episodes' | 'studio' | 'modules' | 'ops'>('episodes');
   const [actor, setActor] = useState<{ username: string; displayName: string; role: AdminRole } | null>(null);
+  const [actorPermissions, setActorPermissions] = useState<string[] | null>(null);
+  const [actorPermissionDetails, setActorPermissionDetails] = useState<Record<string, { level: string; actions: string[] }> | null>(null);
   const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
   const [selectedEp, setSelectedEp] = useState<PodcastEpisode | null>(null);
   const [resolvedConfig, setResolvedConfig] = useState<PodcastResolvedEpisodeConfig | null>(null);
@@ -144,7 +146,11 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
         rssRes.json().catch(() => null),
       ]);
 
-      if (meRes.ok && meData?.actor) setActor(meData.actor);
+      if (meRes.ok && meData?.actor) {
+        setActor(meData.actor);
+        setActorPermissions(Array.isArray(meData.permissions) ? meData.permissions : []);
+        setActorPermissionDetails(meData.permissionDetails || null);
+      }
       if (epRes.ok && Array.isArray(epData?.episodes)) {
         setEpisodes(epData.episodes);
         const targetId = preserveEpisodeId || selectedEp?.id;
@@ -824,7 +830,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               اپراتور: {actor.displayName} ({ROLE_LABELS_FA[actor.role] || actor.role})
             </span>
           )}
-          {onNavigateTab && (
+          {onNavigateTab && (!actor || actor.role === 'SUPER_ADMIN' || actorPermissions?.includes('finances.governance')) && (
             <button
               type="button"
               onClick={() => onNavigateTab('finances')}
@@ -1521,9 +1527,19 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                       { k: 'publish', label: 'تأیید نهایی ناشر روی سایت' },
                     ] as const
                   ).map((item) => {
-                    const isAuthor = actor?.role === 'AUTHOR';
-                    const isPublisherOrAdmin = !actor || actor.role === 'PUBLISHER' || actor.role === 'SUPER_ADMIN';
-                    const lockPublish = item.k === 'publish' && !isPublisherOrAdmin;
+                    const hasPermAction = (keys: string[], act: string) => {
+                      if (!actor || actor.role === 'SUPER_ADMIN') return true;
+                      if (actorPermissionDetails) {
+                        return keys.some((k) => {
+                          const d = actorPermissionDetails[k];
+                          return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(act));
+                        });
+                      }
+                      return keys.some((k) => actorPermissions?.includes(k));
+                    };
+                    const canApproveProd = hasPermAction(['podcast.produce', 'podcast.publish'], 'APPROVE');
+                    const canPublishFinal = hasPermAction(['podcast.publish'], 'APPROVE');
+                    const lockPublish = item.k === 'publish' && !canPublishFinal;
                     return (
                       <label key={item.k} className="space-y-1">
                         <span className="text-[11px] text-[var(--text-muted)] block">{item.label}</span>
@@ -1546,17 +1562,17 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                         >
                           <option value="DRAFT">پیش‌نویس (DRAFT)</option>
                           <option value="PENDING_REVIEW">در انتظار بازبینی</option>
-                          <option value="APPROVED" disabled={isAuthor}>تأیید شده (APPROVED)</option>
-                          <option value="REJECTED" disabled={isAuthor}>رد شده / نیازمند اصلاح</option>
+                          <option value="APPROVED" disabled={!canApproveProd}>تأیید شده (APPROVED)</option>
+                          <option value="REJECTED" disabled={!canApproveProd}>رد شده / نیازمند اصلاح</option>
                         </select>
                       </label>
                     );
                   })}
                 </div>
 
-                {actor && actor.role !== 'PUBLISHER' && actor.role !== 'SUPER_ADMIN' && (
+                {actor && actor.role !== 'SUPER_ADMIN' && !(actorPermissionDetails?.['podcast.publish']?.actions?.includes('APPROVE')) && (
                   <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-200">
-                    مطابق ماتریس RBAC، تنها «ناشر / سردبیر (PUBLISHER)» یا «مدیر کل» می‌تواند تأیید انتشار نهایی روی سایت را ثبت کند.
+                    مطابق ماتریس RBAC، تنها حساب‌های دارای مجوز «تایید و انتشار پادکست (podcast.publish / APPROVE)» می‌توانند انتشار نهایی روی سایت را فعال کنند.
                   </div>
                 )}
 
@@ -1565,7 +1581,11 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                     <span className="font-bold">انتشار در ویترین مقاله وب‌سایت</span>
                     <input
                       type="checkbox"
-                      disabled={Boolean(actor && actor.role !== 'PUBLISHER' && actor.role !== 'SUPER_ADMIN')}
+                      disabled={Boolean(
+                        actor &&
+                          actor.role !== 'SUPER_ADMIN' &&
+                          !(actorPermissionDetails?.['podcast.publish']?.actions?.includes('APPROVE'))
+                      )}
                       checked={selectedEp.publications.website.status === 'PUBLISHED'}
                       onChange={(e) =>
                         setSelectedEp({

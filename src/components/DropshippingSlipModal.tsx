@@ -332,6 +332,32 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
               </table>
             </div>
 
+            {(() => {
+              const approval = slipData.fulfillmentApproval || slipData.supplierVerification;
+              if (!approval || (!approval.verifiedBy && approval.status !== 'MANAGER_APPROVED' && approval.status !== 'MANUAL_CONFIRMED')) {
+                return (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900 font-bold">
+                    هشدار: هنوز تأییدیه معتبر مدیر یا استعلام تأمین‌کننده پیش از ارسال برای این سفارش ثبت نشده است.
+                  </div>
+                );
+              }
+              const isMgr = approval.approvedByType === 'MANAGER' || approval.status === 'MANAGER_APPROVED' || approval.source === 'MANAGER';
+              return (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold">
+                    {isMgr
+                      ? 'مجوز پیش از ارسال با تأیید مستقیم مدیر صادر شده است'
+                      : 'موجودی پیش از ارسال توسط استعلام تأمین‌کننده تأیید شده است'}
+                  </div>
+                  <div className="font-mono text-[10px]">
+                    تاییدکننده: <span className="font-bold">{approval.verifiedBy || 'نامشخص'}</span>
+                    {approval.verifiedByRole ? ` (${approval.verifiedByRole})` : ''}
+                    {approval.verifiedAt ? ` • ${new Date(approval.verifiedAt).toLocaleString('fa-IR')}` : ''}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="border-t border-neutral-200 pt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11px] text-[#4C5A52]">
               <div className="flex flex-wrap items-center gap-2">
                 <span>

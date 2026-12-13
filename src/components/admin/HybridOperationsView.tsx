@@ -40,6 +40,13 @@ export const HybridOperationsView: React.FC = () => {
   } | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [recentOps, setRecentOps] = useState<AdminOperationLogRecord[]>([]);
+  const [currentActor, setCurrentActor] = useState<{
+    username: string;
+    displayName?: string;
+    role: string;
+    permissions?: string[];
+    permissionDetails?: Record<string, { level: string; actions: string[] }>;
+  } | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
   const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
@@ -75,6 +82,10 @@ export const HybridOperationsView: React.FC = () => {
   const [supContact, setSupContact] = useState('تماس تلفنی / واتساپ');
   const [supNote, setSupNote] = useState('');
 
+  // Manager direct pre-fulfillment / pre-dispatch approval (replaces supplier check for SUPER_ADMIN)
+  const [mgrApproveNote, setMgrApproveNote] = useState('');
+  const [mgrApproveCost, setMgrApproveCost] = useState('');
+
   // Dispatch tracking form
   const [carrierName, setCarrierName] = useState('پست پیشتاز');
   const [trackingCode, setTrackingCode] = useState('');
@@ -90,9 +101,8 @@ export const HybridOperationsView: React.FC = () => {
   const [customMsgMode, setCustomMsgMode] = useState<'AUTOMATIC' | 'MANUAL'>('MANUAL');
   const [customMsgChannel, setCustomMsgChannel] = useState('WHATSAPP');
 
-  // Refund management forms
+  // Refund management forms (full refunds only for first-sale safety)
   const [newRefundOrder, setNewRefundOrder] = useState('');
-  const [newRefundAmount, setNewRefundAmount] = useState('');
   const [newRefundReason, setNewRefundReason] = useState('');
   const [refundActionInputs, setRefundActionInputs] = useState<
     Record<string, { note?: string; paymentRef?: string; evidence?: string }>
@@ -120,6 +130,7 @@ export const HybridOperationsView: React.FC = () => {
         setGatewayReadiness(statusJson.gatewayReadiness || null);
         setCounts(statusJson.counts || {});
         setRecentOps(statusJson.recentOperations || []);
+        setCurrentActor(statusJson.currentActor || null);
       }
       if (ordersJson?.success && Array.isArray(ordersJson.orders)) {
         setOrders(ordersJson.orders);
@@ -159,6 +170,7 @@ export const HybridOperationsView: React.FC = () => {
           operations: json.operations || [],
         });
         setSupCost(String(json.order.supplierCost || ''));
+        setMgrApproveCost(String(json.order.supplierCost || ''));
         setTrackingCode(json.order.carrierTrackingCode || json.order.trackingCode || '');
         if (json.order.carrierName) setCarrierName(json.order.carrierName);
         setSupplierRef(json.order.supplierReference || '');
@@ -189,6 +201,48 @@ export const HybridOperationsView: React.FC = () => {
         String(o.status || '').toLowerCase().includes(q)
     );
   }, [orders, orderSearch]);
+
+  const canDo = useCallback(
+    (keys: string | string[], action: 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE' = 'VIEW'): boolean => {
+      if (!currentActor) return true; // loading
+      if (currentActor.role === 'SUPER_ADMIN') return true;
+      const list = Array.isArray(keys) ? keys : [keys];
+      const details = currentActor.permissionDetails;
+      if (details) {
+        return list.some((k) => {
+          const d = details[k];
+          return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(action));
+        });
+      }
+      const perms = currentActor.permissions || [];
+      return list.some((k) => perms.includes(k));
+    },
+    [currentActor]
+  );
+
+  const visibleSubTabs = useMemo(() => {
+    const allTabs: Array<{ id: SubTab; label: string; icon: any }> = [
+      { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
+      { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
+      { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
+      { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
+    ];
+    if (!currentActor || currentActor.role === 'SUPER_ADMIN') return allTabs;
+    return allTabs.filter((t) => {
+      if (t.id === 'orders') {
+        return canDo(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve'], 'VIEW');
+      }
+      if (t.id === 'notifications') return canDo('orders.notifications', 'VIEW');
+      if (t.id === 'refunds') return canDo('orders.payments_refunds', 'VIEW');
+      return true;
+    });
+  }, [currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
+
+  useEffect(() => {
+    if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
+      setSubTab(visibleSubTabs[0].id);
+    }
+  }, [visibleSubTabs, subTab]);
 
   const handleCopy = (id: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -241,15 +295,26 @@ export const HybridOperationsView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void loadAll()}
-          className="px-4 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold flex items-center gap-2 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>بروزرسانی زنده</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {currentActor && (
+            <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[11px] flex items-center gap-1.5">
+              <span className="text-[var(--text-muted)]">اپراتور فعلی:</span>
+              <span className="font-mono font-bold text-[var(--text-main)]">{currentActor.displayName || currentActor.username}</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-primary)] font-bold">
+                {currentActor.role}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadAll()}
+            className="px-4 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold flex items-center gap-2 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>بروزرسانی زنده</span>
+          </button>
+        </div>
       </div>
 
       {/* Phase 8 Operational Capability Matrix */}
@@ -336,12 +401,7 @@ export const HybridOperationsView: React.FC = () => {
 
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap items-center gap-2">
-        {[
-          { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
-          { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
-          { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
-          { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
-        ].map((tab) => {
+        {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
@@ -466,15 +526,50 @@ export const HybridOperationsView: React.FC = () => {
                       )}
                     </div>
                     <div>
-                      <span className="text-[var(--text-muted)] block">وضعیت تامین‌کننده و مرجع مالی</span>
-                      <span className="font-mono font-bold">
-                        {orderDetails.order.supplierVerification?.status || 'UNVERIFIED'}
-                      </span>
-                      {orderDetails.order.paymentReference && (
-                        <div className="font-mono text-[11px] text-[var(--text-muted)]">
-                          Ref: {orderDetails.order.paymentReference}
-                        </div>
-                      )}
+                      <span className="text-[var(--text-muted)] block">تاییدیه آماده‌سازی و مرجع مالی</span>
+                      {(() => {
+                        const approval = orderDetails.order.fulfillmentApproval || orderDetails.order.fulfillment?.approvedBy;
+                        const supVer = orderDetails.order.supplierVerification;
+                        const status = supVer?.status || 'UNVERIFIED';
+                        const isMgr = status === 'MANAGER_APPROVED' || approval?.approvedByType === 'MANAGER' || supVer?.approvedByType === 'MANAGER';
+                        const who = approval?.verifiedBy || supVer?.verifiedBy;
+                        const role = approval?.verifiedByRole || supVer?.verifiedByRole;
+                        const when = approval?.verifiedAt || supVer?.verifiedAt;
+                        return (
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`font-mono font-bold px-1.5 py-0.5 rounded text-[10px] ${
+                                  isMgr
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : status === 'MANUAL_CONFIRMED' || status === 'API_CONFIRMED'
+                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {isMgr ? 'تایید مدیر (MANAGER_APPROVED)' : status}
+                              </span>
+                            </div>
+                            {who && (
+                              <div className="text-[11px] text-[var(--text-main)] font-bold">
+                                {isMgr ? 'تاییدشده توسط مدیر: ' : 'ثبت‌شده توسط: '}
+                                <span className="font-mono">{who}</span>
+                                {role && <span className="font-mono text-[var(--text-muted)]"> ({role})</span>}
+                              </div>
+                            )}
+                            {when && (
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                زمان تایید: {new Date(when).toLocaleString('fa-IR')}
+                              </div>
+                            )}
+                            {orderDetails.order.paymentReference && (
+                              <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                                Ref: {orderDetails.order.paymentReference}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -511,7 +606,7 @@ export const HybridOperationsView: React.FC = () => {
                       />
                       <button
                         type="button"
-                        disabled={busyKey === 'reconcile'}
+                        disabled={busyKey === 'reconcile' || !canDo('orders.payments_refunds', 'EDIT')}
                         onClick={async () => {
                           const ok = await runAction(
                             'reconcile',
@@ -530,7 +625,7 @@ export const HybridOperationsView: React.FC = () => {
                             setPayReason('');
                           }
                         }}
-                        className="sm:col-span-3 px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-60"
+                        className="sm:col-span-3 px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
                       >
                         تطبیق و تایید دستی پرداخت (ثبت مرجع بانکی + PAID)
                       </button>
@@ -548,7 +643,7 @@ export const HybridOperationsView: React.FC = () => {
                     {orderDetails.order.status === 'HIGH_RISK_HOLD' && (
                       <button
                         type="button"
-                        disabled={busyKey === 'release'}
+                        disabled={busyKey === 'release' || !canDo('orders.state_manage', 'EDIT')}
                         onClick={() =>
                           void runAction(
                             'release',
@@ -557,7 +652,7 @@ export const HybridOperationsView: React.FC = () => {
                             'توقف امنیتی سفارش با موفقیت آزاد شد.'
                           )
                         }
-                        className="px-3.5 py-2 rounded-xl bg-sky-600 text-white font-bold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-sky-600 text-white font-bold cursor-pointer disabled:opacity-50"
                       >
                         آزادسازی Hold امنیتی
                       </button>
@@ -565,7 +660,7 @@ export const HybridOperationsView: React.FC = () => {
                     {orderDetails.order.status === 'SHIPPED' && (
                       <button
                         type="button"
-                        disabled={busyKey === 'deliver'}
+                        disabled={busyKey === 'deliver' || !canDo('orders.state_manage', 'EDIT')}
                         onClick={() =>
                           void runAction(
                             'deliver',
@@ -574,7 +669,7 @@ export const HybridOperationsView: React.FC = () => {
                             'وضعیت سفارش به DELIVERED تغییر یافت.'
                           )
                         }
-                        className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-50"
                       >
                         ثبت تحویل نهایی
                       </button>
@@ -582,7 +677,7 @@ export const HybridOperationsView: React.FC = () => {
                     {(orderDetails.order.status === 'PENDING_PAYMENT' || orderDetails.order.status === 'HIGH_RISK_HOLD') && (
                       <button
                         type="button"
-                        disabled={busyKey === 'cancel'}
+                        disabled={busyKey === 'cancel' || !canDo('orders.state_manage', 'EDIT')}
                         onClick={() =>
                           void runAction(
                             'cancel',
@@ -591,7 +686,7 @@ export const HybridOperationsView: React.FC = () => {
                             'سفارش لغو و موجودی انبار آزاد شد.'
                           )
                         }
-                        className="px-3.5 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
                       >
                         لغو دستی و آزادسازی موجودی
                       </button>
@@ -599,19 +694,92 @@ export const HybridOperationsView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Phase 3: Supplier Availability & Cost Verification */}
-                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
-                  <div className="flex items-center gap-2 font-black">
-                    <ClipboardCheck className="w-4 h-4 text-[var(--accent-primary)]" />
-                    <span>تایید موجودی و قیمت تمام‌شده تامین‌کننده</span>
+                {/* Phase 3: Manager Direct Approval OR Supplier Availability Verification */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-black">
+                      <ClipboardCheck className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <span>تایید الزام پیش از آماده‌سازی و ارسال (تایید مستقیم مدیر یا استعلام تأمین‌کننده)</span>
+                    </div>
+                    {orderDetails.order.supplierVerification?.verifiedBy && (
+                      <span className="text-[11px] px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] font-bold">
+                        آخرین تاییدکننده:{' '}
+                        <span className="font-mono">
+                          {orderDetails.order.supplierVerification.verifiedBy}
+                          {orderDetails.order.supplierVerification.verifiedByRole
+                            ? ` (${orderDetails.order.supplierVerification.verifiedByRole})`
+                            : ''}
+                        </span>
+                      </span>
+                    )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+
+                  {/* Direct Manager Approval Panel (requires orders.manager_approve + APPROVE) */}
+                  <div className="p-3.5 rounded-xl bg-emerald-500/8 border border-emerald-500/30 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-emerald-800 dark:text-emerald-300">
+                        تایید مستقیم پیش از آماده‌سازی و ارسال (به جای استعلام تأمین‌کننده)
+                      </span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
+                        MANAGER_APPROVED • با ثبت نام و نقش تاییدکننده
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                      در صورت در دسترس نبودن پاسخ تأمین‌کننده، مدیر کل یا نقش دارای مجوز تایید مستقیم می‌تواند پیش‌شرط آماده‌سازی (MARK_FULFILLING) و ارسال (SHIPPED) را مستقیماً تایید کند؛ هویت تاییدکننده در سفارش و گزارش ممیزی ثبت می‌شود.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        value={mgrApproveNote}
+                        onChange={(e) => setMgrApproveNote(e.target.value)}
+                        placeholder="دلیل و توضیح تایید مستقیم مدیر (الزامی - حداقل ۴ کاراکتر)"
+                        className="sm:col-span-3 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        value={mgrApproveCost}
+                        onChange={(e) => setMgrApproveCost(e.target.value)}
+                        placeholder="قیمت تمام‌شده (تومان - اختیاری)"
+                        className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    {!canDo('orders.manager_approve', 'APPROVE') ? (
+                      <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                        حساب شما دارای مجوز «تایید مستقیم پیش از ارسال (orders.manager_approve / APPROVE)» نیست (نقش فعلی: {currentActor?.role}).
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyKey === 'manager-approve'}
+                        onClick={async () => {
+                          const ok = await runAction(
+                            'manager-approve',
+                            `/api/v1/admin/orders/${encodeURIComponent(orderDetails.order.id)}/manager-approve`,
+                            {
+                              reason: mgrApproveNote,
+                              note: mgrApproveNote,
+                              ...(Number(mgrApproveCost) > 0 ? { confirmedPurchasePrice: Number(mgrApproveCost) } : {}),
+                            },
+                            'تایید مستقیم مدیر ثبت شد؛ هویت مدیر تاییدکننده در سفارش و لاگ ممیزی ذخیره گردید.'
+                          );
+                          if (ok) setMgrApproveNote('');
+                        }}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        تایید مستقیم مدیر برای آماده‌سازی و ارسال
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Standard Supplier Inquiry Verification Form */}
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border-color)]">
                     <select
                       value={supStatus}
                       onChange={(e) => setSupStatus(e.target.value as any)}
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
                     >
-                      <option value="MANUAL_CONFIRMED">موجود و تاییدشده</option>
+                      <option value="MANUAL_CONFIRMED">موجود و تاییدشده توسط تأمین‌کننده</option>
                       <option value="UNAVAILABLE">ناموجود نزد تامین‌کننده</option>
                     </select>
                     <input
@@ -646,7 +814,7 @@ export const HybridOperationsView: React.FC = () => {
                     />
                     <button
                       type="button"
-                      disabled={busyKey === 'supplier'}
+                      disabled={busyKey === 'supplier' || !canDo('orders.operations', 'EDIT')}
                       onClick={() =>
                         void runAction(
                           'supplier',
@@ -661,7 +829,7 @@ export const HybridOperationsView: React.FC = () => {
                           'استعلام تامین‌کننده و بررسی حاشیه سود با موفقیت ثبت شد.'
                         )
                       }
-                      className="sm:col-span-4 px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                      className="sm:col-span-4 px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
                     >
                       ثبت نتیجه استعلام تامین‌کننده
                     </button>
@@ -669,35 +837,68 @@ export const HybridOperationsView: React.FC = () => {
 
                   {orderDetails.supplierConfirmations && orderDetails.supplierConfirmations.length > 0 && (
                     <div className="pt-2 border-t border-[var(--border-color)] space-y-1.5">
-                      <div className="text-[11px] font-bold text-[var(--text-muted)]">سوابق ثبت‌شده تایید تامین‌کننده:</div>
-                      {orderDetails.supplierConfirmations.map((sc: any) => (
-                        <div
-                          key={sc.id}
-                          className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold">{sc.supplierName || sc.productId}</span>
-                            <span className="font-mono px-1.5 py-0.5 rounded bg-[var(--bg-card)]">{sc.status}</span>
-                            {sc.isStale && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
-                                منقضی / نیازمند استعلام مجدد
+                      <div className="text-[11px] font-bold text-[var(--text-muted)]">سوابق ثبت‌شده تایید مدیر و تأمین‌کننده:</div>
+                      {orderDetails.supplierConfirmations.map((sc: any) => {
+                        const isManagerApproved = sc.approvedByType === 'MANAGER' || sc.status === 'MANAGER_APPROVED' || sc.source === 'MANAGER';
+                        return (
+                          <div
+                            key={sc.id}
+                            className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                  isManagerApproved
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                }`}
+                              >
+                                {isManagerApproved ? 'تایید مدیر' : 'استعلام تأمین‌کننده'}
                               </span>
-                            )}
+                              <span className="font-bold">{sc.supplierName || sc.productId}</span>
+                              <span className="font-mono px-1.5 py-0.5 rounded bg-[var(--bg-card)]">{sc.status}</span>
+                              {sc.isStale && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                                  منقضی / نیازمند تایید مجدد
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono text-[var(--text-muted)] tabular-nums">
+                              تاییدکننده: <span className="text-[var(--text-main)] font-bold">{sc.verifiedBy}</span>
+                              {sc.verifiedByRole ? ` (${sc.verifiedByRole})` : ''} • موجودی: {sc.availableQuantity} • قیمت: {Number(sc.confirmedPrice || 0).toLocaleString('fa-IR')} تومان
+                            </div>
                           </div>
-                          <div className="font-mono text-[var(--text-muted)] tabular-nums">
-                            موجودی: {sc.availableQuantity} • قیمت: {Number(sc.confirmedPrice || 0).toLocaleString('fa-IR')} تومان • {sc.verifiedBy}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
 
                 {/* Phase 4 & 6: Unified Dispatch & Tracking Code */}
                 <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
-                  <div className="flex items-center gap-2 font-black">
-                    <Truck className="w-4 h-4 text-[var(--accent-primary)]" />
-                    <span>ثبت ارسال کالا و کد رهگیری واقعی مرسوله (تغییر وضعیت به SHIPPED + اطلاع‌رسانی)</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-black">
+                      <Truck className="w-4 h-4 text-[var(--accent-primary)]" />
+                      <span>ثبت ارسال کالا و کد رهگیری واقعی مرسوله (تغییر وضعیت به SHIPPED + اطلاع‌رسانی)</span>
+                    </div>
+                    {(() => {
+                      const approval = orderDetails.order.fulfillmentApproval || orderDetails.order.fulfillment?.approvedBy || orderDetails.order.supplierVerification;
+                      if (!approval?.verifiedBy) {
+                        return (
+                          <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            در انتظار تایید مدیر یا استعلام تأمین‌کننده پیش از ارسال
+                          </span>
+                        );
+                      }
+                      const isMgr = approval.approvedByType === 'MANAGER' || approval.status === 'MANAGER_APPROVED' || approval.source === 'MANAGER';
+                      return (
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                          {isMgr ? 'مجوز ارسال با تایید مدیر: ' : 'تایید تامین‌کننده توسط: '}
+                          <span className="font-mono">{approval.verifiedBy}</span>
+                          {approval.verifiedByRole ? ` (${approval.verifiedByRole})` : ''}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
@@ -741,7 +942,7 @@ export const HybridOperationsView: React.FC = () => {
                   )}
                   <button
                     type="button"
-                    disabled={busyKey === 'dispatch'}
+                    disabled={busyKey === 'dispatch' || !canDo('orders.operations', 'EDIT')}
                     onClick={() =>
                       void runAction(
                         'dispatch',
@@ -757,7 +958,7 @@ export const HybridOperationsView: React.FC = () => {
                         'اطلاعات ارسال و کد رهگیری با موفقیت ذخیره و پیام اطلاع‌رسانی ایجاد شد.'
                       )
                     }
-                    className="w-full px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer"
+                    className="w-full px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
                   >
                     ثبت ارسال، ذخیره کد رهگیری واقعی و اطلاع‌رسانی به مشتری
                   </button>
@@ -811,7 +1012,7 @@ export const HybridOperationsView: React.FC = () => {
               </select>
               <button
                 type="button"
-                disabled={busyKey === 'custom-msg'}
+                disabled={busyKey === 'custom-msg' || !canDo('orders.notifications', 'EDIT')}
                 onClick={async () => {
                   const ok = await runAction(
                     'custom-msg',
@@ -827,7 +1028,7 @@ export const HybridOperationsView: React.FC = () => {
                   );
                   if (ok) setCustomMsgText('');
                 }}
-                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
               >
                 ثبت / ارسال پیام
               </button>
@@ -904,7 +1105,7 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
-                        disabled={busyKey === `retry_${n.id}`}
+                        disabled={busyKey === `retry_${n.id}` || !canDo('orders.notifications', 'EDIT')}
                         onClick={() =>
                           void runAction(
                             `retry_${n.id}`,
@@ -913,7 +1114,7 @@ export const HybridOperationsView: React.FC = () => {
                             'تلاش مجدد ارسال پیامک انجام شد.'
                           )
                         }
-                        className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:bg-[var(--bg-card-hover)] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:bg-[var(--bg-card-hover)] font-bold cursor-pointer disabled:opacity-50"
                       >
                         تلاش مجدد پیامک خودکار
                       </button>
@@ -938,7 +1139,7 @@ export const HybridOperationsView: React.FC = () => {
                       />
                       <button
                         type="button"
-                        disabled={busyKey === `man_${n.id}`}
+                        disabled={busyKey === `man_${n.id}` || !canDo('orders.notifications', 'EDIT')}
                         onClick={() =>
                           void runAction(
                             `man_${n.id}`,
@@ -950,7 +1151,7 @@ export const HybridOperationsView: React.FC = () => {
                             'ارسال دستی پیام با موفقیت تایید و ثبت شد.'
                           )
                         }
-                        className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
                       >
                         تایید ارسال دستی
                       </button>
@@ -967,7 +1168,12 @@ export const HybridOperationsView: React.FC = () => {
       {subTab === 'refunds' && (
         <div className="space-y-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
-            <div className="font-black">ثبت پرونده جدید عودت وجه (توسط مدیر)</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-black">ثبت پرونده جدید عودت وجه کامل (توسط مدیر)</span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                در فاز فروش اول، بازپرداخت فقط به صورت کامل (کل مبلغ سفارش) مجاز است.
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select
                 value={newRefundOrder}
@@ -983,13 +1189,14 @@ export const HybridOperationsView: React.FC = () => {
                     </option>
                   ))}
               </select>
-              <input
-                type="number"
-                value={newRefundAmount}
-                onChange={(e) => setNewRefundAmount(e.target.value)}
-                placeholder="مبلغ عودت (اختیاری = کل سفارش)"
-                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
-              />
+              <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono flex items-center text-[var(--text-muted)]">
+                {(() => {
+                  const sel = orders.find((o) => o.orderNumber === newRefundOrder);
+                  return sel
+                    ? `مبلغ کامل: ${Number(sel.totalAmount).toLocaleString('fa-IR')} تومان`
+                    : 'مبلغ: کل سفارش';
+                })()}
+              </div>
               <input
                 type="text"
                 value={newRefundReason}
@@ -999,26 +1206,26 @@ export const HybridOperationsView: React.FC = () => {
               />
               <button
                 type="button"
-                disabled={busyKey === 'new-refund'}
+                disabled={busyKey === 'new-refund' || !newRefundOrder || !canDo('orders.payments_refunds', 'EDIT')}
                 onClick={async () => {
+                  const sel = orders.find((o) => o.orderNumber === newRefundOrder);
                   const ok = await runAction(
                     'new-refund',
                     '/api/v1/admin/refund-requests',
                     {
                       orderId: newRefundOrder,
-                      ...(newRefundAmount ? { amount: Number(newRefundAmount) } : {}),
+                      ...(sel ? { amount: Number(sel.totalAmount) } : {}),
                       reason: newRefundReason,
                     },
-                    'درخواست بازپرداخت در سیستم ثبت شد.'
+                    'درخواست بازپرداخت کامل در سیستم ثبت شد.'
                   );
                   if (ok) {
-                    setNewRefundAmount('');
                     setNewRefundReason('');
                   }
                 }}
-                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
               >
-                ایجاد پرونده بازپرداخت
+                ایجاد پرونده بازپرداخت کامل
               </button>
             </div>
           </div>
@@ -1070,6 +1277,7 @@ export const HybridOperationsView: React.FC = () => {
                         />
                         <button
                           type="button"
+                          disabled={!canDo('orders.payments_refunds', 'APPROVE')}
                           onClick={() =>
                             void runAction(
                               `rf_app_${rf.id}`,
@@ -1078,12 +1286,13 @@ export const HybridOperationsView: React.FC = () => {
                               'درخواست بازپرداخت تایید شد و آماده اجراست.'
                             )
                           }
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-50"
                         >
                           تایید (APPROVE)
                         </button>
                         <button
                           type="button"
+                          disabled={!canDo('orders.payments_refunds', 'APPROVE')}
                           onClick={() =>
                             void runAction(
                               `rf_rej_${rf.id}`,
@@ -1092,7 +1301,7 @@ export const HybridOperationsView: React.FC = () => {
                               'درخواست بازپرداخت رد شد.'
                             )
                           }
-                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           <span>رد (REJECT)</span>
@@ -1118,6 +1327,7 @@ export const HybridOperationsView: React.FC = () => {
                         />
                         <button
                           type="button"
+                          disabled={!canDo('orders.payments_refunds', 'APPROVE')}
                           onClick={() =>
                             void runAction(
                               `rf_exec_${rf.id}`,
@@ -1130,7 +1340,7 @@ export const HybridOperationsView: React.FC = () => {
                               'بازپرداخت اجرا و دفتر کل مالی و موجودی به‌روزرسانی شد.'
                             )
                           }
-                          className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
                         >
                           اجرای عودت وجه (EXECUTE)
                         </button>
@@ -1148,6 +1358,7 @@ export const HybridOperationsView: React.FC = () => {
                         />
                         <button
                           type="button"
+                          disabled={!canDo('orders.payments_refunds', 'APPROVE')}
                           onClick={() =>
                             void runAction(
                               `rf_ver_${rf.id}`,
@@ -1156,7 +1367,7 @@ export const HybridOperationsView: React.FC = () => {
                               'پرونده عودت وجه به عنوان VERIFIED نهایی شد.'
                             )
                           }
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
                         >
                           تایید نهایی بانکی (VERIFY)
                         </button>
