@@ -16,8 +16,11 @@ Commerce OS implements **Zero-Plaintext at Rest** for sensitive fields (customer
   - `key_id`: Explicit key identifier (e.g., `k1`, `k2`) enabling zero-downtime key rotation.
 - **Key Validation (`parseAndValidateKey`)**:
   - Rejects null, empty, or short keys.
-  - Rejects known insecure/placeholder keys (`BANNED_PRODUCTION_KEYS` blacklist).
+  - Rejects known insecure/placeholder keys (`BANNED_PRODUCTION_KEYS` blacklist) and development legacy seeds in production.
   - Accepts 64-character hexadecimal keys or passphrases with >= 32 characters.
+- **Production Startup Fail-Closed Guard**:
+  - Never generates a volatile memory-only key in `NODE_ENV=production`.
+  - If an existing database file exists without `DB_ENCRYPTION_KEY` or a valid persisted `.master_vault.key` (or when `STRICT_PRODUCTION_ENV=true` without `DB_ENCRYPTION_KEY`), startup aborts immediately (`FATAL`) to prevent ciphertext lockout.
 
 ### Deterministic Blind Indexing
 To permit exact-match lookup on encrypted customer emails without decrypting the entire database table or exposing plaintext:

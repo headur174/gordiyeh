@@ -128,7 +128,7 @@ function initKeyStore(): KeyStore {
     }
   }
 
-  const persistKeyFile = (hexKey: string) => {
+  const persistKeyFile = (hexKey: string): boolean => {
     try {
       fs.writeFileSync(KEY_FILE, hexKey, { mode: 0o600 });
       try {
@@ -139,33 +139,42 @@ function initKeyStore(): KeyStore {
       } catch {
         // Ignore chown if unsupported
       }
+      return true;
     } catch {
-      // Read-only filesystem: keep key in memory
+      return false;
     }
   };
 
-  // 3. Enforce fail-closed key requirement in production & guard existing DBs from silent key regeneration
+  // 3. Enforce fail-closed key requirement in production & guard existing DBs from key loss/overwrite
   const resolvedDbPath = process.env.COMMERCE_DB_PATH
     ? path.resolve(process.env.COMMERCE_DB_PATH)
     : path.join(process.cwd(), "data", "commerce.db");
   const existingDbExists = fs.existsSync(resolvedDbPath);
+  const strictProdEnv = process.env.STRICT_PRODUCTION_ENV === "true";
+
+  if (isProduction && strictProdEnv && !envKey && keys.size === 0) {
+    throw new Error(
+      "[CryptoVault] FATAL: DB_ENCRYPTION_KEY (or DB_ENCRYPTION_KEYRING) is required in production when STRICT_PRODUCTION_ENV=true. Generate one with: openssl rand -hex 32"
+    );
+  }
 
   if (!envKey && keys.size === 0) {
     if (isProduction) {
       if (existingDbExists) {
-        console.warn(
-          "[CryptoVault] WARNING: DB_ENCRYPTION_KEY is not set and an existing database is present without a production vault key. Auto-generating a local 256-bit CSPRNG key so the service can boot; set DB_ENCRYPTION_KEY in production to decrypt records encrypted with an external key."
-        );
-      } else {
-        console.warn(
-          "[CryptoVault] DB_ENCRYPTION_KEY is not set in production. Auto-provisioning a local 256-bit CSPRNG master key (.master_vault.key). Set DB_ENCRYPTION_KEY explicitly for multi-instance persistence."
+        throw new Error(
+          `[CryptoVault] FATAL: Existing database found at '${resolvedDbPath}' without DB_ENCRYPTION_KEY or a valid persisted .master_vault.key in NODE_ENV=production. Refusing to generate a replacement key.`
         );
       }
       const generatedProdKey = crypto.randomBytes(32);
-      keys.set("k1", generatedProdKey);
-      if (!existingDbExists) {
-        persistKeyFile(generatedProdKey.toString("hex"));
+      if (!persistKeyFile(generatedProdKey.toString("hex"))) {
+        throw new Error(
+          `[CryptoVault] FATAL: DB_ENCRYPTION_KEY is not set and local key persistence failed at '${KEY_FILE}' in NODE_ENV=production. Refusing to run with an ephemeral memory-only key.`
+        );
       }
+      keys.set("k1", generatedProdKey);
+      console.warn(
+        `[CryptoVault] DB_ENCRYPTION_KEY is not set in production. Provisioned & persisted a 256-bit CSPRNG master key to '${KEY_FILE}'. Set DB_ENCRYPTION_KEY and STRICT_PRODUCTION_ENV=true before opening live B2C traffic.`
+      );
     } else {
       if (existingDbExists && process.env.NODE_ENV !== "test") {
         console.warn(

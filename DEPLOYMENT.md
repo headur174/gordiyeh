@@ -6,12 +6,15 @@
 
 ## ۱. پیش‌نیازهای سخت‌سازی‌شده (Production Checklist)
 
-سرور در حالت `NODE_ENV=production` به‌صورت **Fail-Closed** راه‌اندازی می‌شود؛ یعنی اگر کلیدهای امنیتی زیر تنظیم نشده باشند یا برابر مقادیر پیش‌فرض لو‌رفته باشند، سرور عمداً استارت نمی‌خورد:
+برای راه‌اندازی فروش واقعی B2C، باید کلیدهای امنیتی زیر در محیط سرور تنظیم شوند و متغیر `STRICT_PRODUCTION_ENV=true` فعال گردد. در این حالت (یا در صورت وجود هرگونه کلید ضعیف/لو‌رفته، یا وجود فایل دیتابیس قبلی بدون کلید هم‌خوان یا عدم امکان نوشتن `.master_vault.key` روی دیسک)، سرور به‌صورت **Fail-Closed** متوقف می‌شود و استارت نمی‌خورد:
 
+- `STRICT_PRODUCTION_ENV=true`: اجباری‌کردن حضور صریح همه‌ی کلیدهای زیر در محیط Production و غیرفعال‌سازی فرم ثبت رمز اولیه (`/admin/bootstrap-claim`)
 - `ADMIN_SECRET_KEY`: حداقل ۲۴ کاراکتر تصادفی (`openssl rand -hex 24`)
 - `ADMIN_PASSWORD`: حداقل ۱۲ کاراکتر (`openssl rand -base64 16`) — رمز ورود به پنل `/admin` و `/tasks` با نام کاربری `admin`
 - `DB_ENCRYPTION_KEY`: کلید ۶۴ کاراکتری هگز (`openssl rand -hex 32`) برای رمزنگاری AES-256-GCM اطلاعات حساس در SQLite
 - `PAYMENT_GATEWAY_SECRET`: کلید ۶۴ کاراکتری هگز (`openssl rand -hex 32`) برای امضای HMAC کال‌بک‌های درگاه پرداخت
+
+> **تذکر مهم درباره کلید رمزنگاری (`CryptoVault`)**: اگر فایل دیتابیس قبلی (`commerce.db`) از قبل روی دیسک وجود داشته باشد و `DB_ENCRYPTION_KEY` (یا فایل `.master_vault.key` معتبر غیراز بذر آزمایشی) در دسترس نباشد، سرور **هرگز** کلید تصادفی جایگزین نمی‌سازد و با خطای `FATAL` متوقف می‌شود تا داده‌های رمزنگاری‌شده قبلی از دست نروند. تنها در راه‌اندازی کاملاً خام (`!existingDbExists`) و بدون `STRICT_PRODUCTION_ENV=true`، یک کلید CSPRNG ۲۵۶بیتی ایجاد و در `.master_vault.key` روی دیسک ذخیره می‌شود؛ اگر دیسک قابل نوشتن نباشد، سرور متوقف می‌شود (هرگز در حافظه کلید موقت نگهداری نمی‌شود). همچنین در صورت تنظیم‌نشدن `PAYMENT_GATEWAY_SECRET` بدون `STRICT_PRODUCTION_ENV=true`، مسیر وب‌هوک `/api/v1/payment/callback` با کد `503` بسته می‌ماند.
 
 ---
 
@@ -32,6 +35,7 @@
 
 ```env
 NODE_ENV=production
+STRICT_PRODUCTION_ENV=true
 PORT=3000
 APP_URL=https://gordiyeh.ir
 SITE_URL=https://gordiyeh.ir

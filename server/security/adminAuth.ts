@@ -64,6 +64,7 @@ let draftPreviewToken = "";
 let initialised = false;
 
 const isProduction = () => process.env.NODE_ENV === "production";
+const isStrictProdEnv = () => process.env.STRICT_PRODUCTION_ENV === "true";
 
 interface ClaimedAdminRecord {
   salt: string;
@@ -125,6 +126,12 @@ function resolveAdminSecret(): string {
     return raw;
   }
 
+  if (isProduction() && isStrictProdEnv()) {
+    throw new Error(
+      "[Security] FATAL: ADMIN_SECRET_KEY is required in production when STRICT_PRODUCTION_ENV=true (minimum 24 characters)."
+    );
+  }
+
   if (process.env.NODE_ENV !== "test") {
     const keyFile = resolveSecretKeyFilePath();
     try {
@@ -182,6 +189,11 @@ function validateProductionPaymentSecret(): void {
     return;
   }
   if (isProduction()) {
+    if (isStrictProdEnv()) {
+      throw new Error(
+        "[Security] FATAL: PAYMENT_GATEWAY_SECRET is required in production when STRICT_PRODUCTION_ENV=true (minimum 24 characters)."
+      );
+    }
     console.warn("[Security] PAYMENT_GATEWAY_SECRET is not set. Signed webhook callbacks (/api/payment/callback) remain disabled (503) in production until configured.");
   }
 }
@@ -192,6 +204,11 @@ export function initAdminAuth(): void {
   adminSecret = resolveAdminSecret();
   adminPassword = resolveEnvAdminPassword();
   validateProductionPaymentSecret();
+  if (isProduction() && isStrictProdEnv() && !adminPassword) {
+    throw new Error(
+      "[Security] FATAL: ADMIN_PASSWORD is required in production when STRICT_PRODUCTION_ENV=true (minimum 12 characters)."
+    );
+  }
   if (!adminPassword && !getClaimedAdminRecord()) {
     console.warn("[Security] ADMIN_PASSWORD is not set and no admin password has been claimed yet. Visit /admin to claim the initial password or set ADMIN_PASSWORD in environment.");
   }
@@ -771,6 +788,10 @@ const FIRST_RUN_CLAIM_HTML = `<!doctype html>
 export function handleBootstrapClaim(req: Request, res: Response): void {
   ensureInit();
   res.setHeader("Cache-Control", "no-store");
+  if (isProduction() && isStrictProdEnv()) {
+    res.status(403).json({ error: "Bootstrap claim is disabled when STRICT_PRODUCTION_ENV=true; configure ADMIN_PASSWORD in environment." });
+    return;
+  }
   if (adminPassword) {
     res.status(409).json({ error: "ADMIN_PASSWORD is already configured." });
     return;
@@ -808,8 +829,8 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
   res.setHeader("Cache-Control", "no-store");
   if (isAdminRequest(req)) return next();
 
-  // First-run claim UI allowed when neither env ADMIN_PASSWORD nor a claimed DB hash exist yet (locks atomically on claim)
-  if (!adminPassword && !getClaimedAdminRecord()) {
+  // First-run claim UI allowed unless STRICT_PRODUCTION_ENV=true or a password/claimed hash already exists (locks atomically on claim)
+  if (!(isProduction() && isStrictProdEnv()) && !adminPassword && !getClaimedAdminRecord()) {
     res.status(200).type("text/html; charset=utf-8").send(FIRST_RUN_CLAIM_HTML);
     return;
   }
