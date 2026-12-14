@@ -1018,6 +1018,28 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </div>
             )}
 
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] text-[var(--text-secondary)] leading-[1.8]">
+              ثبت نهایی و پرداخت سفارش به معنای تایید{' '}
+              <a
+                href="/page/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--accent-primary)] font-bold underline"
+              >
+                شرایط استفاده و قوانین خرید
+              </a>{' '}
+              و اطلاع از{' '}
+              <a
+                href="/page/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--accent-primary)] font-bold underline"
+              >
+                سیاست حریم خصوصی گُردیه
+              </a>{' '}
+              است.
+            </div>
+
             <div className="flex justify-between pt-4 border-t border-[var(--border-color)]">
               <button
                 onClick={() => setStep('address')}

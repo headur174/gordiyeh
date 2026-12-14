@@ -39,6 +39,7 @@ import {
   Layout,
   Wallet,
   Mic,
+  Headphones,
 } from 'lucide-react';
 import {
   getInitialTheme,
@@ -246,6 +247,8 @@ export const Navigation: React.FC<NavigationProps> = ({
           'orders.payments_refunds',
           'orders.manager_approve'
         );
+      case 'support_center':
+        return hasAny('support.manage', 'support.configure', 'support.owner_approve');
       case 'approvals':
       case 'manual_tasks':
       case 'catalog':
@@ -427,6 +430,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       label: 'عملیات سفارش هیبریدی',
       icon: ShieldCheck,
       activeIds: ['hybrid_ops'],
+    },
+    {
+      id: 'support_center',
+      label: 'مرکز پشتیبانی و چت',
+      icon: Headphones,
+      activeIds: ['support_center'],
     },
     {
       id: 'approvals',

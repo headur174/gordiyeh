@@ -54,6 +54,7 @@ const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPa
 const FinancesAndGovernanceView = React.lazy(() => import('./components/FinancesAndGovernanceView').then(m => ({ default: m.FinancesAndGovernanceView })));
 const PodcastMediaHubView = React.lazy(() => import('./components/admin/PodcastMediaHubView').then(m => ({ default: m.PodcastMediaHubView })));
 const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
+const SupportCenterView = React.lazy(() => import('./components/admin/SupportCenterView').then(m => ({ default: m.SupportCenterView })));
 
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
@@ -142,6 +143,8 @@ export default function App() {
             'orders.payments_refunds',
             'orders.manager_approve'
           );
+        case 'support_center':
+          return hasAny('support.manage', 'support.configure', 'support.owner_approve');
         case 'approvals':
         case 'manual_tasks':
         case 'catalog':
@@ -187,6 +190,7 @@ export default function App() {
     if (!adminMe || adminMe.isSuperAdmin) return;
     if (activeTab === 'briefing' && !canAccessAdminTab('briefing')) {
       const candidateTabs = [
+        'support_center',
         'hybrid_ops',
         'cms_posts',
         'cms_pages',
@@ -1081,6 +1085,10 @@ export default function App() {
 
               {activeTab === 'hybrid_ops' && (
                 <HybridOperationsView />
+              )}
+
+              {activeTab === 'support_center' && (
+                <SupportCenterView />
               )}
 
               {activeTab === 'manual_tasks' && (

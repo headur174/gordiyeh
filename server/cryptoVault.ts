@@ -98,9 +98,16 @@ function initKeyStore(): KeyStore {
   }
 
   const isProduction = process.env.NODE_ENV === "production";
+  const isTestEnv = process.env.NODE_ENV === "test";
+  const strictProdEnv = process.env.STRICT_PRODUCTION_ENV === "true";
 
-  // 2. Ensure directory exists and load persisted random vault key if present
-  if (!fs.existsSync(KEY_DIR)) {
+  const resolvedDbPath = process.env.COMMERCE_DB_PATH
+    ? path.resolve(process.env.COMMERCE_DB_PATH)
+    : path.join(process.cwd(), "data", "commerce.db");
+  const existingDbExists = fs.existsSync(resolvedDbPath);
+
+  // 2. Ensure directory exists and load persisted vault key if present
+  if (!isTestEnv && !fs.existsSync(KEY_DIR)) {
     try {
       fs.mkdirSync(KEY_DIR, { recursive: true });
     } catch {
@@ -109,15 +116,27 @@ function initKeyStore(): KeyStore {
   }
 
   let fileKey: Buffer | null = null;
-  if (fs.existsSync(KEY_FILE)) {
+  let loadedLegacyFileKey = false;
+  if (!isTestEnv && fs.existsSync(KEY_FILE)) {
     try {
       const raw = fs.readFileSync(KEY_FILE, "utf-8").trim();
       if (raw.length === 64 && /^[0-9a-fA-F]{64}$/.test(raw) && !BANNED_PRODUCTION_KEYS.has(raw.toLowerCase())) {
         const candidate = Buffer.from(raw, "hex");
         const legacyFallback = crypto.scryptSync(DEFAULT_LEGACY_SEED, "commerce_os_master_salt_2026", 32);
-        // Never treat static legacy dev seed as valid in production
-        if (!isProduction || !crypto.timingSafeEqual(candidate, legacyFallback)) {
+        const matchesLegacySeed = crypto.timingSafeEqual(candidate, legacyFallback);
+
+        // In strict production, NEVER accept the static legacy dev seed.
+        // In non-strict production (e.g. Cloud Run preview rollout from a dev snapshot),
+        // allow the persisted legacy key ONLY if an existing DB is already encrypted with it;
+        // if no DB exists yet, ignore it so a fresh 256-bit CSPRNG key is provisioned below.
+        const allowCandidate =
+          !matchesLegacySeed ||
+          (!isProduction && existingDbExists) ||
+          (isProduction && !strictProdEnv && existingDbExists);
+
+        if (allowCandidate) {
           fileKey = candidate;
+          loadedLegacyFileKey = matchesLegacySeed;
           if (!keys.has("k1")) {
             keys.set("k1", fileKey);
           }
@@ -130,6 +149,9 @@ function initKeyStore(): KeyStore {
 
   const persistKeyFile = (hexKey: string): boolean => {
     try {
+      if (!fs.existsSync(KEY_DIR)) {
+        fs.mkdirSync(KEY_DIR, { recursive: true });
+      }
       fs.writeFileSync(KEY_FILE, hexKey, { mode: 0o600 });
       try {
         const rootStat = fs.statSync(process.cwd());
@@ -145,13 +167,13 @@ function initKeyStore(): KeyStore {
     }
   };
 
-  // 3. Enforce fail-closed key requirement in production & guard existing DBs from key loss/overwrite
-  const resolvedDbPath = process.env.COMMERCE_DB_PATH
-    ? path.resolve(process.env.COMMERCE_DB_PATH)
-    : path.join(process.cwd(), "data", "commerce.db");
-  const existingDbExists = fs.existsSync(resolvedDbPath);
-  const strictProdEnv = process.env.STRICT_PRODUCTION_ENV === "true";
+  if (loadedLegacyFileKey && isProduction) {
+    console.warn(
+      `[CryptoVault] WARNING: Existing database at '${resolvedDbPath}' is using a legacy development key from '${KEY_FILE}'. Set DB_ENCRYPTION_KEY and STRICT_PRODUCTION_ENV=true before opening live B2C traffic.`
+    );
+  }
 
+  // 3. Enforce fail-closed key requirement in production & guard existing DBs from key loss/overwrite
   if (isProduction && strictProdEnv && !envKey && keys.size === 0) {
     throw new Error(
       "[CryptoVault] FATAL: DB_ENCRYPTION_KEY (or DB_ENCRYPTION_KEYRING) is required in production when STRICT_PRODUCTION_ENV=true. Generate one with: openssl rand -hex 32"
@@ -175,20 +197,26 @@ function initKeyStore(): KeyStore {
       console.warn(
         `[CryptoVault] DB_ENCRYPTION_KEY is not set in production. Provisioned & persisted a 256-bit CSPRNG master key to '${KEY_FILE}'. Set DB_ENCRYPTION_KEY and STRICT_PRODUCTION_ENV=true before opening live B2C traffic.`
       );
+    } else if (!isTestEnv && !existingDbExists) {
+      // Fresh non-test development workspace: provision a real 256-bit CSPRNG key so later production boots remain compatible
+      const generatedDevKey = crypto.randomBytes(32);
+      if (persistKeyFile(generatedDevKey.toString("hex"))) {
+        keys.set("k1", generatedDevKey);
+      } else {
+        const fallbackKey = crypto.scryptSync(DEFAULT_LEGACY_SEED, "commerce_os_master_salt_2026", 32);
+        keys.set("k1", fallbackKey);
+      }
     } else {
-      if (existingDbExists && process.env.NODE_ENV !== "test") {
+      if (existingDbExists && !isTestEnv) {
         console.warn(
           "[CryptoVault] Existing database detected without DB_ENCRYPTION_KEY; refusing to auto-generate a random replacement key."
         );
       }
-      // Preserve development/test key behavior for local dev DB compatibility only
+      // Preserve development/test key behavior for legacy dev DBs & isolated unit tests
       const fallbackKey = crypto.scryptSync(DEFAULT_LEGACY_SEED, "commerce_os_master_salt_2026", 32);
       keys.set("k_fallback", fallbackKey);
       if (!keys.has("k1")) {
         keys.set("k1", fallbackKey);
-      }
-      if (!fileKey && !existingDbExists) {
-        persistKeyFile(fallbackKey.toString("hex"));
       }
     }
   }

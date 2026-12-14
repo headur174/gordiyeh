@@ -46,7 +46,7 @@ export interface SeoArticle {
 }
 
 export interface SeoStaticPage {
-  slug: 'about-us' | 'faq' | 'contact' | 'privacy' | 'licenses';
+  slug: 'about-us' | 'faq' | 'contact' | 'privacy' | 'terms' | 'cookies' | 'licenses';
   title: string;
   description: string;
   h1: string;
@@ -323,11 +323,25 @@ export const SEO_STATIC_PAGES: SeoStaticPage[] = [
     updatedAt: '2026-12-04T12:00:00Z',
   },
   {
+    slug: 'terms',
+    title: 'شرایط استفاده و قوانین خرید | گُردیه',
+    description: 'شرایط ثبت‌نام، ثبت سفارش، پرداخت، قیمت‌گذاری، ارسال، رسیدگی به کالای معیوب یا مغایر و حقوق قانونی مصرف‌کننده در فروشگاه گُردیه.',
+    h1: 'شرایط استفاده و قوانین خرید',
+    updatedAt: '2026-12-14T12:00:00Z',
+  },
+  {
     slug: 'privacy',
     title: 'حریم خصوصی و امنیت اطلاعات کاربران | گُردیه',
-    description: 'فقط اطلاعات لازم برای ارسال رو نگه می‌داریم، ردیاب تبلیغاتی نداریم و اطلاعات تماس و نشانی شما رو به کسی نمی‌دیم.',
+    description: 'دسته‌بندی داده‌های دریافتی، تفکیک پردازش ضروری و اختیاری، ارائه‌دهندگان خدمات و نحوه درخواست حذف سوابق از طریق تیکت پشتیبانی.',
     h1: 'حریم خصوصی و امنیت اطلاعات',
-    updatedAt: '2026-11-13T12:00:00Z',
+    updatedAt: '2026-12-14T12:00:00Z',
+  },
+  {
+    slug: 'cookies',
+    title: 'سیاست کوکی‌ها و حافظه مرورگر | گُردیه',
+    description: 'شفافیت کامل درباره کوکی‌های ضروری و اختیاری، نحوه عدم بارگذاری ردیاب‌ها پیش از رضایت و امکان تغییر تنظیمات در هر زمان.',
+    h1: 'سیاست کوکی‌ها و فناوری‌های ذخیره‌سازی',
+    updatedAt: '2026-12-14T12:00:00Z',
   },
   {
     slug: 'licenses',
@@ -385,8 +399,9 @@ export function resolve301Redirect(urlPath: string): string | null {
     '/travel': '/category/travel-camping',
     '/health': '/category/beauty-health',
     '/about': '/page/about-us',
-    '/terms': '/page/faq',
-    '/page/terms': '/page/faq',
+    '/terms': '/page/terms',
+    '/privacy': '/page/privacy',
+    '/cookies': '/page/cookies',
     '/pro-beam': '/product/portable-smart-projector',
     '/g-lamp': '/product/g-lamp-smart-speaker',
     '/auto-shaker': '/product/mini-shaker-blender',

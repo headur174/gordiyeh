@@ -6,6 +6,8 @@ import { ProductFilterSidebar, FilterState } from './storefront/ProductFilterSid
 import { ProductSortBar, SortOption } from './storefront/ProductSortBar';
 import { ProductCard } from './storefront/ProductCard';
 import { LiveSupportWidget } from './storefront/LiveSupportWidget';
+import { CookieConsentBanner } from './storefront/CookieConsentBanner';
+import { openCookieConsentModal } from '../utils/cookieConsent';
 import { PieceErrorBoundary } from '../core/shell/PieceErrorBoundary';
 import { HOMEPAGE_MEDIA } from '../assets/homepageMedia';
 import { GordiyehLoader } from './GordiyehLoader';
@@ -499,10 +501,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   };
 
   const openStaticPage = (slug: string) => {
-    const normalized = slug === 'terms' ? 'faq' : slug;
     setSelectedProduct(null);
-    setActiveStaticPageSlug(normalized);
-    const target = `/page/${normalized}`;
+    setActiveStaticPageSlug(slug);
+    const target = `/page/${slug}`;
     if (window.location.pathname !== target) {
       window.history.pushState(null, '', target);
     }
@@ -540,12 +541,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       try {
         const path = decodeURIComponent(window.location.pathname);
 
-        // Static page route: /page/:slug (merge /page/terms -> /page/faq)
+        // Static page route: /page/:slug
         const pageMatch = path.match(/^\/page\/([a-zA-Z0-9_-]+)/);
         if (pageMatch) {
-          const rawSlug = pageMatch[1].toLowerCase();
-          const slug = rawSlug === 'terms' ? 'faq' : rawSlug;
+          const slug = pageMatch[1].toLowerCase();
           setActiveStaticPageSlug(slug);
+          setSelectedProduct(null);
+          return;
+        } else if (path === '/terms' || path === '/privacy' || path === '/cookies') {
+          setActiveStaticPageSlug(path.slice(1));
           setSelectedProduct(null);
           return;
         } else {
@@ -2507,6 +2511,19 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </li>
                 <li>
                   <a
+                    href="/page/terms"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openStaticPage('terms');
+                    }}
+                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>شرایط استفاده و قوانین خرید</span>
+                  </a>
+                </li>
+                <li>
+                  <a
                     href="/page/faq"
                     onClick={(e) => {
                       e.preventDefault();
@@ -2515,7 +2532,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
                   >
                     <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>قوانین خرید و سوالات متداول</span>
+                    <span>پرسش‌های متداول</span>
                   </a>
                 </li>
                 <li>
@@ -2530,6 +2547,29 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                     <span>حریم خصوصی و امنیت اطلاعات</span>
                   </a>
+                </li>
+                <li>
+                  <a
+                    href="/page/cookies"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openStaticPage('cookies');
+                    }}
+                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>سیاست کوکی‌ها</span>
+                  </a>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => openCookieConsentModal()}
+                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>تنظیمات کوکی‌ها</span>
+                  </button>
                 </li>
                 <li>
                   <a
@@ -2941,6 +2981,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           setDashboardInitialTab('chats');
           navigatePage('USER_DASHBOARD');
         }}
+      />
+
+      <CookieConsentBanner
+        onOpenPolicyPage={(slug) => openStaticPage(slug)}
       />
     </div>
   );

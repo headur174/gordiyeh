@@ -2,6 +2,7 @@ import express from "express";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import multer from "multer";
 import { commerceRepo } from "../core/repository";
 import { eventBus } from "../core/eventBus";
 import { getArchitectureCharterStatus } from "../core/charter";
@@ -9,6 +10,14 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
 import { hybridRouter } from "./hybridRouter";
+import {
+  MAX_SUPPORT_IMAGE_BYTES,
+  REPORT_CATEGORIES,
+  getSupportAiCapabilityStatus,
+  processSupportChatMessage,
+  readAuthorizedAttachmentBuffer,
+  validateAndStoreSupportImage,
+} from "../services/supportAiService";
 import {
   applyPronunciationDictionary,
   assertBudgetAndModuleAllowed,
@@ -41,6 +50,7 @@ import {
   validateSafePreferredName,
 } from "../../src/utils/iranianValidators";
 import {
+  actorHasPermission,
   clearAdminSession,
   getRequestAuthActor,
   handleStaffLoginAttempt,
@@ -3876,6 +3886,38 @@ v1Router.post("/support/sessions/:id/messages", (req, res) => {
   }
 });
 
+v1Router.get("/support/sessions/:id", (req, res) => {
+  try {
+    const sessionId = String(req.params.id || "").trim();
+    const session = CommerceDB.getSupportSessionById(sessionId);
+    if (!session) {
+      return res.status(404).json({ error: "گفتگوی پشتیبانی پیدا نشد." });
+    }
+    if (isAdminRequest(req)) {
+      return res.json({ success: true, session });
+    }
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.query.phone,
+      req.query.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const existingOwner = String(session.ownerKey || session.phone || session.visitorId || "").trim();
+    const matchesOwner =
+      existingOwner === resolved.ownerKey ||
+      (Boolean(resolved.visitorId) && existingOwner === resolved.visitorId) ||
+      (Boolean(resolved.phone) && session.phone === resolved.phone);
+    if (!matchesOwner) {
+      return res.status(403).json({ error: "دسترسی به این گفتگو مجاز نیست." });
+    }
+    return res.json({ success: true, session });
+  } catch {
+    return res.status(500).json({ error: "خطا در بازیابی گفتگوی پشتیبانی" });
+  }
+});
+
 v1Router.delete("/support/sessions", (req, res) => {
   try {
     const resolved = resolveSupportOwnerFromInput(
@@ -3896,447 +3938,1105 @@ v1Router.delete("/support/sessions", (req, res) => {
   }
 });
 
-function stripMarkdownSymbols(text: string): string {
-  return String(text || "")
-    .replace(/\*\*(.*?)\*\*/g, "$1")
-    .replace(/__(.*?)__/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/`{1,3}/g, "")
-    .trim();
-}
+const supportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_SUPPORT_IMAGE_BYTES },
+});
 
-function getProductAiSourceLabel(product: any): string {
-  const src = product?.aiSource;
-  if (src?.sourceTitle && String(src.sourceTitle).trim()) {
-    return String(src.sourceTitle).trim();
+v1Router.get("/support/availability", (_req, res) => {
+  try {
+    const liveAvailability = CommerceDB.getLiveSupportAvailability();
+    const capabilities = getSupportAiCapabilityStatus();
+    return res.json({
+      success: true,
+      liveAvailability,
+      aiCapabilities: capabilities,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در بررسی وضعیت دسترسی پشتیبانی" });
   }
-  switch (src?.sourceMode) {
-    case "CUSTOM_TEXT":
-      return "منبع متنی و دیتاشیت اختصاصی محصول";
-    case "PRODUCT_CARD_AND_URL":
-      return "کارت مستند محصول + لینک مرجع اختصاصی";
-    case "WEB_REVIEWS_AND_CARD":
-      return "کارت محصول + تحلیل نقدهای معتبر وب";
-    case "PRODUCT_CARD":
-    default:
-      return "کارت مستند و جدول مشخصات رسمی محصول";
+});
+
+v1Router.get("/support/config/public", (_req, res) => {
+  try {
+    const cfg = CommerceDB.getSupportAiConfig();
+    const capabilities = getSupportAiCapabilityStatus();
+    const liveAvailability = CommerceDB.getLiveSupportAvailability();
+    return res.json({
+      success: true,
+      config: {
+        aiEnabled: cfg.aiEnabled,
+        journeys: cfg.journeys,
+        escalationOffersEnabled: (cfg as any).escalationOffersEnabled ?? cfg.escalationEnabled ?? true,
+        supportedCategories: cfg.supportedCategories,
+        learningDisclosureFa: (cfg as any).learningDisclosureFa || cfg.learningDisclosureText,
+      },
+      aiCapabilities: capabilities,
+      liveAvailability,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در دریافت تنظیمات پشتیبانی" });
   }
-}
+});
 
-function buildFocusedProductAiGrounding(product: any) {
-  const activeOffer =
-    product.supplierOffers?.find((o: any) => o.id === product.selectedOfferId) ||
-    product.supplierOffers?.[0];
-  const stockCount = Number(activeOffer?.stock ?? 0);
-  const aiSource = product.aiSource || {};
-  const sourceMode = aiSource.sourceMode || "PRODUCT_CARD";
-  const strictMode = aiSource.strictMode !== false;
-
-  const kvKey = `gordiyeh_product_media_v1_${product.id}`;
-  const cachedMedia = CommerceDB.getKvJson(kvKey, null) as ProductMediaCachePayload | null;
-
-  const specsFormatted = Array.isArray(product.specs)
-    ? product.specs.map((g: any) => ({
-        group: g.group,
-        items: Array.isArray(g.items)
-          ? g.items.map((it: any) => `${it.title || it.key}: ${it.value}`)
-          : [],
-      }))
-    : [];
-
-  const reviewInsights =
-    cachedMedia && (sourceMode === "WEB_REVIEWS_AND_CARD" || sourceMode === "PRODUCT_CARD" || sourceMode === "PRODUCT_CARD_AND_URL")
-      ? {
-          overallVerdict: cachedMedia.overallVerdict || "",
-          verifiedSiteReviews: (cachedMedia.externalReviews || []).slice(0, 5).map((rev) => ({
-            sourceName: rev.sourceName,
-            rating: rev.rating,
-            summary: rev.summary,
-            buyerPros: rev.pros || [],
-            buyerCons: rev.cons || [],
-          })),
-          groundingUrls: (cachedMedia.groundingSources || []).slice(0, 5),
-        }
-      : null;
-
-  return {
-    id: product.id,
-    sku: product.sku,
-    title: product.title,
-    titleEn: product.titleEn || "",
-    brand: product.brandFa || product.brand || "گُردیه",
-    category: product.category,
-    retailPriceToman: product.retailPrice,
-    originalPriceToman: product.originalPrice || product.retailPrice,
-    inStock: stockCount > 0,
-    stockCount,
-    colors: Array.isArray(product.colors)
-      ? product.colors.map((c: any) => `${c.name}${c.inStock === false ? " (ناموجود)" : ""}`)
-      : [],
-    selectedSourceConfig: {
-      sourceMode,
-      sourceLabel: getProductAiSourceLabel(product),
-      sourceUrl: aiSource.sourceUrl || "",
-      strictMode,
-      customDocumentText:
-        typeof aiSource.sourceDocumentText === "string"
-          ? aiSource.sourceDocumentText.trim().slice(0, 4500)
-          : "",
-    },
-    verifiedProductCard: {
-      description: product.description || "",
-      keyFeatures: product.keyFeatures || [],
-      technicalSpecs: specsFormatted,
-      suitableFor: product.suitableFor || "",
-      notSuitableFor: product.notSuitableFor || "",
-      usageContexts: product.usageContexts || [],
-      warranty: product.warranty || "",
-      testAndExchangeBox: product.testExchangeBox || null,
-      expertReview: product.expertReview || null,
-    },
-    verifiedWebReviews: reviewInsights,
-  };
-}
-
-function resolveFocusedProductFromRequest(
-  focusedProductId: unknown,
-  normalizedText: string,
-  publishedProducts: any[]
-): any | null {
-  if (typeof focusedProductId === "string" && focusedProductId.trim()) {
-    const cleanId = focusedProductId.trim();
-    const direct = publishedProducts.find((p) => p.id === cleanId || p.sku === cleanId || p.slug === cleanId);
-    if (direct) return direct;
-  }
-
-  const lower = normalizedText.toLowerCase();
-  for (const p of publishedProducts) {
-    if (p.sku && lower.includes(String(p.sku).toLowerCase())) {
-      return p;
+v1Router.post("/support/attachments", (req, res) => {
+  supportUpload.single("image")(req, res, async (uploadErr: any) => {
+    try {
+      if (uploadErr) {
+        const msg =
+          uploadErr?.code === "LIMIT_FILE_SIZE"
+            ? "حجم تصویر نباید بیشتر از ۵ مگابایت باشد."
+            : "خطا در دریافت فایل تصویر.";
+        return res.status(400).json({ error: msg });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: "فایل تصویر ارسال نشده است." });
+      }
+      const resolved = resolveSupportOwnerFromInput(
+        req,
+        req.body?.phone,
+        req.body?.visitorId || req.headers["x-chat-user-id"]
+      );
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+      const stored = await validateAndStoreSupportImage({
+        buffer: req.file.buffer,
+        originalName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        ownerKey: resolved.ownerKey,
+        sessionId: typeof req.body?.sessionId === "string" ? req.body.sessionId.trim().slice(0, 100) : undefined,
+        ticketId: typeof req.body?.ticketId === "string" ? req.body.ticketId.trim().slice(0, 100) : undefined,
+      });
+      if (!("attachment" in stored)) {
+        return res.status(stored.status).json({ error: stored.error });
+      }
+      return res.status(201).json({ success: true, attachment: stored.attachment });
+    } catch {
+      return res.status(500).json({ error: "خطا در پردازش یا ذخیره تصویر" });
     }
-    if (p.titleEn && p.titleEn.length > 4 && lower.includes(String(p.titleEn).toLowerCase())) {
-      return p;
-    }
-  }
+  });
+});
 
-  let bestProduct: any = null;
-  let bestScore = 0;
-  for (const p of publishedProducts) {
-    const tokens = String(p.title || "")
-      .toLowerCase()
-      .split(/[\s،,.-]+/)
-      .filter((t) => t.length >= 3 && !["مدل", "طرح", "فروشگاه", "گُردیه", "خرید"].includes(t));
-    let score = 0;
-    for (const tok of tokens) {
-      if (lower.includes(tok)) score += 1;
+v1Router.get("/support/attachments/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const admin = isAdminRequest(req);
+    let ownerKey = "";
+    if (!admin) {
+      const resolved = resolveSupportOwnerFromInput(
+        req,
+        req.query.phone,
+        req.query.visitorId || req.headers["x-chat-user-id"]
+      );
+      if (!resolved.ok) {
+        return res.status(401).json({ error: "دسترسی غیرمجاز به فایل پیوست." });
+      }
+      ownerKey = resolved.ownerKey;
     }
-    if (score >= 2 && score > bestScore) {
-      bestScore = score;
-      bestProduct = p;
+    const loaded = await readAuthorizedAttachmentBuffer(id, ownerKey, admin);
+    if (!loaded) {
+      return res.status(403).json({ error: "پیوست مورد نظر یافت نشد یا مجوز دسترسی ندارید." });
     }
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", loaded.attachment.mimeType);
+    return res.send(loaded.buffer);
+  } catch {
+    return res.status(500).json({ error: "خطا در خواندن فایل پیوست" });
   }
-  return bestProduct;
-}
+});
 
 v1Router.post("/support/chat", async (req, res) => {
   try {
-    const {
-      message,
-      phone: rawPhone = "",
-      visitorId: rawVisitorId = "",
-      sessionId: rawSessionId = "",
-      preferredName = "",
-      chatHistory = [],
-      activeIntent = null,
-      activeOrderId = "",
-      focusedProductId = "",
-    } = req.body || {};
+    const result = await processSupportChatMessage(req, req.body);
+    return res.status(result.httpStatus).json(result.payload);
+  } catch (err: any) {
+    console.error("Support Chat error:", err?.message || err);
+    return res.status(502).json({
+      error: "ارتباط با سرویس پشتیبانی موقتاً با اختلال مواجه شد. لطفاً مجدداً تلاش کنید یا از «ارتباط با گوردیه» استفاده نمایید.",
+      code: "SUPPORT_CHAT_ERROR",
+    });
+  }
+});
 
-    if (!message || typeof message !== "string" || !message.trim()) {
-      return res.status(400).json({ error: "متن پیام نمی‌تواند خالی باشد." });
+v1Router.post("/support/reports", (req, res) => {
+  try {
+    const body = req.body || {};
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      body.phone,
+      body.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim().slice(0, 100) : "";
+    const messageId = typeof body.messageId === "string" ? body.messageId.trim().slice(0, 100) : undefined;
+    const category = String(body.category || "").trim().toUpperCase();
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 1500) : "";
+
+    if (!sessionId) {
+      return res.status(400).json({ error: "شناسه گفتگو برای ثبت گزارش الزامی است." });
+    }
+    if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
+      return res.status(400).json({ error: "دسته‌بندی گزارش انتخاب‌شده معتبر نیست." });
+    }
+    if (note && containsProfanityOrAbuse(note)) {
+      return res.status(400).json({ error: "توضیحات گزارش حاوی عبارات غیرمجاز است." });
     }
 
-    const normalizedText = message.trim();
-    const validVisitorId = normalizeSupportVisitorId(rawVisitorId || req.headers["x-chat-user-id"]);
-    const normalizedPhone = normalizeSupportPhone(rawPhone);
-    const chatUserId =
-      validVisitorId ||
-      (normalizedPhone
-        ? `usr_${CryptoVault.blindIndex(normalizedPhone).slice(0, 24)}`
-        : `usr_${CryptoVault.blindIndex(`${req.ip || "anon"}_${Date.now()}_${Math.random()}`).slice(0, 24)}`);
-    const scopedSessionId = typeof rawSessionId === "string" ? rawSessionId.trim().slice(0, 100) : "";
-
-    if (containsProfanityOrAbuse(normalizedText)) {
-      return res.json({
-        success: true,
-        moderated: true,
-        chatUserId,
-        sessionId: scopedSessionId || null,
-        reply: "لطفاً در گفتگو از الفاظ محترمانه و مناسب استفاده کنید تا بتونم با کمال میل راهنماییتون کنم.",
-        source: "moderation-guard",
-        dbOrderFact: false,
-        dbProductFact: false,
-        recommendedProducts: [],
-        operatorRequested: false,
-      });
-    }
-
-    const savedAccount =
-      normalizedPhone && (isAdminRequest(req) || checkPhoneAccess(req, normalizedPhone).allowed)
-        ? CommerceDB.getCustomerAccountByPhone(normalizedPhone)
-        : null;
-    const rawCandidateName = String(preferredName || savedAccount?.preferredName || "").trim();
-    const safeNameCheck = rawCandidateName ? validateSafePreferredName(rawCandidateName) : null;
-    const customerPreferredName = safeNameCheck?.ok ? safeNameCheck.cleaned : "";
-
-    // 1. Live SQLite Order Lookup (enforce phone authorization before phone-based lookups)
-    let foundOrder: any = null;
-    const orderMatch =
-      normalizedText.match(/ORD-?\d+/i) ||
-      normalizedText.match(/SHP-?\d+/i) ||
-      normalizedText.match(/09\d{9}/) ||
-      normalizedText.match(/\b\d{5,8}\b/);
-    const queryKey = orderMatch ? orderMatch[0].toUpperCase() : activeOrderId || normalizedPhone || "";
-
-    if (queryKey) {
-      const phoneInQuery = normalizeSupportPhone(queryKey);
-      if (phoneInQuery) {
-        const phoneAccess = checkPhoneAccess(req, phoneInQuery);
-        if (isAdminRequest(req) || phoneAccess.allowed) {
-          foundOrder = await commerceRepo.orders.lookupOrder(queryKey);
-        }
-      } else {
-        foundOrder = await commerceRepo.orders.lookupOrder(queryKey);
+    const session = CommerceDB.getSupportSessionById(sessionId);
+    if (session) {
+      const existingOwner = String(session.ownerKey || session.phone || session.visitorId || "").trim();
+      if (existingOwner && existingOwner !== resolved.ownerKey) {
+        return res.status(403).json({ error: "شما مجاز به گزارش این گفتگو نیستید." });
       }
     }
 
-    // 2. Live SQLite Catalog & Per-Product Dedicated AI Source Grounding
-    const allProducts = await commerceRepo.products.getProducts();
-    const publishedProducts = allProducts.filter((p) => p.status !== "KILL_LIST");
-    const focusedProduct = resolveFocusedProductFromRequest(
-      focusedProductId,
-      normalizedText,
-      publishedProducts
-    );
-    const focusedGroundingPacket = focusedProduct
-      ? buildFocusedProductAiGrounding(focusedProduct)
-      : null;
+    const contextMessages = Array.isArray(session?.messages)
+      ? session.messages.slice(-4).map((m: any) => ({
+          id: m.id,
+          sender: m.sender,
+          text: String(m.text || "").slice(0, 400),
+          createdAt: m.createdAt,
+        }))
+      : Array.isArray(body.contextMessages)
+      ? body.contextMessages.slice(-4).map((m: any) => ({
+          id: m?.id,
+          sender: m?.sender,
+          text: String(m?.text || "").slice(0, 400),
+        }))
+      : [];
 
-    const catalogContext = publishedProducts.map((p) => {
-      const activeOffer = p.supplierOffers?.find((o: any) => o.id === p.selectedOfferId) || p.supplierOffers?.[0];
-      const stock = Number(activeOffer?.stock ?? 0);
-      return {
-        id: p.id,
-        sku: p.sku,
-        title: p.title,
-        category: p.category,
-        priceToman: p.retailPrice,
-        originalPriceToman: p.originalPrice || p.retailPrice,
-        inStock: stock > 0,
-        stockCount: stock,
-        aiSourceLabel: getProductAiSourceLabel(p),
-        hasCustomSourceText: Boolean(p.aiSource?.sourceDocumentText),
-        keyFeatures: (p.keyFeatures || []).slice(0, 6),
-        suitableFor: p.suitableFor || "",
-        whoItIsNotFor: p.notSuitableFor || (p as any).whoItIsNotFor || (p as any).honestLimitations || "",
-        testWindow: p.testExchangeBox?.testWindow || p.warranty || "درج‌شده در صفحه محصول",
-      };
+    const idempotencyKey =
+      typeof body.idempotencyKey === "string" && body.idempotencyKey.trim()
+        ? body.idempotencyKey.trim().slice(0, 100)
+        : `rpt_${CryptoVault.blindIndex(`${resolved.ownerKey}:${sessionId}:${messageId || "conv"}:${category}:${note.slice(0, 40)}`).slice(0, 24)}`;
+
+    const severity =
+      category === "OFFENSIVE_OR_INAPPROPRIATE"
+        ? "HIGH"
+        : category === "WRONG_PRODUCT_OR_ORDER_INFO" || category === "TECHNICAL_ERROR"
+        ? "MEDIUM"
+        : "LOW";
+
+    const result = CommerceDB.createSupportReport({
+      idempotencyKey,
+      sessionId,
+      messageId,
+      ownerKey: resolved.ownerKey,
+      category,
+      severity,
+      note,
+      contextSnippet: {
+        sessionTitle: session?.title || "گفتگوی پشتیبانی",
+        focusedProductId: session?.focusedProductId || null,
+        messages: contextMessages,
+      },
     });
 
-    // 3. Require real Gemini API key & invoke gemini-4-hydrogen naturally (NO hardcoded scripted answers)
-    const client = getGenAI();
-    const isOrderOwner = foundOrder
-      ? isAdminRequest(req) || Boolean(foundOrder.phone && isVerifiedCustomerAuthorized(req, foundOrder.phone))
-      : false;
-    const safeOrderForChatPre = foundOrder ? sanitizeOrderForPublic(foundOrder, isOrderOwner) : undefined;
+    return res.status(result.created ? 201 : 200).json({
+      success: true,
+      created: result.created,
+      report: {
+        id: result.report.id,
+        category: result.report.category,
+        status: result.report.status,
+        createdAt: result.report.createdAt,
+      },
+      message: result.created
+        ? `گزارش شما با کد ${result.report.id} ثبت شد تا تیم فنی و پشتیبانی آن را بررسی کند.`
+        : `این گزارش پیش‌تر با کد ${result.report.id} ثبت شده است.`,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت گزارش مشکل" });
+  }
+});
 
-    if (!client) {
-      return res.status(503).json({
-        error: "کلید هوش مصنوعی (GEMINI_API_KEY) روی سرور تنظیم نشده است. لطفاً آن را در متغیرهای محیطی سرور قرار دهید.",
-        code: "GEMINI_API_KEY_MISSING",
-        order: safeOrderForChatPre,
+v1Router.get("/support/tickets", (req, res) => {
+  try {
+    if (isAdminRequest(req)) {
+      const tickets = CommerceDB.listAllSupportTickets({
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+        category: typeof req.query.category === "string" ? req.query.category : undefined,
       });
+      return res.json({ success: true, tickets });
+    }
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      req.query.phone,
+      req.query.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const tickets = CommerceDB.listSupportTicketsByOwner(resolved.ownerKey);
+    return res.json({ success: true, tickets });
+  } catch {
+    return res.status(500).json({ error: "خطا در دریافت تیکت‌ها" });
+  }
+});
+
+v1Router.post("/support/tickets", (req, res) => {
+  try {
+    const body = req.body || {};
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      body.phone,
+      body.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 140) : "";
+    const message = typeof body.message === "string" ? body.message.trim().slice(0, 2000) : "";
+    const category = typeof body.category === "string" ? body.category.trim().slice(0, 50) : "general";
+    const contact = typeof body.contact === "string" ? body.contact.trim().slice(0, 120) : resolved.phone || "";
+    const customerName = typeof body.customerName === "string" ? body.customerName.trim().slice(0, 80) : "";
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim().slice(0, 100) : undefined;
+    const sourceRaw = String(body.source || "OFFLINE_HANDOFF");
+    const allowedSources = new Set(["CHAT_ESCALATION", "CONTACT_FORM", "OFFLINE_HANDOFF", "DELETION_REQUEST", "OWNER_ESCALATION"]);
+    const source = (allowedSources.has(sourceRaw) ? sourceRaw : "OFFLINE_HANDOFF") as any;
+
+    if (subject.length < 2) {
+      return res.status(400).json({ error: "موضوع تیکت باید حداقل ۲ کاراکتر باشد." });
+    }
+    if (message.length < 4) {
+      return res.status(400).json({ error: "متن پیام تیکت بسیار کوتاه است." });
+    }
+    if (containsProfanityOrAbuse(`${subject} ${message} ${customerName}`)) {
+      return res.status(400).json({ error: "متن ارسالی حاوی عبارات غیرمجاز است." });
     }
 
-    const sanitizedHistory = Array.isArray(chatHistory)
-      ? chatHistory
-          .slice(-14)
-          .filter((m: any) => m && typeof m.text === "string" && m.text.trim())
-          .map((m: any) => ({
-            role: m.sender === "user" ? "user" : "model",
-            parts: [{ text: m.text.trim().slice(0, 1200) }],
-          }))
-      : [];
-
-    const maskedOrderRecipient = foundOrder
-      ? isOrderOwner
-        ? foundOrder.customerName || customerPreferredName || "ثبت‌شده"
-        : safeOrderForChatPre?.customerName || "مشتری گرامی"
-      : "مشتری گرامی";
-
-    const orderFactBlock = foundOrder
-      ? `سفارش واقعی یافت‌شده در دیتابیس برای این گفتگو:
-- شماره سفارش: ${foundOrder.orderNumber}
-- نام گیرنده: ${maskedOrderRecipient}
-- وضعیت فعلی: ${foundOrder.status}
-- کد رهگیری پستی: ${foundOrder.trackingCode || "در حال آماده‌سازی و ارسال"}
-- مبلغ کل: ${Number(foundOrder.totalAmount || 0).toLocaleString("fa-IR")} تومان
-- اقلام: ${(foundOrder.items || []).map((i: any) => `${i.title} (${i.quantity || 1} عدد)`).join("، ")}`
-      : "هیچ سفارشی برای این شماره یا کد واردشده در دیتابیس پیدا نشد (اگر مشتری درباره سفارش پرسید و هنوز کدی نداد، صادقانه بگو سفارشی با این شماره ثبت نشده و شماره سفارش مثل ORD-12345 رو بپرس).";
-
-    const focusedSourceBlock = focusedGroundingPacket
-      ? `\nسورس اختصاصی و مرجع قطعی محصول فعال در گفتگو (${focusedGroundingPacket.title} — ${focusedGroundingPacket.selectedSourceConfig.sourceLabel}):
-${JSON.stringify(focusedGroundingPacket, null, 2)}
-
-قوانین اکید و تغییرناپذیر پاسخگویی درباره این محصول:
-- اولویت مطلق با داده‌های «selectedSourceConfig.customDocumentText» (در صورت وجود)، «verifiedProductCard» و «verifiedWebReviews» همین محصول است.
-- ${
-          focusedGroundingPacket.selectedSourceConfig.strictMode
-            ? "حالت سخت‌گیرانه (Strict Source Mode) برای این کالا فعال است: اگر مشتری مشخصه فنی، رنگ، متعلقات داخل جعبه، عدد و رقم، یا قابلیتی را پرسید که در سورس اختصاصی این محصول ثبت نشده است، به هیچ وجه حدس نزن، پاسخ کلی یا تصادفی نده و ویژگی خیالی نساز. صادقانه بگو «در مشخصات و منبع مستند ثبت‌شده برای این کالا اشاره‌ای به این مورد نشده است» و شماره مشاوره ۰۹۹۸۱۰۶۲۱۰ یا ثبت هماهنگی با کارشناس (/اپراتور) را پیشنهاد بده."
-            : "پاسخ را حتماً به داده‌های مستند این محصول مستند کن و از ادعاهای تأییدنشده پرهیز کن."
+    let transferredContext: any = body.contextPacket || null;
+    if (sessionId) {
+      const session = CommerceDB.getSupportSessionById(sessionId);
+      if (session) {
+        const sessOwner = String(session.ownerKey || session.phone || session.visitorId || "").trim();
+        if (sessOwner === resolved.ownerKey) {
+          transferredContext = {
+            ...(typeof transferredContext === "object" && transferredContext ? transferredContext : {}),
+            sessionId,
+            sessionTitle: session.title,
+            focusedProductId: session.focusedProductId || null,
+            recentHistory: Array.isArray(session.messages)
+              ? session.messages.slice(-12).map((m: any) => ({
+                  sender: m.sender,
+                  text: String(m.text || "").slice(0, 500),
+                  createdAt: m.createdAt,
+                }))
+              : [],
+          };
         }
-- محدودیت‌های صادقانه (notSuitableFor و cons) و شرایط دقیق جعبه‌ی تست و تعویض همین کالا را هر جا به تصمیم خرید کمک می‌کند صریح و روشن بیان کن.\n`
-      : "";
-
-    const systemInstruction = `شما دستیار هوشمند و صادق پشتیبانی فروشگاه اینترنتی «گُردیه» هستید.
-
-هویت و لحن گفتگو:
-- نام خطاب مشتری: ${customerPreferredName ? customerPreferredName : "هنوز پرسیده نشده / مشخص نیست"}. در صورت داشتن نام، در گفتگو محترمانه و صمیمی از نامش استفاده کن (اما در هر جمله تکراری نشود).
-- کاملاً طبیعی، انسانی، کوتاه، محترمانه و فارسی روان صحبت کن؛ دقیقاً مثل یک مشاور واقعی فروشگاه نه یک ربات فرمی.
-- هرگز از جملات کلیشه‌ای و قالبی مثل «حتماً! بدون هیچ فرمی، با ۳ تا سؤال کوتاه...» یا پرسش‌های پرسشنامه‌ای شماره‌دار استفاده نکن.
-- هرگز از نشانه‌های مارک‌داون مثل ستاره جفت (**متن**)، هشتگ (#) یا بولت‌های فرمال استفاده نکن. متن کاملاً ساده، تمیز و خوانا باشد.
-- هرگز کلیدهای آماده یا لیست گزینه‌های دکمه‌ای در متن نساز.
-- هرگز درباره قیمت، موجودی، مشخصات فنی، ضمانت یا قابلیت هیچ کالایی جواب تصادفی، عمومی یا حدسی نده؛ اگر چیزی در کاتالوگ یا سورس اختصاصی محصول نیست، صریح بگو ثبت نشده است.
-- اگر مشتری قصد خاصی با اسلش فرستاده است (${activeIntent || "گفتگوی آزاد"}):
-  - /هدیه: مثل یک رفیق وارد یا فروشنده دلسوز، خیلی کوتاه بپرس به دنبال چه جور هدیه یا گجتی هست و حدود بودجه‌اش چقدره، یا اگر خودش توضیح داده مستقیماً از کاتالوگ واقعی زیر ۲ تا ۳ گزینه صادقانه پیشنهاد بده و محدودیت هر کدوم رو هم بگو.
-  - /پیگیری: بر اساس بخش «وضعیت سفارش واقعی در دیتابیس» پایین صادقانه گزارش بده؛ اگر سفارش پیدا نشد شماره سفارش رو بخواه.
-  - /اپراتور: اگر موضوع و بازه مناسبش رو گفته، ثبتش رو تایید کن و شماره تماس پشتیبانی (۰۹۹۸۱۰۶۲۱۰) رو یادآوری کن و operatorRequested را true برگردان. اگر هنوز نگفته، کوتاه بپرس درباره چیه و کی تماس بگیریم.
-  - /سوال: مستقیم و دقیق بر اساس اطلاعات واقعی محصول فعال / کاتالوگ و سیاست فروشگاه (ارسال تهران ۱-۲ روز کاری، شهرستان ۲-۴ روز پست پیشتاز/تیپاکس، پرداخت شاپرک، تست و تعویض اختصاصی هر کالا در صفحه‌ی خودش) جواب بده.
-- تمام پیشنهادهای محصول فقط باید از IDهای موجود در کاتالوگ واقعی زیر باشد و قیمت یا ویژگی غلط نگو.
-${focusedSourceBlock}
-${orderFactBlock}
-
-کاتالوگ واقعی محصولات فعال فروشگاه گُردیه (JSON):
-${JSON.stringify(catalogContext)}`;
-
-    const contents = [
-      ...sanitizedHistory,
-      { role: "user", parts: [{ text: normalizedText }] },
-    ];
-
-    const modelsToTry = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
-    let aiResponse: any = null;
-    let usedModel = modelsToTry[0];
-    let lastAiErr: any = null;
-
-    for (const modelName of modelsToTry) {
-      try {
-        usedModel = modelName;
-        aiResponse = await client.models.generateContent({
-          model: modelName,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                reply: {
-                  type: Type.STRING,
-                  description: "پاسخ طبیعی، صمیمی، مستند به سورس محصول و بدون کاراکترهای ** به زبان فارسی",
-                },
-                recommendedProductIds: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: "شناسه محصولات مرتبط از کاتالوگ واقعی (حداکثر ۳ مورد، در صورت نیاز نبودن آرایه خالی)",
-                },
-                operatorRequested: {
-                  type: Type.BOOLEAN,
-                  description: "آیا درخواست تماس یا پیگیری با اپراتور انسانی نهایی شده است؟",
-                },
-                operatorTopic: {
-                  type: Type.STRING,
-                  description: "خلاصه موضوع درخواست تماس در صورت true بودن operatorRequested",
-                },
-                suggestedSessionTitle: {
-                  type: Type.STRING,
-                  description: "عنوان کوتاه فارسی ۳ تا ۵ کلمه‌ای برای این گفتگو",
-                },
-              },
-              required: ["reply", "recommendedProductIds", "operatorRequested"],
-            },
-          },
-        });
-        break;
-      } catch (err: any) {
-        lastAiErr = err;
-        const status = Number(err?.status) || 0;
-        const msg = String(err?.message || "");
-        if (status === 503 || status === 429 || msg.includes("UNAVAILABLE") || msg.includes("high demand")) {
-          continue;
-        }
-        throw err;
       }
     }
 
-    if (!aiResponse) {
-      throw lastAiErr || new Error("Gemini service unavailable");
-    }
-
-    const rawText = aiResponse.text || "{}";
-    let parsed: any = {};
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = { reply: rawText, recommendedProductIds: [], operatorRequested: false };
-    }
-
-    const cleanReply = stripMarkdownSymbols(parsed.reply || "بفرمایید، در خدمتم.");
-    const recIds: string[] = Array.isArray(parsed.recommendedProductIds)
-      ? parsed.recommendedProductIds.slice(0, 3)
+    const attachmentIds = Array.isArray(body.attachmentIds)
+      ? body.attachmentIds.filter((id: any) => typeof id === "string").slice(0, 6)
       : [];
-    const recommendedProducts = recIds
-      .map((id) => publishedProducts.find((p) => p.id === id))
-      .filter(Boolean)
-      .map(sanitizeProductForPublic);
 
-    const safeOrderForChat = foundOrder
-      ? sanitizeOrderForPublic(
-          foundOrder,
-          isAdminRequest(req) || Boolean(foundOrder.phone && isVerifiedCustomerAuthorized(req, foundOrder.phone))
-        )
-      : undefined;
+    const ticket = CommerceDB.createSupportTicket({
+      source,
+      sessionId,
+      ownerKey: resolved.ownerKey,
+      customerPhone: resolved.phone || undefined,
+      contact: contact || undefined,
+      customerName: customerName || undefined,
+      subject,
+      category,
+      priority: body.priority === "HIGH" || body.priority === "URGENT" ? body.priority : "NORMAL",
+      status: "NEW",
+      initialMessage: message,
+      senderActor: customerName || "مشتری",
+      attachmentIds,
+      contextPacket: transferredContext,
+    });
 
-    const sourceLabel = focusedProduct
-      ? getProductAiSourceLabel(focusedProduct)
-      : "کاتالوگ مستند فروشگاه گُردیه";
+    return res.status(201).json({
+      success: true,
+      ticketNumber: ticket.ticketNumber,
+      ticket,
+      message: `درخواست شما با شماره تیکت ${ticket.ticketNumber} ثبت شد.`,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت تیکت پشتیبانی" });
+  }
+});
+
+v1Router.get("/support/tickets/:id", (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const ticket = CommerceDB.getSupportTicketByIdOrNumber(id);
+    if (!ticket) {
+      return res.status(404).json({ error: "تیکت مورد نظر پیدا نشد." });
+    }
+    if (!isAdminRequest(req)) {
+      const resolved = resolveSupportOwnerFromInput(
+        req,
+        req.query.phone,
+        req.query.visitorId || req.headers["x-chat-user-id"]
+      );
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+      const ownerBlind = CommerceDB.getSupportTicketOwnerBlindIndex(id);
+      if (!ownerBlind || ownerBlind !== CryptoVault.blindIndex(resolved.ownerKey)) {
+        return res.status(403).json({ error: "دسترسی به این تیکت مجاز نیست." });
+      }
+    }
+    return res.json({ success: true, ticket });
+  } catch {
+    return res.status(500).json({ error: "خطا در بازیابی جزئیات تیکت" });
+  }
+});
+
+v1Router.post("/support/tickets/:id/messages", (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const ticket = CommerceDB.getSupportTicketByIdOrNumber(id);
+    if (!ticket) {
+      return res.status(404).json({ error: "تیکت مورد نظر پیدا نشد." });
+    }
+    const admin = isAdminRequest(req);
+    const actor = getRequestAuthActor(req);
+    if (!admin) {
+      const resolved = resolveSupportOwnerFromInput(
+        req,
+        req.body?.phone,
+        req.body?.visitorId || req.headers["x-chat-user-id"]
+      );
+      if (!resolved.ok) {
+        return res.status(resolved.status).json({ error: resolved.error });
+      }
+      const ownerBlind = CommerceDB.getSupportTicketOwnerBlindIndex(id);
+      if (!ownerBlind || ownerBlind !== CryptoVault.blindIndex(resolved.ownerKey)) {
+        return res.status(403).json({ error: "شما مجاز به ارسال پیام در این تیکت نیستید." });
+      }
+    }
+
+    const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 3000) : "";
+    if (text.length < 2) {
+      return res.status(400).json({ error: "متن پیام بسیار کوتاه است." });
+    }
+
+    const senderType = admin
+      ? actor?.role === "SUPER_ADMIN"
+        ? "OWNER"
+        : actor?.role === "SUPPORT_AGENT"
+        ? "SUPPORT_AGENT"
+        : "ADMIN"
+      : "CUSTOMER";
+
+    const msg = CommerceDB.addSupportTicketMessage({
+      ticketId: ticket.id,
+      senderType,
+      senderActor: admin ? actor?.displayName || actor?.username || "پشتیبان" : ticket.customerName || "مشتری",
+      text,
+      attachmentIds: Array.isArray(req.body?.attachmentIds) ? req.body.attachmentIds.slice(0, 5) : [],
+    });
+
+    if (admin && ticket.sessionId) {
+      const sess = CommerceDB.getSupportSessionById(ticket.sessionId);
+      if (sess) {
+        const nextMsgs = [
+          ...(Array.isArray(sess.messages) ? sess.messages : []),
+          {
+            id: msg?.id || `msg_${Date.now()}`,
+            sender: "human_agent",
+            senderActor: actor?.displayName || "پشتیبان گوردیه",
+            text,
+            createdAt: msg?.createdAt || new Date().toISOString(),
+          },
+        ].slice(-150);
+        CommerceDB.saveSupportSession({ ...sess, messages: nextMsgs });
+      }
+    }
+
+    return res.status(201).json({
+      success: true,
+      messageItem: msg,
+      ticket: CommerceDB.getSupportTicketByIdOrNumber(ticket.id),
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت پیام جدید در تیکت" });
+  }
+});
+
+v1Router.post("/support/sourcing-requests", (req, res) => {
+  try {
+    const body = req.body || {};
+    const resolved = resolveSupportOwnerFromInput(
+      req,
+      body.phone,
+      body.visitorId || req.headers["x-chat-user-id"]
+    );
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    if (body.consentGiven !== true) {
+      return res.status(400).json({ error: "ثبت درخواست تامین کالا فقط با رضایت صریح شما مجاز است." });
+    }
+    const productName = typeof body.productName === "string" ? body.productName.trim().slice(0, 180) : "";
+    if (productName.length < 2) {
+      return res.status(400).json({ error: "نام یا توضیح محصول درخواستی الزامی است." });
+    }
+    const intendedUse = typeof body.intendedUse === "string" ? body.intendedUse.trim().slice(0, 300) : "";
+    const specs = typeof body.specs === "string" ? body.specs.trim().slice(0, 500) : "";
+    const contact = typeof body.contact === "string" ? body.contact.trim().slice(0, 120) : resolved.phone || "";
+    const idempotencyKey =
+      typeof body.idempotencyKey === "string" && body.idempotencyKey.trim()
+        ? body.idempotencyKey.trim().slice(0, 100)
+        : `src_${CryptoVault.blindIndex(`${resolved.ownerKey}:${productName}:${intendedUse}`).slice(0, 24)}`;
+
+    const created = CommerceDB.createSourcingRequest({
+      idempotencyKey,
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.trim().slice(0, 100) : undefined,
+      ownerKey: resolved.ownerKey,
+      productName,
+      intendedUse,
+      specs,
+      contact,
+      consentGiven: true,
+    });
+    return res.status(created.created ? 201 : 200).json({
+      success: true,
+      created: created.created,
+      request: created.request,
+      message: "درخواست تامین کالا با رضایت شما ثبت شد (توجه: ثبت درخواست به معنای تعهد تامین یا قیمت قطعی نیست).",
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت درخواست تامین کالا" });
+  }
+});
+
+// --- Customer Registration with Explicit 3 Consents & Persistence ---
+v1Router.post("/customer/register", (req, res) => {
+  try {
+    const body = req.body || {};
+    const phone = normalizeSupportPhone(body.phone);
+    if (!phone) {
+      return res.status(400).json({ error: "شماره موبایل معتبر ۱۱ رقمی الزامی است." });
+    }
+    if (body.acceptTerms !== true) {
+      return res.status(400).json({ error: "پذیرش شرایط استفاده از خدمات گوردیه برای ایجاد حساب الزامی است." });
+    }
+    if (body.acceptPrivacy !== true) {
+      return res.status(400).json({ error: "موافقت با جمع‌آوری و پردازش اطلاعات ضروری مطابق سیاست حریم خصوصی الزامی است." });
+    }
+
+    const fullName = typeof body.fullName === "string" ? body.fullName.trim().slice(0, 80) : "";
+    if (fullName && containsProfanityOrAbuse(fullName)) {
+      return res.status(400).json({ error: "نام واردشده حاوی عبارات غیرمجاز است." });
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (email && !isValidEmail(email)) {
+      return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
+    }
+
+    const identified = CommerceDB.identifyOrCreateCustomerAccount(phone);
+    const updated =
+      fullName || email
+        ? CommerceDB.updateCustomerAccountProfile(phone, {
+            ...(fullName ? { fullName, preferredName: fullName.split(" ")[0] } : {}),
+            ...(email ? { email } : {}),
+            keepOneYearGuest: true,
+          })
+        : identified.account;
+
+    const termsDoc = CommerceDB.getLegalDocumentBySlug("terms");
+    const privacyDoc = CommerceDB.getLegalDocumentBySlug("privacy");
+    const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 16);
+    const uaShort = String(req.headers["user-agent"] || "").slice(0, 100);
+
+    CommerceDB.recordCustomerConsent({
+      phone,
+      category: "TERMS_OF_USE",
+      accepted: true,
+      documentSlug: "terms",
+      documentVersion: termsDoc?.version || "1.0.0",
+      channel: "WEB",
+      ipHash,
+      userAgentShort: uaShort,
+    });
+    CommerceDB.recordCustomerConsent({
+      phone,
+      category: "PRIVACY_NECESSARY",
+      accepted: true,
+      documentSlug: "privacy",
+      documentVersion: privacyDoc?.version || "1.0.0",
+      channel: "WEB",
+      ipHash,
+      userAgentShort: uaShort,
+    });
+
+    const marketingBool = body.acceptMarketing === true;
+    const smsConsent =
+      typeof body.acceptMarketingSms === "boolean" ? body.acceptMarketingSms : marketingBool;
+    const emailConsent =
+      typeof body.acceptMarketingEmail === "boolean" ? body.acceptMarketingEmail : marketingBool;
+
+    CommerceDB.recordCustomerConsent({
+      phone,
+      category: "MARKETING_SMS",
+      accepted: Boolean(smsConsent),
+      documentSlug: "privacy",
+      documentVersion: privacyDoc?.version || "1.0.0",
+      channel: "SMS",
+      ipHash,
+      userAgentShort: uaShort,
+    });
+    CommerceDB.recordCustomerConsent({
+      phone,
+      category: "MARKETING_EMAIL",
+      accepted: Boolean(emailConsent),
+      documentSlug: "privacy",
+      documentVersion: privacyDoc?.version || "1.0.0",
+      channel: "EMAIL",
+      ipHash,
+      userAgentShort: uaShort,
+    });
+
+    const guestToken = !updated?.isVerified ? signGuestPhoneToken(phone) : undefined;
+    if (guestToken) {
+      setGuestSessionCookie(res, guestToken, req);
+    }
+
+    return res.status(201).json({
+      success: true,
+      isNew: identified.isNew,
+      ...(guestToken ? { guestToken } : {}),
+      account: updated,
+      consents: CommerceDB.getCustomerConsentsByPhone(phone),
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت‌نام و ذخیره رضایت‌های قانونی" });
+  }
+});
+
+v1Router.get("/customer/consents", (req, res) => {
+  try {
+    const phone = normalizeSupportPhone(req.query.phone);
+    if (!phone) {
+      return res.status(400).json({ error: "شماره موبایل معتبر الزامی است." });
+    }
+    const access = checkPhoneAccess(req, phone);
+    if (!access.allowed && !isAdminRequest(req)) {
+      return res.status(401).json({ error: "احراز هویت شماره موبایل برای مشاهده وضعیت رضایت‌ها الزامی است." });
+    }
+    return res.json({
+      success: true,
+      consents: CommerceDB.getCustomerConsentsByPhone(phone),
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در خواندن وضعیت رضایت‌ها" });
+  }
+});
+
+v1Router.put("/customer/consents", (req, res) => {
+  try {
+    const phone = normalizeSupportPhone(req.body?.phone);
+    if (!phone) {
+      return res.status(400).json({ error: "شماره موبایل معتبر الزامی است." });
+    }
+    const access = checkPhoneAccess(req, phone);
+    if (!access.allowed && !isAdminRequest(req)) {
+      return res.status(401).json({ error: "احراز هویت برای تغییر تنظیمات اطلاع‌رسانی تبلیغاتی الزامی است." });
+    }
+    const privacyDoc = CommerceDB.getLegalDocumentBySlug("privacy");
+    const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 16);
+    if (typeof req.body?.marketingSms === "boolean") {
+      CommerceDB.recordCustomerConsent({
+        phone,
+        category: "MARKETING_SMS",
+        accepted: req.body.marketingSms,
+        documentSlug: "privacy",
+        documentVersion: privacyDoc?.version || "1.0.0",
+        channel: "SMS",
+        ipHash,
+      });
+    }
+    if (typeof req.body?.marketingEmail === "boolean") {
+      CommerceDB.recordCustomerConsent({
+        phone,
+        category: "MARKETING_EMAIL",
+        accepted: req.body.marketingEmail,
+        documentSlug: "privacy",
+        documentVersion: privacyDoc?.version || "1.0.0",
+        channel: "EMAIL",
+        ipHash,
+      });
+    }
+    return res.json({
+      success: true,
+      consents: CommerceDB.getCustomerConsentsByPhone(phone),
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در به‌روزرسانی تنظیمات رضایت" });
+  }
+});
+
+v1Router.get("/legal/documents", (_req, res) => {
+  try {
+    return res.json({ success: true, documents: CommerceDB.listLegalDocuments() });
+  } catch {
+    return res.status(500).json({ error: "خطا در خواندن اسناد حقوقی" });
+  }
+});
+
+v1Router.get("/legal/documents/:slug", (req, res) => {
+  try {
+    const doc = CommerceDB.getLegalDocumentBySlug(req.params.slug);
+    if (!doc) {
+      return res.status(404).json({ error: "سند حقوقی مورد نظر پیدا نشد." });
+    }
+    return res.json({ success: true, document: doc });
+  } catch {
+    return res.status(500).json({ error: "خطا در خواندن سند حقوقی" });
+  }
+});
+
+v1Router.post("/privacy/cookie-consent", (req, res) => {
+  try {
+    const body = req.body || {};
+    const visitorId = normalizeSupportVisitorId(body.visitorId || req.headers["x-chat-user-id"]) || "anon_visitor";
+    const phone = normalizeSupportPhone(body.phone) || undefined;
+    const analytics = Boolean(body.analytics);
+    const advertising = Boolean(body.advertising);
+    const cookiesDoc = CommerceDB.getLegalDocumentBySlug("cookies");
+    const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 16);
+
+    CommerceDB.recordCustomerConsent({
+      phone,
+      visitorId,
+      category: "COOKIE_ESSENTIAL",
+      accepted: true,
+      documentSlug: "cookies",
+      documentVersion: cookiesDoc?.version || "1.0.0",
+      channel: "WEB",
+      ipHash,
+    });
+    CommerceDB.recordCustomerConsent({
+      phone,
+      visitorId,
+      category: "COOKIE_ANALYTICS",
+      accepted: analytics,
+      documentSlug: "cookies",
+      documentVersion: cookiesDoc?.version || "1.0.0",
+      channel: "WEB",
+      ipHash,
+    });
+    CommerceDB.recordCustomerConsent({
+      phone,
+      visitorId,
+      category: "COOKIE_ADVERTISING",
+      accepted: advertising,
+      documentSlug: "cookies",
+      documentVersion: cookiesDoc?.version || "1.0.0",
+      channel: "WEB",
+      ipHash,
+    });
 
     return res.json({
       success: true,
-      chatUserId,
-      sessionId: scopedSessionId || null,
-      reply: cleanReply,
-      source: usedModel,
-      sourceLabel,
-      focusedProductId: focusedProduct?.id || null,
-      dbOrderFact: !!foundOrder,
-      dbProductFact: recommendedProducts.length > 0 || Boolean(focusedProduct),
-      order: safeOrderForChat,
-      matchedProduct: recommendedProducts[0] || undefined,
-      recommendedProducts,
-      operatorRequested: Boolean(parsed.operatorRequested),
-      operatorTopic: parsed.operatorTopic ? stripMarkdownSymbols(parsed.operatorTopic) : "",
-      suggestedSessionTitle: parsed.suggestedSessionTitle
-        ? stripMarkdownSymbols(parsed.suggestedSessionTitle).slice(0, 48)
-        : "",
+      preferences: {
+        essential: true,
+        analytics,
+        advertising,
+        version: cookiesDoc?.version || "1.0.0",
+        updatedAt: new Date().toISOString(),
+      },
     });
-  } catch (err: any) {
-    const status = Number(err?.status) || 502;
-    console.error("Support Chat Gemini error:", err?.message || err);
-    return res.status(status >= 400 && status < 600 ? status : 502).json({
-      error: "ارتباط با سرویس هوش مصنوعی پشتیبانی موقتاً برقرار نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید.",
-      code: "GEMINI_API_ERROR",
+  } catch {
+    return res.status(500).json({ error: "خطا در ذخیره ترجیحات کوکی" });
+  }
+});
+
+// --- Admin Support Management Endpoints ---
+v1Router.post("/admin/support/presence", requirePermission("support.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const isOnline = Boolean(req.body?.isOnline);
+    const availability = CommerceDB.upsertAgentPresence({
+      username: actor?.username || "admin",
+      displayName: actor?.displayName || actor?.username || "پشتیبان گوردیه",
+      role: actor?.role || "SUPPORT_AGENT",
+      isOnline,
+      maxConcurrent: Number(req.body?.maxConcurrent || 5),
     });
+    return res.json({ success: true, availability });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت وضعیت حضور پشتیبان" });
+  }
+});
+
+v1Router.get("/admin/support/inbox", requirePermission("support.manage", "VIEW"), (req, res) => {
+  try {
+    const tickets = CommerceDB.listAllSupportTickets({
+      status: typeof req.query.status === "string" ? req.query.status : undefined,
+      source: typeof req.query.source === "string" ? req.query.source : undefined,
+      category: typeof req.query.category === "string" ? req.query.category : undefined,
+    });
+    const sessions = CommerceDB.listAllSupportSessions(100);
+    const reports = CommerceDB.listSupportReports({
+      category: typeof req.query.reportCategory === "string" ? req.query.reportCategory : undefined,
+      status: typeof req.query.reportStatus === "string" ? req.query.reportStatus : undefined,
+      severity: typeof req.query.severity === "string" ? req.query.severity : undefined,
+    });
+    const ownerDecisions = CommerceDB.listOwnerDecisions();
+    const sourcingRequests = CommerceDB.listSourcingRequests();
+    const availability = CommerceDB.getLiveSupportAvailability();
+    return res.json({
+      success: true,
+      tickets,
+      sessions,
+      reports,
+      ownerDecisions,
+      sourcingRequests,
+      availability,
+    });
+  } catch {
+    return res.status(500).json({ error: "خطا در بارگذاری صندوق یکپارچه پشتیبانی" });
+  }
+});
+
+v1Router.get("/admin/support/sessions/:id", requirePermission("support.manage", "VIEW"), async (req, res) => {
+  try {
+    const session = CommerceDB.getSupportSessionById(String(req.params.id || ""));
+    if (!session) {
+      return res.status(404).json({ error: "گفتگو یافت نشد." });
+    }
+    const relatedOrders = session.phone
+      ? (await commerceRepo.orders.getOrders()).filter((o: any) => o.phone === session.phone)
+      : [];
+    return res.json({ success: true, session, relatedOrders });
+  } catch {
+    return res.status(500).json({ error: "خطا در خواندن جزئیات گفتگو" });
+  }
+});
+
+v1Router.post("/admin/support/sessions/:id/reply", requirePermission("support.manage", "EDIT"), (req, res) => {
+  try {
+    const sessionId = String(req.params.id || "").trim();
+    const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 3000) : "";
+    if (!text) {
+      return res.status(400).json({ error: "متن پاسخ نمی‌تواند خالی باشد." });
+    }
+    const sess = CommerceDB.getSupportSessionById(sessionId);
+    if (!sess) {
+      return res.status(404).json({ error: "گفتگوی پشتیبانی پیدا نشد." });
+    }
+    const actor = getRequestAuthActor(req);
+    const msgId = `hmsg_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const nowIso = new Date().toISOString();
+    const humanMessage = {
+      id: msgId,
+      sender: "human_agent",
+      senderActor: actor?.displayName || actor?.username || "پشتیبان گوردیه",
+      senderRole: actor?.role || "SUPPORT_AGENT",
+      text,
+      createdAt: nowIso,
+    };
+    const nextMessages = [...(Array.isArray(sess.messages) ? sess.messages : []), humanMessage].slice(-150);
+    const nextStatus =
+      req.body?.status === "RESOLVED" || req.body?.status === "ACTIVE" || req.body?.status === "OPERATOR_REQUESTED"
+        ? req.body.status
+        : sess.status === "OPERATOR_REQUESTED"
+        ? "ACTIVE"
+        : sess.status;
+
+    const saved = CommerceDB.saveSupportSession({
+      ...sess,
+      status: nextStatus,
+      messages: nextMessages,
+      updatedAt: nowIso,
+    });
+
+    // Also update linked ticket if one exists for this session
+    const linkedTickets = CommerceDB.listAllSupportTickets({ limit: 50 }).filter((t) => t.sessionId === sessionId);
+    for (const t of linkedTickets) {
+      CommerceDB.addSupportTicketMessage({
+        ticketId: t.id,
+        senderType: actor?.role === "SUPER_ADMIN" ? "OWNER" : "SUPPORT_AGENT",
+        senderActor: actor?.displayName || actor?.username || "پشتیبان گوردیه",
+        text,
+      });
+      if (t.status === "NEW" || t.status === "UNDER_REVIEW") {
+        CommerceDB.updateSupportTicket(t.id, { status: "ANSWERED" });
+      }
+    }
+
+    CommerceDB.recordAdminOperation({
+      operationType: "SUPPORT_HUMAN_REPLY",
+      mode: "MANUAL",
+      targetType: "SUPPORT_SESSION",
+      targetId: sessionId,
+      actor: actor?.username || "staff",
+      actorRole: actor?.role || "SUPPORT_AGENT",
+      reason: "پاسخ کارشناس پشتیبانی به گفتگوی مشتری",
+    });
+
+    return res.json({ success: true, session: saved, messageItem: humanMessage });
+  } catch {
+    return res.status(500).json({ error: "خطا در ارسال پاسخ پشتیبانی به گفتگو" });
+  }
+});
+
+v1Router.patch("/admin/support/tickets/:id", requirePermission("support.manage", "EDIT"), (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const existing = CommerceDB.getSupportTicketByIdOrNumber(id);
+    if (!existing) {
+      return res.status(404).json({ error: "تیکت یافت نشد." });
+    }
+    const actor = getRequestAuthActor(req);
+    const body = req.body || {};
+
+    if (
+      body.ownerDecisionStatus &&
+      ["APPROVED", "REJECTED"].includes(body.ownerDecisionStatus) &&
+      !actorHasPermission(actor, "support.owner_approve", "APPROVE")
+    ) {
+      return res.status(403).json({
+        error: "تایید یا رد تصمیم‌های مالی و استثنایی فقط در اختیار مالک گوردیه است.",
+      });
+    }
+
+    const allowedStatuses = new Set([
+      "NEW",
+      "UNDER_REVIEW",
+      "WAITING_CUSTOMER",
+      "AWAITING_OWNER_DECISION",
+      "ANSWERED",
+      "CLOSED",
+    ]);
+    const allowedPriorities = new Set(["LOW", "NORMAL", "HIGH", "URGENT"]);
+
+    const updated = CommerceDB.updateSupportTicket(existing.id, {
+      status: allowedStatuses.has(body.status) ? body.status : undefined,
+      priority: allowedPriorities.has(body.priority) ? body.priority : undefined,
+      assignedTo: body.assignedTo !== undefined ? (body.assignedTo ? String(body.assignedTo).slice(0, 60) : null) : undefined,
+      internalNotes: typeof body.internalNotes === "string" ? body.internalNotes : undefined,
+      category: typeof body.category === "string" ? body.category.slice(0, 50) : undefined,
+    });
+
+    const replyText = typeof body.adminReply === "string" ? body.adminReply.trim().slice(0, 3000) : "";
+    if (replyText) {
+      const msg = CommerceDB.addSupportTicketMessage({
+        ticketId: existing.id,
+        senderType: actor?.role === "SUPER_ADMIN" ? "OWNER" : "SUPPORT_AGENT",
+        senderActor: actor?.displayName || actor?.username || "پشتیبان گوردیه",
+        text: replyText,
+      });
+      if (!body.status && (existing.status === "NEW" || existing.status === "UNDER_REVIEW")) {
+        CommerceDB.updateSupportTicket(existing.id, { status: "ANSWERED" });
+      }
+      if (existing.sessionId) {
+        const sess = CommerceDB.getSupportSessionById(existing.sessionId);
+        if (sess) {
+          CommerceDB.saveSupportSession({
+            ...sess,
+            messages: [
+              ...(Array.isArray(sess.messages) ? sess.messages : []),
+              {
+                id: msg?.id || `tmsg_${Date.now()}`,
+                sender: "human_agent",
+                senderActor: actor?.displayName || "پشتیبان گوردیه",
+                text: replyText,
+                createdAt: msg?.createdAt || new Date().toISOString(),
+              },
+            ].slice(-150),
+          });
+        }
+      }
+    }
+
+    CommerceDB.recordAdminOperation({
+      operationType: "SUPPORT_TICKET_UPDATED",
+      mode: "MANUAL",
+      targetType: "SUPPORT_TICKET",
+      targetId: existing.ticketNumber,
+      actor: actor?.username || "staff",
+      actorRole: actor?.role || "SUPPORT_AGENT",
+      reason: `تغییر وضعیت/جزئیات تیکت ${existing.ticketNumber}`,
+    });
+
+    return res.json({ success: true, ticket: CommerceDB.getSupportTicketByIdOrNumber(existing.id) });
+  } catch {
+    return res.status(500).json({ error: "خطا در به‌روزرسانی تیکت پشتیبانی" });
+  }
+});
+
+v1Router.patch("/admin/support/reports/:id", requirePermission("support.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const body = req.body || {};
+    const updated = CommerceDB.updateSupportReport(String(req.params.id || ""), {
+      status: ["NEW", "UNDER_REVIEW", "RESOLVED", "DISMISSED"].includes(body.status) ? body.status : undefined,
+      severity: ["LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(body.severity) ? body.severity : undefined,
+      internalNotes: typeof body.internalNotes === "string" ? body.internalNotes : undefined,
+      correctiveAction: typeof body.correctiveAction === "string" ? body.correctiveAction : undefined,
+      reviewedBy: actor?.username || "admin",
+    });
+    if (!updated) {
+      return res.status(404).json({ error: "گزارش پیدا نشد." });
+    }
+    return res.json({ success: true, report: updated });
+  } catch {
+    return res.status(500).json({ error: "خطا در به‌روزرسانی گزارش" });
+  }
+});
+
+v1Router.post("/admin/support/sourcing-requests/:id", requirePermission("support.manage", "EDIT"), (req, res) => {
+  try {
+    const updated = CommerceDB.updateSourcingRequest(String(req.params.id || ""), {
+      status: typeof req.body?.status === "string" ? req.body.status : undefined,
+      adminNote: typeof req.body?.adminNote === "string" ? req.body.adminNote : undefined,
+    });
+    if (!updated) {
+      return res.status(404).json({ error: "درخواست تامین پیدا نشد." });
+    }
+    return res.json({ success: true, request: updated });
+  } catch {
+    return res.status(500).json({ error: "خطا در به‌روزرسانی درخواست تامین" });
+  }
+});
+
+v1Router.post("/admin/support/owner-decisions/:id/decide", requirePermission("support.owner_approve", "APPROVE"), (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    const actor = getRequestAuthActor(req);
+    const decisionRaw = String(req.body?.decision || "").trim().toUpperCase();
+    if (decisionRaw !== "APPROVED" && decisionRaw !== "REJECTED") {
+      return res.status(400).json({ error: "تصمیم باید APPROVED یا REJECTED باشد." });
+    }
+    const decisionNote = typeof req.body?.decisionNote === "string" ? req.body.decisionNote.trim().slice(0, 1000) : "";
+    const notifyCustomer = req.body?.notifyCustomer !== false;
+
+    const decided = CommerceDB.decideOwnerDecision(id, {
+      decision: decisionRaw as "APPROVED" | "REJECTED",
+      decidedBy: actor?.username || "admin",
+      decidedByRole: actor?.role || "SUPER_ADMIN",
+      decisionNote,
+      notifyCustomer,
+    });
+    if (!decided) {
+      return res.status(404).json({ error: "درخواست تصمیم مالک پیدا نشد." });
+    }
+
+    const decisionLabel = decided.status === "APPROVED" ? "تایید شد" : "تایید نشد";
+    const customerNotice = `تصمیم ثبت‌شده مالک گوردیه برای درخواست ${decided.id}: ${decisionLabel}.${decisionNote ? ` توضیح: ${decisionNote}` : ""}`;
+
+    if (notifyCustomer && decided.ticketId) {
+      CommerceDB.addSupportTicketMessage({
+        ticketId: decided.ticketId,
+        senderType: "OWNER",
+        senderActor: actor?.displayName || "مالک گوردیه",
+        text: customerNotice,
+      });
+    }
+    if (notifyCustomer && decided.sessionId) {
+      const sess = CommerceDB.getSupportSessionById(decided.sessionId);
+      if (sess) {
+        CommerceDB.saveSupportSession({
+          ...sess,
+          messages: [
+            ...(Array.isArray(sess.messages) ? sess.messages : []),
+            {
+              id: `decmsg_${Date.now()}`,
+              sender: "human_agent",
+              senderActor: "مالک گوردیه",
+              text: customerNotice,
+              createdAt: new Date().toISOString(),
+            },
+          ].slice(-150),
+        });
+      }
+    }
+
+    return res.json({ success: true, decision: decided });
+  } catch {
+    return res.status(500).json({ error: "خطا در ثبت تصمیم مالک گوردیه" });
+  }
+});
+
+v1Router.get("/admin/support/config", requirePermission("support.configure", "VIEW"), (_req, res) => {
+  return res.json({ success: true, config: CommerceDB.getSupportAiConfig(), capabilities: getSupportAiCapabilityStatus() });
+});
+
+v1Router.put("/admin/support/config", requirePermission("support.configure", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const saved = CommerceDB.saveSupportAiConfig(req.body || {});
+    CommerceDB.recordAdminOperation({
+      operationType: "SUPPORT_AI_CONFIG_UPDATED",
+      mode: "MANUAL",
+      targetType: "SUPPORT_CONFIG",
+      targetId: "support_ai_config_v1",
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "ADMIN",
+      reason: "به‌روزرسانی پیکربندی دستیار هوشمند پشتیبانی",
+    });
+    return res.json({ success: true, config: saved });
+  } catch {
+    return res.status(500).json({ error: "خطا در ذخیره تنظیمات دستیار پشتیبانی" });
+  }
+});
+
+v1Router.get("/admin/support/knowledge", requirePermission(["support.configure", "support.manage"], "VIEW"), (_req, res) => {
+  return res.json({ success: true, entries: CommerceDB.getSupportKnowledgeBase() });
+});
+
+v1Router.put("/admin/support/knowledge", requirePermission("support.configure", "EDIT"), (req, res) => {
+  try {
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    const saved = CommerceDB.saveSupportKnowledgeBase(entries);
+    return res.json({ success: true, entries: saved });
+  } catch {
+    return res.status(500).json({ error: "خطا در ذخیره پایگاه دانش پشتیبانی" });
+  }
+});
+
+v1Router.get("/admin/support/analytics", requirePermission("support.manage", "VIEW"), (_req, res) => {
+  try {
+    return res.json({ success: true, analytics: CommerceDB.getSupportAnalyticsSummary() });
+  } catch {
+    return res.status(500).json({ error: "خطا در محاسبه آمار پشتیبانی" });
+  }
+});
+
+v1Router.put("/admin/legal/documents/:slug", requirePermission("support.configure", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const body = req.body || {};
+    if (!body.title || !Array.isArray(body.sections)) {
+      return res.status(400).json({ error: "عنوان و بخش‌های سند حقوقی الزامی است." });
+    }
+    const updated = CommerceDB.updateLegalDocument(req.params.slug, {
+      title: String(body.title),
+      summary: String(body.summary || ""),
+      sections: body.sections,
+      ownerReviewFlags: Array.isArray(body.ownerReviewFlags) ? body.ownerReviewFlags : [],
+      version: typeof body.version === "string" ? body.version : undefined,
+      changeNote: typeof body.changeNote === "string" ? body.changeNote : undefined,
+      updatedBy: actor?.username || "admin",
+    });
+    if (!updated) {
+      return res.status(404).json({ error: "سند حقوقی پیدا نشد." });
+    }
+    CommerceDB.recordAdminOperation({
+      operationType: "LEGAL_DOCUMENT_UPDATED",
+      mode: "MANUAL",
+      targetType: "LEGAL_DOCUMENT",
+      targetId: updated.slug,
+      actor: actor?.username || "admin",
+      actorRole: actor?.role || "ADMIN",
+      reason: `انتشار نسخه ${updated.version} از سند ${updated.slug}`,
+    });
+    return res.json({ success: true, document: updated });
+  } catch {
+    return res.status(500).json({ error: "خطا در ذخیره نسخه جدید سند حقوقی" });
   }
 });
 
@@ -5612,28 +6312,33 @@ v1Router.post("/contact", (req, res) => {
       return res.status(400).json({ error: "فرمت ایمیل واردشده معتبر نیست." });
     }
 
-    const ticketNumber = `TKT-${crypto.randomInt(10000, 100000)}`;
-    const ticket = {
-      id: `tkt_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
-      ticketNumber,
-      department,
-      subject,
-      message,
-      contact: contact || undefined,
-      name: name || undefined,
-      status: "OPEN",
-      createdAt: new Date().toISOString(),
-    };
+    const normalizedContactPhone = normalizeSupportPhone(contact) || undefined;
+    const source =
+      body.source === "DELETION_REQUEST"
+        ? "DELETION_REQUEST"
+        : body.source === "OFFLINE_HANDOFF"
+        ? "OFFLINE_HANDOFF"
+        : "CONTACT_FORM";
 
-    const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
-    const next = [ticket, ...(Array.isArray(existing) ? existing : [])].slice(0, 500);
-    CommerceDB.setKvJson("contact_tickets_v1", next);
+    const ticket = CommerceDB.createSupportTicket({
+      source,
+      ownerKey: normalizedContactPhone || contact,
+      customerPhone: normalizedContactPhone,
+      contact,
+      customerName: name || undefined,
+      subject,
+      category: department,
+      priority: source === "DELETION_REQUEST" ? "HIGH" : "NORMAL",
+      status: "NEW",
+      initialMessage: message,
+      senderActor: name || "مشتری",
+    });
 
     return res.status(201).json({
       success: true,
-      ticketNumber,
+      ticketNumber: ticket.ticketNumber,
       ticket,
-      message: `پیام شما با کد پیگیری ${ticketNumber} ثبت شد و در ساعات کاری بررسی می‌شود.`,
+      message: `پیام شما با کد پیگیری ${ticket.ticketNumber} ثبت شد تا از طریق پشتیبانی گوردیه بررسی شود.`,
     });
   } catch {
     return res.status(500).json({ error: "خطا در ثبت پیام پشتیبانی" });
@@ -5644,32 +6349,43 @@ v1Router.get("/admin/suppliers/sourced", requirePermission(["suppliers.manage", 
   return res.json({ success: true, items: SOURCED_SUPPLIERS_DATA });
 });
 
-v1Router.get("/admin/tickets", requirePermission(["settings.system", "dashboard.briefing"], "VIEW"), (_req, res) => {
-  const tickets = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
-  return res.json({ success: true, tickets: Array.isArray(tickets) ? tickets : [] });
+v1Router.get("/admin/tickets", requirePermission(["support.manage", "settings.system", "dashboard.briefing"], "VIEW"), (_req, res) => {
+  const tickets = CommerceDB.listAllSupportTickets({ limit: 200 });
+  return res.json({ success: true, tickets });
 });
 
-v1Router.patch("/admin/tickets/:id", requirePermission("settings.system", "EDIT"), (req, res) => {
+v1Router.patch("/admin/tickets/:id", requirePermission(["support.manage", "settings.system"], "EDIT"), (req, res) => {
   const ticketId = String(req.params.id || "").trim();
   const body = req.body || {};
-  const allowedStatuses = new Set(["OPEN", "IN_PROGRESS", "RESOLVED"]);
-  const nextStatus = typeof body.status === "string" && allowedStatuses.has(body.status) ? body.status : undefined;
-  const adminReply = typeof body.adminReply === "string" ? body.adminReply.trim().slice(0, 1500) : undefined;
-
-  const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
-  const list = Array.isArray(existing) ? existing : [];
-  const idx = list.findIndex((t: any) => t.id === ticketId || t.ticketNumber === ticketId);
-  if (idx === -1) {
+  const existing = CommerceDB.getSupportTicketByIdOrNumber(ticketId);
+  if (!existing) {
     return res.status(404).json({ error: "تیکت مورد نظر پیدا نشد." });
   }
-  const updated = {
-    ...list[idx],
-    ...(nextStatus ? { status: nextStatus } : {}),
-    ...(adminReply !== undefined ? { adminReply, repliedAt: new Date().toISOString() } : {}),
+  const actor = getRequestAuthActor(req);
+  const statusMap: Record<string, string> = {
+    OPEN: "NEW",
+    IN_PROGRESS: "UNDER_REVIEW",
+    RESOLVED: "ANSWERED",
+    NEW: "NEW",
+    UNDER_REVIEW: "UNDER_REVIEW",
+    WAITING_CUSTOMER: "WAITING_CUSTOMER",
+    AWAITING_OWNER_DECISION: "AWAITING_OWNER_DECISION",
+    ANSWERED: "ANSWERED",
+    CLOSED: "CLOSED",
   };
-  const nextList = [...list];
-  nextList[idx] = updated;
-  CommerceDB.setKvJson("contact_tickets_v1", nextList);
+  const nextStatus = typeof body.status === "string" && statusMap[body.status] ? statusMap[body.status] : undefined;
+  const adminReply = typeof body.adminReply === "string" ? body.adminReply.trim().slice(0, 1500) : undefined;
+
+  CommerceDB.updateSupportTicket(existing.id, { status: nextStatus });
+  if (adminReply) {
+    CommerceDB.addSupportTicketMessage({
+      ticketId: existing.id,
+      senderType: actor?.role === "SUPER_ADMIN" ? "OWNER" : "ADMIN",
+      senderActor: actor?.displayName || actor?.username || "پشتیبان گوردیه",
+      text: adminReply,
+    });
+  }
+  const updated = CommerceDB.getSupportTicketByIdOrNumber(existing.id);
   return res.json({ success: true, ticket: updated });
 });
 
@@ -5678,10 +6394,7 @@ v1Router.get("/contact/track/:ticketNumber", (req, res) => {
   if (!code) {
     return res.status(400).json({ error: "کد پیگیری معتبر نیست." });
   }
-  const existing = CommerceDB.getKvJson("contact_tickets_v1", []) as any[];
-  const found = Array.isArray(existing)
-    ? existing.find((t: any) => String(t.ticketNumber || "").toUpperCase() === code)
-    : null;
+  const found = CommerceDB.getSupportTicketByIdOrNumber(code);
   if (!found) {
     return res.status(404).json({ error: "تیکتی با این کد پیگیری ثبت نشده است." });
   }
@@ -5689,9 +6402,11 @@ v1Router.get("/contact/track/:ticketNumber", (req, res) => {
     success: true,
     ticket: {
       ticketNumber: found.ticketNumber,
-      department: found.department,
+      department: found.category,
+      category: found.category,
       subject: found.subject,
-      status: found.status || "OPEN",
+      status: found.status,
+      ownerDecisionStatus: found.ownerDecisionStatus,
       adminReply: found.adminReply || null,
       repliedAt: found.repliedAt || null,
       createdAt: found.createdAt,

@@ -13,6 +13,14 @@ import {
   normalizeAccessLevel,
 } from "./security/permissionsCatalog";
 import {
+  DEFAULT_SUPPORT_AI_CONFIG,
+  DEFAULT_SUPPORT_KNOWLEDGE_ENTRIES,
+  INITIAL_LEGAL_DOCUMENTS,
+  LegalDocumentSection,
+  SupportAiConfig,
+  SupportKnowledgeEntry,
+} from "./services/legalSeedData";
+import {
   INITIAL_PRODUCTS,
   INITIAL_RULES,
   INITIAL_AUTOMATION_MATRIX,
@@ -467,6 +475,180 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_supplier_conf_order ON supplier_confirmations(order_id, verified_at DESC);
     CREATE INDEX IF NOT EXISTS idx_supplier_conf_prod ON supplier_confirmations(product_id, verified_at DESC);
+
+    /* Private Customer Support Attachments (Stored outside public /uploads, owner/admin auth gated) */
+    CREATE TABLE IF NOT EXISTS support_attachments (
+      id TEXT PRIMARY KEY,
+      session_id TEXT,
+      ticket_id TEXT,
+      owner_key TEXT NOT NULL DEFAULT '',
+      owner_blind_index TEXT NOT NULL,
+      filename_stored TEXT NOT NULL,
+      original_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '',
+      retained_until TEXT,
+      deleted_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_attach_owner ON support_attachments(owner_blind_index, created_at DESC);
+
+    /* Customer Problem & AI Error Reports (Idempotent, Non-Mutating Knowledge Governance) */
+    CREATE TABLE IF NOT EXISTS support_reports (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE NOT NULL,
+      session_id TEXT NOT NULL,
+      message_id TEXT,
+      owner_blind_index TEXT NOT NULL,
+      category TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'MEDIUM',
+      note_encrypted TEXT NOT NULL DEFAULT '',
+      context_snippet_encrypted TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'NEW',
+      internal_notes_encrypted TEXT NOT NULL DEFAULT '',
+      corrective_action TEXT NOT NULL DEFAULT '',
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports(status, created_at DESC);
+
+    /* Unified Customer Support Tickets & Live Escalations */
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id TEXT PRIMARY KEY,
+      ticket_number TEXT UNIQUE NOT NULL,
+      source TEXT NOT NULL DEFAULT 'CONTACT_FORM',
+      session_id TEXT,
+      owner_blind_index TEXT NOT NULL DEFAULT '',
+      customer_phone_encrypted TEXT NOT NULL DEFAULT '',
+      customer_contact_encrypted TEXT NOT NULL DEFAULT '',
+      customer_name_encrypted TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'general',
+      priority TEXT NOT NULL DEFAULT 'NORMAL',
+      status TEXT NOT NULL DEFAULT 'NEW',
+      assigned_to TEXT,
+      context_packet_encrypted TEXT NOT NULL DEFAULT '',
+      internal_notes_encrypted TEXT NOT NULL DEFAULT '',
+      owner_decision_status TEXT NOT NULL DEFAULT 'NONE',
+      owner_decision_by TEXT,
+      owner_decision_at TEXT,
+      owner_decision_note TEXT,
+      first_response_at TEXT,
+      resolved_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_support_tickets_owner ON support_tickets(owner_blind_index, updated_at DESC);
+
+    /* Messages inside Unified Support Tickets */
+    CREATE TABLE IF NOT EXISTS support_ticket_messages (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL,
+      sender_type TEXT NOT NULL,
+      sender_actor TEXT NOT NULL DEFAULT '',
+      text_encrypted TEXT NOT NULL DEFAULT '',
+      attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_tkt_msg_ticket ON support_ticket_messages(ticket_id, created_at ASC);
+
+    /* Unlisted Product Sourcing Requests (Consent Required, Non-Binding) */
+    CREATE TABLE IF NOT EXISTS support_sourcing_requests (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE NOT NULL,
+      session_id TEXT,
+      owner_blind_index TEXT NOT NULL DEFAULT '',
+      product_name TEXT NOT NULL,
+      intended_use TEXT NOT NULL DEFAULT '',
+      specs TEXT NOT NULL DEFAULT '',
+      contact_encrypted TEXT NOT NULL DEFAULT '',
+      consent_given INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'NEW',
+      admin_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sourcing_req_status ON support_sourcing_requests(status, created_at DESC);
+
+    /* Owner-Only Financial & Policy Exception Decisions (Audit-Logged) */
+    CREATE TABLE IF NOT EXISTS support_owner_decisions (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT,
+      session_id TEXT,
+      owner_blind_index TEXT NOT NULL DEFAULT '',
+      decision_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      evidence_encrypted TEXT NOT NULL DEFAULT '',
+      requested_amount INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      decided_by TEXT,
+      decided_by_role TEXT,
+      decision_note TEXT NOT NULL DEFAULT '',
+      customer_notified_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_owner_decisions_status ON support_owner_decisions(status, created_at DESC);
+
+    /* Real Live Human Support Agent Presence (Heartbeat-Derived) */
+    CREATE TABLE IF NOT EXISTS support_agent_presence (
+      username TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      is_online INTEGER NOT NULL DEFAULT 0,
+      last_heartbeat_at TEXT NOT NULL,
+      max_concurrent INTEGER NOT NULL DEFAULT 5,
+      updated_at TEXT NOT NULL
+    );
+
+    /* Customer Consent Ledger (Registration, Marketing SMS/Email, Cookies, Sourcing) */
+    CREATE TABLE IF NOT EXISTS customer_consents (
+      id TEXT PRIMARY KEY,
+      phone_blind_index TEXT NOT NULL DEFAULT '',
+      visitor_id TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL,
+      accepted INTEGER NOT NULL DEFAULT 0,
+      document_slug TEXT NOT NULL DEFAULT '',
+      document_version TEXT NOT NULL DEFAULT '1.0.0',
+      channel TEXT NOT NULL DEFAULT 'WEB',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      user_agent_short TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_consents_phone ON customer_consents(phone_blind_index, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_customer_consents_visitor ON customer_consents(visitor_id, created_at DESC);
+
+    /* Versioned Legal Documents (terms, privacy, cookies) */
+    CREATE TABLE IF NOT EXISTS legal_documents (
+      slug TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      version TEXT NOT NULL DEFAULT '1.0.0',
+      published_at TEXT NOT NULL,
+      sections_json TEXT NOT NULL,
+      owner_review_flags_json TEXT NOT NULL DEFAULT '[]',
+      change_note TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT 'system',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS legal_document_versions (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL,
+      version TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      sections_json TEXT NOT NULL,
+      owner_review_flags_json TEXT NOT NULL DEFAULT '[]',
+      change_note TEXT NOT NULL DEFAULT '',
+      published_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL DEFAULT 'system'
+    );
+    CREATE INDEX IF NOT EXISTS idx_legal_doc_ver_slug ON legal_document_versions(slug, published_at DESC);
   `);
 
   // Migration guard for supplier_confirmations.verified_by_role
@@ -595,6 +777,130 @@ function seedDatabaseIfNeeded() {
     }
   } catch (e) {
     console.warn("Static pages migration skipped:", e);
+  }
+
+  // Idempotent seed for Legal Documents (terms, privacy, cookies) + Support AI Config & Knowledge Base + Legacy Tickets Migration
+  try {
+    const existingLegalCount = db.prepare("SELECT COUNT(*) as c FROM legal_documents").get() as { c: number };
+    const existingLegalSlugs = new Set(
+      (db.prepare("SELECT slug FROM legal_documents").all() as Array<{ slug: string }>).map((r) => r.slug)
+    );
+    const insLegal = db.prepare(`
+      INSERT INTO legal_documents (
+        slug, title, summary, version, published_at, sections_json, owner_review_flags_json, change_note, updated_by, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'system', ?)
+      ON CONFLICT(slug) DO NOTHING
+    `);
+    const insLegalVer = db.prepare(`
+      INSERT INTO legal_document_versions (
+        id, slug, version, title, summary, sections_json, owner_review_flags_json, change_note, published_at, updated_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'system')
+      ON CONFLICT(id) DO NOTHING
+    `);
+    for (const doc of INITIAL_LEGAL_DOCUMENTS) {
+      if (!existingLegalSlugs.has(doc.slug) || existingLegalCount.c < INITIAL_LEGAL_DOCUMENTS.length) {
+        const secJson = JSON.stringify(doc.sections);
+        const flagsJson = JSON.stringify(doc.ownerReviewFlags || []);
+        insLegal.run(
+          doc.slug,
+          doc.title,
+          doc.summary,
+          doc.version,
+          doc.publishedAt,
+          secJson,
+          flagsJson,
+          doc.changeNote,
+          doc.publishedAt
+        );
+        insLegalVer.run(
+          `ldv_${doc.slug}_${doc.version}`,
+          doc.slug,
+          doc.version,
+          doc.title,
+          doc.summary,
+          secJson,
+          flagsJson,
+          doc.changeNote,
+          doc.publishedAt
+        );
+      }
+    }
+
+    const aiCfgRow = db.prepare("SELECT value FROM kv_store WHERE key = 'support_ai_config_v1'").get();
+    if (!aiCfgRow) {
+      db.prepare("INSERT OR REPLACE INTO kv_store (key, value) VALUES ('support_ai_config_v1', ?)").run(
+        JSON.stringify(DEFAULT_SUPPORT_AI_CONFIG)
+      );
+    }
+
+    const kbRow = db.prepare("SELECT value FROM kv_store WHERE key = 'support_knowledge_base_v1'").get();
+    if (!kbRow) {
+      db.prepare("INSERT OR REPLACE INTO kv_store (key, value) VALUES ('support_knowledge_base_v1', ?)").run(
+        JSON.stringify(DEFAULT_SUPPORT_KNOWLEDGE_ENTRIES)
+      );
+    }
+
+    // One-time idempotent migration from legacy contact_tickets_v1 KV into unified support_tickets
+    const legacyMigrated = db.prepare("SELECT value FROM kv_store WHERE key = 'migrated_contact_tickets_v2'").get();
+    if (!legacyMigrated) {
+      const legacyRow = db.prepare("SELECT value FROM kv_store WHERE key = 'contact_tickets_v1'").get() as { value: string } | undefined;
+      if (legacyRow?.value) {
+        const legacyList = JSON.parse(legacyRow.value);
+        if (Array.isArray(legacyList)) {
+          const legacyStatusMap: Record<string, string> = {
+            OPEN: "NEW",
+            IN_PROGRESS: "UNDER_REVIEW",
+            RESOLVED: "ANSWERED",
+          };
+          for (const t of legacyList) {
+            if (!t || !t.ticketNumber) continue;
+            const tId = String(t.id || `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+            const existsRow = db.prepare("SELECT id FROM support_tickets WHERE id = ? OR ticket_number = ? LIMIT 1").get(tId, String(t.ticketNumber));
+            if (existsRow) continue;
+            const contactStr = String(t.contact || "").trim();
+            const createdAt = String(t.createdAt || new Date().toISOString());
+            const updatedAt = String(t.repliedAt || createdAt);
+            const mappedStatus = legacyStatusMap[String(t.status || "OPEN").toUpperCase()] || "NEW";
+            db.prepare(`
+              INSERT INTO support_tickets (
+                id, ticket_number, source, session_id, owner_blind_index,
+                customer_phone_encrypted, customer_contact_encrypted, customer_name_encrypted,
+                subject, category, priority, status, assigned_to, context_packet_encrypted,
+                internal_notes_encrypted, owner_decision_status, first_response_at, resolved_at, created_at, updated_at
+              ) VALUES (?, ?, 'CONTACT_FORM', NULL, ?, '', ?, ?, ?, ?, 'NORMAL', ?, NULL, '', '', 'NONE', ?, ?, ?, ?)
+            `).run(
+              tId,
+              String(t.ticketNumber).toUpperCase(),
+              contactStr ? CryptoVault.blindIndex(contactStr) : "",
+              contactStr ? CryptoVault.encryptString(contactStr) : "",
+              t.name ? CryptoVault.encryptString(String(t.name)) : "",
+              String(t.subject || "پیام پشتیبانی"),
+              String(t.department || "general"),
+              mappedStatus,
+              t.repliedAt ? String(t.repliedAt) : null,
+              mappedStatus === "ANSWERED" ? updatedAt : null,
+              createdAt,
+              updatedAt
+            );
+            if (t.message) {
+              db.prepare(`
+                INSERT INTO support_ticket_messages (id, ticket_id, sender_type, sender_actor, text_encrypted, attachment_ids_json, created_at)
+                VALUES (?, ?, 'CUSTOMER', ?, ?, '[]', ?)
+              `).run(`tmsg_${tId}_1`, tId, String(t.name || "مشتری"), CryptoVault.encryptString(String(t.message)), createdAt);
+            }
+            if (t.adminReply) {
+              db.prepare(`
+                INSERT INTO support_ticket_messages (id, ticket_id, sender_type, sender_actor, text_encrypted, attachment_ids_json, created_at)
+                VALUES (?, ?, 'ADMIN', 'admin', ?, '[]', ?)
+              `).run(`tmsg_${tId}_2`, tId, CryptoVault.encryptString(String(t.adminReply)), updatedAt);
+            }
+          }
+        }
+      }
+      db.prepare("INSERT OR REPLACE INTO kv_store (key, value) VALUES ('migrated_contact_tickets_v2', ?)").run(new Date().toISOString());
+    }
+  } catch (e) {
+    console.warn("Support & legal database seed skipped:", e);
   }
 
   const prodCheck = db.prepare("SELECT COUNT(*) as count FROM products").get() as { count: number };
@@ -1939,7 +2245,7 @@ export const CommerceDB = {
         }
       }
       if (!hasHistoricalActivity) {
-        const priorSessions = this.listSupportSessionsByOwner(normalizedPhone);
+        const priorSessions = this.getSupportSessionsByOwner(normalizedPhone);
         if (priorSessions.length > 0) {
           hasHistoricalActivity = true;
         }
@@ -3639,6 +3945,1070 @@ export const CommerceDB = {
       ok: failures.length === 0,
       failures,
       verifiedItems,
+    };
+  },
+
+  // =========================================================================
+  // Support Ecosystem, Multimodal Attachments, Tickets, Reports, Owner Decisions, Legal & Consents
+  // =========================================================================
+
+  listAllSupportSessions(limit = 100): any[] {
+    const rows = db.prepare(`
+      SELECT data_encrypted, updated_at FROM support_sessions
+      ORDER BY updated_at DESC
+      LIMIT ?
+    `).all(limit) as Array<{ data_encrypted: string; updated_at: string }>;
+    return rows
+      .map((row) => {
+        try {
+          return CryptoVault.decryptJson(row.data_encrypted, null);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  },
+
+  // Private Support Attachments
+  saveSupportAttachment(att: {
+    id: string;
+    sessionId?: string;
+    ticketId?: string;
+    ownerKey: string;
+    filenameStored: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256: string;
+    retainedUntil?: string;
+  }) {
+    const nowIso = new Date().toISOString();
+    const ownerKey = String(att.ownerKey || "").trim();
+    const ownerBlind = CryptoVault.blindIndex(ownerKey);
+    db.prepare(`
+      INSERT INTO support_attachments (
+        id, session_id, ticket_id, owner_key, owner_blind_index, filename_stored, original_name,
+        mime_type, size_bytes, sha256, retained_until, deleted_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+    `).run(
+      att.id,
+      att.sessionId || null,
+      att.ticketId || null,
+      ownerKey ? CryptoVault.encryptString(ownerKey) : "",
+      ownerBlind,
+      att.filenameStored,
+      String(att.originalName || "").slice(0, 140),
+      att.mimeType,
+      Math.max(0, Number(att.sizeBytes || 0)),
+      att.sha256,
+      att.retainedUntil || null,
+      nowIso
+    );
+    return this.getSupportAttachmentById(att.id);
+  },
+
+  getSupportAttachmentById(id: string): {
+    id: string;
+    sessionId?: string;
+    ticketId?: string;
+    ownerKey: string;
+    ownerBlindIndex: string;
+    filenameStored: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256: string;
+    retainedUntil?: string;
+    deletedAt?: string;
+    createdAt: string;
+  } | null {
+    const row = db.prepare(`SELECT * FROM support_attachments WHERE id = ? LIMIT 1`).get(id) as any;
+    if (!row) return null;
+    return {
+      id: row.id,
+      sessionId: row.session_id || undefined,
+      ticketId: row.ticket_id || undefined,
+      ownerKey: row.owner_key ? CryptoVault.decryptString(row.owner_key) : "",
+      ownerBlindIndex: row.owner_blind_index,
+      filenameStored: row.filename_stored,
+      originalName: row.original_name || "",
+      mimeType: row.mime_type,
+      sizeBytes: Number(row.size_bytes || 0),
+      sha256: row.sha256 || "",
+      retainedUntil: row.retained_until || undefined,
+      deletedAt: row.deleted_at || undefined,
+      createdAt: row.created_at,
+    };
+  },
+
+  // Problem & AI Error Reports (Idempotent)
+  createSupportReport(input: {
+    idempotencyKey: string;
+    sessionId: string;
+    messageId?: string;
+    ownerKey: string;
+    category: string;
+    severity?: string;
+    note?: string;
+    contextSnippet?: any;
+  }): { created: boolean; report: any } {
+    const existing = db.prepare(`SELECT * FROM support_reports WHERE idempotency_key = ? LIMIT 1`).get(input.idempotencyKey) as any;
+    if (existing) {
+      return { created: false, report: this._hydrateSupportReport(existing) };
+    }
+    const id = `RPT-${crypto.randomInt(100000, 999999)}`;
+    const nowIso = new Date().toISOString();
+    const ownerBlind = CryptoVault.blindIndex(String(input.ownerKey || "anon"));
+    db.prepare(`
+      INSERT INTO support_reports (
+        id, idempotency_key, session_id, message_id, owner_blind_index, category, severity,
+        note_encrypted, context_snippet_encrypted, status, internal_notes_encrypted, corrective_action,
+        reviewed_by, reviewed_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW', '', '', NULL, NULL, ?, ?)
+    `).run(
+      id,
+      input.idempotencyKey,
+      input.sessionId,
+      input.messageId || null,
+      ownerBlind,
+      input.category,
+      input.severity || "MEDIUM",
+      input.note ? CryptoVault.encryptString(input.note.slice(0, 1500)) : "",
+      input.contextSnippet ? CryptoVault.encryptJson(input.contextSnippet) : "",
+      nowIso,
+      nowIso
+    );
+    const createdRow = db.prepare(`SELECT * FROM support_reports WHERE id = ? LIMIT 1`).get(id) as any;
+    return { created: true, report: this._hydrateSupportReport(createdRow) };
+  },
+
+  _hydrateSupportReport(row: any) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      sessionId: row.session_id,
+      messageId: row.message_id || undefined,
+      category: row.category,
+      severity: row.severity || "MEDIUM",
+      note: row.note_encrypted ? CryptoVault.decryptString(row.note_encrypted) : "",
+      contextSnippet: row.context_snippet_encrypted ? CryptoVault.decryptJson(row.context_snippet_encrypted, null) : null,
+      status: row.status || "NEW",
+      internalNotes: row.internal_notes_encrypted ? CryptoVault.decryptString(row.internal_notes_encrypted) : "",
+      correctiveAction: row.corrective_action || "",
+      reviewedBy: row.reviewed_by || undefined,
+      reviewedAt: row.reviewed_at || undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  },
+
+  listSupportReports(filters?: { category?: string; status?: string; severity?: string; limit?: number }): any[] {
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filters?.category && filters.category !== "ALL") {
+      clauses.push("category = ?");
+      params.push(filters.category);
+    }
+    if (filters?.status && filters.status !== "ALL") {
+      clauses.push("status = ?");
+      params.push(filters.status);
+    }
+    if (filters?.severity && filters.severity !== "ALL") {
+      clauses.push("severity = ?");
+      params.push(filters.severity);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.min(200, Math.max(1, Number(filters?.limit || 100)));
+    const rows = db.prepare(`SELECT * FROM support_reports ${where} ORDER BY created_at DESC LIMIT ?`).all(...params, limit) as any[];
+    return rows.map((r) => this._hydrateSupportReport(r));
+  },
+
+  updateSupportReport(
+    id: string,
+    patch: {
+      status?: "NEW" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
+      severity?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+      internalNotes?: string;
+      correctiveAction?: string;
+      reviewedBy?: string;
+    }
+  ) {
+    const existing = db.prepare(`SELECT * FROM support_reports WHERE id = ? LIMIT 1`).get(id) as any;
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const nextStatus = patch.status || existing.status;
+    const nextSeverity = patch.severity || existing.severity;
+    const nextNotes =
+      patch.internalNotes !== undefined
+        ? patch.internalNotes
+          ? CryptoVault.encryptString(patch.internalNotes.slice(0, 2000))
+          : ""
+        : existing.internal_notes_encrypted;
+    const nextCorrective =
+      patch.correctiveAction !== undefined ? String(patch.correctiveAction || "").slice(0, 1000) : existing.corrective_action;
+    db.prepare(`
+      UPDATE support_reports
+      SET status = ?, severity = ?, internal_notes_encrypted = ?, corrective_action = ?,
+          reviewed_by = COALESCE(?, reviewed_by), reviewed_at = COALESCE(?, reviewed_at), updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextStatus,
+      nextSeverity,
+      nextNotes,
+      nextCorrective,
+      patch.reviewedBy || null,
+      patch.reviewedBy ? nowIso : null,
+      nowIso,
+      id
+    );
+    const updated = db.prepare(`SELECT * FROM support_reports WHERE id = ? LIMIT 1`).get(id) as any;
+    return this._hydrateSupportReport(updated);
+  },
+
+  // Unified Tickets
+  _hydrateSupportTicket(row: any, includeMessages = true) {
+    if (!row) return null;
+    const messages = includeMessages
+      ? (db.prepare(`SELECT * FROM support_ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC`).all(row.id) as any[]).map((m) => ({
+          id: m.id,
+          ticketId: m.ticket_id,
+          senderType: m.sender_type,
+          senderActor: m.sender_actor,
+          text: m.text_encrypted ? CryptoVault.decryptString(m.text_encrypted) : "",
+          attachmentIds: JSON.parse(m.attachment_ids_json || "[]"),
+          createdAt: m.created_at,
+        }))
+      : [];
+    const lastReply = [...messages].reverse().find((m) => m.senderType === "ADMIN" || m.senderType === "SUPPORT_AGENT" || m.senderType === "OWNER");
+    return {
+      id: row.id,
+      ticketNumber: row.ticket_number,
+      source: row.source || "CONTACT_FORM",
+      sessionId: row.session_id || undefined,
+      customerPhone: row.customer_phone_encrypted ? CryptoVault.decryptString(row.customer_phone_encrypted) : "",
+      contact: row.customer_contact_encrypted ? CryptoVault.decryptString(row.customer_contact_encrypted) : "",
+      customerName: row.customer_name_encrypted ? CryptoVault.decryptString(row.customer_name_encrypted) : "",
+      subject: row.subject,
+      category: row.category || "general",
+      priority: row.priority || "NORMAL",
+      status: row.status || "NEW",
+      assignedTo: row.assigned_to || undefined,
+      contextPacket: row.context_packet_encrypted ? CryptoVault.decryptJson(row.context_packet_encrypted, null) : null,
+      internalNotes: row.internal_notes_encrypted ? CryptoVault.decryptString(row.internal_notes_encrypted) : "",
+      ownerDecisionStatus: row.owner_decision_status || "NONE",
+      ownerDecisionBy: row.owner_decision_by || undefined,
+      ownerDecisionAt: row.owner_decision_at || undefined,
+      ownerDecisionNote: row.owner_decision_note || undefined,
+      firstResponseAt: row.first_response_at || undefined,
+      resolvedAt: row.resolved_at || undefined,
+      adminReply: lastReply?.text || undefined,
+      repliedAt: lastReply?.createdAt || undefined,
+      messages,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  },
+
+  createSupportTicket(input: {
+    source?: "CHAT_ESCALATION" | "CONTACT_FORM" | "OFFLINE_HANDOFF" | "DELETION_REQUEST" | "OWNER_ESCALATION";
+    sessionId?: string;
+    ownerKey: string;
+    customerPhone?: string;
+    contact?: string;
+    customerName?: string;
+    subject: string;
+    category?: string;
+    priority?: "LOW" | "NORMAL" | "HIGH" | "URGENT";
+    status?: "NEW" | "UNDER_REVIEW" | "WAITING_CUSTOMER" | "AWAITING_OWNER_DECISION" | "ANSWERED" | "CLOSED";
+    initialMessage: string;
+    senderActor?: string;
+    attachmentIds?: string[];
+    contextPacket?: any;
+  }) {
+    const id = `tkt_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    let ticketNumber = `TKT-${crypto.randomInt(10000, 100000)}`;
+    for (let i = 0; i < 5; i++) {
+      const clash = db.prepare(`SELECT id FROM support_tickets WHERE ticket_number = ? LIMIT 1`).get(ticketNumber);
+      if (!clash) break;
+      ticketNumber = `TKT-${crypto.randomInt(10000, 100000)}`;
+    }
+    const nowIso = new Date().toISOString();
+    const cleanOwner = String(input.ownerKey || input.customerPhone || input.contact || id).trim();
+    const ownerBlind = CryptoVault.blindIndex(cleanOwner);
+    const status = input.status || "NEW";
+    const ownerDecisionStatus = status === "AWAITING_OWNER_DECISION" ? "PENDING" : "NONE";
+
+    db.prepare(`
+      INSERT INTO support_tickets (
+        id, ticket_number, source, session_id, owner_blind_index,
+        customer_phone_encrypted, customer_contact_encrypted, customer_name_encrypted,
+        subject, category, priority, status, assigned_to, context_packet_encrypted,
+        internal_notes_encrypted, owner_decision_status, first_response_at, resolved_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, '', ?, NULL, NULL, ?, ?)
+    `).run(
+      id,
+      ticketNumber,
+      input.source || "CONTACT_FORM",
+      input.sessionId || null,
+      ownerBlind,
+      input.customerPhone ? CryptoVault.encryptString(input.customerPhone) : "",
+      input.contact ? CryptoVault.encryptString(input.contact) : "",
+      input.customerName ? CryptoVault.encryptString(input.customerName) : "",
+      String(input.subject || "درخواست پشتیبانی").slice(0, 160),
+      String(input.category || "general").slice(0, 60),
+      input.priority || "NORMAL",
+      status,
+      input.contextPacket ? CryptoVault.encryptJson(input.contextPacket) : "",
+      ownerDecisionStatus,
+      nowIso,
+      nowIso
+    );
+
+    if (input.initialMessage && input.initialMessage.trim()) {
+      this.addSupportTicketMessage({
+        ticketId: id,
+        senderType: "CUSTOMER",
+        senderActor: input.senderActor || input.customerName || "مشتری",
+        text: input.initialMessage.trim(),
+        attachmentIds: input.attachmentIds || [],
+      });
+    }
+
+    return this.getSupportTicketByIdOrNumber(id)!;
+  },
+
+  addSupportTicketMessage(input: {
+    ticketId: string;
+    senderType: "CUSTOMER" | "AI" | "SUPPORT_AGENT" | "ADMIN" | "OWNER" | "SYSTEM";
+    senderActor: string;
+    text: string;
+    attachmentIds?: string[];
+  }) {
+    const tkt = db.prepare(`SELECT id, first_response_at FROM support_tickets WHERE id = ? LIMIT 1`).get(input.ticketId) as any;
+    if (!tkt) return null;
+    const msgId = `tmsg_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO support_ticket_messages (id, ticket_id, sender_type, sender_actor, text_encrypted, attachment_ids_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      msgId,
+      input.ticketId,
+      input.senderType,
+      String(input.senderActor || "user").slice(0, 80),
+      CryptoVault.encryptString(String(input.text || "").slice(0, 4000)),
+      JSON.stringify(Array.isArray(input.attachmentIds) ? input.attachmentIds.slice(0, 10) : []),
+      nowIso
+    );
+    const isHumanStaff = input.senderType === "SUPPORT_AGENT" || input.senderType === "ADMIN" || input.senderType === "OWNER";
+    db.prepare(`
+      UPDATE support_tickets
+      SET updated_at = ?,
+          first_response_at = CASE WHEN ? = 1 AND first_response_at IS NULL THEN ? ELSE first_response_at END
+      WHERE id = ?
+    `).run(nowIso, isHumanStaff ? 1 : 0, nowIso, input.ticketId);
+    return {
+      id: msgId,
+      ticketId: input.ticketId,
+      senderType: input.senderType,
+      senderActor: input.senderActor,
+      text: input.text,
+      attachmentIds: input.attachmentIds || [],
+      createdAt: nowIso,
+    };
+  },
+
+  getSupportTicketByIdOrNumber(idOrNumber: string) {
+    const clean = String(idOrNumber || "").trim();
+    if (!clean) return null;
+    const row = db.prepare(`
+      SELECT * FROM support_tickets WHERE id = ? OR UPPER(ticket_number) = UPPER(?) LIMIT 1
+    `).get(clean, clean) as any;
+    return row ? this._hydrateSupportTicket(row, true) : null;
+  },
+
+  getSupportTicketOwnerBlindIndex(idOrNumber: string): string {
+    const clean = String(idOrNumber || "").trim();
+    const row = db.prepare(`
+      SELECT owner_blind_index FROM support_tickets WHERE id = ? OR UPPER(ticket_number) = UPPER(?) LIMIT 1
+    `).get(clean, clean) as { owner_blind_index?: string } | undefined;
+    return row?.owner_blind_index || "";
+  },
+
+  listSupportTicketsByOwner(ownerKey: string): any[] {
+    const clean = String(ownerKey || "").trim();
+    if (!clean) return [];
+    const blind = CryptoVault.blindIndex(clean);
+    const rows = db.prepare(`
+      SELECT * FROM support_tickets WHERE owner_blind_index = ? ORDER BY updated_at DESC LIMIT 60
+    `).all(blind) as any[];
+    return rows.map((r) => this._hydrateSupportTicket(r, true));
+  },
+
+  listAllSupportTickets(filters?: { status?: string; source?: string; category?: string; limit?: number }): any[] {
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filters?.status && filters.status !== "ALL") {
+      clauses.push("status = ?");
+      params.push(filters.status);
+    }
+    if (filters?.source && filters.source !== "ALL") {
+      clauses.push("source = ?");
+      params.push(filters.source);
+    }
+    if (filters?.category && filters.category !== "ALL") {
+      clauses.push("category = ?");
+      params.push(filters.category);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.min(200, Math.max(1, Number(filters?.limit || 120)));
+    const rows = db.prepare(`SELECT * FROM support_tickets ${where} ORDER BY updated_at DESC LIMIT ?`).all(...params, limit) as any[];
+    return rows.map((r) => this._hydrateSupportTicket(r, true));
+  },
+
+  updateSupportTicket(
+    idOrNumber: string,
+    patch: {
+      status?: string;
+      priority?: string;
+      assignedTo?: string | null;
+      internalNotes?: string;
+      category?: string;
+      ownerDecisionStatus?: string;
+      ownerDecisionBy?: string;
+      ownerDecisionAt?: string;
+      ownerDecisionNote?: string;
+    }
+  ) {
+    const existing = db.prepare(`
+      SELECT * FROM support_tickets WHERE id = ? OR UPPER(ticket_number) = UPPER(?) LIMIT 1
+    `).get(idOrNumber, idOrNumber) as any;
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const nextStatus = patch.status || existing.status;
+    const nextResolvedAt =
+      nextStatus === "ANSWERED" || nextStatus === "CLOSED"
+        ? existing.resolved_at || nowIso
+        : existing.resolved_at;
+    const nextInternalNotes =
+      patch.internalNotes !== undefined
+        ? patch.internalNotes
+          ? CryptoVault.encryptString(patch.internalNotes.slice(0, 3000))
+          : ""
+        : existing.internal_notes_encrypted;
+
+    db.prepare(`
+      UPDATE support_tickets
+      SET status = ?,
+          priority = ?,
+          category = ?,
+          assigned_to = ?,
+          internal_notes_encrypted = ?,
+          owner_decision_status = ?,
+          owner_decision_by = COALESCE(?, owner_decision_by),
+          owner_decision_at = COALESCE(?, owner_decision_at),
+          owner_decision_note = COALESCE(?, owner_decision_note),
+          resolved_at = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextStatus,
+      patch.priority || existing.priority,
+      patch.category || existing.category,
+      patch.assignedTo !== undefined ? patch.assignedTo : existing.assigned_to,
+      nextInternalNotes,
+      patch.ownerDecisionStatus || existing.owner_decision_status,
+      patch.ownerDecisionBy || null,
+      patch.ownerDecisionAt || null,
+      patch.ownerDecisionNote || null,
+      nextResolvedAt,
+      nowIso,
+      existing.id
+    );
+    return this.getSupportTicketByIdOrNumber(existing.id);
+  },
+
+  // Sourcing Requests (Scenario C)
+  createSourcingRequest(input: {
+    idempotencyKey: string;
+    sessionId?: string;
+    ownerKey: string;
+    productName: string;
+    intendedUse?: string;
+    specs?: string;
+    contact?: string;
+    consentGiven: boolean;
+  }) {
+    const existing = db.prepare(`SELECT * FROM support_sourcing_requests WHERE idempotency_key = ? LIMIT 1`).get(input.idempotencyKey) as any;
+    if (existing) {
+      return {
+        created: false,
+        request: {
+          id: existing.id,
+          sessionId: existing.session_id || undefined,
+          productName: existing.product_name,
+          intendedUse: existing.intended_use,
+          specs: existing.specs,
+          contact: existing.contact_encrypted ? CryptoVault.decryptString(existing.contact_encrypted) : "",
+          consentGiven: Boolean(existing.consent_given),
+          status: existing.status,
+          adminNote: existing.admin_note || "",
+          createdAt: existing.created_at,
+          updatedAt: existing.updated_at,
+        },
+      };
+    }
+    const id = `SRC-${crypto.randomInt(10000, 100000)}`;
+    const nowIso = new Date().toISOString();
+    const ownerBlind = CryptoVault.blindIndex(String(input.ownerKey || "anon"));
+    db.prepare(`
+      INSERT INTO support_sourcing_requests (
+        id, idempotency_key, session_id, owner_blind_index, product_name, intended_use, specs,
+        contact_encrypted, consent_given, status, admin_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW', '', ?, ?)
+    `).run(
+      id,
+      input.idempotencyKey,
+      input.sessionId || null,
+      ownerBlind,
+      String(input.productName || "").slice(0, 180),
+      String(input.intendedUse || "").slice(0, 300),
+      String(input.specs || "").slice(0, 500),
+      input.contact ? CryptoVault.encryptString(String(input.contact).slice(0, 120)) : "",
+      input.consentGiven ? 1 : 0,
+      nowIso,
+      nowIso
+    );
+    return {
+      created: true,
+      request: {
+        id,
+        sessionId: input.sessionId || undefined,
+        productName: input.productName,
+        intendedUse: input.intendedUse || "",
+        specs: input.specs || "",
+        contact: input.contact || "",
+        consentGiven: input.consentGiven,
+        status: "NEW",
+        adminNote: "",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    };
+  },
+
+  listSourcingRequests(limit = 100): any[] {
+    const rows = db.prepare(`SELECT * FROM support_sourcing_requests ORDER BY created_at DESC LIMIT ?`).all(limit) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      sessionId: r.session_id || undefined,
+      productName: r.product_name,
+      intendedUse: r.intended_use,
+      specs: r.specs,
+      contact: r.contact_encrypted ? CryptoVault.decryptString(r.contact_encrypted) : "",
+      consentGiven: Boolean(r.consent_given),
+      status: r.status,
+      adminNote: r.admin_note || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  },
+
+  updateSourcingRequest(id: string, patch: { status?: string; adminNote?: string }) {
+    const existing = db.prepare(`SELECT * FROM support_sourcing_requests WHERE id = ? LIMIT 1`).get(id) as any;
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      UPDATE support_sourcing_requests SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?
+    `).run(
+      patch.status || existing.status,
+      patch.adminNote !== undefined ? patch.adminNote.slice(0, 1000) : existing.admin_note,
+      nowIso,
+      id
+    );
+    const updated = db.prepare(`SELECT * FROM support_sourcing_requests WHERE id = ? LIMIT 1`).get(id) as any;
+    return {
+      id: updated.id,
+      sessionId: updated.session_id || undefined,
+      productName: updated.product_name,
+      intendedUse: updated.intended_use,
+      specs: updated.specs,
+      contact: updated.contact_encrypted ? CryptoVault.decryptString(updated.contact_encrypted) : "",
+      consentGiven: Boolean(updated.consent_given),
+      status: updated.status,
+      adminNote: updated.admin_note || "",
+      createdAt: updated.created_at,
+      updatedAt: updated.updated_at,
+    };
+  },
+
+  // Owner-Only Decisions
+  createOwnerDecision(input: {
+    ticketId?: string;
+    sessionId?: string;
+    ownerKey: string;
+    decisionType: string;
+    summary: string;
+    evidence?: any;
+    requestedAmount?: number;
+  }) {
+    const id = `DEC-${crypto.randomInt(10000, 100000)}`;
+    const nowIso = new Date().toISOString();
+    const ownerBlind = CryptoVault.blindIndex(String(input.ownerKey || "anon"));
+    db.prepare(`
+      INSERT INTO support_owner_decisions (
+        id, ticket_id, session_id, owner_blind_index, decision_type, summary, evidence_encrypted,
+        requested_amount, status, decided_by, decided_by_role, decision_note, customer_notified_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, NULL, '', NULL, ?, ?)
+    `).run(
+      id,
+      input.ticketId || null,
+      input.sessionId || null,
+      ownerBlind,
+      input.decisionType,
+      String(input.summary || "").slice(0, 500),
+      input.evidence ? CryptoVault.encryptJson(input.evidence) : "",
+      Math.max(0, Math.round(Number(input.requestedAmount || 0))),
+      nowIso,
+      nowIso
+    );
+    return this.getOwnerDecisionById(id)!;
+  },
+
+  _hydrateOwnerDecision(row: any) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      ticketId: row.ticket_id || undefined,
+      sessionId: row.session_id || undefined,
+      decisionType: row.decision_type,
+      summary: row.summary,
+      evidence: row.evidence_encrypted ? CryptoVault.decryptJson(row.evidence_encrypted, null) : null,
+      requestedAmount: Number(row.requested_amount || 0),
+      status: row.status,
+      decidedBy: row.decided_by || undefined,
+      decidedByRole: row.decided_by_role || undefined,
+      decisionNote: row.decision_note || "",
+      customerNotifiedAt: row.customer_notified_at || undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  },
+
+  getOwnerDecisionById(id: string) {
+    const row = db.prepare(`SELECT * FROM support_owner_decisions WHERE id = ? LIMIT 1`).get(id) as any;
+    return this._hydrateOwnerDecision(row);
+  },
+
+  listOwnerDecisions(status?: string, limit = 100): any[] {
+    const rows =
+      status && status !== "ALL"
+        ? (db.prepare(`SELECT * FROM support_owner_decisions WHERE status = ? ORDER BY created_at DESC LIMIT ?`).all(status, limit) as any[])
+        : (db.prepare(`SELECT * FROM support_owner_decisions ORDER BY created_at DESC LIMIT ?`).all(limit) as any[]);
+    return rows.map((r) => this._hydrateOwnerDecision(r));
+  },
+
+  decideOwnerDecision(
+    id: string,
+    input: {
+      decision: "APPROVED" | "REJECTED";
+      decidedBy: string;
+      decidedByRole: string;
+      decisionNote: string;
+      notifyCustomer?: boolean;
+    }
+  ) {
+    const existing = this.getOwnerDecisionById(id);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const notifiedAt = input.notifyCustomer !== false ? nowIso : null;
+    db.prepare(`
+      UPDATE support_owner_decisions
+      SET status = ?, decided_by = ?, decided_by_role = ?, decision_note = ?,
+          customer_notified_at = COALESCE(?, customer_notified_at), updated_at = ?
+      WHERE id = ?
+    `).run(
+      input.decision,
+      input.decidedBy,
+      input.decidedByRole,
+      String(input.decisionNote || "").slice(0, 1000),
+      notifiedAt,
+      nowIso,
+      id
+    );
+
+    if (existing.ticketId) {
+      const nextTktStatus = input.decision === "APPROVED" ? "ANSWERED" : "ANSWERED";
+      this.updateSupportTicket(existing.ticketId, {
+        status: nextTktStatus,
+        ownerDecisionStatus: input.decision,
+        ownerDecisionBy: input.decidedBy,
+        ownerDecisionAt: nowIso,
+        ownerDecisionNote: input.decisionNote,
+      });
+    }
+
+    const opId = `oplog_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    db.prepare(`
+      INSERT INTO admin_operation_logs (id, operation_type, mode, target_type, target_id, actor, actor_role, reason, details_json, created_at)
+      VALUES (?, ?, 'MANUAL', 'OWNER_DECISION', ?, ?, ?, ?, ?, ?)
+    `).run(
+      opId,
+      `OWNER_DECISION_${input.decision}`,
+      id,
+      input.decidedBy,
+      input.decidedByRole,
+      input.decisionNote || "",
+      JSON.stringify({ ticketId: existing.ticketId, sessionId: existing.sessionId, decisionType: existing.decisionType }),
+      nowIso
+    );
+
+    return this.getOwnerDecisionById(id);
+  },
+
+  // Live Human Agent Presence (Heartbeat-Derived, Zero Fake Availability)
+  upsertAgentPresence(input: {
+    username: string;
+    displayName: string;
+    role: string;
+    isOnline: boolean;
+    maxConcurrent?: number;
+  }) {
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO support_agent_presence (username, display_name, role, is_online, last_heartbeat_at, max_concurrent, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(username) DO UPDATE SET
+        display_name = excluded.display_name,
+        role = excluded.role,
+        is_online = excluded.is_online,
+        last_heartbeat_at = excluded.last_heartbeat_at,
+        max_concurrent = excluded.max_concurrent,
+        updated_at = excluded.updated_at
+    `).run(
+      input.username,
+      input.displayName,
+      input.role,
+      input.isOnline ? 1 : 0,
+      nowIso,
+      Math.max(1, Math.min(20, Number(input.maxConcurrent || 5))),
+      nowIso
+    );
+    return this.getLiveSupportAvailability();
+  },
+
+  getLiveSupportAvailability(): {
+    liveAvailable: boolean;
+    onlineAgentsCount: number;
+    onlineAgents: Array<{ username: string; displayName: string; role: string; lastHeartbeatAt: string }>;
+    checkedAt: string;
+  } {
+    const cutoffIso = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+    const rows = db.prepare(`
+      SELECT username, display_name, role, is_online, last_heartbeat_at
+      FROM support_agent_presence
+      WHERE is_online = 1 AND last_heartbeat_at >= ?
+      ORDER BY last_heartbeat_at DESC
+    `).all(cutoffIso) as any[];
+    const onlineAgents = rows.map((r) => ({
+      username: r.username,
+      displayName: r.display_name,
+      role: r.role,
+      lastHeartbeatAt: r.last_heartbeat_at,
+    }));
+    return {
+      liveAvailable: onlineAgents.length > 0,
+      onlineAgentsCount: onlineAgents.length,
+      onlineAgents,
+      checkedAt: new Date().toISOString(),
+    };
+  },
+
+  // Customer Consents Ledger
+  recordCustomerConsent(input: {
+    phone?: string;
+    visitorId?: string;
+    category: string;
+    accepted: boolean;
+    documentSlug?: string;
+    documentVersion?: string;
+    channel?: "WEB" | "SMS" | "EMAIL";
+    ipHash?: string;
+    userAgentShort?: string;
+  }) {
+    const id = `cns_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const nowIso = new Date().toISOString();
+    const phoneBlind = input.phone ? CryptoVault.blindIndex(input.phone.trim()) : "";
+    db.prepare(`
+      INSERT INTO customer_consents (
+        id, phone_blind_index, visitor_id, category, accepted, document_slug, document_version,
+        channel, ip_hash, user_agent_short, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      phoneBlind,
+      String(input.visitorId || "").slice(0, 100),
+      input.category,
+      input.accepted ? 1 : 0,
+      input.documentSlug || "",
+      input.documentVersion || "1.0.0",
+      input.channel || "WEB",
+      input.ipHash || "",
+      String(input.userAgentShort || "").slice(0, 120),
+      nowIso
+    );
+    return {
+      id,
+      category: input.category,
+      accepted: input.accepted,
+      documentSlug: input.documentSlug || "",
+      documentVersion: input.documentVersion || "1.0.0",
+      channel: input.channel || "WEB",
+      createdAt: nowIso,
+    };
+  },
+
+  getCustomerConsentsByPhone(phone: string) {
+    const phoneBlind = CryptoVault.blindIndex(phone.trim());
+    const rows = db.prepare(`
+      SELECT id, category, accepted, document_slug, document_version, channel, created_at
+      FROM customer_consents
+      WHERE phone_blind_index = ?
+      ORDER BY created_at DESC
+      LIMIT 100
+    `).all(phoneBlind) as any[];
+    const latestByCatChannel: Record<string, { accepted: boolean; version: string; channel: string; createdAt: string }> = {};
+    for (const r of rows) {
+      const key = `${r.category}:${r.channel}`;
+      if (!latestByCatChannel[key]) {
+        latestByCatChannel[key] = {
+          accepted: Boolean(r.accepted),
+          version: r.document_version,
+          channel: r.channel,
+          createdAt: r.created_at,
+        };
+      }
+    }
+    const smsConsent = latestByCatChannel["MARKETING_SMS:SMS"] || latestByCatChannel["MARKETING_SMS:WEB"];
+    const emailConsent = latestByCatChannel["MARKETING_EMAIL:EMAIL"] || latestByCatChannel["MARKETING_EMAIL:WEB"];
+    const termsConsent = latestByCatChannel["TERMS_OF_USE:WEB"];
+    const privacyConsent = latestByCatChannel["PRIVACY_NECESSARY:WEB"];
+    return {
+      termsAccepted: Boolean(termsConsent?.accepted),
+      privacyAccepted: Boolean(privacyConsent?.accepted),
+      marketingSms: Boolean(smsConsent?.accepted),
+      marketingEmail: Boolean(emailConsent?.accepted),
+      latest: latestByCatChannel,
+      history: rows.map((r) => ({
+        id: r.id,
+        category: r.category,
+        accepted: Boolean(r.accepted),
+        documentSlug: r.document_slug,
+        documentVersion: r.document_version,
+        channel: r.channel,
+        createdAt: r.created_at,
+      })),
+    };
+  },
+
+  // Versioned Legal Documents
+  listLegalDocuments() {
+    const rows = db.prepare(`SELECT * FROM legal_documents ORDER BY slug ASC`).all() as any[];
+    return rows.map((r) => ({
+      slug: r.slug,
+      title: r.title,
+      summary: r.summary,
+      version: r.version,
+      publishedAt: r.published_at,
+      sections: JSON.parse(r.sections_json || "[]") as LegalDocumentSection[],
+      ownerReviewFlags: JSON.parse(r.owner_review_flags_json || "[]") as string[],
+      changeNote: r.change_note || "",
+      updatedBy: r.updated_by || "system",
+      updatedAt: r.updated_at,
+    }));
+  },
+
+  getLegalDocumentBySlug(slug: string) {
+    const clean = String(slug || "").trim().toLowerCase();
+    const row = db.prepare(`SELECT * FROM legal_documents WHERE slug = ? LIMIT 1`).get(clean) as any;
+    if (!row) return null;
+    const versions = db.prepare(`
+      SELECT id, version, title, change_note, published_at, updated_by
+      FROM legal_document_versions
+      WHERE slug = ?
+      ORDER BY published_at DESC
+      LIMIT 25
+    `).all(clean) as any[];
+    return {
+      slug: row.slug,
+      title: row.title,
+      summary: row.summary,
+      version: row.version,
+      publishedAt: row.published_at,
+      sections: JSON.parse(row.sections_json || "[]") as LegalDocumentSection[],
+      ownerReviewFlags: JSON.parse(row.owner_review_flags_json || "[]") as string[],
+      changeNote: row.change_note || "",
+      updatedBy: row.updated_by || "system",
+      updatedAt: row.updated_at,
+      versions: versions.map((v) => ({
+        id: v.id,
+        version: v.version,
+        title: v.title,
+        changeNote: v.change_note || "",
+        publishedAt: v.published_at,
+        updatedBy: v.updated_by || "system",
+      })),
+    };
+  },
+
+  updateLegalDocument(
+    slug: string,
+    input: {
+      title: string;
+      summary: string;
+      sections: LegalDocumentSection[];
+      ownerReviewFlags?: string[];
+      version?: string;
+      changeNote?: string;
+      updatedBy: string;
+    }
+  ) {
+    const clean = String(slug || "").trim().toLowerCase();
+    const existing = this.getLegalDocumentBySlug(clean);
+    if (!existing) return null;
+    const nowIso = new Date().toISOString();
+    const parts = String(existing.version || "1.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+    const autoNextVer = `${parts[0] || 1}.${parts[1] || 0}.${(parts[2] || 0) + 1}`;
+    const nextVersion = (input.version && input.version.trim()) || autoNextVer;
+    const secJson = JSON.stringify(input.sections || []);
+    const flagsJson = JSON.stringify(input.ownerReviewFlags || []);
+    db.prepare(`
+      UPDATE legal_documents
+      SET title = ?, summary = ?, version = ?, published_at = ?, sections_json = ?,
+          owner_review_flags_json = ?, change_note = ?, updated_by = ?, updated_at = ?
+      WHERE slug = ?
+    `).run(
+      input.title.trim(),
+      input.summary.trim(),
+      nextVersion,
+      nowIso,
+      secJson,
+      flagsJson,
+      String(input.changeNote || "").trim(),
+      input.updatedBy,
+      nowIso,
+      clean
+    );
+    db.prepare(`
+      INSERT INTO legal_document_versions (
+        id, slug, version, title, summary, sections_json, owner_review_flags_json, change_note, published_at, updated_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `ldv_${clean}_${nextVersion}_${Date.now()}`,
+      clean,
+      nextVersion,
+      input.title.trim(),
+      input.summary.trim(),
+      secJson,
+      flagsJson,
+      String(input.changeNote || "").trim(),
+      nowIso,
+      input.updatedBy
+    );
+    return this.getLegalDocumentBySlug(clean);
+  },
+
+  // Support AI Config & Knowledge Base
+  getSupportAiConfig(): SupportAiConfig {
+    const saved = this.getKvJson("support_ai_config_v1", null) as Partial<SupportAiConfig> | null;
+    if (!saved) return DEFAULT_SUPPORT_AI_CONFIG;
+    return {
+      ...DEFAULT_SUPPORT_AI_CONFIG,
+      ...saved,
+      journeys: {
+        ...DEFAULT_SUPPORT_AI_CONFIG.journeys,
+        ...(saved.journeys || {}),
+      },
+    };
+  },
+
+  saveSupportAiConfig(patch: Partial<SupportAiConfig>): SupportAiConfig {
+    const current = this.getSupportAiConfig();
+    const next: SupportAiConfig = {
+      ...current,
+      ...patch,
+      journeys: {
+        ...current.journeys,
+        ...(patch.journeys || {}),
+      },
+      escalationFailureThreshold: Math.max(1, Math.min(6, Number(patch.escalationFailureThreshold ?? current.escalationFailureThreshold))),
+    };
+    this.setKvJson("support_ai_config_v1", next);
+    return next;
+  },
+
+  getSupportKnowledgeBase(): SupportKnowledgeEntry[] {
+    const saved = this.getKvJson("support_knowledge_base_v1", null);
+    return Array.isArray(saved) ? saved : DEFAULT_SUPPORT_KNOWLEDGE_ENTRIES;
+  },
+
+  saveSupportKnowledgeBase(entries: SupportKnowledgeEntry[]): SupportKnowledgeEntry[] {
+    const clean = (Array.isArray(entries) ? entries : []).slice(0, 100);
+    this.setKvJson("support_knowledge_base_v1", clean);
+    return clean;
+  },
+
+  // Real DB-Derived Analytics for Support Management
+  getSupportAnalyticsSummary() {
+    const sessions = this.listAllSupportSessions(500);
+    const totalConversations = sessions.length;
+    const aiResolvedCount = sessions.filter((s) => s.status === "RESOLVED" && !s.flowState?.escalated).length;
+    const humanEscalationsCount = sessions.filter((s) => s.status === "OPERATOR_REQUESTED" || Boolean(s.flowState?.escalated)).length;
+
+    const ticketTotalRow = db.prepare(`SELECT COUNT(*) as c FROM support_tickets`).get() as { c: number };
+    const ticketUnresolvedRow = db.prepare(`SELECT COUNT(*) as c FROM support_tickets WHERE status IN ('NEW', 'UNDER_REVIEW', 'WAITING_CUSTOMER', 'AWAITING_OWNER_DECISION')`).get() as { c: number };
+    const awaitingOwnerRow = db.prepare(`SELECT COUNT(*) as c FROM support_owner_decisions WHERE status = 'PENDING'`).get() as { c: number };
+    const sourcingCountRow = db.prepare(`SELECT COUNT(*) as c FROM support_sourcing_requests`).get() as { c: number };
+
+    const reportRows = db.prepare(`SELECT category, status FROM support_reports`).all() as Array<{ category: string; status: string }>;
+    const reportByCategory: Record<string, number> = {};
+    for (const r of reportRows) {
+      reportByCategory[r.category] = (reportByCategory[r.category] || 0) + 1;
+    }
+
+    const ticketCatRows = db.prepare(`SELECT category, COUNT(*) as c FROM support_tickets GROUP BY category ORDER BY c DESC`).all() as Array<{ category: string; c: number }>;
+
+    // Compute handling time ONLY from tickets that actually have both created_at and first_response_at
+    const responseRows = db.prepare(`
+      SELECT created_at, first_response_at, resolved_at FROM support_tickets
+      WHERE first_response_at IS NOT NULL
+    `).all() as Array<{ created_at: string; first_response_at: string; resolved_at?: string }>;
+
+    let avgFirstResponseMinutes: number | null = null;
+    if (responseRows.length > 0) {
+      const diffs = responseRows
+        .map((r) => (Date.parse(r.first_response_at) - Date.parse(r.created_at)) / 60000)
+        .filter((d) => Number.isFinite(d) && d >= 0);
+      if (diffs.length > 0) {
+        avgFirstResponseMinutes = Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length);
+      }
+    }
+
+    return {
+      totalConversations,
+      totalTickets: Number(ticketTotalRow?.c || 0),
+      aiResolvedCount,
+      humanEscalationsCount,
+      unresolvedCasesCount: Number(ticketUnresolvedRow?.c || 0),
+      awaitingOwnerDecisionsCount: Number(awaitingOwnerRow?.c || 0),
+      totalReportsCount: reportRows.length,
+      openReportsCount: reportRows.filter((r) => r.status === "NEW" || r.status === "UNDER_REVIEW").length,
+      sourcingRequestsCount: Number(sourcingCountRow?.c || 0),
+      avgFirstResponseMinutes,
+      firstResponseSampleSize: responseRows.length,
+      reportByCategory,
+      topTicketCategories: ticketCatRows.map((x) => ({ category: x.category, count: Number(x.c || 0) })),
+      liveAvailability: this.getLiveSupportAvailability(),
     };
   }
 };

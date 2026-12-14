@@ -1192,6 +1192,19 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </button>
           </div>
 
+          <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--text-secondary)]">
+              مدیریت کامل چت زنده، تیکت‌های ارجاع‌شده، تصمیمات مالک، گزارش‌های خطا، تنظیمات دستیار هوشمند و اسناد حقوقی در بخش{' '}
+              <strong className="text-[var(--text-main)]">مرکز پشتیبانی و چت</strong> در منوی کناری در دسترس است.
+            </span>
+            <a
+              href="/admin?tab=support_center"
+              className="px-3 py-1 rounded-lg bg-[var(--accent-primary)] text-[#F7F3EA] text-[11px] font-bold hover:opacity-90 transition-opacity"
+            >
+              ورود به مرکز پشتیبانی و چت
+            </a>
+          </div>
+
           {inboxNotice && (
             <div
               className={`p-3 rounded-xl border text-xs font-bold ${

@@ -9,7 +9,7 @@
  *  - Bidirectional management: Role/User -> Sections AND Section -> Roles/Users
  */
 
-export type BuiltinAdminRole = "SUPER_ADMIN" | "PUBLISHER" | "EDITOR" | "AUTHOR";
+export type BuiltinAdminRole = "SUPER_ADMIN" | "PUBLISHER" | "EDITOR" | "AUTHOR" | "SUPPORT_AGENT";
 export type AdminRole = BuiltinAdminRole | (string & {});
 
 export type PermissionCategory = "orders" | "content" | "catalog" | "system";
@@ -91,6 +91,9 @@ export type PermissionKey =
   | "orders.notifications"
   | "orders.payments_refunds"
   | "orders.manager_approve"
+  | "support.manage"
+  | "support.configure"
+  | "support.owner_approve"
   | "catalog.manage"
   | "suppliers.manage"
   | "rules.automation"
@@ -144,6 +147,26 @@ export const PERMISSIONS_CATALOG: readonly SectionPermissionDef[] = [
     labelFa: "تأیید مستقیم پیش از ارسال (به جای تأمین‌کننده)",
     descriptionFa: "صدور مجوز مستقیم آماده‌سازی و ارسال سفارش بدون نیاز به استعلام تأمین‌کننده",
     category: "orders",
+    sensitive: true,
+  },
+  {
+    key: "support.manage",
+    labelFa: "مرکز پشتیبانی، گفتگوهای زنده، تیکت و گزارش‌ها",
+    descriptionFa: "مشاهده و پاسخ به گفتگوهای زنده و تیکت‌ها، بررسی گزارش‌های خطا و تغییر وضعیت حضور پشتیبان",
+    category: "orders",
+  },
+  {
+    key: "support.configure",
+    labelFa: "پیکربندی دستیار هوشمند، منابع دانش و اسناد حقوقی",
+    descriptionFa: "تنظیم رفتار دستیار هوشمند گُردیه، مسیرهای پشتیبانی، دانش مرجع تأییدشده و نسخه‌های اسناد قانونی",
+    category: "system",
+    sensitive: true,
+  },
+  {
+    key: "support.owner_approve",
+    labelFa: "تأیید مالک گُردیه برای تصمیمات مالی و استثنائات",
+    descriptionFa: "تایید یا رد جبران خسارت، استرداد خارج از قاعده، اعتبار مالی، تخفیف استثنایی و استثنای قوانین فروشگاه",
+    category: "system",
     sensitive: true,
   },
   {
@@ -235,8 +258,8 @@ export interface RoleDefinitionMeta {
 export const BUILTIN_ROLE_DEFINITIONS: readonly RoleDefinitionMeta[] = [
   {
     id: "SUPER_ADMIN",
-    label: "مدیر کل (Super Admin)",
-    desc: "دسترسی کامل و قفل‌نشدنی به همه بخش‌ها، تنظیمات امنیتی و مدیریت نقش‌ها و دسترسی‌ها",
+    label: "مدیر کل و مالک (Super Admin / Owner)",
+    desc: "دسترسی کامل و قفل‌نشدنی به همه بخش‌ها، تایید استثنائات مالی و مدیریت نقش‌ها",
     isBuiltin: true,
   },
   {
@@ -257,6 +280,12 @@ export const BUILTIN_ROLE_DEFINITIONS: readonly RoleDefinitionMeta[] = [
     desc: "پیش‌نویس محتوا و پادکست (قابل تنظیم توسط مدیر کل برای هر بخش)",
     isBuiltin: true,
   },
+  {
+    id: "SUPPORT_AGENT",
+    label: "پشتیبان مشتریان (Support Agent)",
+    desc: "پاسخگویی زنده به گفتگوها، مدیریت تیکت‌ها، بررسی گزارش‌های خطا و ثبت وضعیت حضور آنلاین",
+    isBuiltin: true,
+  },
 ];
 
 export const BUILTIN_ROLE_IDS = new Set<string>(BUILTIN_ROLE_DEFINITIONS.map((r) => r.id));
@@ -274,6 +303,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<BuiltinAdminRole, readonly Permiss
     "orders.state_manage",
     "orders.notifications",
     "orders.payments_refunds",
+    "support.manage",
+    "support.configure",
     "catalog.manage",
     "suppliers.manage",
     "rules.automation",
@@ -287,6 +318,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<BuiltinAdminRole, readonly Permiss
     "podcast.produce",
     "orders.operations",
     "orders.notifications",
+    "support.manage",
     "catalog.manage",
     "suppliers.manage",
   ],
@@ -294,5 +326,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<BuiltinAdminRole, readonly Permiss
     "dashboard.briefing",
     "cms.content",
     "podcast.edit",
+  ],
+  SUPPORT_AGENT: [
+    "dashboard.briefing",
+    "orders.operations",
+    "orders.notifications",
+    "support.manage",
   ],
 };

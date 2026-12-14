@@ -15,6 +15,7 @@ import { CanonicalProduct, Currency } from '../../types';
 import { GORDIYEH_BRAND } from '../../gordiyehKit';
 import { SupportChatConversation } from './SupportChatConversation';
 import {
+  ConversationalTurnOptions,
   CustomerAccount,
   SupportChatSession,
   SUPPORT_UPDATED_EVENT,
@@ -22,6 +23,7 @@ import {
   createFreshSession,
   createProductConsultationSession,
   fetchAndMergeSessionsByOwner,
+  fetchSupportAvailability,
   getCachedCustomerAccount,
   getKnownCustomerInfo,
   getLocalSessionsForOwner,
@@ -31,6 +33,7 @@ import {
   identifyCustomerAccount,
   isValidIranianPhone,
   normalizeIranianPhone,
+  pollSupportSession,
   processConversationalTurn,
   saveSessionLocallyAndRemote,
   setSavedSupportPhone,
@@ -87,6 +90,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
   const [showHistoryList, setShowHistoryList] = useState<boolean>(false);
   const [isTyping, setIsTyping] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string>('');
+  const [liveAgentOnline, setLiveAgentOnline] = useState<boolean>(false);
 
   const knownCustomer = getKnownCustomerInfo();
   const hasValidPhone = Boolean(activePhone && isValidIranianPhone(activePhone));
@@ -296,7 +300,54 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
   const currentSession: SupportChatSession | null =
     sessions.find((s) => s.id === activeSessionId) || sessions[0] || null;
 
-  const handleSendMessage = async (text: string) => {
+  useEffect(() => {
+    let cancelled = false;
+    fetchSupportAvailability()
+      .then((res) => {
+        if (!cancelled) setLiveAgentOnline(Boolean(res.liveAvailability?.liveAvailable));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !currentSession?.id) return;
+    if (
+      currentSession.status !== 'OPERATOR_REQUESTED' &&
+      currentSession.flowState?.flow !== 'HUMAN_LIVE' &&
+      currentSession.flowState?.flow !== 'AWAITING_OWNER_DECISION'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void pollSupportSession(
+        currentSession.id,
+        hasValidPhone ? activePhone : undefined,
+        chatUserId
+      ).then((updatedSess) => {
+        if (!updatedSess) return;
+        setSessions((prev) => {
+          const exists = prev.some((s) => s.id === updatedSess.id);
+          return exists
+            ? prev.map((s) => (s.id === updatedSess.id ? updatedSess : s))
+            : [updatedSess, ...prev];
+        });
+      });
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [
+    isOpen,
+    currentSession?.id,
+    currentSession?.status,
+    currentSession?.flowState?.flow,
+    hasValidPhone,
+    activePhone,
+    chatUserId,
+  ]);
+
+  const handleSendMessage = async (text: string, options?: ConversationalTurnOptions) => {
     if (!currentSession) return;
     setChatError('');
     setIsTyping(true);
@@ -309,7 +360,8 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
         },
         text,
         products,
-        focusedProduct?.id || currentSession.focusedProductId
+        focusedProduct?.id || currentSession.focusedProductId,
+        options
       );
       if (result.errorMessage) {
         setChatError(result.errorMessage);
@@ -389,14 +441,17 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
           title="پشتیبانی گُردیه"
           className="relative group inline-flex flex-col items-center transition-all duration-200 hover:-translate-y-1 cursor-pointer focus-visible:outline-none"
         >
-          {/* Subtle online presence indicator */}
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 z-20 flex h-3 w-3"
-          >
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border-2 border-[var(--bg-main)] shadow-sm" />
-          </span>
+          {/* Honest online presence indicator (only shown when live agent is actually online) */}
+          {liveAgentOnline && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 z-20 flex h-3 w-3"
+              title="پشتیبان زنده آنلاین است"
+            >
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border-2 border-[var(--bg-main)] shadow-sm" />
+            </span>
+          )}
 
           {/* Outer Iranian Arch portal frame */}
           <div className="gordiyeh-support-arch-outer relative p-[2.5px] rounded-t-[44px] rounded-b-[4px] transition-all">
@@ -470,7 +525,11 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
                   </div>
                 ) : (
                   <div className="mt-0.5 text-[10px] text-white/85">
-                    {focusedProduct ? 'پاسخ مستند از مشخصات کالا' : 'پاسخگوی آنلاین فروشگاه گُردیه'}
+                    {focusedProduct
+                      ? 'پاسخ مستند از مشخصات کالا'
+                      : liveAgentOnline
+                      ? 'دستیار هوشمند و پشتیبان زنده گُردیه'
+                      : 'پاسخ‌گوی هوشمند فروشگاه گُردیه'}
                   </div>
                 )}
               </div>

@@ -17,11 +17,14 @@ import {
   Send,
   MessageSquare,
   Clock,
-  AlertCircle
+  AlertCircle,
+  Cookie,
+  History
 } from 'lucide-react';
 import { SiteConfig, StaticPage } from '../../utils/cmsStore';
 import { BlockRenderer } from '../cms/BlockRenderer';
 import { ContentBlock, UnifiedDocument } from '../../types/cms';
+import { openCookieConsentModal } from '../../utils/cookieConsent';
 
 interface StaticPagesViewProps {
   isOpen?: boolean;
@@ -31,6 +34,31 @@ interface StaticPagesViewProps {
   onSelectPage: (slug: string) => void;
   trustLicenses?: SiteConfig['trustLicenses'];
   siteConfig?: SiteConfig;
+}
+
+interface LegalSectionDto {
+  id: string;
+  heading: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+interface LegalDocumentVersionDto {
+  id: string;
+  version: string;
+  publishedAt: string;
+  changeNote?: string;
+}
+
+interface LegalDocumentDto {
+  slug: 'terms' | 'privacy' | 'cookies';
+  title: string;
+  summary: string;
+  version: string;
+  publishedAt: string;
+  ownerReviewFlags?: string[];
+  sections: LegalSectionDto[];
+  versions?: LegalDocumentVersionDto[];
 }
 
 export const StaticPageView: React.FC<StaticPagesViewProps> = ({
@@ -43,6 +71,8 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
   siteConfig
 }) => {
   const [remoteDoc, setRemoteDoc] = useState<UnifiedDocument | null>(null);
+  const [legalDoc, setLegalDoc] = useState<LegalDocumentDto | null>(null);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [, setIsLoading] = useState(false);
 
   // Interactive contact form state for /page/contact
@@ -56,11 +86,13 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
   const [openAccordionIds, setOpenAccordionIds] = useState<string[]>([]);
 
-  const normalizedSlug = pageSlug === 'terms' ? 'faq' : pageSlug;
+  const normalizedSlug = pageSlug;
   const activePage = pages.find(p => p.slug === normalizedSlug) || pages[0];
   const isLicensesPage = activePage?.slug === 'licenses';
   const isContactPage = activePage?.slug === 'contact';
-  const isAccordionPage = activePage?.slug === 'faq' || activePage?.slug === 'privacy';
+  const isLegalPage =
+    activePage?.slug === 'terms' || activePage?.slug === 'privacy' || activePage?.slug === 'cookies';
+  const isAccordionPage = activePage?.slug === 'faq' || isLegalPage;
 
   const resolvedLicenses = trustLicenses || siteConfig?.trustLicenses;
   const phoneDisplay = siteConfig?.contactPhone || '۰۹۹۸۱۰۶۲۱۰';
@@ -73,18 +105,34 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
     if (!isOpen || !activePage) return;
 
     setIsLoading(true);
-    fetch(`/api/documents/${activePage.slug}`)
-      .then(res => res.json())
-      .then(res => {
-        if (res.success && res.data) {
-          setRemoteDoc(res.data);
-        } else {
-          setRemoteDoc(null);
-        }
-      })
-      .catch(() => setRemoteDoc(null))
-      .finally(() => setIsLoading(false));
-  }, [isOpen, activePage?.slug]);
+    setShowVersionHistory(false);
+    if (isLegalPage) {
+      fetch(`/api/v1/legal/documents/${activePage.slug}`)
+        .then(res => res.json())
+        .then(res => {
+          if (res.success && res.document) {
+            setLegalDoc(res.document);
+          } else {
+            setLegalDoc(null);
+          }
+        })
+        .catch(() => setLegalDoc(null))
+        .finally(() => setIsLoading(false));
+    } else {
+      setLegalDoc(null);
+      fetch(`/api/documents/${activePage.slug}`)
+        .then(res => res.json())
+        .then(res => {
+          if (res.success && res.data) {
+            setRemoteDoc(res.data);
+          } else {
+            setRemoteDoc(null);
+          }
+        })
+        .catch(() => setRemoteDoc(null))
+        .finally(() => setIsLoading(false));
+    }
+  }, [isOpen, activePage?.slug, isLegalPage]);
 
   // Synchronize <meta name="robots" content="noindex, nofollow" /> in client DOM when viewing licenses page
   useEffect(() => {
@@ -128,10 +176,14 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
         return <Info className="w-5 h-5 text-[var(--accent-text)]" />;
       case 'faq':
         return <HelpCircle className="w-5 h-5 text-[var(--accent-text)]" />;
+      case 'terms':
+        return <FileText className="w-5 h-5 text-[var(--accent-text)]" />;
       case 'contact':
         return <Phone className="w-5 h-5 text-[var(--accent-text)]" />;
       case 'privacy':
         return <ShieldCheck className="w-5 h-5 text-[var(--accent-text)]" />;
+      case 'cookies':
+        return <Cookie className="w-5 h-5 text-[var(--accent-text)]" />;
       case 'licenses':
         return <Award className="w-5 h-5 text-[var(--accent-text)]" />;
       default:
@@ -203,6 +255,21 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
       return { introBlocks: [], introText: '', sections: [] };
     }
 
+    if (isLegalPage && legalDoc && Array.isArray(legalDoc.sections) && legalDoc.sections.length > 0) {
+      return {
+        introBlocks: [],
+        introText: legalDoc.summary || '',
+        sections: legalDoc.sections.map((sec) => ({
+          id: sec.id,
+          title: sec.heading,
+          text: [
+            ...(Array.isArray(sec.paragraphs) ? sec.paragraphs : []),
+            ...(Array.isArray(sec.bullets) ? sec.bullets.map((b) => `• ${b}`) : []),
+          ].join('\n\n'),
+        })),
+      };
+    }
+
     const blocks = remoteDoc?.blocks;
     if (blocks && blocks.length > 0) {
       const introBlocks: ContentBlock[] = [];
@@ -243,7 +310,7 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
       .filter((s) => s.title.length > 0);
 
     return { introBlocks: [], introText, sections };
-  }, [isAccordionPage, remoteDoc?.blocks, activePage?.contentHtml, activePage?.slug]);
+  }, [isAccordionPage, isLegalPage, legalDoc, remoteDoc?.blocks, activePage?.contentHtml, activePage?.slug]);
 
   useEffect(() => {
     if (isAccordionPage && accordionData.sections.length > 0) {
@@ -268,10 +335,12 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
     }
   };
 
-  const title = remoteDoc?.title || activePage.title;
-  const lastUpdated = remoteDoc?.updatedAt
-    ? new Date(remoteDoc.updatedAt).toLocaleDateString('fa-IR')
-    : activePage.lastUpdated;
+  const title = (isLegalPage && legalDoc?.title) || remoteDoc?.title || activePage.title;
+  const lastUpdated =
+    (isLegalPage && legalDoc?.publishedAt
+      ? new Date(legalDoc.publishedAt).toLocaleDateString('fa-IR')
+      : undefined) ||
+    (remoteDoc?.updatedAt ? new Date(remoteDoc.updatedAt).toLocaleDateString('fa-IR') : activePage.lastUpdated);
 
   const enamadUrl = resolvedLicenses?.enamadUrl?.trim() || '';
   const enamadCode = resolvedLicenses?.enamadCode?.trim() || '';
@@ -316,12 +385,44 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
               <h1 className="text-lg sm:text-2xl font-bold text-[var(--text-main)] leading-[1.4]">
                 {title}
               </h1>
-              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                <Clock className="w-3.5 h-3.5" />
-                <span>آخرین به‌روزرسانی: {lastUpdated}</span>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>آخرین به‌روزرسانی: {lastUpdated}</span>
+                </span>
+                {isLegalPage && legalDoc?.version && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] font-mono">
+                    نسخه {legalDoc.version}
+                  </span>
+                )}
               </div>
             </div>
           </div>
+
+          {isLegalPage && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(activePage.slug === 'cookies' || activePage.slug === 'privacy') && (
+                <button
+                  type="button"
+                  onClick={() => openCookieConsentModal()}
+                  className="px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Cookie className="w-3.5 h-3.5" />
+                  <span>تنظیمات کوکی‌ها</span>
+                </button>
+              )}
+              {legalDoc?.versions && legalDoc.versions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowVersionHistory((v) => !v)}
+                  className="px-3.5 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] text-xs font-bold text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>تاریخچه نسخه‌ها ({legalDoc.versions.length})</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Navigation Tabs between dedicated storefront pages */}
@@ -343,10 +444,48 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
         </div>
       </header>
 
+      {/* Version History Drawer for Legal Pages */}
+      {isLegalPage && showVersionHistory && legalDoc?.versions && legalDoc.versions.length > 0 && (
+        <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-2 text-xs">
+          <div className="font-bold text-[var(--text-main)]">سابقه انتشار این سند حقوقی:</div>
+          <div className="space-y-1.5">
+            {legalDoc.versions.map((ver) => (
+              <div
+                key={ver.id}
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]/60"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-[var(--accent-text)]">v{ver.version}</span>
+                  <span className="text-[var(--text-secondary)]">{ver.changeNote || 'نسخه منتشرشده'}</span>
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {new Date(ver.publishedAt).toLocaleDateString('fa-IR')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Owner Review Flags Note */}
+      {isLegalPage && legalDoc?.ownerReviewFlags && legalDoc.ownerReviewFlags.length > 0 && (
+        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1.5 text-xs">
+          <div className="font-bold text-[var(--text-main)] flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>توضیحات عملیاتی و نکات تحت بررسی مالک گُردیه</span>
+          </div>
+          <ul className="space-y-1 text-[var(--text-secondary)] pr-4 list-disc">
+            {legalDoc.ownerReviewFlags.map((flag, i) => (
+              <li key={i}>{flag}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Page Summary Callout */}
-      {activePage.summary && (
+      {((isLegalPage && legalDoc?.summary) || activePage.summary) && (
         <div className="p-4 bg-[var(--accent-soft)] border border-[var(--border-active)] rounded-2xl text-xs sm:text-[13px] text-[var(--accent-text)] font-semibold leading-relaxed">
-          {activePage.summary}
+          {(isLegalPage && legalDoc?.summary) || activePage.summary}
         </div>
       )}
 
@@ -762,7 +901,14 @@ export const StaticPageView: React.FC<StaticPagesViewProps> = ({
           <div className="bg-[var(--bg-surface)] p-4 sm:p-6 rounded-3xl border border-[var(--border-color)] shadow-sm space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-color)]">
               <h2 className="text-xs sm:text-sm font-bold text-[var(--text-main)]">
-                {activePage.slug === 'privacy' ? 'بخش‌های سیاست حریم خصوصی' : 'پرسش‌ها و مقررات خرید'} ({accordionData.sections.length} مورد)
+                {activePage.slug === 'privacy'
+                  ? 'بخش‌های سیاست حریم خصوصی'
+                  : activePage.slug === 'terms'
+                  ? 'بندهای شرایط استفاده و قوانین خرید'
+                  : activePage.slug === 'cookies'
+                  ? 'بخش‌های سیاست کوکی‌ها و حافظه مرورگر'
+                  : 'پرسش‌ها و مقررات خرید'}{' '}
+                ({accordionData.sections.length} مورد)
               </h2>
               <button
                 type="button"

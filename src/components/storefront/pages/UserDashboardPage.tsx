@@ -41,11 +41,14 @@ import {
   validateSafePreferredName,
 } from '../../../utils/iranianValidators';
 import {
+  ConversationalTurnOptions,
   CustomerAccount,
   SupportChatSession,
+  SupportTicketRecord,
   SUPPORT_UPDATED_EVENT,
   createFreshSession,
   fetchAndMergeSessions,
+  fetchCustomerTickets,
   fetchStoreFeatureSettings,
   getCachedCustomerAccount,
   getCustomerAuthHeaders,
@@ -54,15 +57,19 @@ import {
   identifyCustomerAccount,
   isValidIranianPhone,
   normalizeIranianPhone,
+  pollSupportSession,
   processConversationalTurn,
+  replyToSupportTicket,
   requestOtpCode,
   saveSessionLocallyAndRemote,
+  setGuestPhoneToken,
   setSavedSupportPhone,
   stripChatMarkdown,
   toPersianDigits,
   updateCustomerProfile,
   verifyOtpCode,
 } from '../../../utils/supportChatStore';
+import { openCookieConsentModal } from '../../../utils/cookieConsent';
 
 interface UserDashboardPageProps {
   products: CanonicalProduct[];
@@ -165,6 +172,24 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [isChatTyping, setIsChatTyping] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string>('');
 
+  // Registration Mode & 3-Consent State
+  const [authGateMode, setAuthGateMode] = useState<'login' | 'register'>('login');
+  const [regFullName, setRegFullName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regAcceptTerms, setRegAcceptTerms] = useState(false);
+  const [regAcceptPrivacy, setRegAcceptPrivacy] = useState(false);
+  const [regAcceptMarketing, setRegAcceptMarketing] = useState(false);
+  const [regSubmitting, setRegSubmitting] = useState(false);
+
+  // Privacy Tab Consents & Ticket Deletion Request State
+  const [marketingSmsConsent, setMarketingSmsConsent] = useState(false);
+  const [marketingEmailConsent, setMarketingEmailConsent] = useState(false);
+  const [consentsLoading, setConsentsLoading] = useState(false);
+  const [consentsSaving, setConsentsSaving] = useState(false);
+  const [deletionReason, setDeletionReason] = useState('');
+  const [deletionSubmitting, setDeletionSubmitting] = useState(false);
+  const [deletionResult, setDeletionResult] = useState<{ ok: boolean; text: string } | null>(null);
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -183,11 +208,15 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     if (Array.isArray(account.addresses)) setAddresses(account.addresses);
   };
 
+  const [customerTickets, setCustomerTickets] = useState<SupportTicketRecord[]>([]);
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<string, string>>({});
+  const [replyingTicketId, setReplyingTicketId] = useState<string | null>(null);
+
   const loadChatsForPhone = async (phone: string) => {
     if (!isValidIranianPhone(phone)) return;
     setIsLoadingChats(true);
     try {
-      const [{ account }, merged, ordersRes] = await Promise.all([
+      const [{ account }, merged, ordersRes, ticketsList] = await Promise.all([
         identifyCustomerAccount(phone),
         fetchAndMergeSessions(phone),
         fetch(`/api/v1/customer/orders?phone=${encodeURIComponent(phone)}`, {
@@ -195,8 +224,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
+        fetchCustomerTickets(phone),
       ]);
       syncAccountToLocalForm(account);
+      setCustomerTickets(ticketsList);
       if (ordersRes?.success && Array.isArray(ordersRes.orders) && ordersRes.orders.length > 0) {
         setOrders(
           ordersRes.orders.map((o: any) => ({
@@ -267,6 +298,150 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     setSupportPhoneInput(normalized);
     setIsEditingSupportPhone(false);
     await loadChatsForPhone(normalized);
+  };
+
+  const handleRegisterCustomer = async () => {
+    const normalized = normalizeIranianPhone(supportPhoneInput);
+    if (!isValidIranianPhone(normalized)) {
+      setSupportPhoneError('لطفاً شماره موبایل معتبر ۱۱ رقمی (مانند ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید.');
+      return;
+    }
+    if (!regAcceptTerms) {
+      setSupportPhoneError('پذیرش «شرایط استفاده از خدمات گوردیه» برای ثبت‌نام الزامی است.');
+      return;
+    }
+    if (!regAcceptPrivacy) {
+      setSupportPhoneError('تایید جمع‌آوری و پردازش اطلاعات ضروری مطابق «سیاست حریم خصوصی» الزامی است.');
+      return;
+    }
+    const cleanEmail = regEmail.trim();
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      setSupportPhoneError('فرمت ایمیل واردشده معتبر نیست.');
+      return;
+    }
+
+    setSupportPhoneError('');
+    setRegSubmitting(true);
+    try {
+      const res = await fetch('/api/v1/customer/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: normalized,
+          fullName: regFullName.trim(),
+          email: cleanEmail,
+          acceptTerms: regAcceptTerms,
+          acceptPrivacy: regAcceptPrivacy,
+          acceptMarketing: regAcceptMarketing,
+          acceptMarketingSms: regAcceptMarketing,
+          acceptMarketingEmail: regAcceptMarketing,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSupportPhoneError(data?.error || 'ثبت‌نام با خطا مواجه شد.');
+        return;
+      }
+      if (typeof data?.guestToken === 'string') {
+        setGuestPhoneToken(normalized, data.guestToken);
+      }
+      setSavedSupportPhone(normalized);
+      setSupportPhone(normalized);
+      setSupportPhoneInput(normalized);
+      setIsEditingSupportPhone(false);
+      await loadChatsForPhone(normalized);
+      showToast('حساب کاربری شما با ثبت رضایت‌های قانونی ایجاد شد.');
+    } catch {
+      setSupportPhoneError('خطا در برقراری ارتباط با سرور برای ثبت‌نام.');
+    } finally {
+      setRegSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'privacy' || !supportPhone || !isValidIranianPhone(supportPhone)) return;
+    setConsentsLoading(true);
+    fetch(`/api/v1/customer/consents?phone=${encodeURIComponent(supportPhone)}`, {
+      headers: getCustomerAuthHeaders({}, supportPhone),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.success && Array.isArray(data.consents)) {
+          const sms = data.consents.find((c: any) => c.category === 'MARKETING_SMS');
+          const email = data.consents.find((c: any) => c.category === 'MARKETING_EMAIL');
+          setMarketingSmsConsent(Boolean(sms?.accepted));
+          setMarketingEmailConsent(Boolean(email?.accepted));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setConsentsLoading(false));
+  }, [activeTab, supportPhone]);
+
+  const handleSaveMarketingConsents = async (nextSms: boolean, nextEmail: boolean) => {
+    if (!supportPhone) return;
+    setConsentsSaving(true);
+    try {
+      const res = await fetch('/api/v1/customer/consents', {
+        method: 'PUT',
+        headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, supportPhone),
+        body: JSON.stringify({
+          phone: supportPhone,
+          marketingSms: nextSms,
+          marketingEmail: nextEmail,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setMarketingSmsConsent(nextSms);
+        setMarketingEmailConsent(nextEmail);
+        showToast('تنظیمات اطلاع‌رسانی تبلیغاتی با موفقیت به‌روزرسانی شد.');
+      } else {
+        showToast(data?.error || 'ذخیره تنظیمات تبلیغاتی ناموفق بود.');
+      }
+    } finally {
+      setConsentsSaving(false);
+    }
+  };
+
+  const handleSubmitDeletionTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supportPhone || deletionReason.trim().length < 6) {
+      setDeletionResult({
+        ok: false,
+        text: 'لطفاً شرح درخواست بررسی یا حذف حساب/داده‌ها را (حداقل ۶ کاراکتر) بنویسید.',
+      });
+      return;
+    }
+    setDeletionSubmitting(true);
+    setDeletionResult(null);
+    try {
+      const res = await fetch('/api/v1/support/tickets', {
+        method: 'POST',
+        headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, supportPhone),
+        body: JSON.stringify({
+          phone: supportPhone,
+          source: 'DELETION_REQUEST',
+          category: 'privacy',
+          subject: 'درخواست بررسی یا حذف حساب کاربری و داده‌ها',
+          message: deletionReason.trim(),
+          customerName: customerAccount?.fullName || customerAccount?.preferredName || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeletionResult({ ok: false, text: data?.error || 'ثبت درخواست ناموفق بود.' });
+        return;
+      }
+      setDeletionReason('');
+      setDeletionResult({
+        ok: true,
+        text: `درخواست شما با شماره تیکت ${data.ticketNumber} ثبت شد و توسط تیم پشتیبانی و حفظ حریم خصوصی بررسی می‌شود.`,
+      });
+    } catch {
+      setDeletionResult({ ok: false, text: 'خطا در ارتباط با سرور برای ثبت تیکت.' });
+    } finally {
+      setDeletionSubmitting(false);
+    }
   };
 
   const handleStartNewPanelChat = async () => {
@@ -525,12 +700,46 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const activeChatSession: SupportChatSession | null =
     supportSessions.find((s) => s.id === activeChatSessionId) || supportSessions[0] || null;
 
-  const handleSendPanelChatMessage = async (text: string) => {
+  useEffect(() => {
+    if (activeTab !== 'chats' || !supportPhone || !activeChatSession?.id) return;
+    if (
+      activeChatSession.status !== 'OPERATOR_REQUESTED' &&
+      activeChatSession.flowState?.flow !== 'HUMAN_LIVE' &&
+      activeChatSession.flowState?.flow !== 'AWAITING_OWNER_DECISION'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void pollSupportSession(activeChatSession.id, supportPhone).then((updatedSess) => {
+        if (!updatedSess) return;
+        setSupportSessions((prev) =>
+          prev.some((s) => s.id === updatedSess.id)
+            ? prev.map((s) => (s.id === updatedSess.id ? updatedSess : s))
+            : [updatedSess, ...prev]
+        );
+      });
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [
+    activeTab,
+    supportPhone,
+    activeChatSession?.id,
+    activeChatSession?.status,
+    activeChatSession?.flowState?.flow,
+  ]);
+
+  const handleSendPanelChatMessage = async (text: string, options?: ConversationalTurnOptions) => {
     if (!supportPhone || !activeChatSession) return;
     setChatError('');
     setIsChatTyping(true);
     try {
-      const result = await processConversationalTurn(activeChatSession, text, products);
+      const result = await processConversationalTurn(
+        activeChatSession,
+        text,
+        products,
+        activeChatSession.focusedProductId,
+        options
+      );
       if (result.errorMessage) {
         setChatError(result.errorMessage);
         return;
@@ -538,8 +747,29 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       const updated = await saveSessionLocallyAndRemote(result.updatedSession);
       setSupportSessions(updated);
       setActiveChatSessionId(result.updatedSession.id);
+      void fetchCustomerTickets(supportPhone).then(setCustomerTickets);
     } finally {
       setIsChatTyping(false);
+    }
+  };
+
+  const handleCustomerTicketReply = async (ticketIdOrNumber: string) => {
+    const draft = (ticketReplyDrafts[ticketIdOrNumber] || '').trim();
+    if (draft.length < 2 || !supportPhone) return;
+    setReplyingTicketId(ticketIdOrNumber);
+    try {
+      const res = await replyToSupportTicket(ticketIdOrNumber, draft, supportPhone);
+      if (res.ok && res.ticket) {
+        setCustomerTickets((prev) =>
+          prev.map((t) => (t.id === res.ticket!.id ? res.ticket! : t))
+        );
+        setTicketReplyDrafts((prev) => ({ ...prev, [ticketIdOrNumber]: '' }));
+        showToast('پاسخ شما در تیکت ثبت شد.');
+      } else if (res.error) {
+        showToast(res.error);
+      }
+    } finally {
+      setReplyingTicketId(null);
     }
   };
 
@@ -716,52 +946,200 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         </div>
       )}
 
-      {/* Phone Authentication Gate (Strict: required before viewing ANY dashboard tab) */}
+      {/* Phone Authentication & Customer Registration Gate */}
       {!supportPhone || !isValidIranianPhone(supportPhone) || isEditingSupportPhone ? (
-        <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-10 max-w-md mx-auto w-full space-y-5 text-center shadow-lg my-6">
+        <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-8 max-w-lg mx-auto w-full space-y-5 text-center shadow-lg my-6">
           <div className="w-14 h-14 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
             <Phone className="w-7 h-7" />
           </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthGateMode('login');
+                setSupportPhoneError('');
+              }}
+              className={`py-2.5 rounded-xl transition-colors cursor-pointer ${
+                authGateMode === 'login'
+                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              ورود به حساب
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthGateMode('register');
+                setSupportPhoneError('');
+              }}
+              className={`py-2.5 rounded-xl transition-colors cursor-pointer ${
+                authGateMode === 'register'
+                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              ثبت‌نام مشتری جدید
+            </button>
+          </div>
+
           <div className="space-y-1.5">
             <h1 className="text-base sm:text-lg font-bold text-[var(--text-main)]">
-              ورود به حساب کاربری با شماره موبایل
+              {authGateMode === 'register'
+                ? 'ایجاد حساب کاربری جدید در گُردیه'
+                : 'ورود به حساب کاربری با شماره موبایل'}
             </h1>
             <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
-              برای دسترسی به سفارش‌ها، آدرس‌ها، مشخصات کاربری و تاریخچه گفتگوهای پشتیبانی، شماره موبایل خود را وارد کنید.
+              {authGateMode === 'register'
+                ? 'برای ثبت‌نام، شماره موبایل خود را وارد کرده و شرایط استفاده و سیاست حریم خصوصی گوردیه را مطالعه و تایید کنید.'
+                : 'برای دسترسی به سفارش‌ها، آدرس‌ها، مشخصات کاربری و تاریخچه گفتگوهای پشتیبانی، شماره موبایل خود را وارد کنید.'}
             </p>
           </div>
 
           <div className="space-y-3 text-right">
-            <label className="text-xs font-bold text-[var(--text-main)] block">
-              شماره موبایل:
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={supportPhoneInput}
-              onChange={(e) => {
-                setSupportPhoneInput(e.target.value);
-                if (supportPhoneError) setSupportPhoneError('');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleVerifySupportPhone(supportPhoneInput);
-                }
-              }}
-              placeholder="09123456789"
-              className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
-            />
+            <div>
+              <label className="text-xs font-bold text-[var(--text-main)] block mb-1.5">
+                شماره موبایل <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                value={supportPhoneInput}
+                onChange={(e) => {
+                  setSupportPhoneInput(e.target.value);
+                  if (supportPhoneError) setSupportPhoneError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && authGateMode === 'login') {
+                    e.preventDefault();
+                    void handleVerifySupportPhone(supportPhoneInput);
+                  }
+                }}
+                placeholder="09123456789"
+                className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
+              />
+            </div>
+
+            {authGateMode === 'register' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-[var(--text-main)] block mb-1">
+                      نام و نام خانوادگی (اختیاری)
+                    </label>
+                    <input
+                      type="text"
+                      value={regFullName}
+                      onChange={(e) => setRegFullName(e.target.value)}
+                      placeholder="نام شما"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs text-[var(--text-main)] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-[var(--text-main)] block mb-1">
+                      ایمیل (اختیاری)
+                    </label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs text-[var(--text-main)] outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Exact 3 Registration Consent Checkboxes */}
+                <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs leading-[1.8]">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={regAcceptTerms}
+                      onChange={(e) => {
+                        setRegAcceptTerms(e.target.checked);
+                        if (supportPhoneError) setSupportPhoneError('');
+                      }}
+                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[var(--text-main)]">
+                      «شرایط استفاده از خدمات گوردیه را مطالعه کرده‌ام و می‌پذیرم.»{' '}
+                      <span className="text-rose-500 font-bold">(الزامی)</span>{' '}
+                      <a
+                        href="/page/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[var(--accent-text)] font-bold underline"
+                      >
+                        مشاهده شرایط
+                      </a>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={regAcceptPrivacy}
+                      onChange={(e) => {
+                        setRegAcceptPrivacy(e.target.checked);
+                        if (supportPhoneError) setSupportPhoneError('');
+                      }}
+                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[var(--text-main)]">
+                      «با جمع‌آوری و پردازش اطلاعات ضروری برای ایجاد حساب، ارائه خدمات فروشگاه، ثبت و ارسال سفارش، پرداخت، پشتیبانی و اجرای تعهدات قانونی، مطابق سیاست حریم خصوصی گوردیه موافقم.»{' '}
+                      <span className="text-rose-500 font-bold">(الزامی)</span>{' '}
+                      <a
+                        href="/page/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[var(--accent-text)] font-bold underline"
+                      >
+                        مشاهده حریم خصوصی
+                      </a>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-[var(--border-color)]/60">
+                    <input
+                      type="checkbox"
+                      checked={regAcceptMarketing}
+                      onChange={(e) => setRegAcceptMarketing(e.target.checked)}
+                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[var(--text-secondary)]">
+                      «با دریافت پیام‌ها و پیشنهادهای تبلیغاتی گوردیه از طریق پیامک و ایمیل موافقم.»{' '}
+                      <span className="text-[var(--text-muted)] text-[11px]">(اختیاری)</span>
+                    </span>
+                  </label>
+                </div>
+              </>
+            )}
+
             {supportPhoneError && (
               <div className="text-[11px] text-rose-500 font-bold">{supportPhoneError}</div>
             )}
-            <button
-              type="button"
-              onClick={() => void handleVerifySupportPhone(supportPhoneInput)}
-              className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
-            >
-              ورود و مشاهده حساب کاربری
-            </button>
+
+            {authGateMode === 'register' ? (
+              <button
+                type="button"
+                disabled={regSubmitting}
+                onClick={() => void handleRegisterCustomer()}
+                className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
+              >
+                {regSubmitting ? 'در حال ایجاد حساب...' : 'ثبت‌نام و ایجاد حساب کاربری'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleVerifySupportPhone(supportPhoneInput)}
+                className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
+              >
+                ورود و مشاهده حساب کاربری
+              </button>
+            )}
+
             {isEditingSupportPhone && supportPhone && (
               <button
                 type="button"
@@ -1581,6 +1959,83 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Customer Support Tickets & Owner Decisions Tracker */}
+              {supportPhone && !isEditingSupportPhone && customerTickets.length > 0 && (
+                <div className="p-5 border-t border-[var(--border-color)] bg-[var(--bg-main)]/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-[var(--text-main)]">
+                      تیکت‌ها و پیگیری‌های ثبت‌شده شما ({toPersianDigits(customerTickets.length)})
+                    </h4>
+                  </div>
+                  <div className="space-y-3">
+                    {customerTickets.map((tkt) => {
+                      const statusMap: Record<string, string> = {
+                        NEW: 'جدید',
+                        UNDER_REVIEW: 'در حال بررسی',
+                        WAITING_CUSTOMER: 'در انتظار پاسخ شما',
+                        AWAITING_OWNER_DECISION: 'در انتظار تایید مالک گوردیه',
+                        ANSWERED: 'پاسخ داده‌شده',
+                        CLOSED: 'بسته‌شده',
+                      };
+                      return (
+                        <div
+                          key={tkt.id}
+                          className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-[var(--accent-text)]">
+                                {tkt.ticketNumber}
+                              </span>
+                              <span className="font-bold text-[var(--text-main)]">{tkt.subject}</span>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-md bg-[var(--badge-bg)] text-[var(--accent-primary)] text-[10px] font-bold">
+                              {statusMap[tkt.status] || tkt.status}
+                            </span>
+                          </div>
+                          {Array.isArray(tkt.messages) && tkt.messages.length > 0 && (
+                            <div className="space-y-1.5 max-h-40 overflow-y-auto p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]">
+                              {tkt.messages.map((m) => (
+                                <div key={m.id} className="text-[11px] leading-[1.7]">
+                                  <span className="font-bold text-[var(--text-main)]">
+                                    {m.senderActor}:{' '}
+                                  </span>
+                                  <span className="text-[var(--text-secondary)]">{m.text}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {tkt.status !== 'CLOSED' && (
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={ticketReplyDrafts[tkt.ticketNumber] || ''}
+                                onChange={(e) =>
+                                  setTicketReplyDrafts((prev) => ({
+                                    ...prev,
+                                    [tkt.ticketNumber]: e.target.value,
+                                  }))
+                                }
+                                placeholder="ارسال پیام تکمیلی در این تیکت..."
+                                className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none focus:border-[var(--accent-primary)] text-xs"
+                              />
+                              <button
+                                type="button"
+                                disabled={replyingTicketId === tkt.ticketNumber}
+                                onClick={() => void handleCustomerTicketReply(tkt.ticketNumber)}
+                                className="px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                {replyingTicketId === tkt.ticketNumber ? 'ارسال...' : 'ارسال پاسخ'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -2078,23 +2533,112 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             </div>
           )}
 
-          {/* TAB 3: PRIVACY & DATA RIGHTS */}
+          {/* TAB 3: PRIVACY, MARKETING CONSENTS & TICKET-BASED DELETION REQUEST */}
           {activeTab === 'privacy' && (
             <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-6 space-y-6 shadow-md">
-              <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-color)]">
-                <ShieldCheck className="w-5 h-5 text-[var(--accent-primary)]" />
-                <h3 className="text-sm font-bold text-[var(--text-main)]">حفاظت از داده‌ها و حریم خصوصی</h3>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-color)]">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[var(--accent-primary)]" />
+                  <h3 className="text-sm font-bold text-[var(--text-main)]">حفاظت از داده‌ها، رضایت‌ها و حریم خصوصی</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openCookieConsentModal()}
+                  className="px-3.5 py-2 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--accent-primary)] cursor-pointer"
+                >
+                  مدیریت تنظیمات کوکی‌ها
+                </button>
               </div>
 
               <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-2 text-xs text-[var(--text-main)]">
                 <div className="flex items-center gap-2 text-[var(--text-main)] font-bold">
                   <Lock className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span>حاکمیت کاربر بر داده‌های شخصی</span>
+                  <span>تفکیک پردازش ضروری و اختیاری</span>
                 </div>
                 <p className="leading-relaxed text-[var(--text-muted)]">
-                  شماره موبایل، نشانی، کد ملی و گفتگوهای شما با استاندارد امنیتی AES-256 رمزنگاری و نگهداری می‌شن و در هر زمان می‌توانید نسخه کامل داده‌های شخصی خود را دریافت یا پاکسازی کنید.
+                  داده‌های ضروری حساب برای پیگیری سفارش‌ها، ارسال و پشتیبانی نگهداری می‌شوند. دریافت پیام‌های تبلیغاتی کاملاً اختیاری است و از همین بخش در هر زمان قابل تغییر است.
                 </p>
+                <div className="flex flex-wrap gap-3 pt-1 text-[11px]">
+                  <a href="/page/privacy" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-primary)] underline font-bold">
+                    مطالعه سیاست حریم خصوصی
+                  </a>
+                  <a href="/page/terms" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-primary)] underline font-bold">
+                    شرایط استفاده و خرید
+                  </a>
+                  <a href="/page/cookies" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-primary)] underline font-bold">
+                    سیاست کوکی‌ها
+                  </a>
+                </div>
               </div>
+
+              {/* Optional Marketing Consents */}
+              <div className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs">
+                <div className="font-bold text-[var(--text-main)]">تنظیمات اطلاع‌رسانی تبلیغاتی (اختیاری)</div>
+                {consentsLoading ? (
+                  <div className="text-[var(--text-muted)]">در حال خواندن وضعیت رضایت‌ها...</div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <span>دریافت پیشنهادهای تبلیغاتی از طریق پیامک</span>
+                      <input
+                        type="checkbox"
+                        disabled={consentsSaving}
+                        checked={marketingSmsConsent}
+                        onChange={(e) => void handleSaveMarketingConsents(e.target.checked, marketingEmailConsent)}
+                        className="w-4 h-4 accent-[var(--accent-primary)] cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <span>دریافت پیشنهادهای تبلیغاتی از طریق ایمیل</span>
+                      <input
+                        type="checkbox"
+                        disabled={consentsSaving}
+                        checked={marketingEmailConsent}
+                        onChange={(e) => void handleSaveMarketingConsents(marketingSmsConsent, e.target.checked)}
+                        className="w-4 h-4 accent-[var(--accent-primary)] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Ticket-based Account & Data Deletion Request (No standalone delete button) */}
+              <form
+                onSubmit={(e) => void handleSubmitDeletionTicket(e)}
+                className="p-4 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs"
+              >
+                <div className="font-bold text-[var(--text-main)]">
+                  درخواست بررسی یا حذف حساب/اطلاعات از طریق تیکت پشتیبانی
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] leading-[1.8]">
+                  حذف حساب به‌صورت خودکار انجام نمی‌شود؛ برای درخواست حذف حساب کاربری یا بررسی سوابق داده‌های غیرالزامی، تیکت خود را ثبت کنید تا پس از بررسی تکالیف قانونی و سفارش‌های باز اقدام شود.
+                </p>
+                {deletionResult && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-bold ${
+                      deletionResult.ok
+                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/35 text-rose-500'
+                    }`}
+                  >
+                    {deletionResult.text}
+                  </div>
+                )}
+                <textarea
+                  rows={3}
+                  value={deletionReason}
+                  onChange={(e) => setDeletionReason(e.target.value)}
+                  placeholder="توضیح درخواست خود (مثلاً: درخواست حذف حساب کاربری یا پاکسازی داده‌های ارتباطی غیرالزامی)..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] outline-none text-[var(--text-main)] resize-none"
+                />
+                <button
+                  type="submit"
+                  disabled={deletionSubmitting}
+                  className="px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer"
+                >
+                  {deletionSubmitting ? 'در حال ثبت تیکت...' : 'ثبت تیکت درخواست بررسی / حذف'}
+                </button>
+              </form>
 
               <div className="flex flex-wrap gap-3">
                 <button
@@ -2138,7 +2682,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   className="px-4 py-2.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] text-[var(--text-muted)] hover:text-rose-500 text-xs font-bold flex items-center gap-2 transition-colors border border-[var(--border-color)] cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>پاکسازی حافظه محلی و سابقه مرورگر</span>
+                  <span>پاکسازی حافظه محلی مرورگر</span>
                 </button>
               </div>
             </div>

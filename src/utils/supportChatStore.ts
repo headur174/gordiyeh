@@ -17,12 +17,98 @@ export type SupportFlowType =
   | 'QUESTION'
   | 'OPERATOR'
   | 'PRIVACY'
+  | 'HUMAN_LIVE'
+  | 'TICKET_HANDOFF'
+  | 'AWAITING_OWNER_DECISION'
+  | 'CLOSED'
   | null;
 
 export interface SupportFlowState {
-  flow: SupportFlowType;
+  flow: SupportFlowType | string | null;
   step: number;
-  data: Record<string, string>;
+  data: Record<string, any>;
+  turnCount?: number;
+  failedAttemptsCount?: number;
+  escalationOffered?: boolean;
+  escalationOfferedAtTurn?: number;
+  escalationDeclinedAtTurn?: number;
+  dissatisfactionLevel?: 'NONE' | 'MILD' | 'SERIOUS';
+  escalated?: boolean;
+  ticketNumber?: string;
+}
+
+export type SupportReportCategoryKey =
+  | 'INCORRECT_ANSWER'
+  | 'TECHNICAL_ERROR'
+  | 'OFFENSIVE_OR_INAPPROPRIATE'
+  | 'REPEATED_OR_IRRELEVANT'
+  | 'WRONG_PRODUCT_OR_ORDER_INFO'
+  | 'OTHER';
+
+export const REPORT_CATEGORIES_LIST: Array<{
+  key: SupportReportCategoryKey;
+  labelFa: string;
+}> = [
+  { key: 'INCORRECT_ANSWER', labelFa: 'پاسخ نادرست یا گمراه‌کننده' },
+  { key: 'TECHNICAL_ERROR', labelFa: 'خطای فنی یا پاسخ‌ندادن چت' },
+  { key: 'OFFENSIVE_OR_INAPPROPRIATE', labelFa: 'محتوای توهین‌آمیز یا نامناسب' },
+  { key: 'REPEATED_OR_IRRELEVANT', labelFa: 'تکرار بیش از حد یا نامرتبط بودن پاسخ' },
+  { key: 'WRONG_PRODUCT_OR_ORDER_INFO', labelFa: 'اطلاعات اشتباه درباره محصول یا سفارش' },
+  { key: 'OTHER', labelFa: 'سایر موارد' },
+];
+
+export const DEFAULT_LEARNING_DISCLOSURE_FA =
+  'توجه: دستیار گُردیه از هوش مصنوعی استفاده می‌کند و ممکن است گاهی خطا داشته باشد. پیام‌های گفتگو برای بهبود کیفیت پاسخ‌گویی و بررسی گزارش‌ها نگهداری می‌شوند؛ لطفاً اطلاعات حساس غیرضروری (مانند رمز کارت بانکی) ارسال نکنید.';
+
+export interface SupportLiveAvailability {
+  liveAvailable: boolean;
+  onlineAgentsCount?: number;
+  agents?: Array<{ username: string; displayName: string; role: string }>;
+  reasonFa?: string;
+}
+
+export interface SupportAiCapabilities {
+  aiEnabled: boolean;
+  provider?: string;
+  model?: string;
+  visionSupported: boolean;
+  visionUnavailableReason?: string | null;
+}
+
+export interface SupportPublicConfig {
+  aiEnabled: boolean;
+  journeys: Record<string, boolean>;
+  escalationOffersEnabled: boolean;
+  learningDisclosureFa: string;
+  aiCapabilities?: SupportAiCapabilities;
+  liveAvailability?: SupportLiveAvailability;
+}
+
+export interface SupportTicketRecord {
+  id: string;
+  ticketNumber: string;
+  source: string;
+  sessionId?: string | null;
+  customerPhone?: string | null;
+  customerName?: string | null;
+  contact?: string | null;
+  subject: string;
+  category: string;
+  priority: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+  status: 'NEW' | 'UNDER_REVIEW' | 'WAITING_CUSTOMER' | 'AWAITING_OWNER_DECISION' | 'ANSWERED' | 'CLOSED';
+  assignedTo?: string | null;
+  attachmentIds?: string[];
+  contextPacket?: any;
+  messages?: Array<{
+    id: string;
+    senderType: string;
+    senderActor: string;
+    text: string;
+    attachmentIds?: string[];
+    createdAt: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CustomerAccount {
@@ -61,7 +147,9 @@ export interface SupportOrderCard {
 
 export interface SupportChatMessage {
   id: string;
-  sender: 'user' | 'bot';
+  sender: 'user' | 'bot' | 'human_agent';
+  senderActor?: string;
+  senderRole?: string;
   text: string;
   timestamp: string;
   createdAt: string;
@@ -70,6 +158,28 @@ export interface SupportChatMessage {
   flowTag?: string;
   sourceLabel?: string;
   focusedProductId?: string;
+  attachmentIds?: string[];
+  attachmentUrls?: string[];
+  visionAnalyzed?: boolean;
+  visionUnavailableReason?: string | null;
+  escalationOffer?: {
+    label: string;
+    reason: string;
+    liveAvailable: boolean;
+  } | null;
+  sourcingSuggested?: boolean;
+  requestedProductSummary?: string;
+  ownerDecision?: {
+    id: string;
+    decisionType: string;
+    status: string;
+  } | null;
+  ticketRef?: {
+    id: string;
+    ticketNumber: string;
+    status: string;
+  } | null;
+  conversationClosed?: boolean;
 }
 
 export interface SupportChatSession {
@@ -1051,6 +1161,371 @@ function extractCleanPreferredName(raw: string): {
   return { ok: true, name: check.cleaned };
 }
 
+export const MAX_SUPPORT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const ALLOWED_SUPPORT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+export function getAuthorizedAttachmentUrl(
+  attachmentId: string,
+  rawPhone?: string | null,
+  explicitVisitorId?: string | null
+): string {
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = rawPhone ? normalizeIranianPhone(rawPhone) : '';
+  const params = new URLSearchParams();
+  if (isValidIranianPhone(phone)) {
+    params.set('phone', phone);
+  }
+  if (visitorId) {
+    params.set('visitorId', visitorId);
+  }
+  return `/api/v1/support/attachments/${encodeURIComponent(attachmentId)}?${params.toString()}`;
+}
+
+export async function fetchSupportPublicConfig(): Promise<SupportPublicConfig> {
+  try {
+    const res = await fetch('/api/v1/support/config/public');
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.config) {
+        return {
+          aiEnabled: data.config.aiEnabled !== false,
+          journeys: data.config.journeys || {},
+          escalationOffersEnabled: data.config.escalationOffersEnabled !== false,
+          learningDisclosureFa: data.config.learningDisclosureFa || DEFAULT_LEARNING_DISCLOSURE_FA,
+          aiCapabilities: data.aiCapabilities,
+          liveAvailability: data.liveAvailability,
+        };
+      }
+    }
+  } catch {}
+  return {
+    aiEnabled: true,
+    journeys: {},
+    escalationOffersEnabled: true,
+    learningDisclosureFa: DEFAULT_LEARNING_DISCLOSURE_FA,
+    liveAvailability: { liveAvailable: false },
+  };
+}
+
+export async function fetchSupportAvailability(): Promise<{
+  liveAvailability: SupportLiveAvailability;
+  aiCapabilities?: SupportAiCapabilities;
+}> {
+  try {
+    const res = await fetch('/api/v1/support/availability');
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        liveAvailability: data?.liveAvailability || { liveAvailable: false },
+        aiCapabilities: data?.aiCapabilities,
+      };
+    }
+  } catch {}
+  return { liveAvailability: { liveAvailable: false } };
+}
+
+export async function uploadSupportImage(
+  file: File,
+  opts: { sessionId?: string; ticketId?: string; phone?: string; visitorId?: string } = {}
+): Promise<{
+  ok: boolean;
+  attachment?: { id: string; mimeType: string; sizeBytes: number; originalName: string; url: string };
+  error?: string;
+}> {
+  if (!ALLOWED_SUPPORT_IMAGE_TYPES.includes((file.type || '').toLowerCase())) {
+    return { ok: false, error: 'فقط تصاویر با فرمت JPEG، PNG یا WebP پشتیبانی می‌شوند.' };
+  }
+  if (file.size <= 0) {
+    return { ok: false, error: 'فایل تصویر خالی است.' };
+  }
+  if (file.size > MAX_SUPPORT_IMAGE_BYTES) {
+    return { ok: false, error: 'حجم تصویر نباید بیشتر از ۵ مگابایت باشد.' };
+  }
+  const visitorId =
+    opts.visitorId && isValidChatVisitorId(opts.visitorId)
+      ? opts.visitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = opts.phone ? normalizeIranianPhone(opts.phone) : '';
+  const form = new FormData();
+  form.append('image', file);
+  if (isValidIranianPhone(phone)) form.append('phone', phone);
+  if (visitorId) form.append('visitorId', visitorId);
+  if (opts.sessionId) form.append('sessionId', opts.sessionId);
+  if (opts.ticketId) form.append('ticketId', opts.ticketId);
+
+  try {
+    const res = await fetch('/api/v1/support/attachments', {
+      method: 'POST',
+      headers: getCustomerAuthHeaders({ 'x-chat-user-id': visitorId }, isValidIranianPhone(phone) ? phone : undefined),
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.attachment) {
+      return { ok: false, error: data?.error || 'بارگذاری تصویر با خطا مواجه شد.' };
+    }
+    return {
+      ok: true,
+      attachment: {
+        ...data.attachment,
+        url: getAuthorizedAttachmentUrl(data.attachment.id, phone, visitorId),
+      },
+    };
+  } catch {
+    return { ok: false, error: 'خطا در اتصال به سرور برای بارگذاری تصویر.' };
+  }
+}
+
+export async function submitSupportReport(params: {
+  sessionId: string;
+  messageId?: string;
+  category: SupportReportCategoryKey;
+  note?: string;
+  phone?: string;
+  visitorId?: string;
+  contextMessages?: Array<{ id?: string; sender?: string; text?: string }>;
+  idempotencyKey?: string;
+}): Promise<{
+  ok: boolean;
+  created?: boolean;
+  report?: { id: string; category: string; status: string; createdAt: string };
+  message?: string;
+  error?: string;
+}> {
+  const visitorId =
+    params.visitorId && isValidChatVisitorId(params.visitorId)
+      ? params.visitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = params.phone ? normalizeIranianPhone(params.phone) : '';
+  try {
+    const res = await fetch('/api/v1/support/reports', {
+      method: 'POST',
+      headers: getCustomerAuthHeaders(
+        { 'Content-Type': 'application/json', 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+      body: JSON.stringify({
+        sessionId: params.sessionId,
+        messageId: params.messageId,
+        category: params.category,
+        note: params.note,
+        phone: isValidIranianPhone(phone) ? phone : undefined,
+        visitorId,
+        contextMessages: params.contextMessages,
+        idempotencyKey: params.idempotencyKey,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'ثبت گزارش مشکل ناموفق بود.' };
+    }
+    return {
+      ok: true,
+      created: Boolean(data.created),
+      report: data.report,
+      message: data.message,
+    };
+  } catch {
+    return { ok: false, error: 'خطا در ارتباط با سرور برای ثبت گزارش.' };
+  }
+}
+
+export async function createSupportTicket(params: {
+  subject: string;
+  message: string;
+  category?: string;
+  source?: 'CHAT_ESCALATION' | 'CONTACT_FORM' | 'OFFLINE_HANDOFF' | 'DELETION_REQUEST' | 'OWNER_ESCALATION';
+  sessionId?: string;
+  phone?: string;
+  visitorId?: string;
+  customerName?: string;
+  contact?: string;
+  attachmentIds?: string[];
+}): Promise<{
+  ok: boolean;
+  ticketNumber?: string;
+  ticket?: SupportTicketRecord;
+  message?: string;
+  error?: string;
+}> {
+  const visitorId =
+    params.visitorId && isValidChatVisitorId(params.visitorId)
+      ? params.visitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = params.phone ? normalizeIranianPhone(params.phone) : '';
+  try {
+    const res = await fetch('/api/v1/support/tickets', {
+      method: 'POST',
+      headers: getCustomerAuthHeaders(
+        { 'Content-Type': 'application/json', 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+      body: JSON.stringify({
+        ...params,
+        phone: isValidIranianPhone(phone) ? phone : undefined,
+        visitorId,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'ثبت تیکت پشتیبانی ناموفق بود.' };
+    }
+    return {
+      ok: true,
+      ticketNumber: data.ticketNumber,
+      ticket: data.ticket,
+      message: data.message,
+    };
+  } catch {
+    return { ok: false, error: 'خطا در اتصال به سرور برای ثبت تیکت.' };
+  }
+}
+
+export async function fetchCustomerTickets(
+  rawPhone?: string | null,
+  explicitVisitorId?: string | null
+): Promise<SupportTicketRecord[]> {
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = rawPhone ? normalizeIranianPhone(rawPhone) : '';
+  const query = isValidIranianPhone(phone)
+    ? `phone=${encodeURIComponent(phone)}&visitorId=${encodeURIComponent(visitorId)}`
+    : `visitorId=${encodeURIComponent(visitorId)}`;
+  try {
+    const res = await fetch(`/api/v1/support/tickets?${query}`, {
+      headers: getCustomerAuthHeaders(
+        { 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    return Array.isArray(data?.tickets) ? data.tickets : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function replyToSupportTicket(
+  ticketIdOrNumber: string,
+  text: string,
+  rawPhone?: string | null,
+  explicitVisitorId?: string | null
+): Promise<{ ok: boolean; ticket?: SupportTicketRecord; error?: string }> {
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = rawPhone ? normalizeIranianPhone(rawPhone) : '';
+  try {
+    const res = await fetch(`/api/v1/support/tickets/${encodeURIComponent(ticketIdOrNumber)}/messages`, {
+      method: 'POST',
+      headers: getCustomerAuthHeaders(
+        { 'Content-Type': 'application/json', 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+      body: JSON.stringify({
+        text,
+        phone: isValidIranianPhone(phone) ? phone : undefined,
+        visitorId,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'ارسال پاسخ در تیکت ناموفق بود.' };
+    }
+    return { ok: true, ticket: data.ticket };
+  } catch {
+    return { ok: false, error: 'خطا در اتصال به سرور.' };
+  }
+}
+
+export async function submitSourcingRequest(params: {
+  productName: string;
+  intendedUse?: string;
+  specs?: string;
+  contact?: string;
+  consentGiven: boolean;
+  sessionId?: string;
+  phone?: string;
+  visitorId?: string;
+}): Promise<{ ok: boolean; message?: string; request?: any; error?: string }> {
+  const visitorId =
+    params.visitorId && isValidChatVisitorId(params.visitorId)
+      ? params.visitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = params.phone ? normalizeIranianPhone(params.phone) : '';
+  try {
+    const res = await fetch('/api/v1/support/sourcing-requests', {
+      method: 'POST',
+      headers: getCustomerAuthHeaders(
+        { 'Content-Type': 'application/json', 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+      body: JSON.stringify({
+        ...params,
+        phone: isValidIranianPhone(phone) ? phone : undefined,
+        visitorId,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'ثبت درخواست تامین کالا ناموفق بود.' };
+    }
+    return { ok: true, message: data.message, request: data.request };
+  } catch {
+    return { ok: false, error: 'خطا در اتصال به سرور برای ثبت درخواست تامین.' };
+  }
+}
+
+export async function pollSupportSession(
+  sessionId: string,
+  rawPhone?: string | null,
+  explicitVisitorId?: string | null
+): Promise<SupportChatSession | null> {
+  if (!sessionId) return null;
+  const visitorId =
+    explicitVisitorId && isValidChatVisitorId(explicitVisitorId)
+      ? explicitVisitorId.trim()
+      : getOrCreateChatUserId();
+  const phone = rawPhone ? normalizeIranianPhone(rawPhone) : '';
+  const query = isValidIranianPhone(phone)
+    ? `phone=${encodeURIComponent(phone)}&visitorId=${encodeURIComponent(visitorId)}`
+    : `visitorId=${encodeURIComponent(visitorId)}`;
+  try {
+    const res = await fetch(`/api/v1/support/sessions/${encodeURIComponent(sessionId)}?${query}`, {
+      headers: getCustomerAuthHeaders(
+        { 'x-chat-user-id': visitorId },
+        isValidIranianPhone(phone) ? phone : undefined
+      ),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!data?.session) return null;
+    const remoteSess = data.session as SupportChatSession;
+    const normalizedMsgs = (Array.isArray(remoteSess.messages) ? remoteSess.messages : []).map((m: any) => ({
+      ...m,
+      timestamp:
+        m.timestamp ||
+        (m.createdAt
+          ? new Date(m.createdAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })
+          : ''),
+    }));
+    const hydrated: SupportChatSession = {
+      ...remoteSess,
+      messages: normalizedMsgs,
+    };
+    upsertLocalSession(hydrated);
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
 export interface BotTurnResult {
   updatedSession: SupportChatSession;
   triggeredNewSession?: boolean;
@@ -1058,14 +1533,25 @@ export interface BotTurnResult {
   errorMessage?: string;
 }
 
+export interface ConversationalTurnOptions {
+  attachmentIds?: string[];
+  attachmentUrls?: string[];
+  action?: 'REQUEST_HUMAN' | 'DECLINE_ESCALATION';
+}
+
 export async function processConversationalTurn(
   session: SupportChatSession,
   rawInput: string,
   products: CanonicalProduct[] = [],
-  focusedProductId?: string | null
+  focusedProductId?: string | null,
+  options: ConversationalTurnOptions = {}
 ): Promise<BotTurnResult> {
   const text = rawInput.trim();
-  if (!text) {
+  const attachmentIds = Array.isArray(options.attachmentIds) ? options.attachmentIds : [];
+  const attachmentUrls = Array.isArray(options.attachmentUrls) ? options.attachmentUrls : [];
+  const action = options.action;
+
+  if (!text && attachmentIds.length === 0 && !action) {
     return { updatedSession: session };
   }
 
@@ -1091,12 +1577,22 @@ export async function processConversationalTurn(
     return { updatedSession: fresh, triggeredNewSession: true };
   }
 
+  const userDisplayText =
+    text ||
+    (action === 'REQUEST_HUMAN'
+      ? 'درخواست ارتباط با گوردیه'
+      : action === 'DECLINE_ESCALATION'
+      ? 'ادامه گفتگو با دستیار'
+      : 'تصویر پیوست شد.');
+
   const userMessage: SupportChatMessage = {
     id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     sender: 'user',
-    text,
+    text: userDisplayText,
     timestamp: timeStr,
     createdAt: nowIso,
+    ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    ...(attachmentUrls.length > 0 ? { attachmentUrls } : {}),
   };
 
   // 2. Onboarding Preferred Name Step -> Offer SMS OTP Permanent Account or 1-Year Guest Retention
@@ -1313,6 +1809,8 @@ export async function processConversationalTurn(
         chatHistory: chatHistoryPayload,
         activeIntent: resolvedIntent,
         focusedProductId: effectiveFocusedProductId,
+        attachmentIds,
+        ...(action ? { action } : {}),
       }),
     });
 
@@ -1366,7 +1864,8 @@ export async function processConversationalTurn(
       ];
     }
 
-    const nextFlowType: SupportFlowType = matchedCmd ? matchedCmd.actionType : null;
+    const nextFlowType: SupportFlowType | string | null =
+      data.flowState?.flow ?? (matchedCmd ? matchedCmd.actionType : null);
 
     if (
       data.suggestedSessionTitle &&
@@ -1389,9 +1888,26 @@ export async function processConversationalTurn(
           : effectiveFocusedProductId || undefined,
       orderCard: matchedOrder,
       recommendedProducts,
+      visionAnalyzed: Boolean(data.visionAnalyzed),
+      visionUnavailableReason: data.visionUnavailableReason || null,
+      escalationOffer: data.escalationOffer || null,
+      sourcingSuggested: Boolean(data.sourcingSuggested),
+      requestedProductSummary: data.requestedProductSummary || '',
+      ownerDecision: data.ownerDecision || null,
+      ticketRef: data.ticket || null,
+      conversationClosed: Boolean(data.conversationClosed),
     };
 
-    const nextStatus = data.operatorRequested ? 'OPERATOR_REQUESTED' : session.status;
+    const nextStatus: SupportChatSession['status'] = data.conversationClosed
+      ? 'RESOLVED'
+      : data.operatorRequested || data.ownerDecisionRequired
+      ? 'OPERATOR_REQUESTED'
+      : session.status;
+
+    const mergedMessages =
+      action === 'REQUEST_HUMAN' || action === 'DECLINE_ESCALATION'
+        ? [...session.messages, botMessage]
+        : [...session.messages, userMessage, botMessage];
 
     return {
       updatedSession: {
@@ -1404,12 +1920,16 @@ export async function processConversationalTurn(
         status: nextStatus,
         focusedProductId: effectiveFocusedProductId || session.focusedProductId,
         flowState: {
+          ...(data.flowState || {}),
           flow: nextFlowType,
-          step: 0,
-          data: resolvedIntent ? { activeIntent: String(resolvedIntent) } : {},
+          step: Number(data.flowState?.step || 0),
+          data: {
+            ...(data.flowState?.data || {}),
+            ...(resolvedIntent ? { activeIntent: String(resolvedIntent) } : {}),
+          },
         },
         updatedAt: nowIso,
-        messages: [...session.messages, userMessage, botMessage],
+        messages: mergedMessages,
       },
     };
   } catch {
