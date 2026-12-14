@@ -36,6 +36,7 @@ import {
   INITIAL_BLOG_POSTS,
   INITIAL_STATIC_PAGES,
   INITIAL_CATEGORIES,
+  mergeSiteConfig,
   SiteConfig,
   BlogPost,
   StaticPage,
@@ -1087,7 +1088,7 @@ export const CommerceDB = {
       refundedOrdersCount: 0,
       ...rawSummary,
     };
-    const siteConfig: SiteConfig = getKV("site_config") || INITIAL_SITE_CONFIG;
+    const siteConfig: SiteConfig = mergeSiteConfig(getKV("site_config") || INITIAL_SITE_CONFIG);
 
     const apprRows = db.prepare("SELECT data FROM approvals ORDER BY createdAt DESC").all() as { data: string }[];
     const approvals: ApprovalItem[] = apprRows.map(r => JSON.parse(r.data));
@@ -1772,15 +1773,16 @@ export const CommerceDB = {
   // Site Config & CMS
   getSiteConfig(): SiteConfig {
     const row = db.prepare("SELECT value FROM kv_store WHERE key = 'site_config'").get() as { value: string } | undefined;
-    return row ? JSON.parse(row.value) : INITIAL_SITE_CONFIG;
+    return row ? mergeSiteConfig(JSON.parse(row.value)) : INITIAL_SITE_CONFIG;
   },
 
   saveSiteConfig(config: SiteConfig) {
+    const normalized = mergeSiteConfig(config);
     db.prepare(`
       INSERT INTO kv_store (key, value)
       VALUES ('site_config', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(JSON.stringify(config));
+    `).run(JSON.stringify(normalized));
   },
 
   saveBlogPost(post: BlogPost) {

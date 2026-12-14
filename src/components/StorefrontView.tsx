@@ -14,6 +14,7 @@ import { GordiyehLoader } from './GordiyehLoader';
 import { GordiyehCoverFrame } from './cms/GordiyehCoverFrame';
 import type { UnifiedDocument } from '../types/cms';
 import type { CartItem } from './storefront/CartAndCheckoutModal';
+import { SiteTextBlocksRenderer } from './storefront/SiteTextBlocksRenderer';
 
 const ProductDetailPage = React.lazy(() => import('./storefront/ProductDetailPage').then(m => ({ default: m.ProductDetailPage })));
 const ProductCompareModal = React.lazy(() => import('./storefront/ProductCompareModal').then(m => ({ default: m.ProductCompareModal })));
@@ -23,6 +24,7 @@ const StaticPageView = React.lazy(() => import('./storefront/StaticPagesModal').
 const CustomerMemoryHubTile = React.lazy(() => import('../pieces/customer-memory/ui/CustomerMemoryHubTile').then(m => ({ default: m.CustomerMemoryHubTile })));
 const UserDashboardPage = React.lazy(() => import('./storefront/pages/UserDashboardPage').then(m => ({ default: m.UserDashboardPage })));
 const HelpCenterPage = React.lazy(() => import('./storefront/pages/HelpCenterPage').then(m => ({ default: m.HelpCenterPage })));
+const SiteVisualEditor = React.lazy(() => import('./storefront/SiteVisualEditor').then(m => ({ default: m.SiteVisualEditor })));
 import { getSavedSupportPhone } from '../utils/supportChatStore';
 
 import {
@@ -37,6 +39,9 @@ import {
   SITE_CONFIG_STORAGE_KEY,
   SITE_CONFIG_UPDATED_EVENT,
   loadSiteConfig,
+  fetchRemoteSiteConfig,
+  pickSiteText,
+  sanitizeSiteConfigUrl,
 } from '../utils/cmsStore';
 import { GORDIYEH_BRAND, toCanonicalProductUrl } from '../gordiyehKit';
 import {
@@ -76,6 +81,8 @@ import {
   MapPin,
   ShoppingBag,
   X,
+  Sparkles,
+  Edit3,
 } from 'lucide-react';
 import { formatCurrency } from '../utils';
 import {
@@ -101,6 +108,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   products,
   currency,
   onOrderCreated,
+  onSwitchToSupervisor,
 }) => {
   // Navigation: Active Page in Storefront
   const [activeStorePage, setActiveStorePage] = useState<StorefrontPage>('HOME');
@@ -166,51 +174,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     });
   };
 
-  // Interactive FAQ Accordion state (5 focused questions, no categories)
+  // Interactive FAQ Accordion state
   const [openHomeFaqId, setOpenHomeFaqId] = useState<string | null>('faq-shipping');
-
-  const homeFaqs = [
-    {
-      id: 'faq-shipping',
-      question: 'سفارشم کی می‌رسه و هزینه ارسال چقدره؟',
-      answer:
-        'سفارش‌های تهران اگه تا ساعت ۱۵ ثبت بشن، همون روز یا حداکثر روز کاری بعد با پیک هماهنگ‌شده تحویل می‌شن. بقیه‌ی شهرها ظرف ۲۴ ساعت کاری تحویل پست پیشتاز می‌شن و کد رهگیری پیامک می‌شه (معمولاً ۲ تا ۴ روز کاری بعد می‌رسه).',
-      actionLabel: 'مشاهده شرایط ارسال و قوانین',
-      onAction: () => openStaticPage('faq'),
-    },
-    {
-      id: 'faq-warranty',
-      question: 'شرایط تست و تعویض کالا چطوره؟',
-      answer:
-        'مهلت و موارد تحت پوشش تست برای هر محصول فرق می‌کنه و قبل از خرید دقیقاً توی صفحه‌ی همون محصول نوشته شده. در صورت وجود ایراد فنی در مهلت تست، کالا بی‌قیدوشرط با نسخه‌ی آکبند تعویض می‌شه.',
-      actionLabel: 'جزئیات تست و تعویض',
-      onAction: () => openStaticPage('faq'),
-    },
-    {
-      id: 'faq-honesty',
-      question: 'چطور بفهمم یه گجت دقیقاً به کار من می‌آد یا نه؟',
-      answer:
-        'توی صفحه‌ی هر محصول بخش «برای چه کسی نیست» رو نوشتیم تا محدودیت‌های واقعی (مثل نور محیط پروژکتور یا حجم مینی شیکر) رو پیش از خرید بدونید و بر اساس کاربرد واقعی تصمیم بگیرید.',
-      actionLabel: 'خواندن راهنمای انتخاب',
-      onAction: () => navigatePage('BLOG'),
-    },
-    {
-      id: 'faq-projector',
-      question: 'پروژکتور پرتابل به کامپیوتر یا کابل تصویر نیاز داره؟',
-      answer:
-        'نه؛ اندروید، وای‌فای و بلوتوث داخلی داره. می‌تونید فیلیمو یا یوتیوب رو مستقیم روی دستگاه اجرا کنید یا تصویر گوشی (آیفون و اندروید) رو بی‌سیم روی دیوار بندازید.',
-      actionLabel: 'دیدن کالای دیجیتال',
-      onAction: () => handleSelectCategory('کالای دیجیتال'),
-    },
-    {
-      id: 'faq-payment',
-      question: 'پرداخت از چه طریقی انجام می‌شه و امنیتش چطوره؟',
-      answer:
-        'تمامی پرداخت‌ها از درگاه امن شاپرک یا کارت‌به‌کارت تاییدشده انجام می‌شن و بلافاصله بعد از ثبت سفارش، فاکتور و کد پیگیری اختصاصی براتون صادر می‌شه.',
-      actionLabel: 'حفظ حریم خصوصی و امنیت',
-      onAction: () => openStaticPage('privacy'),
-    },
-  ];
+  const [canQuickEditTexts, setCanQuickEditTexts] = useState(false);
+  const [isQuickEditorOpen, setIsQuickEditorOpen] = useState(false);
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,20 +210,43 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     }
   };
 
+  // Site Config State (Live-synced with SQLite & Admin SiteTextsManager)
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => loadSiteConfig());
+
+  const heroSlideCount = useMemo(() => {
+    const slides = (siteConfig.heroSlides && siteConfig.heroSlides.length > 0
+      ? siteConfig.heroSlides
+      : INITIAL_SITE_CONFIG.heroSlides || []
+    ).filter((s) => s.enabled !== false);
+    return Math.max(1, slides.length);
+  }, [siteConfig.heroSlides]);
+
   useEffect(() => {
-    if (typeof window === 'undefined' || activeStorePage !== 'HOME' || selectedProduct) return;
+    if (typeof window === 'undefined' || activeStorePage !== 'HOME' || selectedProduct || heroSlideCount <= 1) return;
     const desktopMq = window.matchMedia('(min-width: 768px)');
     if (!desktopMq.matches || isHeroPaused) return;
     const timer = window.setInterval(() => {
-      setHeroSlide((prev) => (prev + 1) % 3);
+      setHeroSlide((prev) => (prev + 1) % heroSlideCount);
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [activeStorePage, selectedProduct, isHeroPaused]);
-
-  // Site Config State (Live-synced with Admin / SiteVisualEditor)
-  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() => loadSiteConfig());
+  }, [activeStorePage, selectedProduct, isHeroPaused, heroSlideCount]);
 
   useEffect(() => {
+    let active = true;
+    fetchRemoteSiteConfig().then((remote) => {
+      if (active && remote) setSiteConfig(remote);
+    });
+    fetch('/api/v1/admin/me', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const perms: string[] = Array.isArray(data.permissions) ? data.permissions : [];
+        if (data.isSuperAdmin || perms.includes('cms.content') || perms.includes('cms.design')) {
+          setCanQuickEditTexts(true);
+        }
+      })
+      .catch(() => {});
+
     const syncSiteConfig = () => setSiteConfig(loadSiteConfig());
     const handleStorage = (e: StorageEvent) => {
       if (!e.key || e.key === SITE_CONFIG_STORAGE_KEY) {
@@ -266,6 +256,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     window.addEventListener(SITE_CONFIG_UPDATED_EVENT, syncSiteConfig);
     window.addEventListener('storage', handleStorage);
     return () => {
+      active = false;
       window.removeEventListener(SITE_CONFIG_UPDATED_EVENT, syncSiteConfig);
       window.removeEventListener('storage', handleStorage);
     };
@@ -951,192 +942,291 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Hero slides data
-  const heroSlides = [
-    {
-      badge: 'گجت‌های کاربردی برای خونه، سفر و باشگاه',
-      title: 'گجت‌هایی که یه کار روزمره رو راحت‌تر می‌کنن',
-      subtitle:
-        'برای هر محصول می‌گیم چه مشکلی رو حل می‌کنه، چه کاری از دستش برنمی‌آد و شرایط تست و تعویضش چیه.',
-      cta: 'دیدن محصولات',
-      cat: 'ALL',
-      targetProductId: undefined,
-      image: HOMEPAGE_MEDIA.heroProjector,
-      alt: 'پروژکتور هوشمند قابل حمل در اتاق خواب',
-    },
-    {
-      badge: 'برای میز کار و اتاق خواب',
-      title: 'چند کاربرد توی یک دستگاه روی میز کار',
-      subtitle:
-        'G-Lamp اسپیکر بلوتوث، پد شارژ بی‌سیم ۱۵ وات، رقص نور ۲۵۶ رنگ و ساعت دیجیتال رو کنار هم جمع کرده.',
-      cta: 'دیدن G-Lamp',
-      cat: 'لوازم خانگی هوشمند',
-      targetProductId: 'prod_ported_g_lamp',
-      image: HOMEPAGE_MEDIA.spotlightGlamp,
-      alt: 'چراغ و اسپیکر شارژر بی‌سیم G-Lamp',
-    },
-    {
-      badge: 'برای باشگاه، محل کار و سفر',
-      title: 'شیکر و ماساژور همراه برای تمرین و سفر',
-      subtitle:
-        'مینی شیکر ۶ تیغه با باتری لیتیومی و شارژ Type-C اسموتی رو همون‌جا آماده می‌کنه؛ کنار ماساژور ضربه‌ای برای رفع خستگی عضله.',
-      cta: 'دیدن گجت‌های باشگاه و سفر',
-      cat: 'سفر و کمپینگ',
-      targetProductId: undefined,
-      image: HOMEPAGE_MEDIA.spotlightShaker,
-      alt: 'مینی شیکر شارژی قابل حمل با میوه تازه',
-    },
-  ];
+  // Dynamic SiteConfig-driven Homepage & Global Sections
+  const homeSectionsCfg = siteConfig?.homeSections || INITIAL_SITE_CONFIG.homeSections!;
+  const defHomeSections = INITIAL_SITE_CONFIG.homeSections!;
+  const hs = {
+    heroSecondaryCtaLabel: pickSiteText(homeSectionsCfg.heroSecondaryCtaLabel, defHomeSections.heroSecondaryCtaLabel),
+    discountsTitle: pickSiteText(homeSectionsCfg.discountsTitle, defHomeSections.discountsTitle),
+    discountsSubtitle: pickSiteText(homeSectionsCfg.discountsSubtitle, defHomeSections.discountsSubtitle),
+    discountsCtaLabel: pickSiteText(homeSectionsCfg.discountsCtaLabel, defHomeSections.discountsCtaLabel),
+    categoriesSectionTitle: pickSiteText(homeSectionsCfg.categoriesSectionTitle, defHomeSections.categoriesSectionTitle),
+    categoryViewCtaLabel: pickSiteText(homeSectionsCfg.categoryViewCtaLabel, defHomeSections.categoryViewCtaLabel),
+    newestTitle: pickSiteText(homeSectionsCfg.newestTitle, defHomeSections.newestTitle),
+    newestSubtitleAuto: pickSiteText(homeSectionsCfg.newestSubtitleAuto, defHomeSections.newestSubtitleAuto),
+    newestSubtitleManual: pickSiteText(homeSectionsCfg.newestSubtitleManual, defHomeSections.newestSubtitleManual),
+    newestCtaLabel: pickSiteText(homeSectionsCfg.newestCtaLabel, defHomeSections.newestCtaLabel),
+    situationsSectionTitle: pickSiteText(homeSectionsCfg.situationsSectionTitle, defHomeSections.situationsSectionTitle),
+    bestsellersTitle: pickSiteText(homeSectionsCfg.bestsellersTitle, defHomeSections.bestsellersTitle),
+    bestsellersSubtitle: pickSiteText(homeSectionsCfg.bestsellersSubtitle, defHomeSections.bestsellersSubtitle),
+    bestsellersCtaLabel: pickSiteText(homeSectionsCfg.bestsellersCtaLabel, defHomeSections.bestsellersCtaLabel),
+    blogSectionTitle: pickSiteText(homeSectionsCfg.blogSectionTitle, defHomeSections.blogSectionTitle),
+    blogSectionCtaLabel: pickSiteText(homeSectionsCfg.blogSectionCtaLabel, defHomeSections.blogSectionCtaLabel),
+    blogCardReadLabel: pickSiteText(homeSectionsCfg.blogCardReadLabel, defHomeSections.blogCardReadLabel),
+    faqEyebrow: pickSiteText(homeSectionsCfg.faqEyebrow, defHomeSections.faqEyebrow),
+    faqTitle: pickSiteText(homeSectionsCfg.faqTitle, defHomeSections.faqTitle),
+    faqSubtitle: pickSiteText(homeSectionsCfg.faqSubtitle, defHomeSections.faqSubtitle),
+    faqCtaLabel: pickSiteText(homeSectionsCfg.faqCtaLabel, defHomeSections.faqCtaLabel),
+    consultationEnabled: homeSectionsCfg.consultationEnabled !== false,
+    consultationTitle: pickSiteText(homeSectionsCfg.consultationTitle, defHomeSections.consultationTitle),
+    consultationSubtitle: pickSiteText(homeSectionsCfg.consultationSubtitle, defHomeSections.consultationSubtitle),
+    consultationCtaLabel: pickSiteText(homeSectionsCfg.consultationCtaLabel, defHomeSections.consultationCtaLabel),
+  };
 
-  // 3 Quick Spotlight Cards below Hero
-  const spotlightCards = [
-    {
-      tag: 'برای اتاق خواب و سفر',
-      title: 'فیلم رو روی دیوار ببینید',
-      cta: 'دیدن پروژکتور',
-      image: HOMEPAGE_MEDIA.heroProjector,
-      alt: 'پروژکتور قابل حمل مگ‌کیوبیک',
-      action: () => {
-        const projector = products.find((p) => p.id === 'prod_ported_projector');
-        if (projector) handleOpenProduct(projector);
-        else handleSelectCategory('کالای دیجیتال');
-      },
-    },
-    {
-      tag: 'برای میز کار و اتاق خواب',
-      title: 'چند کاربرد، یک دستگاه',
-      cta: 'دیدن G-Lamp',
-      image: HOMEPAGE_MEDIA.spotlightGlamp,
-      alt: 'چراغ هوشمند و اسپیکر G-Lamp',
-      action: () => {
-        const glamp = products.find((p) => p.id === 'prod_ported_g_lamp');
-        if (glamp) handleOpenProduct(glamp);
-        else handleSelectCategory('لوازم خانگی هوشمند');
-      },
-    },
-    {
-      tag: 'برای باشگاه و سفر',
-      title: 'گجت‌های همراه تمرین',
-      cta: 'دیدن گجت‌ها',
-      image: HOMEPAGE_MEDIA.spotlightShaker,
-      alt: 'مینی شیکر شارژی و گجت‌های تمرین',
-      action: () => {
-        const shaker = products.find((p) => p.id === 'prod_ported_shaker');
-        if (shaker) handleOpenProduct(shaker);
-        else handleSelectCategory('زیبایی و سلامت');
-      },
-    },
-  ];
+  const catCfg = siteConfig?.catalogTexts || INITIAL_SITE_CONFIG.catalogTexts!;
+  const defCatCfg = INITIAL_SITE_CONFIG.catalogTexts!;
+  const catTexts = {
+    breadcrumbHome: pickSiteText(catCfg.breadcrumbHome, defCatCfg.breadcrumbHome),
+    allProductsBreadcrumb: pickSiteText(catCfg.allProductsBreadcrumb, defCatCfg.allProductsBreadcrumb),
+    allProductsTitle: pickSiteText(catCfg.allProductsTitle, defCatCfg.allProductsTitle),
+    countSuffix: pickSiteText(catCfg.countSuffix, defCatCfg.countSuffix),
+    allSubcategoriesLabel: pickSiteText(catCfg.allSubcategoriesLabel, defCatCfg.allSubcategoriesLabel),
+    emptyTitle: pickSiteText(catCfg.emptyTitle, defCatCfg.emptyTitle),
+    emptySubtitle: pickSiteText(catCfg.emptySubtitle, defCatCfg.emptySubtitle),
+    emptyResetLabel: pickSiteText(catCfg.emptyResetLabel, defCatCfg.emptyResetLabel),
+    guideHeadingPrefix: pickSiteText(catCfg.guideHeadingPrefix, defCatCfg.guideHeadingPrefix),
+    criteriaHeading: pickSiteText(catCfg.criteriaHeading, defCatCfg.criteriaHeading),
+  };
 
-  // 4 Real Categories (without product inventory counts)
-  const categoryTiles = [
-    {
-      name: 'کالای دیجیتال',
-      slug: 'digital',
-      icon: Laptop,
-      image: HOMEPAGE_MEDIA.categories.digital,
-      focusLabel: 'تصویر، صدا و سرگرمی',
-      shortDesc: 'فیلم رو روی دیوار ببینید، سفرتون رو ضبط کنید یا با دسته بازی کنید.',
-    },
-    {
-      name: 'لوازم خانگی هوشمند',
-      slug: 'smart-home',
-      icon: Home,
-      image: HOMEPAGE_MEDIA.categories.smartHome,
-      focusLabel: 'کاربردی برای منزل',
-      shortDesc: 'نظافت، اسموتی و نور شبانه با دستگاه‌های کوچیک.',
-    },
-    {
-      name: 'سفر و کمپینگ',
-      slug: 'travel-camping',
-      icon: Tent,
-      image: HOMEPAGE_MEDIA.categories.travelCamping,
-      focusLabel: 'همراه جاده و کمپ',
-      shortDesc: 'قهوه‌ی بدون برق و تشک بادی صندلی عقب ماشین.',
-    },
-    {
-      name: 'زیبایی و سلامت',
-      slug: 'beauty-health',
-      icon: Leaf,
-      image: HOMEPAGE_MEDIA.categories.beautyHealth,
-      focusLabel: 'مراقبت و ریکاوری',
-      shortDesc: 'پاکسازی سطحی منافذ و ماساژ عضله؛ مراقبت روزمره، نه درمان.',
-    },
-  ];
+  const fCfg = siteConfig?.footerTexts || INITIAL_SITE_CONFIG.footerTexts!;
+  const defFCfg = INITIAL_SITE_CONFIG.footerTexts!;
+  const ft = {
+    newsletterHeading: pickSiteText(fCfg.newsletterHeading, defFCfg.newsletterHeading),
+    newsletterSubtitle: pickSiteText(fCfg.newsletterSubtitle, defFCfg.newsletterSubtitle),
+    newsletterPlaceholder: pickSiteText(fCfg.newsletterPlaceholder, defFCfg.newsletterPlaceholder),
+    newsletterButton: pickSiteText(fCfg.newsletterButton, defFCfg.newsletterButton),
+    quickLinksTitle: pickSiteText(fCfg.quickLinksTitle, defFCfg.quickLinksTitle),
+    guideLinksTitle: pickSiteText(fCfg.guideLinksTitle, defFCfg.guideLinksTitle),
+    socialTitle: pickSiteText(fCfg.socialTitle, defFCfg.socialTitle),
+    socialBadgePrefix: pickSiteText(fCfg.socialBadgePrefix, defFCfg.socialBadgePrefix),
+    safePurchaseTitle: pickSiteText(fCfg.safePurchaseTitle, defFCfg.safePurchaseTitle),
+    safePurchaseSubtitle: pickSiteText(fCfg.safePurchaseSubtitle, defFCfg.safePurchaseSubtitle),
+    copyrightText: pickSiteText(fCfg.copyrightText, defFCfg.copyrightText),
+    quickLinks: (Array.isArray(fCfg.quickLinks) ? fCfg.quickLinks : defFCfg.quickLinks).filter((l) => l.enabled !== false),
+    guideLinks: (Array.isArray(fCfg.guideLinks) ? fCfg.guideLinks : defFCfg.guideLinks).filter((l) => l.enabled !== false),
+    trustTiles: (Array.isArray(fCfg.trustTiles) ? fCfg.trustTiles : defFCfg.trustTiles).filter((t) => t.enabled !== false),
+  };
 
-  // 6 Situational Tiles
-  const situationalTiles = [
-    {
-      title: 'بعد از باشگاه',
-      tag: 'ریکاوری و نوشیدنی',
-      cta: 'دیدن گجت تمرین',
-      icon: Dumbbell,
-      image: HOMEPAGE_MEDIA.situations.afterGym,
+  const DEFAULT_TILE_MEDIA_BY_ID: Record<string, string> = {
+    hero_slide_1: HOMEPAGE_MEDIA.heroProjector,
+    hero_slide_2: HOMEPAGE_MEDIA.spotlightGlamp,
+    hero_slide_3: HOMEPAGE_MEDIA.spotlightShaker,
+    spot_1: HOMEPAGE_MEDIA.heroProjector,
+    spot_2: HOMEPAGE_MEDIA.spotlightGlamp,
+    spot_3: HOMEPAGE_MEDIA.spotlightShaker,
+    cat_tile_digital: HOMEPAGE_MEDIA.categories.digital,
+    cat_tile_smart_home: HOMEPAGE_MEDIA.categories.smartHome,
+    cat_tile_travel: HOMEPAGE_MEDIA.categories.travelCamping,
+    cat_tile_beauty: HOMEPAGE_MEDIA.categories.beautyHealth,
+    sit_gym: HOMEPAGE_MEDIA.situations.afterGym,
+    sit_desk: HOMEPAGE_MEDIA.situations.workDesk,
+    sit_road: HOMEPAGE_MEDIA.situations.roadTrip,
+    sit_bedroom: HOMEPAGE_MEDIA.situations.bedroomStars,
+    sit_game: HOMEPAGE_MEDIA.situations.gamepadTv,
+    sit_clean: HOMEPAGE_MEDIA.situations.robotVacuum,
+  };
+
+  const heroSlides = useMemo(() => {
+    const rawSlides = (
+      Array.isArray(siteConfig?.heroSlides)
+        ? siteConfig.heroSlides
+        : INITIAL_SITE_CONFIG.heroSlides || []
+    ).filter((s) => s.enabled !== false);
+    const activeSlides = rawSlides.length > 0 ? rawSlides : INITIAL_SITE_CONFIG.heroSlides || [];
+    return activeSlides.map((s, idx) => ({
+      id: s.id,
+      badge: idx === 0 ? pickSiteText(siteConfig?.heroBadge, s.badge) : s.badge,
+      title: idx === 0 ? pickSiteText(siteConfig?.heroHeadline, s.title) : s.title,
+      subtitle: idx === 0 ? pickSiteText(siteConfig?.heroSubheadline, s.subtitle) : s.subtitle,
+      cta: s.ctaLabel,
+      cat: s.category || 'ALL',
+      targetProductId: s.targetProductId,
+      ctaUrl: s.ctaUrl,
+      image:
+        (idx === 0 && siteConfig?.heroBannerUrl ? siteConfig.heroBannerUrl : s.imageUrl) ||
+        DEFAULT_TILE_MEDIA_BY_ID[s.id] ||
+        HOMEPAGE_MEDIA.heroProjector,
+      alt: s.alt || s.title,
+    }));
+  }, [siteConfig?.heroSlides, siteConfig?.heroBadge, siteConfig?.heroHeadline, siteConfig?.heroSubheadline, siteConfig?.heroBannerUrl]);
+
+  const activeHeroSlide = heroSlides[heroSlide % Math.max(1, heroSlides.length)] || heroSlides[0];
+
+  const spotlightCards = useMemo(() => {
+    const rawCards = (
+      Array.isArray(siteConfig?.spotlightCards)
+        ? siteConfig.spotlightCards
+        : INITIAL_SITE_CONFIG.spotlightCards || []
+    ).filter((c) => c.enabled !== false);
+    return rawCards.map((c) => ({
+      id: c.id,
+      tag: c.tag,
+      title: c.title,
+      cta: c.ctaLabel,
+      image: c.imageUrl || DEFAULT_TILE_MEDIA_BY_ID[c.id] || HOMEPAGE_MEDIA.heroProjector,
+      alt: c.alt || c.title,
       action: () => {
-        const shaker = products.find((p) => p.id === 'prod_ported_shaker');
-        if (shaker) handleOpenProduct(shaker);
-        else handleSelectCategory('زیبایی و سلامت');
+        if (c.targetProductId) {
+          const prod = products.find((p) => p.id === c.targetProductId);
+          if (prod) { handleOpenProduct(prod); return; }
+        }
+        if (c.ctaUrl) {
+          const safe = sanitizeSiteConfigUrl(c.ctaUrl);
+          if (safe.startsWith('/')) { window.history.pushState(null, '', safe); window.dispatchEvent(new PopStateEvent('popstate')); return; }
+          if (safe) { window.location.assign(safe); return; }
+        }
+        handleSelectCategory(c.category || 'ALL');
       },
-    },
-    {
-      title: 'میز کار',
-      tag: 'نور و شارژ بی‌سیم',
-      cta: 'مرتب‌سازی میز',
-      icon: Briefcase,
-      image: HOMEPAGE_MEDIA.situations.workDesk,
+    }));
+  }, [siteConfig?.spotlightCards, products]);
+
+  const categoryIconMap = {
+    laptop: Laptop,
+    home: Home,
+    tent: Tent,
+    leaf: Leaf,
+    sparkles: Sparkles,
+  };
+
+  const categoryTiles = useMemo(() => {
+    const rawCats = (
+      Array.isArray(siteConfig?.categoryTiles)
+        ? siteConfig.categoryTiles
+        : INITIAL_SITE_CONFIG.categoryTiles || []
+    ).filter((c) => c.enabled !== false);
+    return rawCats.map((c) => ({
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      icon: categoryIconMap[c.iconKey || 'sparkles'] || Sparkles,
+      image: c.imageUrl || DEFAULT_TILE_MEDIA_BY_ID[c.id] || HOMEPAGE_MEDIA.categories.digital,
+      focusLabel: c.focusLabel,
+      shortDesc: c.shortDesc,
+      ctaLabel: pickSiteText(c.ctaLabel, hs.categoryViewCtaLabel),
+    }));
+  }, [siteConfig?.categoryTiles, hs.categoryViewCtaLabel]);
+
+  const situationIconMap = {
+    dumbbell: Dumbbell,
+    briefcase: Briefcase,
+    car: Car,
+    bed: BedDouble,
+    gamepad: Gamepad2,
+    home: Home,
+    sparkles: Sparkles,
+  };
+
+  const situationalTiles = useMemo(() => {
+    const rawSit = (
+      Array.isArray(siteConfig?.situationalTiles)
+        ? siteConfig.situationalTiles
+        : INITIAL_SITE_CONFIG.situationalTiles || []
+    ).filter((t) => t.enabled !== false);
+    return rawSit.map((t) => ({
+      id: t.id,
+      title: t.title,
+      tag: t.tag,
+      cta: t.ctaLabel,
+      icon: situationIconMap[t.iconKey || 'sparkles'] || Sparkles,
+      image: t.imageUrl || DEFAULT_TILE_MEDIA_BY_ID[t.id] || HOMEPAGE_MEDIA.situations.afterGym,
       action: () => {
-        const glamp = products.find((p) => p.id === 'prod_ported_g_lamp');
-        if (glamp) handleOpenProduct(glamp);
-        else handleSelectCategory('لوازم خانگی هوشمند');
+        if (t.targetProductId) {
+          const prod = products.find((p) => p.id === t.targetProductId);
+          if (prod) { handleOpenProduct(prod); return; }
+        }
+        if (t.ctaUrl) {
+          const safe = sanitizeSiteConfigUrl(t.ctaUrl);
+          if (safe.startsWith('/')) { window.history.pushState(null, '', safe); window.dispatchEvent(new PopStateEvent('popstate')); return; }
+          if (safe) { window.location.assign(safe); return; }
+        }
+        handleSelectCategory(t.category || 'ALL');
       },
-    },
-    {
-      title: 'سفر و جاده',
-      tag: 'اسپرسو و خواب راحت',
-      cta: 'لوازم سفر',
-      icon: Car,
-      image: HOMEPAGE_MEDIA.situations.roadTrip,
-      action: () => handleSelectCategory('سفر و کمپینگ'),
-    },
-    {
-      title: 'اتاق خواب',
-      tag: 'نور شب و کهکشان',
-      cta: 'دیدن چراغ خواب',
-      icon: BedDouble,
-      image: HOMEPAGE_MEDIA.situations.bedroomStars,
-      action: () => {
-        const lamp = products.find((p) => p.id === 'prod_ported_astronaut_lamp');
-        if (lamp) handleOpenProduct(lamp);
-        else handleSelectCategory('لوازم خانگی هوشمند');
+    }));
+  }, [siteConfig?.situationalTiles, products]);
+
+  const homeFaqs = useMemo(() => {
+    const rawFaqs = (
+      Array.isArray(siteConfig?.homeFaqs)
+        ? siteConfig.homeFaqs
+        : INITIAL_SITE_CONFIG.homeFaqs || []
+    ).filter((f) => f.enabled !== false);
+    return rawFaqs.map((f) => ({
+      ...f,
+      onAction: () => {
+        if (f.actionType === 'BLOG') navigatePage('BLOG');
+        else if (f.actionType === 'HELP_CENTER') navigatePage('HELP_CENTER');
+        else if (f.actionType === 'CATALOG') navigatePage('CATALOG');
+        else if (f.actionType === 'CATEGORY') handleSelectCategory(f.actionTarget || 'ALL');
+        else if (f.actionType === 'URL' && f.actionTarget) {
+          const safe = sanitizeSiteConfigUrl(f.actionTarget);
+          if (safe.startsWith('/')) { window.history.pushState(null, '', safe); window.dispatchEvent(new PopStateEvent('popstate')); }
+          else if (safe) window.location.assign(safe);
+        } else {
+          openStaticPage(f.actionTarget || 'faq');
+        }
       },
-    },
-    {
-      title: 'فیلم و بازی',
-      tag: 'سینمای خانگی و کنسول',
-      cta: 'دیدن پروژکتور و گیم',
-      icon: Gamepad2,
-      image: HOMEPAGE_MEDIA.situations.gamepadTv,
-      action: () => handleSelectCategory('کالای دیجیتال'),
-    },
-    {
-      title: 'خونه تمیزتر',
-      tag: 'نظافت هوشمند کف',
-      cta: 'دیدن جارو رباتیک',
-      icon: Home,
-      image: HOMEPAGE_MEDIA.situations.robotVacuum,
-      action: () => {
-        const vac = products.find((p) => p.id === 'prod_ported_robot_vacuum');
-        if (vac) handleOpenProduct(vac);
-        else handleSelectCategory('لوازم خانگی هوشمند');
-      },
-    },
-  ];
+    }));
+  }, [siteConfig?.homeFaqs]);
+
+  const activeTrustPillars = useMemo(() => {
+    const rawPillars = Array.isArray(siteConfig?.trustPillars)
+      ? siteConfig.trustPillars
+      : INITIAL_SITE_CONFIG.trustPillars || [];
+    const icons = [Truck, RotateCcw, MessageSquareText, ShieldCheck];
+    return rawPillars
+      .filter((p) => p.enabled !== false)
+      .map((p, idx) => ({
+        num: String(idx + 1).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]),
+        title: p.title,
+        desc: p.text,
+        tag: p.tag || '',
+        icon: icons[idx % icons.length],
+      }));
+  }, [siteConfig?.trustPillars]);
+
+  const runFooterAction = (actionType: string, actionTarget?: string) => {
+    if (actionType === 'PAGE') {
+      if (actionTarget === 'BLOG') navigatePage('BLOG');
+      else if (actionTarget === 'HELP_CENTER') navigatePage('HELP_CENTER');
+      else if (actionTarget === 'USER_DASHBOARD') navigatePage('USER_DASHBOARD');
+      else if (actionTarget === 'CATALOG') navigatePage('CATALOG');
+      else {
+        navigatePage('HOME');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } else if (actionType === 'CATEGORY') {
+      if (actionTarget === 'DISCOUNTS') {
+        setFilters((prev) => ({ ...prev, selectedCategory: 'ALL', discountOnly: true }));
+        setActiveStorePage('CATALOG');
+        setSelectedProduct(null);
+      } else {
+        handleSelectCategory(actionTarget || 'ALL');
+      }
+    } else if (actionType === 'COMPARE') {
+      setIsCompareOpen(true);
+    } else if (actionType === 'COOKIE_SETTINGS') {
+      openCookieConsentModal();
+    } else if (actionType === 'URL' && actionTarget) {
+      const safe = sanitizeSiteConfigUrl(actionTarget);
+      if (safe.startsWith('/')) { window.history.pushState(null, '', safe); window.dispatchEvent(new PopStateEvent('popstate')); }
+      else if (safe) window.location.assign(safe);
+    } else {
+      openStaticPage(actionTarget || 'faq');
+    }
+  };
 
   // Current category details for SEO descriptive text
   const currentCategoryDetail = useMemo(() => {
     if (filters.selectedCategory === 'ALL') return null;
     return categoriesList.find(c => c.name === filters.selectedCategory) || null;
   }, [filters.selectedCategory, categoriesList]);
+
+  const announcementVisibleText = pickSiteText(siteConfig?.announcementText, INITIAL_SITE_CONFIG.announcementText);
+  const displayPhone = pickSiteText(siteConfig?.supportPhone ?? siteConfig?.contactPhone, INITIAL_SITE_CONFIG.contactPhone);
+  const displayAddress = pickSiteText(siteConfig?.contactAddress, INITIAL_SITE_CONFIG.contactAddress);
+  const displayFooterAbout = pickSiteText(siteConfig?.footerAbout, INITIAL_SITE_CONFIG.footerAbout);
+  const displaySlogan = pickSiteText(siteConfig?.siteSlogan, INITIAL_SITE_CONFIG.siteSlogan);
+  const displayStoreName = pickSiteText(siteConfig?.storeName, INITIAL_SITE_CONFIG.storeName || 'گُردیه');
 
   return (
     <div className="min-h-screen bg-[var(--bg-main)] gordiyeh-dark-bg text-[var(--text-main)] flex flex-col font-sans transition-colors" dir="rtl">
@@ -1158,10 +1248,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       </div>
 
       {/* 0. TOP ANNOUNCEMENT BANNER */}
-      <div className="gordiyeh-announcement-bar px-4 py-2 text-center text-xs font-medium leading-[1.6] flex items-center justify-center gap-2">
-        <ShieldCheck className="w-3.5 h-3.5 shrink-0 opacity-90" aria-hidden="true" />
-        <span>{siteConfig?.announcementText || 'شرایط تست و تعویض هر محصول توی صفحه‌ی خودش نوشته شده؛ قبل از خرید می‌بینیدش.'}</span>
-      </div>
+      {siteConfig?.announcementEnabled !== false && announcementVisibleText.trim() !== '' && (
+        <div className="gordiyeh-announcement-bar px-4 py-2 text-center text-xs font-medium leading-[1.6] flex items-center justify-center gap-2">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0 opacity-90" aria-hidden="true" />
+          <span>{announcementVisibleText}</span>
+        </div>
+      )}
 
       {/* 1. STOREFRONT HEADER */}
       <StorefrontHeader
@@ -1184,8 +1276,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           handleSelectCategory(cat);
         }}
         selectedCategory={filters.selectedCategory}
-        storeName={siteConfig?.storeName || 'فروشگاه گُردیه'}
+        storeName={displayStoreName || 'فروشگاه گُردیه'}
         isHomeView={activeStorePage === 'HOME' && !selectedProduct && !activeStaticPageSlug}
+        siteConfig={siteConfig}
+        onOpenStaticPage={openStaticPage}
       />
 
       {/* Mega Menu Popover */}
@@ -1199,6 +1293,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
       {/* 2. MAIN CONTENT AREA */}
       <main id="main-content" tabIndex={-1} className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 focus:outline-none">
+        <SiteTextBlocksRenderer config={siteConfig} slot="TOP_BAR" className="mb-5" />
         {paymentReturnBanner && (
           <div
             className={`mb-5 rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm ${
@@ -1242,6 +1337,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               relatedProducts={products.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category)}
               onSelectProduct={handleOpenProduct}
               onOpenAiSupport={(prod) => setAiSupportTrigger({ product: prod, nonce: Date.now() })}
+              siteConfig={siteConfig}
             />
           </React.Suspense>
         ) : activeStaticPageSlug ? (
@@ -1268,6 +1364,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   onAddToCart={(p) => handleAddToCart(p, 1)}
                   onBackToHome={() => navigatePage('HOME')}
                   initialTab={dashboardInitialTab}
+                  siteConfig={siteConfig}
                 />
               </React.Suspense>
             )}
@@ -1277,6 +1374,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری مرکز راهنما..." />}>
                 <HelpCenterPage
                   onBackToHome={() => navigatePage('HOME')}
+                  siteConfig={siteConfig}
                 />
               </React.Suspense>
             )}
@@ -1289,24 +1387,26 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   products={products}
                   onBackToHome={() => navigatePage('HOME')}
                   onSelectProduct={handleOpenProduct}
+                  siteConfig={siteConfig}
                 />
               </React.Suspense>
             )}
 
-        {/* VIEW D: CATEGORY LISTING / CATALOG (Digikala Archive Structure in Gordiyeh Theme) */}
+        {/* VIEW D: CATEGORY LISTING / CATALOG */}
         {activeStorePage === 'CATALOG' && (
           <div className="space-y-6">
+            <SiteTextBlocksRenderer config={siteConfig} slot="CATALOG_TOP" />
             {/* Archive Hero Identity Banner */}
             <header className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1.5">
                   <nav className="text-xs text-[var(--text-muted)] flex items-center gap-1.5" aria-label="Breadcrumb">
                     <button type="button" onClick={() => navigatePage('HOME')} className="hover:text-[var(--text-main)] cursor-pointer">
-                      فروشگاه گُردیه
+                      {catTexts.breadcrumbHome}
                     </button>
                     <span>/</span>
                     <span className="text-[var(--text-main)] font-semibold">
-                      {filters.selectedCategory === 'ALL' ? 'همه کالاها' : filters.selectedCategory}
+                      {filters.selectedCategory === 'ALL' ? catTexts.allProductsBreadcrumb : filters.selectedCategory}
                     </span>
                     {filters.selectedSubCategory && (
                       <>
@@ -1316,7 +1416,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     )}
                   </nav>
                   <h1 className="text-[19px] sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
-                    {filters.selectedCategory === 'ALL' ? 'همه‌ی محصول‌های گُردیه' : filters.selectedCategory}
+                    {filters.selectedCategory === 'ALL' ? catTexts.allProductsTitle : filters.selectedCategory}
                   </h1>
                   {currentCategoryDetail?.introText && (
                     <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] max-w-3xl leading-[1.8] line-clamp-2">
@@ -1325,11 +1425,13 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-primary)] text-xs font-bold tabular-nums">
-                    {filteredProducts.length} کالای آماده بررسی
-                  </span>
-                </div>
+                {catTexts.countSuffix && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-primary)] text-xs font-bold tabular-nums">
+                      {filteredProducts.length} {catTexts.countSuffix}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Subcategory Quick Selector Strip */}
@@ -1344,7 +1446,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:text-[var(--text-main)]'
                     }`}
                   >
-                    همه زیرشاخه‌ها
+                    {catTexts.allSubcategoriesLabel}
                   </button>
                   {currentCategoryDetail.subcategories.map((sub, idx) => (
                     <button
@@ -1397,13 +1499,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 {paginatedProducts.length === 0 ? (
                   <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-12 text-center space-y-4">
                     <Grid className="w-12 h-12 text-[var(--text-muted)] mx-auto" />
-                    <h3 className="text-sm font-bold text-[var(--text-main)]">محصولی با این فیلترها پیدا نشد</h3>
-                    <p className="text-xs text-[var(--text-muted)]">فیلترها یا عبارت جستجو رو تغییر بدید.</p>
+                    {catTexts.emptyTitle && (
+                      <h3 className="text-sm font-bold text-[var(--text-main)]">{catTexts.emptyTitle}</h3>
+                    )}
+                    {catTexts.emptySubtitle && (
+                      <p className="text-xs text-[var(--text-muted)]">{catTexts.emptySubtitle}</p>
+                    )}
                     <button
                       onClick={handleResetFilters}
                       className="px-6 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] transition-colors cursor-pointer"
                     >
-                      پاک کردن فیلترها
+                      {catTexts.emptyResetLabel || 'پاک کردن فیلترها'}
                     </button>
                   </div>
                 ) : (
@@ -1458,16 +1564,18 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </div>
                 )}
 
-                {/* Category Descriptive Guide & 3 Selection Criteria (v3.0 Guide Section 3) */}
+                {/* Category Descriptive Guide & 3 Selection Criteria */}
                 {currentCategoryDetail && (
                   <div className="p-6 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-4 text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.8]">
                     <h2 className="font-bold text-[var(--text-main)] text-base leading-[1.5]">
-                      راهنمای خرید در دسته‌ی {currentCategoryDetail.name}
+                      {catTexts.guideHeadingPrefix} {currentCategoryDetail.name}
                     </h2>
                     <p className="text-[var(--text-secondary)] leading-[1.85]">{currentCategoryDetail.introText}</p>
                     {currentCategoryDetail.selectionCriteria && currentCategoryDetail.selectionCriteria.length > 0 && (
                       <div className="pt-3 border-t border-[var(--border-color)] space-y-2">
-                        <h3 className="font-bold text-[var(--text-main)] text-xs">سه معیار انتخاب</h3>
+                        {catTexts.criteriaHeading && (
+                          <h3 className="font-bold text-[var(--text-main)] text-xs">{catTexts.criteriaHeading}</h3>
+                        )}
                         <ol className="list-decimal list-inside space-y-1">
                           {currentCategoryDetail.selectionCriteria.map((criterion, idx) => (
                             <li key={idx}>
@@ -1493,153 +1601,239 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         {activeStorePage === 'HOME' && (
           <div className="space-y-12 animate-in fade-in duration-150">
             {/* 1. HERO SPLIT BANNER & 2. THREE SPOTLIGHT CARDS */}
-            <div className="space-y-5">
-              {/* Full-Width Split Hero Showcase (Glowing Violet Arch Portal in Dark Mode, Full-Bleed Botanical Split in Light Mode) */}
-              <section
-                className="gordiyeh-hero-section relative rounded-[28px] overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] shadow-sm min-h-[380px] lg:min-h-[430px] flex items-end justify-between"
-                onMouseEnter={() => setIsHeroPaused(true)}
-                onMouseLeave={() => setIsHeroPaused(false)}
-              >
-                <img
-                  src={heroSlides[heroSlide].image}
-                  alt={heroSlides[heroSlide].alt}
-                  width={1200}
-                  height={675}
-                  fetchPriority="high"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="gordiyeh-hero-photo-bg absolute inset-0 w-full h-full object-cover object-left transition-all duration-500"
-                />
-                <div className="hero-scrim-rtl absolute inset-0 pointer-events-none" />
+            {activeHeroSlide && (
+              <div className="space-y-5">
+                <section
+                  className="gordiyeh-hero-section relative rounded-[28px] overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] shadow-sm min-h-[380px] lg:min-h-[430px] flex items-end justify-between"
+                  onMouseEnter={() => setIsHeroPaused(true)}
+                  onMouseLeave={() => setIsHeroPaused(false)}
+                >
+                  <img
+                    src={activeHeroSlide.image}
+                    alt={activeHeroSlide.alt}
+                    width={1200}
+                    height={675}
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="gordiyeh-hero-photo-bg absolute inset-0 w-full h-full object-cover object-left transition-all duration-500"
+                  />
+                  <div className="hero-scrim-rtl absolute inset-0 pointer-events-none" />
 
-                <div className="relative z-10 w-full lg:w-[54%] p-6 sm:p-10 lg:p-12 pb-16 sm:pb-10 lg:pb-11 space-y-3.5 text-right self-end banner-hover-legible">
-                  <span className="inline-block px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-text)] text-xs font-medium leading-[1.4]">
-                    {heroSlides[heroSlide].badge}
-                  </span>
+                  <div className="relative z-10 w-full lg:w-[54%] p-6 sm:p-10 lg:p-12 pb-16 sm:pb-10 lg:pb-11 space-y-3.5 text-right self-end banner-hover-legible">
+                    {activeHeroSlide.badge && (
+                      <span className="inline-block px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-text)] text-xs font-medium leading-[1.4]">
+                        {activeHeroSlide.badge}
+                      </span>
+                    )}
 
-                  <h1 className="gordiyeh-type-display text-[22px] sm:text-[28px] lg:text-[32px] font-bold text-[var(--text-main)] leading-[1.42] text-balance">
-                    {heroSlides[heroSlide].title}
-                  </h1>
+                    {activeHeroSlide.title && (
+                      <h1 className="gordiyeh-type-display text-[22px] sm:text-[28px] lg:text-[32px] font-bold text-[var(--text-main)] leading-[1.42] text-balance">
+                        {activeHeroSlide.title}
+                      </h1>
+                    )}
 
-                  <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85] max-w-lg">
-                    {heroSlides[heroSlide].subtitle}
-                  </p>
+                    {activeHeroSlide.subtitle && (
+                      <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85] max-w-lg">
+                        {activeHeroSlide.subtitle}
+                      </p>
+                    )}
 
-                  <div className="flex flex-wrap items-center gap-5 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const slide = heroSlides[heroSlide];
-                        if (slide.targetProductId) {
-                          const prod = products.find((p) => p.id === slide.targetProductId);
-                          if (prod) { handleOpenProduct(prod); return; }
-                        }
-                        if (slide.cat === 'ALL') {
-                          setFilters(prev => ({ ...prev, selectedCategory: 'ALL', discountOnly: false }));
-                          navigatePage('CATALOG');
-                        } else {
-                          handleSelectCategory(slide.cat);
-                        }
-                      }}
-                      className="px-6 py-3 min-h-[42px] rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-[var(--shadow-glow)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{heroSlides[heroSlide].cta}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-5 pt-2">
+                      {activeHeroSlide.cta && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeHeroSlide.targetProductId) {
+                              const prod = products.find((p) => p.id === activeHeroSlide.targetProductId);
+                              if (prod) { handleOpenProduct(prod); return; }
+                            }
+                            if (activeHeroSlide.ctaUrl) {
+                              const safe = sanitizeSiteConfigUrl(activeHeroSlide.ctaUrl);
+                              if (safe.startsWith('/')) { window.history.pushState(null, '', safe); window.dispatchEvent(new PopStateEvent('popstate')); return; }
+                              if (safe) { window.location.assign(safe); return; }
+                            }
+                            if (activeHeroSlide.cat === 'ALL') {
+                              setFilters(prev => ({ ...prev, selectedCategory: 'ALL', discountOnly: false }));
+                              navigatePage('CATALOG');
+                            } else {
+                              handleSelectCategory(activeHeroSlide.cat);
+                            }
+                          }}
+                          className="px-6 py-3 min-h-[42px] rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-[var(--shadow-glow)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>{activeHeroSlide.cta}</span>
+                        </button>
+                      )}
 
-                    <button
-                      type="button"
-                      onClick={() => navigatePage('BLOG')}
-                      className="text-xs sm:text-sm font-bold text-[var(--text-main)] underline underline-offset-8 hover:text-[var(--accent-text)] transition-colors cursor-pointer py-2"
-                    >
-                      راهنمای انتخاب
-                    </button>
+                      {hs.heroSecondaryCtaLabel && (
+                        <button
+                          type="button"
+                          onClick={() => navigatePage('BLOG')}
+                          className="text-xs sm:text-sm font-bold text-[var(--text-main)] underline underline-offset-8 hover:text-[var(--accent-text)] transition-colors cursor-pointer py-2"
+                        >
+                          {hs.heroSecondaryCtaLabel}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {/* Slide Controls */}
-                <div className="absolute bottom-4 left-5 z-10 flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 bg-[var(--bg-glass)] backdrop-blur-sm px-2.5 py-1.5 rounded-full border border-[var(--border-color)]">
-                    {heroSlides.map((_, idx) => (
+                  {/* Slide Controls */}
+                  {heroSlides.length > 1 && (
+                    <div className="absolute bottom-4 left-5 z-10 flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 bg-[var(--bg-glass)] backdrop-blur-sm px-2.5 py-1.5 rounded-full border border-[var(--border-color)]">
+                        {heroSlides.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setHeroSlide(idx)}
+                            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                              heroSlide % heroSlides.length === idx
+                                ? 'w-5 bg-[var(--accent-primary)]'
+                                : 'w-1.5 bg-[var(--text-main)]/25 hover:bg-[var(--text-main)]/55'
+                            }`}
+                            aria-label={`اسلاید ${idx + 1}`}
+                          />
+                        ))}
+                      </div>
                       <button
-                        key={idx}
                         type="button"
-                        onClick={() => setHeroSlide(idx)}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          heroSlide === idx
-                            ? 'w-5 bg-[var(--accent-primary)]'
-                            : 'w-1.5 bg-[var(--text-main)]/25 hover:bg-[var(--text-main)]/55'
-                        }`}
-                        aria-label={`اسلاید ${idx + 1}`}
-                      />
+                        onClick={() => setHeroSlide((heroSlide - 1 + heroSlides.length) % heroSlides.length)}
+                        className="w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] text-[var(--text-main)] hover:bg-[var(--bg-surface)] flex items-center justify-center transition-colors cursor-pointer"
+                        aria-label="اسلاید قبلی"
+                      >
+                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeroSlide((heroSlide + 1) % heroSlides.length)}
+                        className="w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] text-[var(--text-main)] hover:bg-[var(--bg-surface)] flex items-center justify-center transition-colors cursor-pointer"
+                        aria-label="اسلاید بعدی"
+                      >
+                        <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                {/* Feature Spotlight Cards Row */}
+                {spotlightCards.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    {spotlightCards.map((card, idx) => (
+                      <div
+                        key={card.id || idx}
+                        onClick={card.action}
+                        className="relative rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[205px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
+                      >
+                        <img
+                          src={card.image}
+                          alt={card.alt}
+                          width={600}
+                          height={400}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
+
+                        <div className="relative z-10 max-w-[58%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
+                          {card.tag && (
+                            <span className="inline-block px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
+                              {card.tag}
+                            </span>
+                          )}
+                          {card.title && (
+                            <h2 className="text-[15px] sm:text-base font-bold text-[var(--text-main)] leading-[1.55]">
+                              {card.title}
+                            </h2>
+                          )}
+                        </div>
+
+                        {card.cta && (
+                          <span className="relative z-10 px-3.5 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1 transition-colors shadow-md whitespace-nowrap shrink-0">
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{card.cta}</span>
+                          </span>
+                        )}
+                      </div>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setHeroSlide((heroSlide - 1 + heroSlides.length) % heroSlides.length)}
-                    className="w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] text-[var(--text-main)] hover:bg-[var(--bg-surface)] flex items-center justify-center transition-colors cursor-pointer"
-                    aria-label="اسلاید قبلی"
-                  >
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHeroSlide((heroSlide + 1) % heroSlides.length)}
-                    className="w-8 h-8 rounded-full bg-[var(--bg-glass)] backdrop-blur-sm border border-[var(--border-color)] text-[var(--text-main)] hover:bg-[var(--bg-surface)] flex items-center justify-center transition-colors cursor-pointer"
-                    aria-label="اسلاید بعدی"
-                  >
-                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </section>
-
-              {/* 3 Feature Spotlight Cards Row */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {spotlightCards.map((card, idx) => (
-                  <div
-                    key={idx}
-                    onClick={card.action}
-                    className="relative rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[205px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
-                  >
-                    <img
-                      src={card.image}
-                      alt={card.alt}
-                      width={600}
-                      height={400}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
-
-                    <div className="relative z-10 max-w-[58%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
-                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
-                        {card.tag}
-                      </span>
-                      <h2 className="text-[15px] sm:text-base font-bold text-[var(--text-main)] leading-[1.55]">
-                        {card.title}
-                      </h2>
-                    </div>
-
-                    <span className="relative z-10 px-3.5 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1 transition-colors shadow-md whitespace-nowrap shrink-0">
-                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>{card.cta}</span>
-                    </span>
-                  </div>
-                ))}
+                )}
               </div>
-            </div>
+            )}
 
-            {/* 2. SLIDER 1: کالاهای دارای تخفیف (Interleaved directly after Hero & Spotlights) */}
+            <SiteTextBlocksRenderer config={siteConfig} slot="HERO_BELOW" />
+
+            {/* Dual Promo Banners from SiteConfig when enabled */}
+            {(siteConfig.promoBanner1?.enabled !== false || siteConfig.promoBanner2?.enabled !== false || (siteConfig.extraPromoBanners || []).some(b => b.enabled !== false)) && (
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {[siteConfig.promoBanner1, siteConfig.promoBanner2, ...(siteConfig.extraPromoBanners || [])]
+                  .filter((b) => b && b.enabled !== false && (b.title || b.subtitle))
+                  .map((banner, bIdx) => (
+                    <a
+                      key={`promo-${bIdx}`}
+                      href={sanitizeSiteConfigUrl(banner.linkUrl) || '/catalog'}
+                      onClick={(e) => {
+                        const safe = sanitizeSiteConfigUrl(banner.linkUrl);
+                        if (!safe || safe.startsWith('/')) {
+                          e.preventDefault();
+                          window.history.pushState(null, '', safe || '/catalog');
+                          window.dispatchEvent(new PopStateEvent('popstate'));
+                        }
+                      }}
+                      className="relative rounded-2xl overflow-hidden min-h-[160px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-5 flex items-end justify-between gap-4 group transition-all shadow-sm"
+                    >
+                      {banner.imageUrl && (
+                        <img
+                          src={banner.imageUrl}
+                          alt={banner.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
+                        />
+                      )}
+                      <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
+                      <div className="relative z-10 max-w-[68%] space-y-1.5 text-right banner-hover-legible">
+                        {banner.badge && (
+                          <span className="inline-block px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
+                            {banner.badge}
+                          </span>
+                        )}
+                        {banner.title && (
+                          <h3 className="text-sm sm:text-base font-bold text-[var(--text-main)] leading-[1.5]">
+                            {banner.title}
+                          </h3>
+                        )}
+                        {banner.subtitle && (
+                          <p className="text-xs text-[var(--text-secondary)] line-clamp-2 leading-[1.7]">
+                            {banner.subtitle}
+                          </p>
+                        )}
+                      </div>
+                      <span className="relative z-10 w-8 h-8 rounded-full bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
+                        <ChevronLeft className="w-4 h-4" />
+                      </span>
+                    </a>
+                  ))}
+              </section>
+            )}
+
+            {/* 2. SLIDER 1: کالاهای دارای تخفیف */}
             {sliderVisibility.showDiscounts && discountedProducts.length > 0 && (
               <section className="space-y-5">
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div className="space-y-0.5">
-                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                      کالاهای دارای تخفیف
-                    </h2>
-                    <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">تخفیف‌های فعال روی کاتالوگ گُردیه</p>
+                    {hs.discountsTitle && (
+                      <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+                        {hs.discountsTitle}
+                      </h2>
+                    )}
+                    {hs.discountsSubtitle && (
+                      <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">{hs.discountsSubtitle}</p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 mr-auto">
@@ -1662,18 +1856,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSortOption('discount');
-                        setFilters((prev) => ({ ...prev, discountOnly: true, selectedCategory: 'ALL' }));
-                        navigatePage('CATALOG');
-                      }}
-                      className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
-                    >
-                      <span>دیدن همه‌ی تخفیف‌ها</span>
-                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </button>
+                    {hs.discountsCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortOption('discount');
+                          setFilters((prev) => ({ ...prev, discountOnly: true, selectedCategory: 'ALL' }));
+                          navigatePage('CATALOG');
+                        }}
+                        className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
+                      >
+                        <span>{hs.discountsCtaLabel}</span>
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1699,73 +1895,85 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </section>
             )}
 
-            {/* 3. CATEGORY TILES (Wide Banner-Style Photo Cards in Static 2x2 Grid, no product counts) */}
-            <section className="space-y-6">
-              <div className="flex items-center gap-4">
-                <div className="h-px flex-1 bg-[var(--border-color)]" />
-                <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0 text-center">
-                  دسته‌ها
-                </h2>
-                <div className="h-px flex-1 bg-[var(--border-color)]" />
-              </div>
+            {/* 3. CATEGORY TILES */}
+            {categoryTiles.length > 0 && (
+              <section className="space-y-6">
+                {hs.categoriesSectionTitle && (
+                  <div className="flex items-center gap-4">
+                    <div className="h-px flex-1 bg-[var(--border-color)]" />
+                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0 text-center">
+                      {hs.categoriesSectionTitle}
+                    </h2>
+                    <div className="h-px flex-1 bg-[var(--border-color)]" />
+                  </div>
+                )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {categoryTiles.map((cat, idx) => {
-                  const IconComp = cat.icon;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSelectCategory(cat.name)}
-                      className="relative rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[210px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-4 p-5 sm:p-6 text-right group cursor-pointer"
-                    >
-                      <img
-                        src={cat.image}
-                        alt={cat.name}
-                        width={640}
-                        height={420}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
-                      />
-                      <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {categoryTiles.map((cat, idx) => {
+                    const IconComp = cat.icon;
+                    return (
+                      <button
+                        key={cat.id || idx}
+                        type="button"
+                        onClick={() => handleSelectCategory(cat.name)}
+                        className="relative rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[210px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-4 p-5 sm:p-6 text-right group cursor-pointer"
+                      >
+                        <img
+                          src={cat.image}
+                          alt={cat.name}
+                          width={640}
+                          height={420}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
 
-                      <div className="relative z-10 max-w-[54%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
-                          <IconComp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-                          <span>{cat.focusLabel}</span>
-                        </span>
-                        <h3 className="text-base sm:text-[18px] font-bold text-[var(--text-main)] leading-[1.5]">
-                          {cat.name}
-                        </h3>
-                        <p className="text-xs font-normal text-[var(--text-secondary)] line-clamp-2 leading-[1.8]">
-                          {cat.shortDesc}
-                        </p>
-                      </div>
+                        <div className="relative z-10 max-w-[54%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
+                          {cat.focusLabel && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
+                              <IconComp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                              <span>{cat.focusLabel}</span>
+                            </span>
+                          )}
+                          <h3 className="text-base sm:text-[18px] font-bold text-[var(--text-main)] leading-[1.5]">
+                            {cat.name}
+                          </h3>
+                          {cat.shortDesc && (
+                            <p className="text-xs font-normal text-[var(--text-secondary)] line-clamp-2 leading-[1.8]">
+                              {cat.shortDesc}
+                            </p>
+                          )}
+                        </div>
 
-                      <span className="relative z-10 px-4 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-md whitespace-nowrap shrink-0">
-                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>مشاهده دسته</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                        {cat.ctaLabel && (
+                          <span className="relative z-10 px-4 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-md whitespace-nowrap shrink-0">
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{cat.ctaLabel}</span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
-            {/* 4. SLIDER 2: تازه‌ترین‌ها (Interleaved between Categories & Situational Finder, zero overlap with Discounts) */}
+            {/* 4. SLIDER 2: تازه‌ترین‌ها */}
             {sliderVisibility.showNewest && newestProducts.length > 0 && (
               <section className="space-y-5">
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div className="space-y-0.5">
-                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                      تازه‌ترین‌ها
-                    </h2>
+                    {hs.newestTitle && (
+                      <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+                        {hs.newestTitle}
+                      </h2>
+                    )}
                     <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
                       {sliderVisibility.deduplicateMode === 'manual'
-                        ? 'جدیدترین و منتخب محصول‌های اضافه‌شده به فروشگاه'
-                        : 'جدیدترین محصول‌های اضافه‌شده به فروشگاه بدون تکرار'}
+                        ? hs.newestSubtitleManual
+                        : hs.newestSubtitleAuto}
                     </p>
                   </div>
 
@@ -1789,18 +1997,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSortOption('newest');
-                        setFilters((prev) => ({ ...prev, discountOnly: false, selectedCategory: 'ALL' }));
-                        navigatePage('CATALOG');
-                      }}
-                      className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
-                    >
-                      <span>دیدن همه‌ی محصول‌ها</span>
-                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </button>
+                    {hs.newestCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortOption('newest');
+                          setFilters((prev) => ({ ...prev, discountOnly: false, selectedCategory: 'ALL' }));
+                          navigatePage('CATALOG');
+                        }}
+                        className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
+                      >
+                        <span>{hs.newestCtaLabel}</span>
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1826,67 +2036,81 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </section>
             )}
 
-            {/* 5. SHOP BY SITUATION (Banner-Style Photo Cards in Static 3-Col Grid) */}
-            <section className="space-y-6">
-              <div className="flex items-center gap-4">
-                <div className="h-px flex-1 bg-[var(--border-color)]" />
-                <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0 text-center">
-                  امروز دنبال چه کاری هستید؟
-                </h2>
-                <div className="h-px flex-1 bg-[var(--border-color)]" />
-              </div>
+            {/* 5. SHOP BY SITUATION */}
+            {situationalTiles.length > 0 && (
+              <section className="space-y-6">
+                {hs.situationsSectionTitle && (
+                  <div className="flex items-center gap-4">
+                    <div className="h-px flex-1 bg-[var(--border-color)]" />
+                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0 text-center">
+                      {hs.situationsSectionTitle}
+                    </h2>
+                    <div className="h-px flex-1 bg-[var(--border-color)]" />
+                  </div>
+                )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {situationalTiles.map((tile, idx) => {
-                  const IconComp = tile.icon;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={tile.action}
-                      className="relative rounded-2xl overflow-hidden min-h-[168px] sm:min-h-[180px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
-                    >
-                      <img
-                        src={tile.image}
-                        alt={tile.title}
-                        width={540}
-                        height={360}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
-                      />
-                      <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {situationalTiles.map((tile, idx) => {
+                    const IconComp = tile.icon;
+                    return (
+                      <button
+                        key={tile.id || idx}
+                        type="button"
+                        onClick={tile.action}
+                        className="relative rounded-2xl overflow-hidden min-h-[168px] sm:min-h-[180px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
+                      >
+                        <img
+                          src={tile.image}
+                          alt={tile.title}
+                          width={540}
+                          height={360}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover object-left group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="spotlight-scrim-rtl absolute inset-0 pointer-events-none" />
 
-                      <div className="relative z-10 max-w-[56%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
-                          <IconComp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-                          <span>{tile.tag}</span>
-                        </span>
-                        <h3 className="text-[15px] sm:text-base font-bold text-[var(--text-main)] leading-[1.55]">
-                          {tile.title}
-                        </h3>
-                      </div>
+                        <div className="relative z-10 max-w-[56%] space-y-2 flex flex-col items-start self-end banner-hover-legible">
+                          {tile.tag && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-medium">
+                              <IconComp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                              <span>{tile.tag}</span>
+                            </span>
+                          )}
+                          <h3 className="text-[15px] sm:text-base font-bold text-[var(--text-main)] leading-[1.55]">
+                            {tile.title}
+                          </h3>
+                        </div>
 
-                      <span className="relative z-10 px-3 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors shadow-md whitespace-nowrap shrink-0">
-                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>{tile.cta}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+                        {tile.cta && (
+                          <span className="relative z-10 px-3 py-1.5 rounded-full bg-[var(--accent-primary)] group-hover:bg-[var(--accent-secondary)] text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors shadow-md whitespace-nowrap shrink-0">
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{tile.cta}</span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
-            {/* 6. OPTIONAL SLIDER 3: پرفروش‌ترین‌ها (Can be hidden from SiteVisualEditor for newly launched store) */}
+            <SiteTextBlocksRenderer config={siteConfig} slot="HOME_SECTIONS" />
+
+            {/* 6. OPTIONAL SLIDER 3: پرفروش‌ترین‌ها */}
             {sliderVisibility.showBestsellers && bestSellerProducts.length > 0 && (
               <section className="space-y-5">
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div className="space-y-0.5">
-                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                      پرفروش‌ترین‌ها
-                    </h2>
-                    <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">محبوب‌ترین گجت‌های انتخاب‌شده توسط خریداران گُردیه</p>
+                    {hs.bestsellersTitle && (
+                      <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+                        {hs.bestsellersTitle}
+                      </h2>
+                    )}
+                    {hs.bestsellersSubtitle && (
+                      <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">{hs.bestsellersSubtitle}</p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 mr-auto">
@@ -1909,18 +2133,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSortOption('bestseller');
-                        setFilters((prev) => ({ ...prev, discountOnly: false, selectedCategory: 'ALL' }));
-                        navigatePage('CATALOG');
-                      }}
-                      className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
-                    >
-                      <span>دیدن همه‌ی پرفروش‌ها</span>
-                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </button>
+                    {hs.bestsellersCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortOption('bestseller');
+                          setFilters((prev) => ({ ...prev, discountOnly: false, selectedCategory: 'ALL' }));
+                          navigatePage('CATALOG');
+                        }}
+                        className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] pr-2"
+                      >
+                        <span>{hs.bestsellersCtaLabel}</span>
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1946,23 +2172,27 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </section>
             )}
 
-            {/* 7. BLOG SELECTION GUIDES ("قبل از خرید بخونید" با عکس شاخص) */}
+            {/* 7. BLOG SELECTION GUIDES */}
             <section className="space-y-6">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4 flex-1">
-                  <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0">
-                    قبل از خرید بخونید
-                  </h2>
+                  {hs.blogSectionTitle && (
+                    <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5] shrink-0">
+                      {hs.blogSectionTitle}
+                    </h2>
+                  )}
                   <div className="h-px flex-1 bg-[var(--border-color)]" />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigatePage('BLOG')}
-                  className="text-xs font-bold text-[var(--accent-text)] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
-                >
-                  <span>دیدن همه‌ی راهنماها</span>
-                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                </button>
+                {hs.blogSectionCtaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigatePage('BLOG')}
+                    className="text-xs font-bold text-[var(--accent-text)] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+                  >
+                    <span>{hs.blogSectionCtaLabel}</span>
+                    <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -1984,7 +2214,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       className="rounded-2xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between group cursor-pointer"
                     >
                       <div>
-                        {/* Featured Cover Frame (امضای ظریف گُردیه روی تصویر مقاله) */}
                         <GordiyehCoverFrame
                           imageUrl={post.coverImage || fallbackCover}
                           alt={post.title}
@@ -2023,7 +2252,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                       <div className="mx-5 px-0 pb-5 pt-3 flex items-center justify-between border-t border-[var(--border-color)]/60">
                         <span className="text-[11px] font-bold text-[var(--accent-text)] inline-flex items-center gap-1.5">
                           <BookOpen className="w-3.5 h-3.5" />
-                          <span>خواندن راهنما</span>
+                          <span>{hs.blogCardReadLabel || 'خواندن راهنما'}</span>
                         </span>
                         <ChevronLeft className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent-text)] group-hover:-translate-x-0.5 transition-all" aria-hidden="true" />
                       </div>
@@ -2099,210 +2328,210 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </section>
               ))}
 
-            {/* 8. FOUR TRUST PILLARS — Clean Architectural Cards Matching Gordiyeh Minimal Gadget Brand */}
-            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {[
-                {
-                  num: '۱',
-                  title: 'ارسال با رهگیری',
-                  desc: 'سفارش‌های تهران با پیک و بقیه‌ی شهرها با پست پیشتاز و کد رهگیری ارسال می‌شن.',
-                  icon: Truck,
-                  tag: 'تهران و سراسر ایران',
-                },
-                {
-                  num: '۲',
-                  title: 'تست و تعویض شفاف',
-                  desc: 'مهلت و شرایطش برای هر محصول جدا و توی صفحه‌ی خودش نوشته شده.',
-                  icon: RotateCcw,
-                  tag: 'بی‌قیدوشرط در ایراد فنی',
-                },
-                {
-                  num: '۳',
-                  title: 'توضیح صادقانه',
-                  desc: 'برای هر محصول می‌نویسیم برای چه کسی مناسبه و برای چه کسی نیست.',
-                  icon: MessageSquareText,
-                  tag: 'شفافیت پیش از خرید',
-                },
-                {
-                  num: '۴',
-                  title: 'پرداخت و پشتیبانی',
-                  desc: 'پرداخت از درگاه شاپرکی انجام می‌شه و برای راهنمایی می‌تونید با پشتیبانی تماس بگیرید.',
-                  icon: ShieldCheck,
-                  tag: 'پاسخ‌گویی واقعی',
-                },
-              ].map((pillar) => {
-                const IconComp = pillar.icon;
-                return (
-                  <div
-                    key={pillar.num}
-                    className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-5 flex flex-col items-center justify-between gap-4 text-center shadow-sm transition-all"
-                  >
-                    <div className="w-full flex flex-col items-center justify-center gap-2 pb-3 border-b border-[var(--border-color)]">
-                      <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/35 flex items-center justify-center text-[var(--accent-text)] shrink-0">
-                        <IconComp className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
-                      </div>
-                      <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-                        <span className="font-bold text-[var(--accent-text)]/70 tabular-nums">
-                          {pillar.num}.
-                        </span>
-                        <span>{pillar.tag}</span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5 text-center">
-                      <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6] text-center">{pillar.title}</h3>
-                      <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
-                        {pillar.desc}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-
-            {/* 9. COMPACT ASYMMETRIC 2-COLUMN FAQ ACCORDION (Bottom above Footer, 5 Questions, No leading zero) */}
-            <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6 sm:p-8 shadow-sm">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
-                {/* Right Side Column (4 cols): Section Header & Quick Link */}
-                <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24 text-right">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-text)] text-xs font-medium">
-                    <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>پیش از ثبت سفارش</span>
-                  </div>
-                  <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
-                    سؤال‌های رایج
-                  </h2>
-                  <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.85]">
-                    پاسخ شفاف و سریع درباره نحوه ارسال، شرایط تست و تعویض، پرداخت امن و کاربرد واقعی گجت‌های گُردیه.
-                  </p>
-                  <div className="pt-1 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => navigatePage('HELP_CENTER')}
-                      className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            {/* 8. TRUST PILLARS */}
+            {activeTrustPillars.length > 0 && (
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {activeTrustPillars.map((pillar) => {
+                  const IconComp = pillar.icon;
+                  return (
+                    <div
+                      key={pillar.num}
+                      className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-5 flex flex-col items-center justify-between gap-4 text-center shadow-sm transition-all"
                     >
-                      <span>مرکز راهنما و پرسش‌ها</span>
-                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Left Side Column (8 cols): 5 Focused Questions with Distinct Open Header vs Answer Contrast */}
-                <div className="lg:col-span-8 space-y-2.5">
-                  {homeFaqs.slice(0, 5).map((faq, idx) => {
-                    const isOpen = openHomeFaqId === faq.id;
-                    const persianIndex = String(idx + 1).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
-                    return (
-                      <div
-                        key={faq.id}
-                        className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
-                          isOpen
-                            ? 'bg-[var(--bg-surface)] border-[var(--border-active)] shadow-md'
-                            : 'bg-[var(--bg-surface)]/75 border-[var(--border-color)] hover:border-[var(--border-active)]/75'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          id={`home-faq-btn-${faq.id}`}
-                          aria-expanded={isOpen}
-                          aria-controls={`home-faq-panel-${faq.id}`}
-                          onClick={() => setOpenHomeFaqId(isOpen ? null : faq.id)}
-                          className={`w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-right cursor-pointer min-h-[52px] transition-colors ${
-                            isOpen
-                              ? 'bg-[var(--accent-soft)]/75 border-b border-[var(--border-active)]/35'
-                              : 'hover:bg-[var(--bg-card-hover)]/45'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-7 h-7 rounded-xl text-xs font-bold tabular-nums flex items-center justify-center shrink-0 transition-colors ${
-                                isOpen
-                                  ? 'bg-[var(--accent-primary)] text-white'
-                                  : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-color)]'
-                              }`}
-                            >
-                              {persianIndex}
+                      <div className="w-full flex flex-col items-center justify-center gap-2 pb-3 border-b border-[var(--border-color)]">
+                        <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/35 flex items-center justify-center text-[var(--accent-text)] shrink-0">
+                          <IconComp className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
+                        </div>
+                        {pillar.tag && (
+                          <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                            <span className="font-bold text-[var(--accent-text)]/70 tabular-nums">
+                              {pillar.num}.
                             </span>
-                            <span
-                              className={`text-[13px] sm:text-sm font-bold leading-[1.6] ${
-                                isOpen ? 'text-[var(--accent-text)]' : 'text-[var(--text-main)]'
-                              }`}
-                            >
-                              {faq.question}
-                            </span>
-                          </div>
-
-                          <ChevronDown
-                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-                              isOpen ? 'rotate-180 text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </button>
-
-                        {isOpen && (
-                          <div
-                            id={`home-faq-panel-${faq.id}`}
-                            role="region"
-                            aria-labelledby={`home-faq-btn-${faq.id}`}
-                            className="px-4 sm:px-5 pb-4 pt-3 pr-14 bg-[var(--bg-surface)] space-y-3 text-xs sm:text-[13px]"
-                          >
-                            <p className="text-[var(--text-secondary)] leading-[1.85]">
-                              {faq.answer}
-                            </p>
-                            <div>
-                              <button
-                                type="button"
-                                onClick={faq.onAction}
-                                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
-                              >
-                                <span>{faq.actionLabel}</span>
-                                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
+                            <span>{pillar.tag}</span>
                           </div>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {/* Desktop-Only Guidance & Pre-Purchase Consultation Banner directly beneath FAQ */}
-              <div className="hidden lg:flex items-center justify-between gap-6 mt-6 pt-6 border-t border-[var(--border-color)]">
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)]/40 flex items-center justify-center text-[var(--accent-text)] shrink-0">
-                    <Headphones className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="space-y-0.5 text-right">
-                    <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6]">
-                      پاسخ سؤالتان را پیدا نکردید یا بین دو گجت مردد هستید؟
-                    </h3>
-                    <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                      پیش از خرید با پشتیبانی واقعی گُردیه تماس بگیرید تا کاربرد و محدودیت هر مدل را صادقانه بررسی کنیم.
-                    </p>
-                  </div>
-                </div>
+                      <div className="space-y-1.5 text-center">
+                        <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6] text-center">{pillar.title}</h3>
+                        {pillar.desc && (
+                          <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
+                            {pillar.desc}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
 
-                <div className="flex items-center gap-3 shrink-0">
-                  <a
-                    href="tel:0998106210"
-                    className="px-4 py-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] text-xs font-bold inline-flex items-center gap-2 transition-colors tabular-nums"
-                  >
-                    <Phone className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
-                    <span>۰۹۹۸۱۰۶۲۱۰</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => navigatePage('HELP_CENTER')}
-                    className="px-5 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-                  >
-                    <span>راهنمای خرید و تست کالا</span>
-                    <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </section>
+            {/* 9. COMPACT ASYMMETRIC 2-COLUMN FAQ ACCORDION */}
+            {(homeFaqs.length > 0 || hs.consultationEnabled) && (
+              <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6 sm:p-8 shadow-sm">
+                {homeFaqs.length > 0 && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+                    <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-24 text-right">
+                      {hs.faqEyebrow && (
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)]/30 text-[var(--accent-text)] text-xs font-medium">
+                          <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{hs.faqEyebrow}</span>
+                        </div>
+                      )}
+                      {hs.faqTitle && (
+                        <h2 className="text-[18px] sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">
+                          {hs.faqTitle}
+                        </h2>
+                      )}
+                      {hs.faqSubtitle && (
+                        <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.85]">
+                          {hs.faqSubtitle}
+                        </p>
+                      )}
+                      {hs.faqCtaLabel && (
+                        <div className="pt-1 flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => navigatePage('HELP_CENTER')}
+                            className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                          >
+                            <span>{hs.faqCtaLabel}</span>
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="lg:col-span-8 space-y-2.5">
+                      {homeFaqs.map((faq, idx) => {
+                        const isOpen = openHomeFaqId === faq.id;
+                        const persianIndex = String(idx + 1).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+                        return (
+                          <div
+                            key={faq.id}
+                            className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                              isOpen
+                                ? 'bg-[var(--bg-surface)] border-[var(--border-active)] shadow-md'
+                                : 'bg-[var(--bg-surface)]/75 border-[var(--border-color)] hover:border-[var(--border-active)]/75'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              id={`home-faq-btn-${faq.id}`}
+                              aria-expanded={isOpen}
+                              aria-controls={`home-faq-panel-${faq.id}`}
+                              onClick={() => setOpenHomeFaqId(isOpen ? null : faq.id)}
+                              className={`w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-right cursor-pointer min-h-[52px] transition-colors ${
+                                isOpen
+                                  ? 'bg-[var(--accent-soft)]/75 border-b border-[var(--border-active)]/35'
+                                  : 'hover:bg-[var(--bg-card-hover)]/45'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span
+                                  className={`w-7 h-7 rounded-xl text-xs font-bold tabular-nums flex items-center justify-center shrink-0 transition-colors ${
+                                    isOpen
+                                      ? 'bg-[var(--accent-primary)] text-white'
+                                      : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-color)]'
+                                  }`}
+                                >
+                                  {persianIndex}
+                                </span>
+                                <span
+                                  className={`text-[13px] sm:text-sm font-bold leading-[1.6] ${
+                                    isOpen ? 'text-[var(--accent-text)]' : 'text-[var(--text-main)]'
+                                  }`}
+                                >
+                                  {faq.question}
+                                </span>
+                              </div>
+
+                              <ChevronDown
+                                className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                                  isOpen ? 'rotate-180 text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+
+                            {isOpen && (
+                              <div
+                                id={`home-faq-panel-${faq.id}`}
+                                role="region"
+                                aria-labelledby={`home-faq-btn-${faq.id}`}
+                                className="px-4 sm:px-5 pb-4 pt-3 pr-14 bg-[var(--bg-surface)] space-y-3 text-xs sm:text-[13px]"
+                              >
+                                <p className="text-[var(--text-secondary)] leading-[1.85] whitespace-pre-line">
+                                  {faq.answer}
+                                </p>
+                                {faq.actionLabel && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={faq.onAction}
+                                      className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                                    >
+                                      <span>{faq.actionLabel}</span>
+                                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {hs.consultationEnabled && (
+                  <div className="hidden lg:flex items-center justify-between gap-6 mt-6 pt-6 border-t border-[var(--border-color)]">
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)]/40 flex items-center justify-center text-[var(--accent-text)] shrink-0">
+                        <Headphones className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-0.5 text-right">
+                        {hs.consultationTitle && (
+                          <h3 className="text-sm font-bold text-[var(--text-main)] leading-[1.6]">
+                            {hs.consultationTitle}
+                          </h3>
+                        )}
+                        {hs.consultationSubtitle && (
+                          <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
+                            {hs.consultationSubtitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      {displayPhone && (
+                        <a
+                          href={`tel:${displayPhone.replace(/[^\d+]/g, '')}`}
+                          className="px-4 py-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[var(--text-main)] text-xs font-bold inline-flex items-center gap-2 transition-colors tabular-nums"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+                          <span>{displayPhone}</span>
+                        </a>
+                      )}
+                      {hs.consultationCtaLabel && (
+                        <button
+                          type="button"
+                          onClick={() => navigatePage('HELP_CENTER')}
+                          className="px-5 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                        >
+                          <span>{hs.consultationCtaLabel}</span>
+                          <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <SiteTextBlocksRenderer config={siteConfig} slot="FAQ_AFTER" />
           </div>
         )}
           </>
@@ -2312,71 +2541,77 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       {/* 3. GORDIYEH FOOTER */}
       <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)] mt-14 pt-10 pb-16 md:pb-5 text-[var(--text-muted)] text-xs transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-          {/* Top Newsletter / Offers Banner — Centered Balanced 2-Column Group */}
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-5 py-4 sm:px-7 sm:py-5 flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-10 shadow-sm">
-            {/* Right Column (RTL start): Compact badge + centered title + subtitle */}
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 min-w-0 w-full lg:w-auto text-center">
-              <div className="relative w-11 h-11 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)] flex items-center justify-center text-[var(--accent-text)] shrink-0">
-                <Mail className="w-5 h-5" />
-                <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] flex items-center justify-center shadow-xs">
-                  <Bell className="w-2.5 h-2.5" />
-                </span>
-              </div>
-              <div className="min-w-0 text-center">
-                <h4 className="text-sm sm:text-base font-bold text-[var(--text-main)] leading-[1.5] text-center">
-                  با جدیدترین <span className="text-[var(--accent-text)]">تخفیف‌ها</span>، اول باخبر شوید!
-                </h4>
-                <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
-                  اطلاع از پیشنهادهای ویژه و کالاهای جدید بدون ایمیل اضافی.
-                </p>
-              </div>
-            </div>
+          <SiteTextBlocksRenderer config={siteConfig} slot="FOOTER_TOP" />
 
-            {/* Left Column (RTL end): Compact pill input + CTA centered alongside copy */}
-            <div className="w-full max-w-[390px] lg:w-[380px] shrink-0 space-y-1.5">
-              {newsletterSubscribed ? (
-                <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-xs font-bold">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{newsletterFeedback?.text || 'ایمیل شما با موفقیت ثبت شد.'}</span>
+          {/* Top Newsletter / Offers Banner */}
+          {(ft.newsletterHeading || ft.newsletterSubtitle) && (
+            <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-5 py-4 sm:px-7 sm:py-5 flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-10 shadow-sm">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 min-w-0 w-full lg:w-auto text-center">
+                <div className="relative w-11 h-11 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)] flex items-center justify-center text-[var(--accent-text)] shrink-0">
+                  <Mail className="w-5 h-5" />
+                  <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-[var(--accent-primary)] text-[#F7F3EA] flex items-center justify-center shadow-xs">
+                    <Bell className="w-2.5 h-2.5" />
+                  </span>
                 </div>
-              ) : (
-                <form
-                  onSubmit={handleNewsletterSubmit}
-                  className="flex items-center gap-1.5 p-1 rounded-full bg-[var(--bg-main)] border border-[var(--border-color)] focus-within:border-[var(--accent-primary)] transition-colors"
-                >
-                  <div className="flex items-center gap-1.5 flex-1 min-w-0 pr-2.5 pl-1">
-                    <Mail className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                    <input
-                      type="email"
-                      required
-                      dir="auto"
-                      value={newsletterEmail}
-                      onChange={(e) => setNewsletterEmail(e.target.value)}
-                      placeholder="ایمیل شما..."
-                      aria-label="ایمیل شما برای عضویت در خبرنامه"
-                      className="w-full min-w-0 bg-transparent text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none text-right py-1.5"
-                    />
+                <div className="min-w-0 text-center">
+                  {ft.newsletterHeading && (
+                    <h4 className="text-sm sm:text-base font-bold text-[var(--text-main)] leading-[1.5] text-center">
+                      {ft.newsletterHeading}
+                    </h4>
+                  )}
+                  {ft.newsletterSubtitle && (
+                    <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
+                      {ft.newsletterSubtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="w-full max-w-[390px] lg:w-[380px] shrink-0 space-y-1.5">
+                {newsletterSubscribed ? (
+                  <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{newsletterFeedback?.text || 'ایمیل شما با موفقیت ثبت شد.'}</span>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={newsletterSubmitting}
-                    className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                ) : (
+                  <form
+                    onSubmit={handleNewsletterSubmit}
+                    className="flex items-center gap-1.5 p-1 rounded-full bg-[var(--bg-main)] border border-[var(--border-color)] focus-within:border-[var(--accent-primary)] transition-colors"
                   >
-                    {newsletterSubmitting ? 'در حال ثبت...' : 'عضویت'}
-                  </button>
-                </form>
-              )}
-              {newsletterFeedback && !newsletterFeedback.ok && (
-                <div className="text-[11px] text-rose-500 font-bold text-center px-2">
-                  {newsletterFeedback.text}
-                </div>
-              )}
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0 pr-2.5 pl-1">
+                      <Mail className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                      <input
+                        type="email"
+                        required
+                        dir="auto"
+                        value={newsletterEmail}
+                        onChange={(e) => setNewsletterEmail(e.target.value)}
+                        placeholder={ft.newsletterPlaceholder || 'ایمیل شما...'}
+                        aria-label="ایمیل شما برای عضویت در خبرنامه"
+                        className="w-full min-w-0 bg-transparent text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none text-right py-1.5"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={newsletterSubmitting}
+                      className="px-4 py-2 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    >
+                      {newsletterSubmitting ? 'در حال ثبت...' : (ft.newsletterButton || 'عضویت')}
+                    </button>
+                  </form>
+                )}
+                {newsletterFeedback && !newsletterFeedback.ok && (
+                  <div className="text-[11px] text-rose-500 font-bold text-center px-2">
+                    {newsletterFeedback.text}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Main 4-Column Structural Grid with Subtle Hairline Dividers */}
+          {/* Main 4-Column Structural Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-0 lg:divide-x lg:divide-x-reverse lg:divide-[var(--border-color)] items-start">
-            {/* Col 1 (RTL rightmost): Brand Identity + Prominent Logo + Centered Description */}
+            {/* Col 1: Brand Identity */}
             <div className="lg:pl-7 space-y-5">
               <div className="w-full flex items-end justify-center gap-3.5">
                 <img
@@ -2390,252 +2625,130 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 />
                 <div className="flex flex-col items-center text-center leading-none pb-1">
                   <span className="text-xl font-bold text-[var(--text-main)] block leading-[1.2] text-center">
-                    گُردیه
+                    {displayStoreName}
                   </span>
                   <span
                     dir="ltr"
                     className="text-[11px] tracking-[0.26em] pl-[0.26em] text-[var(--text-muted)] font-mono block mt-1 text-center"
                   >
-                    GORDIYEH
+                    {pickSiteText(siteConfig?.headerTexts?.brandEnLabel, 'GORDIYEH')}
                   </span>
                 </div>
               </div>
 
-              <div className="space-y-2 pt-2.5 border-t border-[var(--border-color)]/60 text-center flex flex-col items-center">
-                <div className="text-[13px] font-bold text-[var(--text-main)] leading-[1.7] text-center">
-                  فروشگاه گجت‌های کاربردی برای خونه، سفر و باشگاه
+              {(displaySlogan || displayFooterAbout) && (
+                <div className="space-y-2 pt-2.5 border-t border-[var(--border-color)]/60 text-center flex flex-col items-center">
+                  {displaySlogan && (
+                    <div className="text-[13px] font-bold text-[var(--text-main)] leading-[1.7] text-center">
+                      {displaySlogan}
+                    </div>
+                  )}
+                  {displayFooterAbout && (
+                    <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
+                      {displayFooterAbout}
+                    </p>
+                  )}
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] leading-[1.8] text-center">
-                  ما اینجا هستیم تا با معرفی محصولات کاربردی و توضیح صادقانه، زندگی روزمره‌تون رو ساده‌تر کنیم.
-                </p>
-              </div>
+              )}
             </div>
 
             {/* Col 2: Quick Links */}
             <div className="lg:px-7 space-y-3.5">
-              <h5 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-                <Zap className="w-4 h-4 text-[var(--accent-text)]" />
-                <span>دسترسی سریع</span>
-              </h5>
+              {ft.quickLinksTitle && (
+                <h5 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-[var(--accent-text)]" />
+                  <span>{ft.quickLinksTitle}</span>
+                </h5>
+              )}
               <ul className="space-y-2.5 text-xs">
-                <li>
-                  <a
-                    href="/"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigatePage('HOME');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>صفحه اصلی</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/category/digital"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      handleSelectCategory('ALL');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>دسته‌بندی محصولات</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/category/smart-home"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setFilters((prev) => ({ ...prev, selectedCategory: 'ALL', discountOnly: true }));
-                      setActiveStorePage('CATALOG');
-                      setSelectedProduct(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>پیشنهادهای ویژه</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/blog"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigatePage('BLOG');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>راهنمای انتخاب و مجله</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/contact"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('contact');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>تماس با ما</span>
-                  </a>
-                </li>
+                {ft.quickLinks.map((lnk) => (
+                  <li key={lnk.id}>
+                    <a
+                      href={lnk.actionType === 'URL' ? (sanitizeSiteConfigUrl(lnk.actionTarget) || '#') : '#'}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        runFooterAction(lnk.actionType, lnk.actionTarget);
+                      }}
+                      className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <span>{lnk.label}</span>
+                    </a>
+                  </li>
+                ))}
               </ul>
             </div>
 
-            {/* Col 3: Shopping Guide */}
+            {/* Col 3: Shopping Guide Links */}
             <div className="lg:px-7 space-y-3.5">
-              <h5 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-                <Headphones className="w-4 h-4 text-[var(--accent-text)]" />
-                <span>راهنمای خرید</span>
-              </h5>
+              {ft.guideLinksTitle && (
+                <h5 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
+                  <Headphones className="w-4 h-4 text-[var(--accent-text)]" />
+                  <span>{ft.guideLinksTitle}</span>
+                </h5>
+              )}
               <ul className="space-y-2.5 text-xs">
-                <li>
-                  <a
-                    href="/orders"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigatePage('USER_DASHBOARD');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>پیگیری سفارش‌ها</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/terms"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('terms');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>شرایط استفاده و قوانین خرید</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/faq"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('faq');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>پرسش‌های متداول</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/privacy"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('privacy');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>حریم خصوصی و امنیت اطلاعات</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/cookies"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('cookies');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>سیاست کوکی‌ها</span>
-                  </a>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => openCookieConsentModal()}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>تنظیمات کوکی‌ها</span>
-                  </button>
-                </li>
-                <li>
-                  <a
-                    href="/compare"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setIsCompareOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>مقایسه‌ی محصول‌ها</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/about-us"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('about-us');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors font-semibold text-[var(--text-main)]"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>درباره گُردیه</span>
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/page/licenses"
-                    rel="nofollow"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openStaticPage('licenses');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    <span>مجوزها و نمادهای اعتماد</span>
-                  </a>
-                </li>
+                {ft.guideLinks.map((lnk) => (
+                  <li key={lnk.id}>
+                    {lnk.actionType === 'COOKIE_SETTINGS' ? (
+                      <button
+                        type="button"
+                        onClick={() => runFooterAction(lnk.actionType, lnk.actionTarget)}
+                        className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>{lnk.label}</span>
+                      </button>
+                    ) : (
+                      <a
+                        href={lnk.actionType === 'URL' ? (sanitizeSiteConfigUrl(lnk.actionTarget) || '#') : '#'}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          runFooterAction(lnk.actionType, lnk.actionTarget);
+                        }}
+                        className="inline-flex items-center gap-1.5 hover:text-[var(--accent-text)] transition-colors"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>{lnk.label}</span>
+                      </a>
+                    )}
+                  </li>
+                ))}
               </ul>
             </div>
 
-            {/* Col 4 (RTL leftmost): Follow Us + Direct Call/Email/Social Buttons + Safe Purchase Card */}
+            {/* Col 4: Contact + Social + Safe Purchase */}
             <div className="lg:pr-7 space-y-4 flex flex-col items-center text-center">
               <div className="space-y-1.5 text-center">
-                <h5 className="font-bold text-sm text-[var(--text-main)]">ارتباط مستقیم و شبکه‌های اجتماعی</h5>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  شبکه‌های اجتماعی: <span className="font-bold text-[var(--accent-text)]">به‌زودی (Coming Soon)</span>
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)] leading-[1.7]">
-                  تهران، بلوار کشاورز، خیابان وصال شیرازی
-                </p>
+                {ft.socialTitle && (
+                  <h5 className="font-bold text-sm text-[var(--text-main)]">{ft.socialTitle}</h5>
+                )}
+                {ft.socialBadgePrefix && (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {ft.socialBadgePrefix}{' '}
+                    <span className="font-bold text-[var(--accent-text)]">
+                      {siteConfig?.instagramHandle || 'به‌زودی (Coming Soon)'}
+                    </span>
+                  </p>
+                )}
+                {displayAddress && (
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-[1.7]">
+                    {displayAddress}
+                  </p>
+                )}
               </div>
 
-              {/* Direct Call, Video Guides, Instagram & Telegram Buttons */}
               <div className="flex items-center justify-center gap-2.5">
-                <a
-                  href="tel:0998106210"
-                  aria-label="تماس تلفنی با گُردیه: ۰۹۹۸۱۰۶۲۱۰"
-                  title="تماس تلفنی: ۰۹۹۸۱۰۶۲۱۰"
-                  className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
-                >
-                  <Phone className="w-4 h-4" />
-                </a>
+                {displayPhone && (
+                  <a
+                    href={`tel:${displayPhone.replace(/[^\d+]/g, '')}`}
+                    aria-label={`تماس تلفنی: ${displayPhone}`}
+                    title={`تماس تلفنی: ${displayPhone}`}
+                    className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                )}
                 <a
                   href="/blog"
                   onClick={(e) => {
@@ -2652,8 +2765,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   href="https://instagram.com/gordiyeh_gadgets"
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label="اینستاگرام گُردیه (به‌زودی)"
-                  title="اینستاگرام گُردیه (به‌زودی)"
+                  aria-label="اینستاگرام گُردیه"
+                  title={siteConfig?.instagramHandle || 'اینستاگرام گُردیه'}
                   className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors relative"
                 >
                   <Instagram className="w-4 h-4" />
@@ -2662,150 +2775,108 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   href="https://t.me/gordiyeh_gadgets"
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label="تلگرام گُردیه (به‌زودی)"
-                  title="تلگرام گُردیه (به‌زودی)"
+                  aria-label="تلگرام گُردیه"
+                  title={siteConfig?.telegramHandle || 'تلگرام گُردیه'}
                   className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center text-[var(--text-main)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-text)] transition-colors"
                 >
                   <Send className="w-4 h-4" />
                 </a>
               </div>
 
-              {/* Safe & Trusted Purchase Card */}
-              <button
-                type="button"
-                onClick={() => setIsCustomerMemoryOpen(true)}
-                className="w-full max-w-[280px] mx-auto text-center p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] flex items-center justify-center gap-3 transition-colors cursor-pointer group"
-              >
-                <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div className="text-center">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors text-center">
-                    خرید امن و مطمئن
+              {(ft.safePurchaseTitle || ft.safePurchaseSubtitle) && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomerMemoryOpen(true)}
+                  className="w-full max-w-[280px] mx-auto text-center p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] flex items-center justify-center gap-3 transition-colors cursor-pointer group"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
                   </div>
-                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5 text-center">
-                    حفظ حریم خصوصی و مدیریت داده‌ها
+                  <div className="text-center">
+                    {ft.safePurchaseTitle && (
+                      <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] transition-colors text-center">
+                        {ft.safePurchaseTitle}
+                      </div>
+                    )}
+                    {ft.safePurchaseSubtitle && (
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5 text-center">
+                        {ft.safePurchaseSubtitle}
+                      </div>
+                    )}
                   </div>
-                </div>
-              </button>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Bottom Bar: Unified Theme-Aware Trust & Payment Tiles + Clean Contact & Copyright */}
+          {/* Bottom Bar: Trust Tiles & Copyright */}
           <div className="pt-7 border-t border-[var(--border-color)] flex flex-col gap-4 text-[11px] text-[var(--text-muted)]">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
-              <a
-                href="/page/licenses"
-                rel="nofollow"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openStaticPage('licenses');
-                }}
-                title="مشاهده برگه مجوزها و نمادهای اعتماد (اینماد و زرین‌پال)"
-                aria-label="مجوزها و نمادهای اعتماد گُردیه"
-                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-active)]/70 hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
-              >
-                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                  <Award className="w-[18px] h-[18px]" />
-                </div>
-                <div className="min-w-0 text-center">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
-                    مجوزها و نمادها
-                  </div>
-                  <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
-                    اینماد • زرین‌پال
-                  </div>
-                </div>
-              </a>
-
-              <a
-                href="https://shaparak.ir"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="درگاه پرداخت الکترونیک شاپرک"
-                aria-label="درگاه شاپرک"
-                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
-              >
-                <div className="w-9 h-9 rounded-xl bg-sky-500/12 border border-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-[18px] h-[18px]" />
-                </div>
-                <div className="min-w-0 text-center">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
-                    درگاه شاپرک
-                  </div>
-                  <div className="text-[10px] font-mono tracking-wider text-[var(--text-muted)] truncate mt-0.5">
-                    SHAPARAK
-                  </div>
-                </div>
-              </a>
-
-              <a
-                href="https://www.cbi.ir"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="شبکه پرداخت شتاب بانکی"
-                aria-label="شتاب"
-                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
-              >
-                <div className="w-9 h-9 rounded-xl bg-indigo-500/12 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                  <CreditCard className="w-[18px] h-[18px]" />
-                </div>
-                <div className="min-w-0 text-center">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
-                    شبکه شتاب
-                  </div>
-                  <div className="text-[10px] font-mono tracking-wider text-[var(--text-muted)] truncate mt-0.5">
-                    SHETAB
-                  </div>
-                </div>
-              </a>
-
-              <a
-                href="/page/faq"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openStaticPage('faq');
-                }}
-                title="شرایط پرداخت کارت‌به‌کارت امن گُردیه"
-                aria-label="کارت‌به‌کارت امن"
-                className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
-              >
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/12 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                  <Landmark className="w-[18px] h-[18px]" />
-                </div>
-                <div className="min-w-0 text-center">
-                  <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
-                    کارت‌به‌کارت امن
-                  </div>
-                  <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
-                    تأیید و پیگیری آنی
-                  </div>
-                </div>
-              </a>
-            </div>
+            {ft.trustTiles.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 w-full">
+                {ft.trustTiles.map((tile, idx) => {
+                  const icons = [Award, ShieldCheck, CreditCard, Landmark];
+                  const TileIcon = icons[idx % icons.length];
+                  return (
+                    <a
+                      key={tile.id}
+                      href={tile.actionType === 'URL' ? (sanitizeSiteConfigUrl(tile.actionTarget) || '#') : `/page/${tile.actionTarget || 'licenses'}`}
+                      target={tile.actionType === 'URL' ? '_blank' : undefined}
+                      rel={tile.actionType === 'URL' ? 'noopener noreferrer' : 'nofollow'}
+                      onClick={(e) => {
+                        if (tile.actionType !== 'URL') {
+                          e.preventDefault();
+                          openStaticPage(tile.actionTarget || 'licenses');
+                        }
+                      }}
+                      className="flex items-center justify-center text-center gap-2.5 sm:gap-3 px-3.5 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] hover:-translate-y-0.5 hover:shadow-md transition-all shadow-xs group min-w-0"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                        <TileIcon className="w-[18px] h-[18px]" />
+                      </div>
+                      <div className="min-w-0 text-center">
+                        <div className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-text)] truncate leading-snug">
+                          {tile.title}
+                        </div>
+                        {tile.subtitle && (
+                          <div className="text-[10px] text-[var(--text-muted)] truncate mt-0.5">
+                            {tile.subtitle}
+                          </div>
+                        )}
+                      </div>
+                    </a>
+                  );
+                })}
+              </div>
+            )}
 
             <div
               data-gordiyeh-footer-contact-bar
               className="pt-4 border-t border-[var(--border-color)]/60 flex flex-col md:flex-row items-center justify-between gap-2.5 text-[11px]"
             >
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-4 gap-y-1.5 tabular-nums">
-                <a
-                  href="tel:0998106210"
-                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-main)] hover:text-[var(--accent-text)] transition-colors"
-                >
-                  <Phone className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span>تلفن: ۰۹۹۸۱۰۶۲۱۰</span>
-                </a>
-                <span className="hidden sm:inline opacity-35">•</span>
-                <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
-                  <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span>تهران، بلوار کشاورز، خیابان وصال شیرازی</span>
-                </span>
+                {displayPhone && (
+                  <a
+                    href={`tel:${displayPhone.replace(/[^\d+]/g, '')}`}
+                    className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-main)] hover:text-[var(--accent-text)] transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span>تلفن: {displayPhone}</span>
+                  </a>
+                )}
+                {displayPhone && displayAddress && <span className="hidden sm:inline opacity-35">•</span>}
+                {displayAddress && (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                    <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span>{displayAddress}</span>
+                  </span>
+                )}
               </div>
 
-              <span className="text-[var(--text-muted)] text-center md:text-left">
-                کلیه حقوق این سایت متعلق به فروشگاه گُردیه است.
-              </span>
+              {ft.copyrightText && (
+                <span className="text-[var(--text-muted)] text-center md:text-left">
+                  {ft.copyrightText}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -2827,6 +2898,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             onOrderCompleted={(order) => {
               onOrderCreated(order);
             }}
+            siteConfig={siteConfig}
           />
         </React.Suspense>
       )}
@@ -2986,6 +3058,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       <CookieConsentBanner
         onOpenPolicyPage={(slug) => openStaticPage(slug)}
       />
+
+      {canQuickEditTexts && (
+        <button
+          type="button"
+          onClick={() => setIsQuickEditorOpen(true)}
+          className="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[#F7F3EA] text-xs font-bold shadow-lg flex items-center gap-2 transition-all cursor-pointer"
+        >
+          <Edit3 className="w-3.5 h-3.5" />
+          <span>ویرایش زنده متون سایت</span>
+        </button>
+      )}
+
+      {isQuickEditorOpen && (
+        <React.Suspense fallback={null}>
+          <SiteVisualEditor
+            isOpen={isQuickEditorOpen}
+            onClose={() => setIsQuickEditorOpen(false)}
+            config={siteConfig}
+            onSaveConfig={(nextCfg) => setSiteConfig(nextCfg)}
+            products={products}
+            onOpenFullTextsManager={onSwitchToSupervisor}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

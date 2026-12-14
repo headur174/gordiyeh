@@ -9,6 +9,7 @@ import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
+import { INITIAL_SITE_CONFIG, mergeSiteConfig } from "../../src/utils/cmsStore";
 import { hybridRouter } from "./hybridRouter";
 import {
   MAX_SUPPORT_IMAGE_BYTES,
@@ -2137,20 +2138,146 @@ v1Router.put("/manual-tasks/:id", requirePermission(["catalog.manage", "orders.o
 // ============================================================================
 // 9. CMS, BLOG & STATIC PAGES
 // ============================================================================
+function findUnsafeSiteConfigUrl(obj: unknown, depth = 0): string | null {
+  if (depth > 8 || !obj || typeof obj !== "object") return null;
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const hit = findUnsafeSiteConfigUrl(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [key, val] of Object.entries(obj as Record<string, unknown>)) {
+    if (
+      typeof val === "string" &&
+      (key.endsWith("Url") || key === "targetValue" || key === "actionTarget")
+    ) {
+      const lower = val.trim().toLowerCase();
+      if (
+        lower.startsWith("javascript:") ||
+        lower.startsWith("vbscript:") ||
+        lower.startsWith("data:")
+      ) {
+        return key;
+      }
+    } else if (val && typeof val === "object") {
+      const hit = findUnsafeSiteConfigUrl(val, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 v1Router.get("/site-config", async (_req, res) => {
   try {
-    res.json({ success: true, config: await commerceRepo.siteConfig.getSiteConfig() });
+    const raw = await commerceRepo.siteConfig.getSiteConfig();
+    res.json({ success: true, config: mergeSiteConfig(raw) });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to get site config" });
   }
 });
 
-v1Router.put("/site-config", requirePermission("cms.design", "EDIT"), async (req, res) => {
+v1Router.put("/site-config", requirePermission(["cms.content", "cms.design"], "EDIT"), async (req, res) => {
   try {
-    await commerceRepo.siteConfig.saveSiteConfig(req.body);
-    res.json({ success: true, config: req.body });
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      res.status(400).json({ error: "ساختار تنظیمات سایت نامعتبر است." });
+      return;
+    }
+    const unsafeField = findUnsafeSiteConfigUrl(req.body);
+    if (unsafeField) {
+      res.status(400).json({
+        error: `نشانی واردشده در فیلد «${unsafeField}» مجاز نیست (فقط مسیر داخلی / یا https/http/tel/mailto مجاز است).`,
+      });
+      return;
+    }
+    const sanitized = mergeSiteConfig(req.body);
+    await commerceRepo.siteConfig.saveSiteConfig(sanitized);
+    res.json({ success: true, config: sanitized });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to save site config" });
+  }
+});
+
+v1Router.post("/site-config/reset", requirePermission(["cms.content", "cms.design"], "EDIT"), async (req, res) => {
+  try {
+    const section = typeof req.body?.section === "string" ? req.body.section.trim() : "ALL";
+    const current = mergeSiteConfig(await commerceRepo.siteConfig.getSiteConfig());
+    let next = current;
+
+    if (!section || section === "ALL") {
+      next = mergeSiteConfig(INITIAL_SITE_CONFIG);
+    } else if (section === "announcement") {
+      next = mergeSiteConfig({
+        ...current,
+        announcementText: INITIAL_SITE_CONFIG.announcementText,
+        announcementEnabled: INITIAL_SITE_CONFIG.announcementEnabled,
+        announcementBg: INITIAL_SITE_CONFIG.announcementBg,
+        siteName: INITIAL_SITE_CONFIG.siteName,
+        storeName: INITIAL_SITE_CONFIG.storeName,
+        siteSlogan: INITIAL_SITE_CONFIG.siteSlogan,
+      });
+    } else if (section === "promoBanners") {
+      next = mergeSiteConfig({
+        ...current,
+        promoBanner1: INITIAL_SITE_CONFIG.promoBanner1,
+        promoBanner2: INITIAL_SITE_CONFIG.promoBanner2,
+        extraPromoBanners: INITIAL_SITE_CONFIG.extraPromoBanners,
+      });
+    } else if (section === "hero") {
+      next = mergeSiteConfig({
+        ...current,
+        heroBadge: INITIAL_SITE_CONFIG.heroBadge,
+        heroHeadline: INITIAL_SITE_CONFIG.heroHeadline,
+        heroSubheadline: INITIAL_SITE_CONFIG.heroSubheadline,
+        heroBannerUrl: INITIAL_SITE_CONFIG.heroBannerUrl,
+        heroSlides: INITIAL_SITE_CONFIG.heroSlides,
+        spotlightCards: INITIAL_SITE_CONFIG.spotlightCards,
+      });
+    } else if (section === "footerTexts") {
+      next = mergeSiteConfig({
+        ...current,
+        footerTexts: INITIAL_SITE_CONFIG.footerTexts,
+        footerAbout: INITIAL_SITE_CONFIG.footerAbout,
+        contactPhone: INITIAL_SITE_CONFIG.contactPhone,
+        contactAddress: INITIAL_SITE_CONFIG.contactAddress,
+        contactEmail: INITIAL_SITE_CONFIG.contactEmail,
+        supportHours: INITIAL_SITE_CONFIG.supportHours,
+        instagramHandle: INITIAL_SITE_CONFIG.instagramHandle,
+        telegramHandle: INITIAL_SITE_CONFIG.telegramHandle,
+        eitaaHandle: INITIAL_SITE_CONFIG.eitaaHandle,
+      });
+    } else {
+      const resettableKeys = [
+        "headerTexts",
+        "heroSlides",
+        "spotlightCards",
+        "categoryTiles",
+        "situationalTiles",
+        "homeSections",
+        "homeFaqs",
+        "trustPillars",
+        "catalogTexts",
+        "productDetailTexts",
+        "blogTexts",
+        "helpCenterTexts",
+        "checkoutTexts",
+        "dashboardTexts",
+        "sectionTextBlocks",
+      ] as const;
+      if (!(resettableKeys as readonly string[]).includes(section)) {
+        res.status(400).json({ error: `بخش «${section}» برای بازنشانی معتبر نیست.` });
+        return;
+      }
+      next = mergeSiteConfig({
+        ...current,
+        [section]: (INITIAL_SITE_CONFIG as any)[section],
+      });
+    }
+
+    await commerceRepo.siteConfig.saveSiteConfig(next);
+    res.json({ success: true, config: next });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to reset site config section" });
   }
 });
 

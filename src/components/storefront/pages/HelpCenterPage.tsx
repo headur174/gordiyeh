@@ -22,12 +22,44 @@ import {
 } from 'lucide-react';
 import { BEHZAD_ECOM_FAQ_PLAYBOOK, BEHZAD_ECOM_PRINCIPLES } from '../../../data/negotiationPlaybook';
 import { getCustomerAuthHeaders } from '../../../utils/supportChatStore';
+import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../../utils/cmsStore';
+import { SiteTextBlocksRenderer } from '../SiteTextBlocksRenderer';
 
 interface HelpCenterPageProps {
   onBackToHome: () => void;
+  siteConfig?: SiteConfig;
 }
 
-export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) => {
+export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome, siteConfig }) => {
+  const hc = siteConfig?.helpCenterTexts;
+  const defHc = INITIAL_SITE_CONFIG.helpCenterTexts!;
+  const breadcrumbHome = pickSiteText(hc?.breadcrumbHome, defHc.breadcrumbHome);
+  const breadcrumbCurrent = pickSiteText(hc?.breadcrumbCurrent, defHc.breadcrumbCurrent);
+  const backToStoreLabel = pickSiteText(hc?.backToStoreLabel, defHc.backToStoreLabel);
+  const eyebrow = pickSiteText(hc?.eyebrow, defHc.eyebrow);
+  const heroTitle = pickSiteText(hc?.heroTitle, defHc.heroTitle);
+  const heroSubtitle = pickSiteText(hc?.heroSubtitle, defHc.heroSubtitle);
+  const trackingPlaceholder = pickSiteText(hc?.trackingPlaceholder, defHc.trackingPlaceholder);
+  const trackingButton = pickSiteText(hc?.trackingButton, defHc.trackingButton);
+  const faqSectionTitle = pickSiteText(hc?.faqSectionTitle, defHc.faqSectionTitle);
+  const contactTitle = pickSiteText(hc?.contactTitle, defHc.contactTitle);
+  const contactDescription = pickSiteText(
+    hc?.contactDescription,
+    siteConfig?.supportHours || defHc.contactDescription
+  );
+  const ticketSectionTitle = pickSiteText(hc?.ticketSectionTitle, defHc.ticketSectionTitle);
+  const ticketSubmitLabel = pickSiteText(hc?.ticketSubmitLabel, defHc.ticketSubmitLabel);
+
+  const displayPhone = pickSiteText(siteConfig?.supportPhone ?? siteConfig?.contactPhone, INITIAL_SITE_CONFIG.contactPhone);
+  const displayEmail = pickSiteText(siteConfig?.supportEmail ?? siteConfig?.contactEmail, INITIAL_SITE_CONFIG.contactEmail);
+  const displayAddress = pickSiteText(siteConfig?.contactAddress, INITIAL_SITE_CONFIG.contactAddress);
+  const socialHandles = [
+    siteConfig?.instagramHandle?.trim() ? `اینستاگرام: ${siteConfig.instagramHandle}` : '',
+    siteConfig?.telegramHandle?.trim() ? `تلگرام: ${siteConfig.telegramHandle}` : '',
+    siteConfig?.eitaaHandle?.trim() ? `ایتا: ${siteConfig.eitaaHandle}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
   const [trackingCode, setTrackingCode] = useState('');
   const [trackingResult, setTrackingResult] = useState<any | null>(null);
   const [activeFaqCategory, setActiveFaqCategory] = useState<'returns' | 'payment' | 'shipping' | 'guarantee' | 'playbook'>('returns');
@@ -211,43 +243,15 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
     item.quickTags.some(tag => tag.includes(playbookSearch))
   );
 
+  const activeHelpFaqs = (
+    hc?.helpFaqs && Array.isArray(hc.helpFaqs) ? hc.helpFaqs : defHc.helpFaqs
+  ).filter((item) => item.enabled !== false);
+
   const standardFaqData = {
-    returns: [
-      {
-        q: 'شرایط تست و تعویض چطوره؟',
-        a: 'شرایط تست و تعویض هر محصول توی صفحه‌ی خودش (توی «جعبه‌ی تست و تعویض») نوشته شده. اگه توی همون مهلت، ایراد فنی یا مغایرت دیدید با ما تماس بگیرید؛ هماهنگ می‌کنیم بفرستید و جایگزین بفرستیم یا مبلغ رو برگردونیم.'
-      },
-      {
-        q: 'کدام محصول‌ها امکان مرجوعی سلیقه‌ای ندارن؟',
-        a: 'محصول‌های بهداشتی و مراقبت پوست بعد از باز شدن پلمپ امکان مرجوعی سلیقه‌ای ندارن، اما اگه قبل از باز کردن پلمپ ایراد فیزیکی یا مغایرت داشته باشن حتماً تعویض می‌شن.'
-      }
-    ],
-    payment: [
-      {
-        q: 'پرداخت چطور انجام می‌شه؟',
-        a: 'پرداخت اینترنتی از طریق درگاه بانکی شاپرک و با همه‌ی کارت‌های عضو شتاب انجام می‌شه.'
-      },
-      {
-        q: 'اگه پول کم شد ولی سفارش ثبت نشد چی کار کنم؟',
-        a: 'مبلغ معمولاً ظرف ۷۲ ساعت کاری توسط بانک برگردونده می‌شه. اگر برنگشت، کد پیگیری تراکنش رو به ایمیل support@gordiyeh.ir یا از طریق فرم ارسال پیام همین صفحه بفرستید.'
-      }
-    ],
-    shipping: [
-      {
-        q: 'سفارش‌ها چطور و چه زمانی ارسال می‌شن؟',
-        a: 'تهران با پیک و سایر شهرها با پست پیشتاز ارسال می‌شن. کد پیگیری بلافاصله بعد از تحویل به پیک یا پست براتون ارسال می‌شه.'
-      },
-      {
-        q: 'فروش حضوری دارید؟',
-        a: 'نه، فقط آنلاین می‌فروشیم تا هزینه‌ی اجاره مغازه روی قیمت محصول نیاد و بتونیم منصفانه بفروشیم.'
-      }
-    ],
-    guarantee: [
-      {
-        q: 'تست سلامت و کیفیت محصول‌ها چطوره؟',
-        a: 'قبل از ارسال هر بسته، محتویات و اقلام همراه چک می‌شن تا محصول بدون نقص و مطابق مشخصات صفحه‌ی خودش به دستتون برسه.'
-      }
-    ]
+    returns: activeHelpFaqs.filter((f) => f.category === 'returns').map((f) => ({ q: f.question, a: f.answer })),
+    payment: activeHelpFaqs.filter((f) => f.category === 'payment').map((f) => ({ q: f.question, a: f.answer })),
+    shipping: activeHelpFaqs.filter((f) => f.category === 'shipping').map((f) => ({ q: f.question, a: f.answer })),
+    guarantee: activeHelpFaqs.filter((f) => f.category === 'guarantee').map((f) => ({ q: f.question, a: f.answer })),
   };
 
   return (
@@ -256,30 +260,42 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
       <nav className="flex items-center justify-between text-xs text-[var(--text-muted)] pb-2 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-2">
           <button onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors cursor-pointer">
-            صفحه اصلی گُردیه
+            {breadcrumbHome}
           </button>
-          <span>/</span>
-          <span className="text-[var(--text-main)] font-medium">راهنما و پیگیری سفارش</span>
+          {breadcrumbCurrent && (
+            <>
+              <span>/</span>
+              <span className="text-[var(--text-main)] font-medium">{breadcrumbCurrent}</span>
+            </>
+          )}
         </div>
-        <button
-          onClick={onBackToHome}
-          className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
-        >
-          <span>برگشت به فروشگاه</span>
-          <ChevronLeft className="w-4 h-4" />
-        </button>
+        {backToStoreLabel && (
+          <button
+            onClick={onBackToHome}
+            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1 cursor-pointer"
+          >
+            <span>{backToStoreLabel}</span>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
       </nav>
 
       {/* Clean Botanical Hero Search Box */}
       <div className="rounded-[28px] overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] min-h-[240px] sm:min-h-[260px] p-6 sm:p-10 flex flex-col justify-end text-right space-y-4 shadow-sm">
         <div className="max-w-2xl space-y-3">
-          <span className="inline-block px-3.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-semibold">
-            پشتیبانی و پیگیری سفارش
-          </span>
-          <h1 className="text-lg sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">راهنما، شرایط تست و پیگیری سفارش</h1>
-          <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] max-w-xl leading-[1.85]">
-            شماره سفارشتون رو وارد کنید یا پاسخ سؤال‌های رایج درباره ارسال، پرداخت شاپرک و شرایط تست و تعویض رو بخونید.
-          </p>
+          {eyebrow && (
+            <span className="inline-block px-3.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-[11px] font-semibold">
+              {eyebrow}
+            </span>
+          )}
+          {heroTitle && (
+            <h1 className="text-lg sm:text-xl font-bold text-[var(--text-main)] leading-[1.5]">{heroTitle}</h1>
+          )}
+          {heroSubtitle && (
+            <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] max-w-xl leading-[1.85]">
+              {heroSubtitle}
+            </p>
+          )}
         </div>
 
         {/* Order Tracking Bar */}
@@ -288,7 +304,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
             <PackageCheck className="w-4 h-4 text-[var(--text-muted)] absolute right-4 top-3.5" />
             <input
               type="text"
-              placeholder="شماره سفارش یا کد تیکت (مثلاً ORD-90214 یا TKT-12345)..."
+              placeholder={trackingPlaceholder}
               value={trackingCode}
               onChange={(e) => setTrackingCode(e.target.value)}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-full pr-10 pl-4 py-3 text-xs sm:text-[13px] text-[var(--text-main)] placeholder-[var(--text-muted)] tabular-nums focus:outline-none focus:border-[var(--accent-primary)]"
@@ -298,10 +314,12 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
             type="submit"
             className="px-6 py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold transition-all flex-shrink-0 cursor-pointer shadow-sm"
           >
-            پیگیری سفارش
+            {trackingButton || 'پیگیری سفارش'}
           </button>
         </form>
       </div>
+
+      <SiteTextBlocksRenderer config={siteConfig} slot="HELP_CENTER" />
 
       {/* Tracking Result Box */}
       {trackingResult && (
@@ -566,32 +584,40 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
       ) : (
         /* STANDARD FAQ ACCORDION */
         <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-8 space-y-4 shadow-sm">
-          <h2 className="text-sm font-bold text-[var(--text-main)] pb-3 border-b border-[var(--border-color)]">
-            سؤال‌های متداول
-          </h2>
+          {faqSectionTitle && (
+            <h2 className="text-sm font-bold text-[var(--text-main)] pb-3 border-b border-[var(--border-color)]">
+              {faqSectionTitle}
+            </h2>
+          )}
 
-          <div className="space-y-3">
-            {standardFaqData[activeFaqCategory].map((faq, idx) => (
-              <div
-                key={idx}
-                className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] overflow-hidden transition-all"
-              >
-                <button
-                  onClick={() => setExpandedFaq(expandedFaq === idx ? null : idx)}
-                  className="w-full p-4 text-right flex items-center justify-between text-xs sm:text-sm font-bold text-[var(--text-main)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+          {standardFaqData[activeFaqCategory].length === 0 ? (
+            <div className="p-4 text-xs text-[var(--text-muted)] text-center">
+              سؤالی در این بخش ثبت نشده است.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {standardFaqData[activeFaqCategory].map((faq, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] overflow-hidden transition-all"
                 >
-                  <span>{faq.q}</span>
-                  <ChevronDown className={`w-4 h-4 transition-transform ${expandedFaq === idx ? 'rotate-180' : ''}`} />
-                </button>
+                  <button
+                    onClick={() => setExpandedFaq(expandedFaq === idx ? null : idx)}
+                    className="w-full p-4 text-right flex items-center justify-between text-xs sm:text-sm font-bold text-[var(--text-main)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                  >
+                    <span>{faq.q}</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${expandedFaq === idx ? 'rotate-180' : ''}`} />
+                  </button>
 
-                {expandedFaq === idx && (
-                  <div className="p-4 pt-3 text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.85] border-t border-[var(--border-color)]/60 whitespace-pre-line">
-                    {faq.a}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                  {expandedFaq === idx && (
+                    <div className="p-4 pt-3 text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.85] border-t border-[var(--border-color)]/60 whitespace-pre-line">
+                      {faq.a}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -599,42 +625,54 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Contact info box */}
         <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-4 shadow-sm">
-          <div className="flex items-center gap-2">
-            <PhoneCall className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-bold text-[var(--text-main)]">تماس با پشتیبانی گُردیه</h3>
-          </div>
-          <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.8]">
-            شنبه تا چهارشنبه ۹ تا ۱۹ و پنج‌شنبه ۹ تا ۱۴ پاسخ‌گوی شما هستیم. پیام‌های بعد از ساعت کاری صبح روز کاری بعد پیگیری می‌شن.
-          </p>
+          {contactTitle && (
+            <div className="flex items-center gap-2">
+              <PhoneCall className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-bold text-[var(--text-main)]">{contactTitle}</h3>
+            </div>
+          )}
+          {contactDescription && (
+            <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-[1.8]">
+              {contactDescription}
+            </p>
+          )}
 
           <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-2.5 text-xs">
-            <div className="flex justify-between items-center gap-2">
-              <span className="text-[var(--text-muted)]">تلفن پشتیبانی:</span>
-              <a
-                href="tel:0998106210"
-                className="font-mono font-bold text-[var(--accent-primary)] hover:underline dir-ltr"
-              >
-                ۰۹۹۸۱۰۶۲۱۰
-              </a>
-            </div>
-            <div className="flex justify-between items-center gap-2">
-              <span className="text-[var(--text-muted)]">ایمیل پشتیبانی:</span>
-              <a
-                href="mailto:support@gordiyeh.ir"
-                className="font-mono font-bold text-[var(--text-main)] hover:underline dir-ltr"
-              >
-                support@gordiyeh.ir
-              </a>
-            </div>
-            <div className="flex justify-between items-start gap-2">
-              <span className="text-[var(--text-muted)] shrink-0">نشانی گُردیه:</span>
-              <span className="text-[var(--text-main)] font-semibold text-left">
-                تهران، بلوار کشاورز، خیابان وصال شیرازی
-              </span>
-            </div>
+            {displayPhone && (
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-[var(--text-muted)]">تلفن پشتیبانی:</span>
+                <a
+                  href={`tel:${displayPhone.replace(/[^\d+]/g, '')}`}
+                  className="font-mono font-bold text-[var(--accent-primary)] hover:underline dir-ltr"
+                >
+                  {displayPhone}
+                </a>
+              </div>
+            )}
+            {displayEmail && (
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-[var(--text-muted)]">ایمیل پشتیبانی:</span>
+                <a
+                  href={`mailto:${displayEmail}`}
+                  className="font-mono font-bold text-[var(--text-main)] hover:underline dir-ltr"
+                >
+                  {displayEmail}
+                </a>
+              </div>
+            )}
+            {displayAddress && (
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-[var(--text-muted)] shrink-0">نشانی گُردیه:</span>
+                <span className="text-[var(--text-main)] font-semibold text-left">
+                  {displayAddress}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between items-center gap-2">
               <span className="text-[var(--text-muted)]">شبکه‌های اجتماعی:</span>
-              <span className="font-bold text-[var(--accent-primary)]">به‌زودی (Coming Soon)</span>
+              <span className="font-bold text-[var(--accent-primary)]">
+                {socialHandles || 'به‌زودی (Coming Soon)'}
+              </span>
             </div>
             <div className="text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-color)]/60">
               ارسال سفارش‌ها از تهران به سراسر ایران با پیک یا پست پیشتاز
@@ -644,10 +682,12 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
 
         {/* Submit Ticket Form */}
         <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-4 shadow-sm">
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-bold text-[var(--text-main)]">ارسال پیام به پشتیبانی</h3>
-          </div>
+          {ticketSectionTitle && (
+            <div className="flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
+              <h3 className="text-sm font-bold text-[var(--text-main)]">{ticketSectionTitle}</h3>
+            </div>
+          )}
 
           {ticketSuccess ? (
             <div className="p-6 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/40 text-center space-y-2 text-[var(--accent-primary)] text-xs font-bold animate-in fade-in">
@@ -730,7 +770,7 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onBackToHome }) 
                 disabled={ticketSubmitting}
                 className="w-full py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
-                {ticketSubmitting ? 'در حال ارسال...' : 'ارسال پیام'}
+                {ticketSubmitting ? 'در حال ارسال...' : (ticketSubmitLabel || 'ارسال پیام')}
               </button>
             </form>
           )}

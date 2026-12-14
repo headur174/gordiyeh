@@ -29,32 +29,33 @@ import { Navigation } from './components/Navigation';
 import { StorefrontView } from './components/StorefrontView';
 import { GordiyehLoader } from './components/GordiyehLoader';
 import type { ThemeConfig } from './components/VisualThemeModal';
-import { SiteConfig, loadSiteConfig, saveSiteConfig } from './utils/cmsStore';
+import { SiteConfig, loadSiteConfig, saveSiteConfig, mergeSiteConfig, syncSiteConfigToServer } from './utils/cmsStore';
 
 const DailyBriefing = React.lazy(() => import('./components/DailyBriefing').then(m => ({ default: m.DailyBriefing })));
+const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
+const SupportCenterView = React.lazy(() => import('./components/admin/SupportCenterView').then(m => ({ default: m.SupportCenterView })));
+const SiteTextsManagerView = React.lazy(() => import('./components/admin/SiteTextsManagerView').then(m => ({ default: m.SiteTextsManagerView })));
+const ManualTasksView = React.lazy(() => import('./components/ManualTasksView').then(m => ({ default: m.ManualTasksView })));
 const ApprovalQueueView = React.lazy(() => import('./components/ApprovalQueueView').then(m => ({ default: m.ApprovalQueueView })));
 const RuleEngineView = React.lazy(() => import('./components/RuleEngineView').then(m => ({ default: m.RuleEngineView })));
 const CatalogBrainView = React.lazy(() => import('./components/CatalogBrainView').then(m => ({ default: m.CatalogBrainView })));
+const VisualCmsStudio = React.lazy(() => import('./components/admin/VisualCmsStudio').then(m => ({ default: m.VisualCmsStudio })));
+const WpThemesPanel = React.lazy(() => import('./components/admin/WpThemesPanel').then(m => ({ default: m.WpThemesPanel })));
+const WpElementorStudio = React.lazy(() => import('./components/admin/WpElementorStudio').then(m => ({ default: m.WpElementorStudio })));
+const WpPluginsPanel = React.lazy(() => import('./components/admin/WpPluginsPanel').then(m => ({ default: m.WpPluginsPanel })));
+const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPanel').then(m => ({ default: m.WpRankMathPanel })));
+const AdminSettingsView = React.lazy(() => import('./components/AdminSettingsView').then(m => ({ default: m.AdminSettingsView })));
+const FinancesAndGovernanceView = React.lazy(() => import('./components/FinancesAndGovernanceView').then(m => ({ default: m.FinancesAndGovernanceView })));
+const PodcastMediaHubView = React.lazy(() => import('./components/admin/PodcastMediaHubView').then(m => ({ default: m.PodcastMediaHubView })));
 const SuppliersView = React.lazy(() => import('./components/SuppliersView').then(m => ({ default: m.SuppliersView })));
 const CampaignSimulatorView = React.lazy(() => import('./components/CampaignSimulatorView').then(m => ({ default: m.CampaignSimulatorView })));
 const DecisionLogView = React.lazy(() => import('./components/DecisionLogView').then(m => ({ default: m.DecisionLogView })));
 const AskCommerceView = React.lazy(() => import('./components/AskCommerceView').then(m => ({ default: m.AskCommerceView })));
 const SecurityAndCocaView = React.lazy(() => import('./components/SecurityAndCocaView').then(m => ({ default: m.SecurityAndCocaView })));
-const ExplainabilityModal = React.lazy(() => import('./components/ExplainabilityModal').then(m => ({ default: m.ExplainabilityModal })));
-const VisualThemeModal = React.lazy(() => import('./components/VisualThemeModal').then(m => ({ default: m.VisualThemeModal })));
-const ManualTasksView = React.lazy(() => import('./components/ManualTasksView').then(m => ({ default: m.ManualTasksView })));
-const SiteVisualEditor = React.lazy(() => import('./components/storefront/SiteVisualEditor').then(m => ({ default: m.SiteVisualEditor })));
-const VisualCmsStudio = React.lazy(() => import('./components/admin/VisualCmsStudio').then(m => ({ default: m.VisualCmsStudio })));
 const WpSectionCodeStudio = React.lazy(() => import('./components/admin/WpSectionCodeStudio').then(m => ({ default: m.WpSectionCodeStudio })));
-const AdminSettingsView = React.lazy(() => import('./components/AdminSettingsView').then(m => ({ default: m.AdminSettingsView })));
-const WpThemesPanel = React.lazy(() => import('./components/admin/WpThemesPanel').then(m => ({ default: m.WpThemesPanel })));
-const WpElementorStudio = React.lazy(() => import('./components/admin/WpElementorStudio').then(m => ({ default: m.WpElementorStudio })));
-const WpPluginsPanel = React.lazy(() => import('./components/admin/WpPluginsPanel').then(m => ({ default: m.WpPluginsPanel })));
-const WpRankMathPanel = React.lazy(() => import('./components/admin/WpRankMathPanel').then(m => ({ default: m.WpRankMathPanel })));
-const FinancesAndGovernanceView = React.lazy(() => import('./components/FinancesAndGovernanceView').then(m => ({ default: m.FinancesAndGovernanceView })));
-const PodcastMediaHubView = React.lazy(() => import('./components/admin/PodcastMediaHubView').then(m => ({ default: m.PodcastMediaHubView })));
-const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
-const SupportCenterView = React.lazy(() => import('./components/admin/SupportCenterView').then(m => ({ default: m.SupportCenterView })));
+const VisualThemeModal = React.lazy(() => import('./components/VisualThemeModal').then(m => ({ default: m.VisualThemeModal })));
+const SiteVisualEditor = React.lazy(() => import('./components/storefront/SiteVisualEditor').then(m => ({ default: m.SiteVisualEditor })));
+const ExplainabilityModal = React.lazy(() => import('./components/ExplainabilityModal').then(m => ({ default: m.ExplainabilityModal })));
 
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
@@ -120,6 +121,7 @@ export default function App() {
           return hasAny('dashboard.briefing');
         case 'cms':
         case 'cms_dashboard':
+        case 'site_texts':
           return hasAny('cms.content', 'cms.design');
         case 'cms_posts':
         case 'cms_pages':
@@ -393,8 +395,9 @@ export default function App() {
   };
 
   const handleSaveSiteConfig = (newConfig: SiteConfig) => {
-    setSiteConfig(newConfig);
-    saveSiteConfig(newConfig);
+    const normalized = mergeSiteConfig(newConfig);
+    setSiteConfig(normalized);
+    void syncSiteConfigToServer(normalized);
   };
 
   // Sync currentView and activeTab to URL and LocalStorage
@@ -475,6 +478,11 @@ export default function App() {
           const evs = d.calendarEvents || d.events;
           if (Array.isArray(evs) && evs.length > 0) setEvents(evs);
           if (d.financialSummary || d.summary) setSummary(d.financialSummary || d.summary);
+          if (d.siteConfig) {
+            const mergedCfg = mergeSiteConfig(d.siteConfig);
+            setSiteConfig(mergedCfg);
+            saveSiteConfig(mergedCfg);
+          }
           if (Array.isArray(d.manualTasks) && d.manualTasks.length > 0) {
             setManualTasks(d.manualTasks);
             try {
@@ -1226,6 +1234,13 @@ export default function App() {
 
               {activeTab === 'security' && (
                 <SecurityAndCocaView />
+              )}
+
+              {activeTab === 'site_texts' && (
+                <SiteTextsManagerView
+                  onOpenStorefront={() => setCurrentView('STOREFRONT')}
+                  onSiteConfigSynced={(cfg) => setSiteConfig(cfg)}
+                />
               )}
 
               {activeTab === 'builder' && (

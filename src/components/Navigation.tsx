@@ -40,6 +40,7 @@ import {
   Wallet,
   Mic,
   Headphones,
+  Type,
 } from 'lucide-react';
 import {
   getInitialTheme,
@@ -224,6 +225,7 @@ export const Navigation: React.FC<NavigationProps> = ({
         return hasAny('dashboard.briefing');
       case 'cms':
       case 'cms_dashboard':
+      case 'site_texts':
         return hasAny('cms.content', 'cms.design');
       case 'cms_posts':
       case 'cms_pages':
@@ -365,6 +367,12 @@ export const Navigation: React.FC<NavigationProps> = ({
           onClick: () => handleSelectTab('cms_appearance'),
           activeWhen: ['cms_appearance'],
         },
+        {
+          id: 'cms_appearance_texts',
+          label: 'مدیریت متون کل سایت',
+          onClick: () => handleSelectTab('site_texts'),
+          activeWhen: ['site_texts'],
+        },
         ...(onOpenSiteEditor
           ? [
               {
@@ -414,6 +422,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       label: 'ابزارهای نگارش',
       icon: Wrench,
       activeIds: ['cms_tools'],
+    },
+    {
+      id: 'site_texts',
+      label: 'متون کل سایت',
+      icon: Type,
+      activeIds: ['site_texts'],
     },
     {
       id: 'builder',

@@ -23,6 +23,7 @@ import { PLAYBACK_SPEED_OPTIONS } from '../../utils/podcastAudioMixer';
 import { Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { GORDIYEH_BRAND } from '../../gordiyehKit';
+import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText, sanitizeSiteConfigUrl } from '../../utils/cmsStore';
 import {
   getInitialTheme,
   applyTheme,
@@ -69,6 +70,8 @@ interface StorefrontHeaderProps {
   selectedCategory: string;
   storeName?: string;
   isHomeView?: boolean;
+  siteConfig?: SiteConfig;
+  onOpenStaticPage?: (slug: string) => void;
 }
 
 export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
@@ -88,6 +91,8 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
   selectedCategory,
   storeName = 'فروشگاه اینترنتی گُردیه',
   isHomeView = false,
+  siteConfig,
+  onOpenStaticPage,
 }) => {
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [showA11yMenu, setShowA11yMenu] = useState(false);
@@ -213,14 +218,23 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  const trendingSearches = [
-    'پروژکتور هوشمند',
-    'G-Lamp',
-    'مینی شیکر شارژی',
-    'ماساژور تفنگی',
-    'دسته بازی بی‌سیم',
-    'جارو رباتیک',
-  ];
+  const headerCfg = siteConfig?.headerTexts;
+  const headerDefaults = INITIAL_SITE_CONFIG.headerTexts!;
+  const brandEnLabel = pickSiteText(headerCfg?.brandEnLabel, headerDefaults.brandEnLabel);
+  const homeNavLabel = pickSiteText(headerCfg?.homeNavLabel, headerDefaults.homeNavLabel);
+  const blogNavLabel = pickSiteText(headerCfg?.blogNavLabel, headerDefaults.blogNavLabel);
+  const searchPlaceholderText = pickSiteText(headerCfg?.searchPlaceholder, headerDefaults.searchPlaceholder);
+  const trendingTitleText = pickSiteText(headerCfg?.trendingTitle, headerDefaults.trendingTitle);
+  const mobileMenuTitleText = pickSiteText(headerCfg?.mobileMenuTitle, headerDefaults.mobileMenuTitle);
+  const allProductsMenuText = pickSiteText(headerCfg?.allProductsMenuLabel, headerDefaults.allProductsMenuLabel);
+  const blogMenuText = pickSiteText(headerCfg?.blogMenuLabel, headerDefaults.blogMenuLabel);
+  const helpMenuText = pickSiteText(headerCfg?.helpMenuLabel, headerDefaults.helpMenuLabel);
+  const ordersMenuText = pickSiteText(headerCfg?.ordersMenuLabel, headerDefaults.ordersMenuLabel);
+
+  const trendingSearches =
+    headerCfg?.trendingSearches !== undefined
+      ? headerCfg.trendingSearches.filter((s) => typeof s === 'string' && s.trim() !== '')
+      : headerDefaults.trendingSearches;
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -244,12 +258,28 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     }
   }, [isSearchOpen]);
 
-  const navCategories = [
-    { label: 'کالای دیجیتال', category: 'کالای دیجیتال' },
-    { label: 'لوازم خانگی هوشمند', category: 'لوازم خانگی هوشمند' },
-    { label: 'سفر و کمپینگ', category: 'سفر و کمپینگ' },
-    { label: 'زیبایی و سلامت', category: 'زیبایی و سلامت' },
-  ];
+  const navLinks = (headerCfg?.navLinks !== undefined ? headerCfg.navLinks : headerDefaults.navLinks).filter(
+    (item) => item && item.enabled !== false && item.label.trim() !== ''
+  );
+
+  const handleNavItemClick = (item: (typeof navLinks)[number]) => {
+    if (item.targetType === 'CATEGORY') {
+      onSelectCategory(item.targetValue || 'ALL');
+    } else if (
+      item.targetType === 'HOME' ||
+      item.targetType === 'CATALOG' ||
+      item.targetType === 'BLOG' ||
+      item.targetType === 'HELP_CENTER' ||
+      item.targetType === 'USER_DASHBOARD'
+    ) {
+      onNavigateStorePage(item.targetType as StorefrontPage);
+    } else if (item.targetType === 'STATIC_PAGE' && item.targetValue) {
+      onOpenStaticPage?.(item.targetValue);
+    } else if (item.targetType === 'URL' && item.targetValue) {
+      const safe = sanitizeSiteConfigUrl(item.targetValue);
+      if (safe) window.location.assign(safe);
+    }
+  };
 
   const handleSelectTrending = (text: string) => {
     onSearchChange(text);
@@ -287,22 +317,26 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
               className="h-9 sm:h-12 w-auto object-contain gordiyeh-adaptive-logo transition-transform group-hover:scale-105"
             />
             <div className="flex flex-col items-center text-center leading-none pb-0.5 sm:pb-1">
-              <span className="text-base sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap text-center">
-                {GORDIYEH_BRAND.nameFa}
-              </span>
-              <span
-                dir="ltr"
-                className="hidden sm:block text-[10px] font-mono tracking-[0.22em] pl-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap text-center"
-              >
-                GORDIYEH
-              </span>
+              {storeName && (
+                <span className="text-base sm:text-xl font-bold text-[var(--accent-text)] tracking-tight whitespace-nowrap text-center">
+                  {storeName}
+                </span>
+              )}
+              {brandEnLabel && (
+                <span
+                  dir="ltr"
+                  className="hidden sm:block text-[10px] font-mono tracking-[0.22em] pl-[0.22em] text-[var(--text-muted)] mt-0.5 whitespace-nowrap text-center"
+                >
+                  {brandEnLabel}
+                </span>
+              )}
             </div>
           </button>
         </div>
 
         {/* Zone 2: Clean Single-Line Navigation Links */}
         <nav className="hidden lg:flex items-center gap-6 xl:gap-7 text-[13px] xl:text-sm font-medium leading-[1.8] text-[var(--text-main)]" aria-label="ناوبری اصلی">
-          {!isHomeView && (
+          {!isHomeView && homeNavLabel && (
             <button
               type="button"
               onClick={() => onNavigateStorePage('HOME')}
@@ -312,17 +346,20 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                   : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-main)]'
               }`}
             >
-              خانه
+              {homeNavLabel}
             </button>
           )}
 
-          {navCategories.map((item) => {
-            const isActive = activeStorePage === 'CATALOG' && selectedCategory === item.category;
+          {navLinks.map((item) => {
+            const isActive =
+              item.targetType === 'CATEGORY' &&
+              activeStorePage === 'CATALOG' &&
+              selectedCategory === (item.targetValue || 'ALL');
             return (
               <button
-                key={item.category}
+                key={item.id}
                 type="button"
-                onClick={() => onSelectCategory(item.category)}
+                onClick={() => handleNavItemClick(item)}
                 className={`py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                   isActive
                     ? 'border-[var(--accent-text)] text-[var(--accent-text)] font-bold'
@@ -334,17 +371,19 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => onNavigateStorePage('BLOG')}
-            className={`py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-              activeStorePage === 'BLOG'
-                ? 'border-[var(--accent-text)] text-[var(--accent-text)] font-bold'
-                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            مجله
-          </button>
+          {blogNavLabel && (
+            <button
+              type="button"
+              onClick={() => onNavigateStorePage('BLOG')}
+              className={`py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                activeStorePage === 'BLOG'
+                  ? 'border-[var(--accent-text)] text-[var(--accent-text)] font-bold'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              {blogNavLabel}
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: Minimal Utility & Cart Icons */}
@@ -643,7 +682,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                 <input
                   ref={searchInputRef}
                   type="text"
-                  placeholder="جستجوی محصول: پروژکتور، مینی شیکر، G-Lamp، ماساژور..."
+                  placeholder={searchPlaceholderText}
                   value={searchTerm}
                   onChange={(e) => onSearchChange(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl pr-10 pl-9 py-2.5 text-xs sm:text-[13px] text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-all"
@@ -660,21 +699,25 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
                 )}
               </div>
 
-              <div className="space-y-2">
-                <div className="text-[11px] font-bold text-[var(--text-muted)]">جستجوهای پرکاربرد</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {trendingSearches.map((item, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSelectTrending(item)}
-                      className="px-3 py-1 rounded-full bg-[var(--bg-card)] hover:bg-[var(--accent-soft)] border border-[var(--border-color)] text-xs text-[var(--text-main)] transition-colors cursor-pointer"
-                    >
-                      {item}
-                    </button>
-                  ))}
+              {trendingSearches.length > 0 && (
+                <div className="space-y-2">
+                  {trendingTitleText && (
+                    <div className="text-[11px] font-bold text-[var(--text-muted)]">{trendingTitleText}</div>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {trendingSearches.map((item, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleSelectTrending(item)}
+                        className="px-3 py-1 rounded-full bg-[var(--bg-card)] hover:bg-[var(--accent-soft)] border border-[var(--border-color)] text-xs text-[var(--text-main)] transition-colors cursor-pointer"
+                      >
+                        {item}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
@@ -712,67 +755,77 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             </div>
 
             <div className="space-y-1 text-xs">
-              <button
-                type="button"
-                onClick={() => { onNavigateStorePage('HOME'); setIsMobileDrawerOpen(false); }}
-                className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
-                  activeStorePage === 'HOME' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
-                }`}
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>صفحه‌ی اصلی</span>
-              </button>
-
-              {navCategories.map((item) => (
+              {mobileMenuTitleText && (
                 <button
-                  key={item.category}
                   type="button"
-                  onClick={() => { onSelectCategory(item.category); setIsMobileDrawerOpen(false); }}
+                  onClick={() => { onNavigateStorePage('HOME'); setIsMobileDrawerOpen(false); }}
+                  className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
+                    activeStorePage === 'HOME' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>{mobileMenuTitleText}</span>
+                </button>
+              )}
+
+              {navLinks.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => { handleNavItemClick(item); setIsMobileDrawerOpen(false); }}
                   className="w-full p-2.5 rounded-xl text-right font-semibold text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors"
                 >
                   {item.label}
                 </button>
               ))}
 
-              <button
-                type="button"
-                onClick={() => { onNavigateStorePage('CATALOG'); setIsMobileDrawerOpen(false); }}
-                className="w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors"
-              >
-                <Percent className="w-4 h-4 text-[var(--accent-primary)]" />
-                <span>همه‌ی محصولات و تخفیف‌ها</span>
-              </button>
+              {allProductsMenuText && (
+                <button
+                  type="button"
+                  onClick={() => { onNavigateStorePage('CATALOG'); setIsMobileDrawerOpen(false); }}
+                  className="w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors"
+                >
+                  <Percent className="w-4 h-4 text-[var(--accent-primary)]" />
+                  <span>{allProductsMenuText}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => { onNavigateStorePage('BLOG'); setIsMobileDrawerOpen(false); }}
-                className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
-                  activeStorePage === 'BLOG' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
-                }`}
-              >
-                <BookOpen className="w-4 h-4" />
-                <span>مجله و راهنمای انتخاب</span>
-              </button>
+              {blogMenuText && (
+                <button
+                  type="button"
+                  onClick={() => { onNavigateStorePage('BLOG'); setIsMobileDrawerOpen(false); }}
+                  className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
+                    activeStorePage === 'BLOG' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>{blogMenuText}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => { onNavigateStorePage('HELP_CENTER'); setIsMobileDrawerOpen(false); }}
-                className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
-                  activeStorePage === 'HELP_CENTER' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
-                }`}
-              >
-                <HelpCircle className="w-4 h-4" />
-                <span>پشتیبانی و تست و تعویض</span>
-              </button>
+              {helpMenuText && (
+                <button
+                  type="button"
+                  onClick={() => { onNavigateStorePage('HELP_CENTER'); setIsMobileDrawerOpen(false); }}
+                  className={`w-full p-2.5 rounded-xl text-right flex items-center gap-2.5 font-semibold transition-colors ${
+                    activeStorePage === 'HELP_CENTER' ? 'bg-[var(--accent-primary)] text-[#F7F3EA]' : 'text-[var(--text-main)] hover:bg-[var(--bg-card)]'
+                  }`}
+                >
+                  <HelpCircle className="w-4 h-4" />
+                  <span>{helpMenuText}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => { onNavigateStorePage('USER_DASHBOARD'); setIsMobileDrawerOpen(false); }}
-                className="w-full p-2.5 rounded-xl text-right flex items-center justify-between font-semibold text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors border-t border-[var(--border-color)] pt-3 mt-2"
-              >
-                <span className="flex items-center gap-2"><User className="w-4 h-4" /> سفارش‌های من</span>
-                <ChevronDown className="w-4 h-4 rotate-90" />
-              </button>
+              {ordersMenuText && (
+                <button
+                  type="button"
+                  onClick={() => { onNavigateStorePage('USER_DASHBOARD'); setIsMobileDrawerOpen(false); }}
+                  className="w-full p-2.5 rounded-xl text-right flex items-center justify-between font-semibold text-[var(--text-main)] hover:bg-[var(--bg-card)] transition-colors border-t border-[var(--border-color)] pt-3 mt-2"
+                >
+                  <span className="flex items-center gap-2"><User className="w-4 h-4" /> {ordersMenuText}</span>
+                  <ChevronDown className="w-4 h-4 rotate-90" />
+                </button>
+              )}
 
               {/* Mobile Forest Light / Dark Switcher */}
               <div className="pt-3 mt-2 border-t border-[var(--border-color)] space-y-2">

@@ -36,6 +36,8 @@ import {
   toPersianDigits,
   updateCustomerProfile,
 } from '../../utils/supportChatStore';
+import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../utils/cmsStore';
+import { SiteTextBlocksRenderer } from './SiteTextBlocksRenderer';
 
 export interface CartItem {
   product: CanonicalProduct;
@@ -55,6 +57,7 @@ interface CartAndCheckoutModalProps {
   selectedProvince?: string;
   selectedCity?: string;
   onOrderCompleted: (order: Order) => void;
+  siteConfig?: SiteConfig;
 }
 
 export type CheckoutStep = 'cart' | 'address' | 'payment' | 'receipt';
@@ -70,7 +73,19 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   selectedProvince = 'تهران',
   selectedCity = 'تهران',
   onOrderCompleted,
+  siteConfig,
 }) => {
+  const ck = siteConfig?.checkoutTexts;
+  const defCk = INITIAL_SITE_CONFIG.checkoutTexts!;
+  const cartStepTitle = pickSiteText(ck?.cartStepTitle, defCk.cartStepTitle) || 'سبد خرید';
+  const addressStepTitle = pickSiteText(ck?.addressStepTitle, defCk.addressStepTitle) || 'اطلاعات ارسال';
+  const paymentStepTitle = pickSiteText(ck?.paymentStepTitle, defCk.paymentStepTitle) || 'پرداخت شاپرک';
+  const receiptStepTitle = pickSiteText(ck?.receiptStepTitle, defCk.receiptStepTitle) || 'رسید سفارش و کد پیگیری';
+  const emptyCartTitle = pickSiteText(ck?.emptyCartTitle, defCk.emptyCartTitle);
+  const emptyCartSubtitle = pickSiteText(ck?.emptyCartSubtitle, defCk.emptyCartSubtitle);
+  const emptyCartCta = pickSiteText(ck?.emptyCartCta, defCk.emptyCartCta) || 'دیدن همه‌ی محصول‌ها';
+  const clearCartLabel = pickSiteText(ck?.clearCartLabel, defCk.clearCartLabel) || 'خالی کردن سبد';
+
   const [step, setStep] = useState<CheckoutStep>('cart');
   const [discountAmount] = useState(0);
   const [featureSettings, setFeatureSettings] = useState<StoreFeatureSettings>(
@@ -531,10 +546,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
           <div className="flex items-center gap-3">
             <ShoppingCart className="w-5 h-5 text-[var(--accent-primary)]" />
             <div className="text-sm font-bold text-[var(--text-main)]">
-              {step === 'cart' && 'سبد خرید'}
-              {step === 'address' && 'اطلاعات ارسال'}
-              {step === 'payment' && 'تأیید و پرداخت شاپرک'}
-              {step === 'receipt' && 'رسید سفارش و کد پیگیری'}
+              {step === 'cart' && cartStepTitle}
+              {step === 'address' && addressStepTitle}
+              {step === 'payment' && paymentStepTitle}
+              {step === 'receipt' && receiptStepTitle}
             </div>
           </div>
 
@@ -551,16 +566,18 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         {step !== 'receipt' && (
           <div className="grid grid-cols-3 gap-2 text-center text-xs">
             <div className={`p-2 rounded-xl border truncate transition-all ${step === 'cart' ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)] font-bold' : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'}`}>
-              ۱. سبد خرید ({cart.length})
+              ۱. {cartStepTitle} ({cart.length})
             </div>
             <div className={`p-2 rounded-xl border truncate transition-all ${step === 'address' ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)] font-bold' : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'}`}>
-              ۲. اطلاعات ارسال
+              ۲. {addressStepTitle}
             </div>
             <div className={`p-2 rounded-xl border truncate transition-all ${step === 'payment' ? 'border-[var(--accent-primary)] bg-[var(--badge-bg)] text-[var(--accent-primary)] font-bold' : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'}`}>
-              ۳. پرداخت شاپرک
+              ۳. {paymentStepTitle}
             </div>
           </div>
         )}
+
+        <SiteTextBlocksRenderer config={siteConfig} slot="CHECKOUT" />
 
         {/* STEP 1: CART ITEMS */}
         {step === 'cart' && (
@@ -568,13 +585,17 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             {cart.length === 0 ? (
               <div className="text-center py-16 space-y-4">
                 <ShoppingCart className="w-16 h-16 text-[var(--text-muted)] mx-auto opacity-50" />
-                <p className="text-sm text-[var(--text-main)] font-semibold">سبد خریدتون الان خالیه.</p>
-                <p className="text-xs text-[var(--text-muted)]">می‌تونید از بین دسته‌ها و محصول‌ها گزینه‌ی مناسب خودتون رو انتخاب کنید.</p>
+                {emptyCartTitle && (
+                  <p className="text-sm text-[var(--text-main)] font-semibold">{emptyCartTitle}</p>
+                )}
+                {emptyCartSubtitle && (
+                  <p className="text-xs text-[var(--text-muted)]">{emptyCartSubtitle}</p>
+                )}
                 <button
                   onClick={onClose}
                   className="px-6 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] shadow-sm cursor-pointer transition-colors"
                 >
-                  دیدن همه‌ی محصول‌ها
+                  {emptyCartCta}
                 </button>
               </div>
             ) : (
@@ -588,7 +609,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       className="text-[var(--text-muted)] hover:text-rose-500 font-semibold flex items-center gap-1 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>خالی کردن سبد</span>
+                      <span>{clearCartLabel}</span>
                     </button>
                   </div>
 

@@ -27,6 +27,8 @@ import { ProductVideoIntelligence } from './ProductVideoIntelligence';
 import { YouTubeStylePlayer, extractIframeSrc, resolveUniversalVideoEmbed } from './YouTubeStylePlayer';
 import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
 import { FAQEngine } from './FAQEngine';
+import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../utils/cmsStore';
+import { SiteTextBlocksRenderer } from './SiteTextBlocksRenderer';
 
 interface ProductDetailPageProps {
   product: CanonicalProduct;
@@ -39,6 +41,7 @@ interface ProductDetailPageProps {
   relatedProducts?: CanonicalProduct[];
   onSelectProduct?: (product: CanonicalProduct) => void;
   onOpenAiSupport?: (product: CanonicalProduct) => void;
+  siteConfig?: SiteConfig;
 }
 
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
@@ -52,7 +55,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   relatedProducts = [],
   onSelectProduct,
   onOpenAiSupport,
+  siteConfig,
 }) => {
+  const pdCfg = siteConfig?.productDetailTexts;
+  const pdDef = INITIAL_SITE_CONFIG.productDetailTexts!;
+  const pdText = (k: keyof typeof pdDef) => pickSiteText(pdCfg?.[k], pdDef[k]);
   const [selectedMedia, setSelectedMedia] = useState<{ type: 'image' | 'video'; url: string }>({
     type: 'image',
     url: product.image,
@@ -199,14 +206,18 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       {/* Breadcrumbs Navigation */}
       <nav className="flex items-center justify-between text-xs text-[var(--text-muted)] pb-3 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap">
-          {onClose && (
+          {onClose && pdText('backLabel') && (
             <button onClick={onClose} className="hover:opacity-80 flex items-center gap-1 text-[var(--accent-primary)] font-bold ml-2 cursor-pointer">
               <ArrowRight className="w-3.5 h-3.5" />
-              <span>برگشت</span>
+              <span>{pdText('backLabel')}</span>
             </button>
           )}
-          <span>فروشگاه گُردیه</span>
-          <ChevronRight className="w-3.5 h-3.5 rotate-180" />
+          {pdText('breadcrumbHome') && (
+            <>
+              <span>{pdText('breadcrumbHome')}</span>
+              <ChevronRight className="w-3.5 h-3.5 rotate-180" />
+            </>
+          )}
           <span className="text-[var(--text-muted)]">{product.category}</span>
           {product.subCategory && (
             <>
@@ -368,23 +379,25 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
           {/* Fixed UI Box: جعبه‌ی تست و تعویض */}
           <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-2.5 text-xs">
-            <div className="flex items-center gap-2 font-bold text-[var(--text-main)] pb-2 border-b border-[var(--border-color)]">
-              <RotateCcw className="w-4 h-4 text-[var(--accent-primary)] flex-shrink-0" />
-              <span>جعبه‌ی تست و تعویض گُردیه</span>
-            </div>
+            {pdText('testBoxTitle') && (
+              <div className="flex items-center gap-2 font-bold text-[var(--text-main)] pb-2 border-b border-[var(--border-color)]">
+                <RotateCcw className="w-4 h-4 text-[var(--accent-primary)] flex-shrink-0" />
+                <span>{pdText('testBoxTitle')}</span>
+              </div>
+            )}
 
             {product.testExchangeBox ? (
               <div className="space-y-2 text-xs leading-[1.8]">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-[var(--text-muted)] shrink-0">مهلت تست:</span>
+                  <span className="text-[var(--text-muted)] shrink-0">{pdText('testWindowLabel')}</span>
                   <span className="font-bold text-[var(--accent-primary)] text-left">{product.testExchangeBox.testWindow}</span>
                 </div>
                 <div>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold block mb-0.5">شامل چه چیزهایی می‌شه:</span>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-bold block mb-0.5">{pdText('coveredLabel')}</span>
                   <p className="text-[var(--text-secondary)] leading-[1.8]">{product.testExchangeBox.covered}</p>
                 </div>
                 <div>
-                  <span className="text-rose-500 dark:text-rose-400 font-bold block mb-0.5">شامل چه چیزهایی نمی‌شه:</span>
+                  <span className="text-rose-500 dark:text-rose-400 font-bold block mb-0.5">{pdText('notCoveredLabel')}</span>
                   <p className="text-[var(--text-secondary)] leading-[1.8]">{product.testExchangeBox.notCovered}</p>
                 </div>
               </div>
@@ -392,17 +405,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               <div className="space-y-2 text-xs leading-[1.8]">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[var(--text-muted)] shrink-0">پوشش و ضمانت:</span>
-                  <span className="font-bold text-[var(--accent-primary)] text-left">{product.warranty || 'مهلت تست سلامت فنی و اصالت کالا'}</span>
+                  <span className="font-bold text-[var(--accent-primary)] text-left">{product.warranty || pdText('defaultWarrantyLabel')}</span>
                 </div>
-                <p className="text-[var(--text-secondary)] leading-[1.8]">
-                  تمامی کالاهای گُردیه پیش از ارسال از نظر سلامت ظاهری و عملکرد فنی بررسی می‌شوند و در صورت وجود نقص فنی در مهلت تست تعویض می‌گردند.
-                </p>
-                <a
-                  href="tel:0998106210"
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-text)] hover:underline"
-                >
-                  <span>استعلام سریع شرایط تست: ۰۹۹۸۱۰۶۲۱۰</span>
-                </a>
+                {pdText('defaultTestNote') && (
+                  <p className="text-[var(--text-secondary)] leading-[1.8]">
+                    {pdText('defaultTestNote')}
+                  </p>
+                )}
+                {siteConfig?.contactPhone !== '' && (
+                  <a
+                    href={`tel:${(siteConfig?.contactPhone || '0998106210').replace(/[^\d+]/g, '') || '0998106210'}`}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-text)] hover:underline"
+                  >
+                    <span>استعلام سریع شرایط تست: {siteConfig?.contactPhone || '۰۹۹۸۱۰۶۲۱۰'}</span>
+                  </a>
+                )}
               </div>
             )}
           </div>
@@ -516,14 +533,16 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           {product.keyFeatures && product.keyFeatures.length > 0 && (
             <div className="space-y-2.5 pt-3 border-t border-[var(--border-color)]">
               <div className="flex items-center justify-between">
-                <h4 className="text-[13px] font-bold text-[var(--text-main)]">ویژگی‌های کلیدی:</h4>
-                <button
-                  type="button"
-                  onClick={() => jumpToTab('specs')}
-                  className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
-                >
-                  مشاهده همه مشخصات
-                </button>
+                <h4 className="text-[13px] font-bold text-[var(--text-main)]">{pdText('keyFeaturesTitle')}</h4>
+                {pdText('allSpecsButton') && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToTab('specs')}
+                    className="text-[11px] font-bold text-[var(--accent-primary)] hover:underline cursor-pointer"
+                  >
+                    {pdText('allSpecsButton')}
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {product.keyFeatures.map((feat, idx) => (
@@ -544,13 +563,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
               {product.suitableFor && (
                 <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1 text-xs">
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400 block">برای چه کسی مناسبه؟</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400 block">{pdText('suitableForTitle')}</span>
                   <p className="text-[var(--text-main)] leading-[1.8]">{product.suitableFor}</p>
                 </div>
               )}
               {product.notSuitableFor && (
                 <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 space-y-1 text-xs">
-                  <span className="font-bold text-rose-500 dark:text-rose-400 block">برای چه کسی مناسب نیست؟</span>
+                  <span className="font-bold text-rose-500 dark:text-rose-400 block">{pdText('notSuitableForTitle')}</span>
                   <p className="text-[var(--text-main)] leading-[1.8]">{product.notSuitableFor}</p>
                 </div>
               )}
@@ -560,7 +579,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           {/* Usage Contexts: کجا به کارتون می‌آد */}
           {product.usageContexts && product.usageContexts.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-[var(--border-color)]">
-              <h4 className="text-[13px] font-bold text-[var(--text-main)]">کجا به کارتون می‌آد:</h4>
+              {pdText('usageContextsTitle') && (
+                <h4 className="text-[13px] font-bold text-[var(--text-main)]">{pdText('usageContextsTitle')}</h4>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {product.usageContexts.map((ctx, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
@@ -579,9 +600,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             {/* Seller Identity Header */}
             <div className="space-y-2 pb-3 border-b border-[var(--border-color)]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--text-main)]">فروشنده: گُردیه</span>
+                <span className="text-xs font-bold text-[var(--text-main)]">{pdText('sellerLabel')}</span>
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold tabular-nums">
-                  {isOutOfStock ? 'ناموجود' : stockCount <= 5 ? `فقط ${stockCount} عدد` : 'موجود در انبار'}
+                  {isOutOfStock ? pdText('outOfStockLabel') : stockCount <= 5 ? `فقط ${stockCount} عدد` : pdText('inStockLabel')}
                 </span>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -653,7 +674,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               }`}
             >
               <ShoppingCart className="w-4 h-4" />
-              <span>{isOutOfStock ? 'فعلاً ناموجوده' : 'افزودن به سبد خرید'}</span>
+              <span>{isOutOfStock ? pdText('outOfStockLabel') : pdText('addToCartLabel')}</span>
             </button>
 
             <button
@@ -731,7 +752,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <ListOrdered className="w-4 h-4" />
-            <span>مشخصات فنی</span>
+            <span>{pdText('specsTabLabel')}</span>
           </button>
 
           <button
@@ -744,7 +765,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>بررسی تخصصی و نکات قبل از خرید</span>
+            <span>{pdText('reviewTabLabel')}</span>
           </button>
 
           <button
@@ -773,7 +794,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           >
             <MessageSquare className="w-4 h-4" />
             <span className="tabular-nums">
-              نظرات خریداران{customerReviews.length > 0 ? ` (${customerReviews.length})` : ''}
+              {pdText('reviewsTabLabel')}{customerReviews.length > 0 ? ` (${customerReviews.length})` : ''}
             </span>
           </button>
         </div>
@@ -1128,13 +1149,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       {/* Grounded Buyer FAQ Engine (Strict: only documented product card answers) */}
       <FAQEngine product={product} />
 
+      <SiteTextBlocksRenderer config={siteConfig} slot="PRODUCT_DETAIL" />
+
       {/* Related Products Carousel */}
       {relatedProducts && relatedProducts.length > 0 && (
         <section className="pt-6 border-t border-[var(--border-color)] space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[var(--accent-secondary)]" />
-              <span>محصولات مشابه</span>
+              <span>{pdText('relatedProductsTitle')}</span>
             </h3>
             <span className="text-xs text-[var(--text-muted)]">محصولات هم‌رده در دسته‌ی {product.category}</span>
           </div>

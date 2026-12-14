@@ -18,7 +18,7 @@ import {
   Headphones,
   FileDown,
 } from 'lucide-react';
-import { BlogPost } from '../../utils/cmsStore';
+import { BlogPost, SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../utils/cmsStore';
 import { CanonicalProduct } from '../../types';
 import { BlockRenderer } from '../cms/BlockRenderer';
 import {
@@ -29,6 +29,7 @@ import {
 import { PodcastEngine } from './PodcastEngine';
 import { ContentBlock, PodcastConfig, UnifiedDocument } from '../../types/cms';
 import { stopSpeaking } from '../../utils/accessibility';
+import { SiteTextBlocksRenderer } from './SiteTextBlocksRenderer';
 
 interface BlogViewProps {
   posts: BlogPost[];
@@ -37,6 +38,7 @@ interface BlogViewProps {
   onAddToCart?: (product: CanonicalProduct) => void;
   onOpenContentStudio?: () => void;
   onBackToHome: () => void;
+  siteConfig?: SiteConfig;
 }
 
 interface EnrichedArticle {
@@ -68,7 +70,8 @@ export const BlogView: React.FC<BlogViewProps> = ({
   onSelectProduct,
   onAddToCart,
   onOpenContentStudio,
-  onBackToHome
+  onBackToHome,
+  siteConfig
 }) => {
   const [selectedPost, setSelectedPost] = useState<EnrichedArticle | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -329,17 +332,25 @@ export const BlogView: React.FC<BlogViewProps> = ({
     typeof window !== 'undefined' ? window.location.origin : 'https://gordiyeh.ir'
   )}`;
 
+  const btCfg = siteConfig?.blogTexts;
+  const btDef = INITIAL_SITE_CONFIG.blogTexts!;
+  const bt = (k: keyof typeof btDef) => pickSiteText(btCfg?.[k], btDef[k]);
+
   return (
     <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] p-4 sm:p-6 lg:p-8 font-sans text-right max-w-7xl mx-auto transition-colors duration-300">
       {/* Top Breadcrumb & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <button type="button" onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors cursor-pointer">
-            فروشگاه گُردیه
-          </button>
-          <span>/</span>
+          {bt('breadcrumbHome') && (
+            <>
+              <button type="button" onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors cursor-pointer">
+                {bt('breadcrumbHome')}
+              </button>
+              <span>/</span>
+            </>
+          )}
           <button type="button" onClick={handleClosePost} className="hover:text-[var(--text-main)] transition-colors cursor-pointer font-medium">
-            مجله گُردیه
+            {bt('breadcrumbBlog')}
           </button>
           {selectedPost && (
             <>
@@ -361,28 +372,34 @@ export const BlogView: React.FC<BlogViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onBackToHome}
-            className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs flex items-center gap-1.5 border border-[var(--border-color)] transition-colors cursor-pointer"
-          >
-            <span>برگشت به فروشگاه</span>
-            <ChevronLeft className="w-4 h-4" />
-          </button>
+          {bt('backToStoreLabel') && (
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] text-xs flex items-center gap-1.5 border border-[var(--border-color)] transition-colors cursor-pointer"
+            >
+              <span>{bt('backToStoreLabel')}</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
+
+      <SiteTextBlocksRenderer config={siteConfig} slot="BLOG_TOP" className="mb-6" />
 
       {/* SINGLE POST VIEW (Digiato-Inspired 2-Col Editorial Structure in Gordiyeh Theme) */}
       {selectedPost ? (
         <div className="space-y-6 animate-in fade-in duration-200">
-          <button
-            type="button"
-            onClick={handleClosePost}
-            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1.5 transition-colors cursor-pointer font-bold"
-          >
-            <ArrowRight className="w-4 h-4" />
-            <span>برگشت به همه‌ی مقاله‌های مجله</span>
-          </button>
+          {bt('backToBlogLabel') && (
+            <button
+              type="button"
+              onClick={handleClosePost}
+              className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center gap-1.5 transition-colors cursor-pointer font-bold"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>{bt('backToBlogLabel')}</span>
+            </button>
+          )}
 
           {/* Editorial Article Header */}
           <header className="space-y-4">
@@ -594,11 +611,13 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 </div>
                 <div className="space-y-1 text-xs">
                   <div className="font-bold text-[var(--text-main)] text-sm">
-                    درباره نویسنده: {selectedPost.author}
+                    {bt('authorBoxPrefix')} {selectedPost.author}
                   </div>
-                  <p className="text-[var(--text-secondary)] leading-[1.8]">
-                    تحریریه تخصصی گُردیه با تست عملی گجت‌ها و بررسی دقیق مشخصات واقعی و محدودیت‌های استفاده، به شما کمک می‌کند پیش از خرید تصمیم مطمئن‌تری بگیرید.
-                  </p>
+                  {bt('authorBioText') && (
+                    <p className="text-[var(--text-secondary)] leading-[1.8]">
+                      {bt('authorBioText')}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -662,8 +681,10 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     <Mail className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-[var(--text-main)]">خبرنامه مجله گُردیه</h3>
-                    <p className="text-[11px] text-[var(--text-muted)]">خلاصه بررسی‌ها و راهنماهای تازه</p>
+                    <h3 className="text-sm font-bold text-[var(--text-main)]">{bt('newsletterTitle')}</h3>
+                    {bt('newsletterSubtitle') && (
+                      <p className="text-[11px] text-[var(--text-muted)]">{bt('newsletterSubtitle')}</p>
+                    )}
                   </div>
                 </div>
 
@@ -682,7 +703,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     disabled={newsletterSubmitting}
                     className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] font-bold cursor-pointer transition-colors"
                   >
-                    {newsletterSubmitting ? 'در حال ثبت...' : 'عضویت در خبرنامه'}
+                    {newsletterSubmitting ? 'در حال ثبت...' : bt('newsletterButton')}
                   </button>
                 </form>
 
@@ -703,7 +724,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
               {recentArticles.length > 0 && (
                 <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3.5 shadow-sm">
                   <h3 className="text-sm font-bold text-[var(--text-main)] pb-2 border-b border-[var(--border-color)]">
-                    تازه‌های مجله گُردیه
+                    {bt('recentTitle')}
                   </h3>
                   <div className="space-y-3">
                     {recentArticles.map((art) => (
@@ -742,7 +763,9 @@ export const BlogView: React.FC<BlogViewProps> = ({
               {/* Product Spotlight Card */}
               {spotlightProduct && (
                 <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3 shadow-sm">
-                  <div className="text-[11px] font-bold text-[var(--accent-primary)]">پیشنهاد بررسی گُردیه</div>
+                  {bt('spotlightLabel') && (
+                    <div className="text-[11px] font-bold text-[var(--accent-primary)]">{bt('spotlightLabel')}</div>
+                  )}
                   <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)]">
                     <img
                       src={spotlightProduct.image}
@@ -783,15 +806,21 @@ export const BlogView: React.FC<BlogViewProps> = ({
           {/* Clean Botanical Hero Banner */}
           <div className="relative rounded-[28px] overflow-hidden min-h-[200px] sm:min-h-[220px] p-6 sm:p-10 flex items-end border border-[var(--border-color)] bg-[var(--bg-card)] shadow-sm">
             <div className="relative z-10 max-w-2xl space-y-3 text-right">
-              <span className="inline-block px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-xs font-medium">
-                مجله و راهنمای انتخاب گُردیه
-              </span>
-              <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
-                بلاگ گُردیه
-              </h1>
-              <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85]">
-                راهنمای خرید و یادداشت‌های واقعی قبل از خرید گجت؛ عددها و محدودیت‌ها رو ساده و بی‌اغراق می‌نویسیم.
-              </p>
+              {bt('eyebrow') && (
+                <span className="inline-block px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] text-xs font-medium">
+                  {bt('eyebrow')}
+                </span>
+              )}
+              {bt('heroTitle') && (
+                <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
+                  {bt('heroTitle')}
+                </h1>
+              )}
+              {bt('heroSubtitle') && (
+                <p className="text-[13px] sm:text-sm text-[var(--text-secondary)] leading-[1.85]">
+                  {bt('heroSubtitle')}
+                </p>
+              )}
             </div>
           </div>
 
@@ -802,7 +831,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="جستجو توی مقاله‌ها و راهنماها..."
+                placeholder={bt('searchPlaceholder')}
                 className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl pr-10 pl-4 py-2.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
               />
               <Search className="absolute right-3 top-3 w-4 h-4 text-[var(--text-muted)]" />
@@ -819,7 +848,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                       : 'bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-color)]'
                   }`}
                 >
-                  {cat === 'ALL' ? 'همه‌ی مقاله‌ها' : cat}
+                  {cat === 'ALL' ? bt('allFilterLabel') : cat}
                 </button>
               ))}
             </div>
@@ -872,7 +901,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                       <span>{post.readingTimeMinutes} دقیقه</span>
                     </div>
                     <span className="text-[var(--accent-primary)] group-hover:translate-x-[-4px] transition-transform flex items-center gap-1 font-bold">
-                      خواندن مقاله
+                      {bt('readArticleLabel')}
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </span>
                   </div>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { SlidersHorizontal, LayoutTemplate, ShieldCheck, Check } from 'lucide-react';
-import { SiteConfig, saveSiteConfig } from '../../../utils/cmsStore';
+import { SiteConfig, saveSiteConfig, syncSiteConfigToServer } from '../../../utils/cmsStore';
 import { CanonicalProduct } from '../../../types';
 
 interface WpAppearancePanelProps {
@@ -19,12 +19,22 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
   const [subSection, setSubSection] = useState<'sliders' | 'hero' | 'licenses'>('sliders');
   const [savedPing, setSavedPing] = useState(false);
 
+  const syncTimerRef = React.useRef<number | null>(null);
+
   const commitConfig = (updated: SiteConfig, message = 'تنظیمات نمایش ذخیره و روی ویترین اعمال شد.') => {
     setSiteConfig(updated);
     saveSiteConfig(updated);
-    setSavedPing(true);
-    setTimeout(() => setSavedPing(false), 1800);
-    onNotify('success', message);
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(async () => {
+      const res = await syncSiteConfigToServer(updated);
+      if (res.ok && res.syncedToServer) {
+        setSavedPing(true);
+        setTimeout(() => setSavedPing(false), 1800);
+        onNotify('success', message);
+      } else {
+        onNotify('error', res.error || 'تغییر در مرورگر ذخیره شد؛ همگام‌سازی با سرور انجام نشد.');
+      }
+    }, 350);
   };
 
   const sliders = {
@@ -273,7 +283,11 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <input
                   type="text"
                   value={siteConfig.heroHeadline}
-                  onChange={(e) => commitConfig({ ...siteConfig, heroHeadline: e.target.value })}
+                  onChange={(e) => {
+                    const nextSlides = [...(siteConfig.heroSlides || [])];
+                    if (nextSlides[0]) nextSlides[0] = { ...nextSlides[0], title: e.target.value };
+                    commitConfig({ ...siteConfig, heroHeadline: e.target.value, heroSlides: nextSlides });
+                  }}
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                 />
               </div>
@@ -282,7 +296,11 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <input
                   type="text"
                   value={siteConfig.heroSubheadline}
-                  onChange={(e) => commitConfig({ ...siteConfig, heroSubheadline: e.target.value })}
+                  onChange={(e) => {
+                    const nextSlides = [...(siteConfig.heroSlides || [])];
+                    if (nextSlides[0]) nextSlides[0] = { ...nextSlides[0], subtitle: e.target.value };
+                    commitConfig({ ...siteConfig, heroSubheadline: e.target.value, heroSlides: nextSlides });
+                  }}
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                 />
               </div>

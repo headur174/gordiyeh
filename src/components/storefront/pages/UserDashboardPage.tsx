@@ -70,6 +70,8 @@ import {
   verifyOtpCode,
 } from '../../../utils/supportChatStore';
 import { openCookieConsentModal } from '../../../utils/cookieConsent';
+import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../../utils/cmsStore';
+import { SiteTextBlocksRenderer } from '../SiteTextBlocksRenderer';
 
 interface UserDashboardPageProps {
   products: CanonicalProduct[];
@@ -78,6 +80,7 @@ interface UserDashboardPageProps {
   onAddToCart: (product: CanonicalProduct) => void;
   onBackToHome: () => void;
   initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy';
+  siteConfig?: SiteConfig;
 }
 
 export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
@@ -87,7 +90,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   onAddToCart,
   onBackToHome,
   initialTab = 'overview',
+  siteConfig,
 }) => {
+  const dt = siteConfig?.dashboardTexts;
+  const defDt = INITIAL_SITE_CONFIG.dashboardTexts!;
+  const pageTitle = pickSiteText(dt?.pageTitle, defDt.pageTitle);
+  const pageSubtitle = pickSiteText(dt?.pageSubtitle, defDt.pageSubtitle);
+  const backToHomeLabel = pickSiteText(dt?.backToHomeLabel, defDt.backToHomeLabel);
+
   const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy'>(
     initialTab
   );
@@ -926,17 +936,32 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       <nav className="flex items-center justify-between text-xs text-[var(--text-muted)] pb-3 border-b border-[var(--border-color)]">
         <div className="flex items-center gap-2">
           <button onClick={onBackToHome} className="hover:text-[var(--text-main)] transition-colors cursor-pointer">فروشگاه گُردیه</button>
-          <span>/</span>
-          <span className="text-[var(--text-main)] font-medium">حساب کاربری و سفارش‌ها</span>
+          {pageTitle && (
+            <>
+              <span>/</span>
+              <span className="text-[var(--text-main)] font-medium">{pageTitle}</span>
+            </>
+          )}
         </div>
-        <button
-          onClick={onBackToHome}
-          className="text-[var(--accent-primary)] hover:underline flex items-center gap-1 font-bold cursor-pointer"
-        >
-          <span>برگشت به فروشگاه</span>
-          <ChevronLeft className="w-4 h-4" />
-        </button>
+        {backToHomeLabel && (
+          <button
+            onClick={onBackToHome}
+            className="text-[var(--accent-primary)] hover:underline flex items-center gap-1 font-bold cursor-pointer"
+          >
+            <span>{backToHomeLabel}</span>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
       </nav>
+
+      {(pageTitle || pageSubtitle) && (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl px-5 py-4 flex flex-col gap-1">
+          {pageTitle && <h1 className="text-base font-bold text-[var(--text-main)]">{pageTitle}</h1>}
+          {pageSubtitle && <p className="text-xs text-[var(--text-muted)]">{pageSubtitle}</p>}
+        </div>
+      )}
+
+      <SiteTextBlocksRenderer config={siteConfig} slot="DASHBOARD" />
 
       {/* Toast Notification */}
       {toastMessage && (
