@@ -650,6 +650,77 @@ function initSchema() {
       updated_by TEXT NOT NULL DEFAULT 'system'
     );
     CREATE INDEX IF NOT EXISTS idx_legal_doc_ver_slug ON legal_document_versions(slug, published_at DESC);
+
+    CREATE TABLE IF NOT EXISTS watchlist_targets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      site_url TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT 'CATEGORIES',
+      category_urls_json TEXT NOT NULL DEFAULT '[]',
+      schedule_minutes INTEGER NOT NULL DEFAULT 360,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      max_items_per_scan INTEGER NOT NULL DEFAULT 15,
+      last_run_at TEXT,
+      next_run_at TEXT,
+      last_status TEXT NOT NULL DEFAULT 'IDLE',
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS watchlist_findings (
+      id TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL,
+      target_name TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      source_title TEXT NOT NULL,
+      source_category TEXT NOT NULL DEFAULT 'عمومی',
+      source_price INTEGER NOT NULL DEFAULT 0,
+      source_image TEXT NOT NULL DEFAULT '',
+      source_rank INTEGER NOT NULL DEFAULT 1,
+      source_sales_badge TEXT NOT NULL DEFAULT '',
+      source_specs_json TEXT NOT NULL DEFAULT '[]',
+      match_status TEXT NOT NULL DEFAULT 'NO_SUPPLIER',
+      matched_suppliers_json TEXT NOT NULL DEFAULT '[]',
+      supplier_count INTEGER NOT NULL DEFAULT 0,
+      best_supplier_cost INTEGER NOT NULL DEFAULT 0,
+      total_supplier_stock INTEGER NOT NULL DEFAULT 0,
+      import_status TEXT NOT NULL DEFAULT 'PENDING',
+      imported_product_id TEXT,
+      rewritten_draft_json TEXT,
+      discovered_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_watchlist_findings_target ON watchlist_findings(target_id, match_status, discovered_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_watchlist_findings_url ON watchlist_findings(source_url);
+
+    CREATE TABLE IF NOT EXISTS watchlist_runs (
+      id TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL,
+      target_name TEXT NOT NULL,
+      trigger_type TEXT NOT NULL DEFAULT 'MANUAL',
+      status TEXT NOT NULL DEFAULT 'SUCCESS',
+      scanned_urls_json TEXT NOT NULL DEFAULT '[]',
+      found_count INTEGER NOT NULL DEFAULT 0,
+      exact_match_count INTEGER NOT NULL DEFAULT 0,
+      similar_match_count INTEGER NOT NULL DEFAULT 0,
+      no_supplier_count INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_watchlist_runs_target ON watchlist_runs(target_id, started_at DESC);
+
+    CREATE TABLE IF NOT EXISTS product_stock_alerts (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      product_title TEXT NOT NULL,
+      contact TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'WAITING',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_stock_alerts_pid ON product_stock_alerts(product_id, created_at DESC);
   `);
 
   // Migration guard for supplier_confirmations.verified_by_role
@@ -1744,30 +1815,87 @@ export const CommerceDB = {
     `).run(JSON.stringify(matrix));
   },
 
-  updateApprovalStatus(id: string, status: "APPROVED" | "REJECTED", outcomeReason?: string) {
-    const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
-    if (row) {
-      const item: ApprovalItem = JSON.parse(row.data);
-      item.status = status;
-      db.prepare(`UPDATE approvals SET status = ?, data = ? WHERE id = ?`).run(status, JSON.stringify(item), id);
+  createApproval(item: ApprovalItem): ApprovalItem {
+    db.prepare(`
+      INSERT INTO approvals (id, status, priority, createdAt, data)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET status = excluded.status, priority = excluded.priority, data = excluded.data
+    `).run(item.id, item.status, item.priority, item.createdAt, JSON.stringify(item));
+    return item;
+  },
 
-      db.prepare(`
-        INSERT INTO decision_logs (id, timestamp, eventTrigger, data)
-        VALUES (?, ?, ?, ?)
-      `).run(
-        `log_${Date.now()}`,
-        "هم‌اکنون",
-        `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
-        JSON.stringify({
-          id: `log_${Date.now()}`,
-          timestamp: "هم‌اکنون",
-          eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
-          decisionTaken: status === "APPROVED" ? "تأیید اقدام توسط ناظر (Approved)" : "رد اقدام توسط ناظر (Rejected)",
-          reason: outcomeReason || item.reason,
-          status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR"
-        })
-      );
+  addDecisionLog(log: DecisionLog): DecisionLog {
+    db.prepare(`
+      INSERT INTO decision_logs (id, timestamp, eventTrigger, data)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET timestamp = excluded.timestamp, eventTrigger = excluded.eventTrigger, data = excluded.data
+    `).run(log.id, log.timestamp, log.eventTrigger, JSON.stringify(log));
+    return log;
+  },
+
+  updateApprovalStatus(
+    id: string,
+    status: "APPROVED" | "REJECTED",
+    outcomeReason?: string,
+    payloadOverride?: { proposedRetailPrice?: number; proposedAdBudgetDaily?: number }
+  ): { item: ApprovalItem | null; updatedProduct: CanonicalProduct | null } {
+    const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
+    if (!row) return { item: null, updatedProduct: null };
+
+    const item: ApprovalItem = JSON.parse(row.data);
+    item.status = status;
+
+    let updatedProduct: CanonicalProduct | null = null;
+    if (status === "APPROVED" && item.payload?.kind === "PRICE_AND_AD_SURGE") {
+      const existingProd = this.getProductById(item.payload.productId);
+      if (existingProd) {
+        const nextPrice = Math.max(
+          10000,
+          Math.round(Number(payloadOverride?.proposedRetailPrice || item.payload.proposedRetailPrice || existingProd.retailPrice))
+        );
+        const nextAd = Math.max(
+          0,
+          Math.round(Number(payloadOverride?.proposedAdBudgetDaily ?? item.payload.proposedAdBudgetDaily ?? existingProd.adBudgetDaily ?? 0))
+        );
+        item.payload.proposedRetailPrice = nextPrice;
+        item.payload.proposedAdBudgetDaily = nextAd;
+        const nextProd: CanonicalProduct = {
+          ...existingProd,
+          retailPrice: nextPrice,
+          adBudgetDaily: nextAd,
+          updatedAt: new Date().toISOString(),
+        };
+        this.saveProduct(nextProd);
+        updatedProduct = nextProd;
+      }
     }
+
+    db.prepare(`UPDATE approvals SET status = ?, data = ? WHERE id = ?`).run(status, JSON.stringify(item), id);
+
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this.addDecisionLog({
+      id: logId,
+      timestamp: "هم‌اکنون",
+      eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
+      decisionTaken:
+        status === "APPROVED"
+          ? updatedProduct
+            ? `تأیید و اعمال روی کالا: قیمت ${updatedProduct.retailPrice.toLocaleString()} تومان | بودجه تبلیغ ${(updatedProduct.adBudgetDaily || 0).toLocaleString()} تومان`
+            : "تأیید اقدام توسط ناظر (Approved)"
+          : "رد اقدام توسط ناظر (Rejected)",
+      reason: outcomeReason || item.reason,
+      evidence: item.evidence || [],
+      ruleMatched: item.ruleRefId || "Human Supervisor Approval",
+      status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR",
+      outcome:
+        status === "APPROVED"
+          ? updatedProduct
+            ? "تغییر قیمت و بودجه تبلیغ پس از تأیید انسانی در کاتالوگ ذخیره شد."
+            : "اقدام تأیید شد."
+          : "پیشنهاد افزایش رد شد و مقادیر فعلی دست‌نخورده باقی ماند.",
+    });
+
+    return { item, updatedProduct };
   },
 
   // Site Config & CMS
@@ -5012,7 +5140,389 @@ export const CommerceDB = {
       topTicketCategories: ticketCatRows.map((x) => ({ category: x.category, count: Number(x.c || 0) })),
       liveAvailability: this.getLiveSupportAvailability(),
     };
-  }
+  },
+
+  // ============================================================================
+  // WATCHLIST BEST-SELLER HUNTER & SUPPLIER MATCHING STORAGE
+  // ============================================================================
+  listWatchlistTargets() {
+    const rows = db.prepare(`SELECT * FROM watchlist_targets ORDER BY created_at DESC`).all() as any[];
+    return rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      siteUrl: String(r.site_url),
+      scope: (r.scope === "FULL_SITE" ? "FULL_SITE" : "CATEGORIES") as "FULL_SITE" | "CATEGORIES",
+      categoryUrls: (() => {
+        try {
+          const parsed = JSON.parse(r.category_urls_json || "[]");
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      })(),
+      scheduleMinutes: Math.max(5, Number(r.schedule_minutes || 360)),
+      enabled: Number(r.enabled) === 1,
+      maxItemsPerScan: Math.max(1, Math.min(40, Number(r.max_items_per_scan || 15))),
+      lastRunAt: r.last_run_at || null,
+      nextRunAt: r.next_run_at || null,
+      lastStatus: (r.last_status || "IDLE") as "IDLE" | "SUCCESS" | "PARTIAL" | "ERROR",
+      lastError: r.last_error || null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  },
+
+  getWatchlistTarget(id: string) {
+    const row = db.prepare(`SELECT * FROM watchlist_targets WHERE id = ?`).get(id) as any;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      siteUrl: String(row.site_url),
+      scope: (row.scope === "FULL_SITE" ? "FULL_SITE" : "CATEGORIES") as "FULL_SITE" | "CATEGORIES",
+      categoryUrls: (() => {
+        try {
+          const parsed = JSON.parse(row.category_urls_json || "[]");
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      })(),
+      scheduleMinutes: Math.max(5, Number(row.schedule_minutes || 360)),
+      enabled: Number(row.enabled) === 1,
+      maxItemsPerScan: Math.max(1, Math.min(40, Number(row.max_items_per_scan || 15))),
+      lastRunAt: row.last_run_at || null,
+      nextRunAt: row.next_run_at || null,
+      lastStatus: (row.last_status || "IDLE") as "IDLE" | "SUCCESS" | "PARTIAL" | "ERROR",
+      lastError: row.last_error || null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  },
+
+  saveWatchlistTarget(target: {
+    id: string;
+    name: string;
+    siteUrl: string;
+    scope: "FULL_SITE" | "CATEGORIES";
+    categoryUrls: Array<{ id: string; label: string; url: string }>;
+    scheduleMinutes: number;
+    enabled: boolean;
+    maxItemsPerScan: number;
+    lastRunAt?: string | null;
+    nextRunAt?: string | null;
+    lastStatus?: "IDLE" | "SUCCESS" | "PARTIAL" | "ERROR";
+    lastError?: string | null;
+    createdAt?: string;
+    updatedAt?: string;
+  }) {
+    const now = new Date().toISOString();
+    const existing = this.getWatchlistTarget(target.id);
+    const createdAt = existing?.createdAt || target.createdAt || now;
+    const scheduleMinutes = Math.max(5, Math.min(43200, Math.round(Number(target.scheduleMinutes || 360))));
+    const nextRunAt =
+      target.nextRunAt !== undefined
+        ? target.nextRunAt
+        : existing?.nextRunAt ||
+          (target.enabled ? new Date(Date.now() + scheduleMinutes * 60_000).toISOString() : null);
+
+    db.prepare(`
+      INSERT INTO watchlist_targets (
+        id, name, site_url, scope, category_urls_json, schedule_minutes,
+        enabled, max_items_per_scan, last_run_at, next_run_at, last_status, last_error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        site_url = excluded.site_url,
+        scope = excluded.scope,
+        category_urls_json = excluded.category_urls_json,
+        schedule_minutes = excluded.schedule_minutes,
+        enabled = excluded.enabled,
+        max_items_per_scan = excluded.max_items_per_scan,
+        last_run_at = excluded.last_run_at,
+        next_run_at = excluded.next_run_at,
+        last_status = excluded.last_status,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at
+    `).run(
+      target.id,
+      target.name,
+      target.siteUrl,
+      target.scope,
+      JSON.stringify(target.categoryUrls || []),
+      scheduleMinutes,
+      target.enabled ? 1 : 0,
+      Math.max(1, Math.min(40, Math.round(Number(target.maxItemsPerScan || 15)))),
+      target.lastRunAt ?? existing?.lastRunAt ?? null,
+      nextRunAt,
+      target.lastStatus ?? existing?.lastStatus ?? "IDLE",
+      target.lastError !== undefined ? target.lastError : existing?.lastError ?? null,
+      createdAt,
+      target.updatedAt || now
+    );
+    return this.getWatchlistTarget(target.id)!;
+  },
+
+  deleteWatchlistTarget(id: string) {
+    db.prepare(`DELETE FROM watchlist_findings WHERE target_id = ?`).run(id);
+    db.prepare(`DELETE FROM watchlist_runs WHERE target_id = ?`).run(id);
+    const info = db.prepare(`DELETE FROM watchlist_targets WHERE id = ?`).run(id);
+    return Number(info.changes || 0) > 0;
+  },
+
+  listWatchlistFindings(filters?: { targetId?: string; matchStatus?: string; importStatus?: string }) {
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (filters?.targetId) {
+      clauses.push("target_id = ?");
+      params.push(filters.targetId);
+    }
+    if (filters?.matchStatus && filters.matchStatus !== "ALL") {
+      clauses.push("match_status = ?");
+      params.push(filters.matchStatus);
+    }
+    if (filters?.importStatus && filters.importStatus !== "ALL") {
+      clauses.push("import_status = ?");
+      params.push(filters.importStatus);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = db
+      .prepare(`SELECT * FROM watchlist_findings ${whereSql} ORDER BY source_rank ASC, discovered_at DESC LIMIT 300`)
+      .all(...params) as any[];
+    return rows.map((r) => this._mapWatchlistFindingRow(r));
+  },
+
+  getWatchlistFinding(id: string) {
+    const row = db.prepare(`SELECT * FROM watchlist_findings WHERE id = ?`).get(id) as any;
+    return row ? this._mapWatchlistFindingRow(row) : null;
+  },
+
+  getWatchlistFindingBySourceUrl(targetId: string, sourceUrl: string) {
+    const row = db
+      .prepare(`SELECT * FROM watchlist_findings WHERE target_id = ? AND source_url = ? LIMIT 1`)
+      .get(targetId, sourceUrl) as any;
+    return row ? this._mapWatchlistFindingRow(row) : null;
+  },
+
+  _mapWatchlistFindingRow(r: any) {
+    return {
+      id: String(r.id),
+      targetId: String(r.target_id),
+      targetName: String(r.target_name),
+      sourceUrl: String(r.source_url),
+      sourceTitle: String(r.source_title),
+      sourceCategory: String(r.source_category || "عمومی"),
+      sourcePrice: Number(r.source_price || 0),
+      sourceImage: String(r.source_image || ""),
+      sourceRank: Number(r.source_rank || 1),
+      sourceSalesBadge: String(r.source_sales_badge || ""),
+      sourceSpecs: (() => {
+        try {
+          const p = JSON.parse(r.source_specs_json || "[]");
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      })(),
+      matchStatus: (r.match_status || "NO_SUPPLIER") as "EXACT_SUPPLIER" | "SIMILAR_SUPPLIER" | "NO_SUPPLIER",
+      matchedSuppliers: (() => {
+        try {
+          const p = JSON.parse(r.matched_suppliers_json || "[]");
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      })(),
+      supplierCount: Number(r.supplier_count || 0),
+      bestSupplierCost: Number(r.best_supplier_cost || 0),
+      totalSupplierStock: Number(r.total_supplier_stock || 0),
+      importStatus: (r.import_status || "PENDING") as
+        | "PENDING"
+        | "IMPORTED_IN_STOCK"
+        | "IMPORTED_COMING_SOON"
+        | "DISMISSED",
+      importedProductId: r.imported_product_id || null,
+      rewrittenDraft: (() => {
+        try {
+          return r.rewritten_draft_json ? JSON.parse(r.rewritten_draft_json) : null;
+        } catch {
+          return null;
+        }
+      })(),
+      discoveredAt: String(r.discovered_at),
+      updatedAt: String(r.updated_at),
+    };
+  },
+
+  upsertWatchlistFinding(finding: {
+    id: string;
+    targetId: string;
+    targetName: string;
+    sourceUrl: string;
+    sourceTitle: string;
+    sourceCategory: string;
+    sourcePrice: number;
+    sourceImage: string;
+    sourceRank: number;
+    sourceSalesBadge: string;
+    sourceSpecs: string[];
+    matchStatus: "EXACT_SUPPLIER" | "SIMILAR_SUPPLIER" | "NO_SUPPLIER";
+    matchedSuppliers: any[];
+    supplierCount: number;
+    bestSupplierCost: number;
+    totalSupplierStock: number;
+    importStatus?: "PENDING" | "IMPORTED_IN_STOCK" | "IMPORTED_COMING_SOON" | "DISMISSED";
+    importedProductId?: string | null;
+    rewrittenDraft?: any | null;
+  }) {
+    const now = new Date().toISOString();
+    const existing = this.getWatchlistFinding(finding.id) || this.getWatchlistFindingBySourceUrl(finding.targetId, finding.sourceUrl);
+    const id = existing?.id || finding.id;
+    const importStatus = finding.importStatus ?? existing?.importStatus ?? "PENDING";
+    const importedProductId = finding.importedProductId !== undefined ? finding.importedProductId : existing?.importedProductId ?? null;
+    const rewrittenDraft = finding.rewrittenDraft !== undefined ? finding.rewrittenDraft : existing?.rewrittenDraft ?? null;
+
+    db.prepare(`
+      INSERT INTO watchlist_findings (
+        id, target_id, target_name, source_url, source_title, source_category,
+        source_price, source_image, source_rank, source_sales_badge, source_specs_json,
+        match_status, matched_suppliers_json, supplier_count, best_supplier_cost, total_supplier_stock,
+        import_status, imported_product_id, rewritten_draft_json, discovered_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        target_name = excluded.target_name,
+        source_title = excluded.source_title,
+        source_category = excluded.source_category,
+        source_price = excluded.source_price,
+        source_image = excluded.source_image,
+        source_rank = excluded.source_rank,
+        source_sales_badge = excluded.source_sales_badge,
+        source_specs_json = excluded.source_specs_json,
+        match_status = excluded.match_status,
+        matched_suppliers_json = excluded.matched_suppliers_json,
+        supplier_count = excluded.supplier_count,
+        best_supplier_cost = excluded.best_supplier_cost,
+        total_supplier_stock = excluded.total_supplier_stock,
+        import_status = excluded.import_status,
+        imported_product_id = excluded.imported_product_id,
+        rewritten_draft_json = excluded.rewritten_draft_json,
+        updated_at = excluded.updated_at
+    `).run(
+      id,
+      finding.targetId,
+      finding.targetName,
+      finding.sourceUrl,
+      finding.sourceTitle,
+      finding.sourceCategory || "عمومی",
+      Math.max(0, Math.round(Number(finding.sourcePrice || 0))),
+      finding.sourceImage || "",
+      Math.max(1, Math.round(Number(finding.sourceRank || 1))),
+      finding.sourceSalesBadge || "",
+      JSON.stringify(finding.sourceSpecs || []),
+      finding.matchStatus,
+      JSON.stringify(finding.matchedSuppliers || []),
+      Math.max(0, Math.round(Number(finding.supplierCount || 0))),
+      Math.max(0, Math.round(Number(finding.bestSupplierCost || 0))),
+      Math.max(0, Math.round(Number(finding.totalSupplierStock || 0))),
+      importStatus,
+      importedProductId,
+      rewrittenDraft ? JSON.stringify(rewrittenDraft) : null,
+      existing?.discoveredAt || now,
+      now
+    );
+    return this.getWatchlistFinding(id)!;
+  },
+
+  recordWatchlistRun(run: {
+    id: string;
+    targetId: string;
+    targetName: string;
+    triggerType: "MANUAL" | "SCHEDULED" | "PASTE_IMPORT";
+    status: "SUCCESS" | "PARTIAL" | "ERROR";
+    scannedUrls: string[];
+    foundCount: number;
+    exactMatchCount: number;
+    similarMatchCount: number;
+    noSupplierCount: number;
+    errorMessage?: string | null;
+    startedAt: string;
+    finishedAt: string;
+  }) {
+    db.prepare(`
+      INSERT INTO watchlist_runs (
+        id, target_id, target_name, trigger_type, status, scanned_urls_json,
+        found_count, exact_match_count, similar_match_count, no_supplier_count,
+        error_message, started_at, finished_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      run.id,
+      run.targetId,
+      run.targetName,
+      run.triggerType,
+      run.status,
+      JSON.stringify(run.scannedUrls || []),
+      run.foundCount,
+      run.exactMatchCount,
+      run.similarMatchCount,
+      run.noSupplierCount,
+      run.errorMessage ?? null,
+      run.startedAt,
+      run.finishedAt
+    );
+  },
+
+  listWatchlistRuns(limit = 30) {
+    const rows = db
+      .prepare(`SELECT * FROM watchlist_runs ORDER BY started_at DESC LIMIT ?`)
+      .all(Math.max(1, Math.min(100, limit))) as any[];
+    return rows.map((r) => ({
+      id: String(r.id),
+      targetId: String(r.target_id),
+      targetName: String(r.target_name),
+      triggerType: (r.trigger_type || "MANUAL") as "MANUAL" | "SCHEDULED" | "PASTE_IMPORT",
+      status: (r.status || "SUCCESS") as "SUCCESS" | "PARTIAL" | "ERROR",
+      scannedUrls: (() => {
+        try {
+          const p = JSON.parse(r.scanned_urls_json || "[]");
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      })(),
+      foundCount: Number(r.found_count || 0),
+      exactMatchCount: Number(r.exact_match_count || 0),
+      similarMatchCount: Number(r.similar_match_count || 0),
+      noSupplierCount: Number(r.no_supplier_count || 0),
+      errorMessage: r.error_message || null,
+      startedAt: String(r.started_at),
+      finishedAt: String(r.finished_at),
+    }));
+  },
+
+  createProductStockAlert(input: { productId: string; productTitle: string; contact: string; note?: string }) {
+    const id = `psa_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO product_stock_alerts (id, product_id, product_title, contact, note, status, created_at)
+      VALUES (?, ?, ?, ?, ?, 'WAITING', ?)
+    `).run(id, input.productId, input.productTitle, input.contact, input.note || "", now);
+    return { id, productId: input.productId, productTitle: input.productTitle, contact: input.contact, createdAt: now };
+  },
+
+  listProductStockAlerts(productId?: string) {
+    const rows = productId
+      ? (db.prepare(`SELECT * FROM product_stock_alerts WHERE product_id = ? ORDER BY created_at DESC LIMIT 200`).all(productId) as any[])
+      : (db.prepare(`SELECT * FROM product_stock_alerts ORDER BY created_at DESC LIMIT 200`).all() as any[]);
+    return rows.map((r) => ({
+      id: String(r.id),
+      productId: String(r.product_id),
+      productTitle: String(r.product_title),
+      contact: String(r.contact),
+      note: String(r.note || ""),
+      status: String(r.status || "WAITING"),
+      createdAt: String(r.created_at),
+    }));
+  },
 };
 
 // Export durable background processors and services

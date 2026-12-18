@@ -41,6 +41,7 @@ import {
   Mic,
   Headphones,
   Type,
+  Radar,
 } from 'lucide-react';
 import {
   getInitialTheme,
@@ -254,6 +255,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       case 'approvals':
       case 'manual_tasks':
       case 'catalog':
+      case 'watchlist':
         return hasAny('catalog.manage');
       case 'suppliers':
         return hasAny('suppliers.manage');
@@ -470,6 +472,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       label: 'محصولات (ووکامرس)',
       icon: Layers,
       activeIds: ['catalog'],
+    },
+    {
+      id: 'watchlist',
+      label: 'دیده‌بان پرفروش‌ها',
+      icon: Radar,
+      activeIds: ['watchlist'],
     },
     {
       id: 'suppliers',

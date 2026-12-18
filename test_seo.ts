@@ -204,6 +204,41 @@ async function runSeoTests() {
       'Licenses page HTML has <meta name="robots" content="noindex, nofollow" />'
     );
 
+    // 12. llms.txt, llms-full.txt, blog/rss.xml, security.txt, and enriched JSON-LD schemas
+    console.log('\n12. Testing llms.txt, llms-full.txt, Blog RSS, security.txt, and Breadcrumb/Collection schemas');
+    const resLlms = await fetch(`${baseUrl}/llms.txt`);
+    const txtLlms = await resLlms.text();
+    assert(
+      resLlms.status === 200 &&
+        txtLlms.includes('/product/portable-smart-projector') &&
+        txtLlms.includes('/sitemap.xml') &&
+        !txtLlms.includes('/page/licenses'),
+      'llms.txt returns 200 with public product links and excludes noindex pages'
+    );
+
+    const resLlmsFull = await fetch(`${baseUrl}/llms-full.txt`);
+    const txtLlmsFull = await resLlmsFull.text();
+    assert(
+      resLlmsFull.status === 200 && txtLlmsFull.length > txtLlms.length,
+      'llms-full.txt returns expanded AI catalog guide'
+    );
+
+    const resRss = await fetch(`${baseUrl}/blog/rss.xml`);
+    const txtRss = await resRss.text();
+    assert(
+      resRss.status === 200 && txtRss.includes('<rss version="2.0"') && txtRss.includes('/blog/'),
+      'blog/rss.xml returns valid RSS 2.0 blog feed'
+    );
+
+    const resSecTxt = await fetch(`${baseUrl}/.well-known/security.txt`);
+    const txtSec = await resSecTxt.text();
+    assert(resSecTxt.status === 200 && txtSec.includes('Contact:'), 'security.txt returns RFC 9116 contact metadata');
+
+    assert(
+      htmlCat.includes('"@type":"CollectionPage"') && htmlCat.includes('"@type":"BreadcrumbList"'),
+      'Category HTML includes CollectionPage and BreadcrumbList JSON-LD schemas'
+    );
+
     console.log('\n----------------------------------------');
     if (allPassed) {
       console.log('ALL SEO & ARCHITECTURE VERIFICATION TESTS PASSED (100%)');

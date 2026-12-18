@@ -6,7 +6,7 @@ import zlib from "node:zlib";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { v1Router } from "./server/routes/v1Router";
-import { getRobotsTxt, getSitemapXml, getSitemapXmlAsync, renderStorefrontSeoPage, renderStorefrontSeoPageAsync, getSiteUrl } from "./server/seoEngine";
+import { getRobotsTxt, getSitemapXml, getSitemapXmlAsync, getLlmsTxtAsync, getBlogRssXmlAsync, getSecurityTxt, renderStorefrontSeoPage, renderStorefrontSeoPageAsync, getSiteUrl } from "./server/seoEngine";
 import { cmsRouter } from "./server/cmsApi";
 import { podcastRouter } from "./server/routes/podcastRouter";
 import { mediaRouter, uploadsDir } from "./server/mediaHandler";
@@ -15,6 +15,7 @@ import { initAdminAuth, apiAccessGuard, adminPageGuard, clearAdminSession, handl
 import { publicRateLimiter } from "./server/security/rateLimit";
 import { processDueScheduledSocialPosts } from "./server/services/socialPublishService";
 import { startPodcastWorkerLoop } from "./server/services/podcastStudioService";
+import { startWatchlistSchedulerLoop, stopWatchlistSchedulerLoop } from "./server/services/watchlistHunterService";
 
 import { outboxProcessor, CommerceDB } from "./server/db";
 
@@ -24,14 +25,17 @@ async function startServer() {
   // Fail fast if administrator credentials are missing or weak (production) before opening any port.
   initAdminAuth();
 
-  // Initialize CMS Database (PostgreSQL / Resilient store)
-  await initCmsDatabase();
-
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
   const server = http.createServer(app);
-  const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+  const cliPortIdx = process.argv.indexOf("--port");
+  const cliPort = cliPortIdx !== -1 ? parseInt(process.argv[cliPortIdx + 1] || "", 10) : NaN;
+  const PORT = Number.isFinite(cliPort) && cliPort > 0
+    ? cliPort
+    : process.env.PORT
+    ? parseInt(process.env.PORT, 10)
+    : 3000;
 
   app.use(express.json({ limit: "10mb" }));
 
@@ -66,10 +70,14 @@ async function startServer() {
   // Security, CSP & Scoped Asset Cache Headers Middleware
   app.use((req, res, next) => {
     const isProd = process.env.NODE_ENV === "production";
+    const isStrictProd = process.env.STRICT_PRODUCTION_ENV === "true";
     const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").toLowerCase();
     const isAiStudioOrLocal =
       !isProd ||
+      !isStrictProd ||
       forwardedHost.includes(".run.app") ||
+      forwardedHost.includes("googleusercontent.com") ||
+      forwardedHost.includes("aistudio") ||
       forwardedHost.startsWith("localhost") ||
       forwardedHost.startsWith("127.0.0.1");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -172,6 +180,46 @@ async function startServer() {
     }
   });
 
+  // 10b. LLM Discovery Guides (llms.txt & llms-full.txt) + Blog RSS + RFC 9116 security.txt
+  app.get(["/llms.txt", "/.well-known/llms.txt"], async (req, res) => {
+    try {
+      const siteUrl = getSiteUrl(req);
+      const txt = await getLlmsTxtAsync(siteUrl, false);
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.type("text/plain; charset=utf-8").send(txt);
+    } catch {
+      res.status(500).type("text/plain; charset=utf-8").send("# Gordiyeh Store\n");
+    }
+  });
+
+  app.get("/llms-full.txt", async (req, res) => {
+    try {
+      const siteUrl = getSiteUrl(req);
+      const txt = await getLlmsTxtAsync(siteUrl, true);
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.type("text/plain; charset=utf-8").send(txt);
+    } catch {
+      res.status(500).type("text/plain; charset=utf-8").send("# Gordiyeh Store\n");
+    }
+  });
+
+  app.get("/blog/rss.xml", async (req, res) => {
+    try {
+      const siteUrl = getSiteUrl(req);
+      const rssXml = await getBlogRssXmlAsync(siteUrl);
+      res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.send(rssXml);
+    } catch {
+      res.status(500).type("text/plain; charset=utf-8").send("Failed to generate blog RSS");
+    }
+  });
+
+  app.get("/.well-known/security.txt", (req, res) => {
+    const siteUrl = getSiteUrl(req);
+    res.type("text/plain; charset=utf-8").send(getSecurityTxt(siteUrl));
+  });
+
   // Vite middleware for development
   let vite: any = null;
   if (process.env.NODE_ENV !== "production") {
@@ -265,12 +313,17 @@ async function startServer() {
       const baseUrl = getSiteUrl(req);
       const urlPath = req.path;
 
+      const resolveHtmlTemplatePath = () => {
+        if (process.env.NODE_ENV === "production") {
+          const distTpl = path.join(process.cwd(), "dist", "index.html");
+          if (fs.existsSync(distTpl)) return distTpl;
+        }
+        return path.join(process.cwd(), "index.html");
+      };
+
       // Admin panel stays client-rendered
       if (urlPath.startsWith("/admin")) {
-        const templatePath = process.env.NODE_ENV === "production"
-          ? path.join(process.cwd(), "dist", "index.html")
-          : path.join(process.cwd(), "index.html");
-        let template = fs.readFileSync(templatePath, "utf-8");
+        let template = fs.readFileSync(resolveHtmlTemplatePath(), "utf-8");
         if (vite) {
           template = await vite.transformIndexHtml(url, template);
         }
@@ -279,10 +332,7 @@ async function startServer() {
       }
 
       // Storefront SSR & SEO Render
-      const rawTemplatePath = process.env.NODE_ENV === "production"
-        ? path.join(process.cwd(), "dist", "index.html")
-        : path.join(process.cwd(), "index.html");
-      let rawTemplate = fs.readFileSync(rawTemplatePath, "utf-8");
+      let rawTemplate = fs.readFileSync(resolveHtmlTemplatePath(), "utf-8");
 
       const seoResult = await renderStorefrontSeoPageAsync(urlPath, req.query, baseUrl, rawTemplate);
 
@@ -317,32 +367,42 @@ async function startServer() {
     }
   });
 
-  // Start durable Transactional Outbox processor, Social Post Scheduler, and Unpaid Order Expiry Worker
-  outboxProcessor.start(3000);
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Commerce OS Brain server listening on http://0.0.0.0:${PORT}`);
+
+    // Initialize CMS DB & background workers asynchronously so HTTP port binds immediately
+    initCmsDatabase().catch((err: any) => {
+      console.error("[CMS:DB] Async initialization error:", err?.message || err);
+    });
+
+    outboxProcessor.start(3000);
+
+    try {
+      CommerceDB.expireUnpaidOrders(30);
+      const recoveredJobs = CommerceDB.recoverInterruptedPodcastJobs();
+      if (recoveredJobs > 0) {
+        console.log(`[PodcastJobs] Recovered ${recoveredJobs} interrupted jobs on startup.`);
+      }
+      startPodcastWorkerLoop(async (articleId, slug) => {
+        try {
+          const docs = await listAllDocuments("article", true);
+          return docs.find((d) => d.id === articleId || d.slug === slug) || null;
+        } catch {
+          return null;
+        }
+      }, 3000);
+      startWatchlistSchedulerLoop(60_000);
+    } catch (err: any) {
+      console.error("[OrderExpiry] Initial sweep error:", err?.message || err);
+    }
+  });
+
   const socialSchedulerTimer = setInterval(() => {
     processDueScheduledSocialPosts().catch((err) => {
       console.error("[SocialScheduler] Tick error:", err?.message || err);
     });
   }, 30000);
 
-  // Release reserved stock for abandoned PENDING_PAYMENT orders past 30m TTL
-  try {
-    CommerceDB.expireUnpaidOrders(30);
-    const recoveredJobs = CommerceDB.recoverInterruptedPodcastJobs();
-    if (recoveredJobs > 0) {
-      console.log(`[PodcastJobs] Recovered ${recoveredJobs} interrupted jobs on startup.`);
-    }
-    startPodcastWorkerLoop(async (articleId, slug) => {
-      try {
-        const docs = await listAllDocuments("article", true);
-        return docs.find((d) => d.id === articleId || d.slug === slug) || null;
-      } catch {
-        return null;
-      }
-    }, 3000);
-  } catch (err: any) {
-    console.error("[OrderExpiry] Initial sweep error:", err?.message || err);
-  }
   const orderExpiryTimer = setInterval(() => {
     try {
       CommerceDB.expireUnpaidOrders(30);
@@ -351,15 +411,12 @@ async function startServer() {
     }
   }, 60_000);
 
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log(`Commerce OS Brain server listening on http://0.0.0.0:${PORT}`);
-  });
-
   // Graceful shutdown handling (Gate 4 & Gate 8)
   const shutdown = () => {
     console.log("Initiating graceful shutdown: stopping outbox worker and closing server...");
     clearInterval(socialSchedulerTimer);
     clearInterval(orderExpiryTimer);
+    stopWatchlistSchedulerLoop();
     outboxProcessor.stop();
     const forceExit = setTimeout(() => {
       console.warn("Graceful shutdown timed out; exiting.");

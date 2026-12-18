@@ -39,6 +39,7 @@ const ManualTasksView = React.lazy(() => import('./components/ManualTasksView').
 const ApprovalQueueView = React.lazy(() => import('./components/ApprovalQueueView').then(m => ({ default: m.ApprovalQueueView })));
 const RuleEngineView = React.lazy(() => import('./components/RuleEngineView').then(m => ({ default: m.RuleEngineView })));
 const CatalogBrainView = React.lazy(() => import('./components/CatalogBrainView').then(m => ({ default: m.CatalogBrainView })));
+const WatchlistHunterView = React.lazy(() => import('./components/admin/WatchlistHunterView').then(m => ({ default: m.WatchlistHunterView })));
 const VisualCmsStudio = React.lazy(() => import('./components/admin/VisualCmsStudio').then(m => ({ default: m.VisualCmsStudio })));
 const WpThemesPanel = React.lazy(() => import('./components/admin/WpThemesPanel').then(m => ({ default: m.WpThemesPanel })));
 const WpElementorStudio = React.lazy(() => import('./components/admin/WpElementorStudio').then(m => ({ default: m.WpElementorStudio })));
@@ -150,6 +151,7 @@ export default function App() {
         case 'approvals':
         case 'manual_tasks':
         case 'catalog':
+        case 'watchlist':
           return hasAny('catalog.manage');
         case 'suppliers':
           return hasAny('suppliers.manage');
@@ -198,6 +200,7 @@ export default function App() {
         'cms_pages',
         'podcast_hub',
         'catalog',
+        'watchlist',
         'suppliers',
         'rules',
         'finances',
@@ -618,9 +621,20 @@ export default function App() {
     setApprovals(prev => prev.filter(a => a.id !== id));
     fetch(`/api/approvals/${id}`, {
       method: 'PUT',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'APPROVED', reason: item.reason })
-    }).catch(() => {});
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res?.updatedProduct) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
+          );
+        }
+        refreshBootstrapData();
+      })
+      .catch(() => {});
 
     const newLog: DecisionLog = {
       id: `log_${Date.now()}`,
@@ -672,9 +686,20 @@ export default function App() {
     setApprovals(prev => prev.filter(a => a.id !== id));
     fetch(`/api/approvals/${id}`, {
       method: 'PUT',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'APPROVED', reason: `تعدیل شد به: ${newProposedValue}` })
-    }).catch(() => {});
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res?.updatedProduct) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
+          );
+        }
+        refreshBootstrapData();
+      })
+      .catch(() => {});
 
     const newLog: DecisionLog = {
       id: `log_${Date.now()}`,
@@ -1140,6 +1165,14 @@ export default function App() {
                   onAddProduct={handleAddProduct}
                   onUpdateProduct={handleUpdateProduct}
                   onBulkImportProducts={handleBulkImportProducts}
+                  onRefreshState={refreshBootstrapData}
+                />
+              )}
+
+              {activeTab === 'watchlist' && (
+                <WatchlistHunterView
+                  onCatalogUpdated={refreshBootstrapData}
+                  onNavigateTab={handleSupervisorTabChange}
                 />
               )}
 

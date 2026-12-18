@@ -5,6 +5,7 @@ import {
   AlertCircle,
   Eye,
   Scale,
+  Clock,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
@@ -46,9 +47,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const handleSelect = onSelectProduct || onSelect || (() => {});
   const activeOffer = product.supplierOffers?.find(o => o.id === product.selectedOfferId) || product.supplierOffers?.[0];
-  const isOutOfStock = !activeOffer || activeOffer.stock <= 0;
-  const isLowStock = activeOffer && activeOffer.stock > 0 && activeOffer.stock <= 5;
-  const isExpress = (activeOffer?.dispatchTimeHours || 24) <= 6;
+  const isComingSoon = product.availabilityStatus === 'COMING_SOON';
+  const isOutOfStock = isComingSoon || !activeOffer || activeOffer.stock <= 0;
+  const isLowStock = !isComingSoon && activeOffer && activeOffer.stock > 0 && activeOffer.stock <= 5;
+  const isExpress = !isComingSoon && (activeOffer?.dispatchTimeHours || 24) <= 6;
   const discountPercent = product.discountPercent || (product.originalPrice && product.originalPrice > product.retailPrice
     ? Math.round(((product.originalPrice - product.retailPrice) / product.originalPrice) * 100)
     : 0);
@@ -135,16 +137,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <div className="flex items-center gap-2 w-full">
             <button
               type="button"
-              onClick={() => onAddToCart(product)}
-              disabled={isOutOfStock}
+              onClick={() => (isComingSoon ? handleSelect(product) : onAddToCart(product))}
+              disabled={!isComingSoon && isOutOfStock}
               className={`flex-1 py-2 px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 min-h-[40px] ${
-                isOutOfStock
+                isComingSoon
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 cursor-pointer'
+                  : isOutOfStock
                   ? 'bg-[var(--bg-card)] text-[var(--text-muted)] cursor-not-allowed border border-[var(--border-color)]'
                   : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] shadow-sm'
               }`}
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              <span>{isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
+              {isComingSoon ? <Clock className="w-3.5 h-3.5" /> : <ShoppingBag className="w-3.5 h-3.5" />}
+              <span>{isComingSoon ? 'به‌زودی · خبرم کن' : isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
             </button>
             {onToggleCompare && (
               <button
@@ -200,7 +204,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             />
           </a>
 
-          {discountPercent > 0 ? (
+          {isComingSoon ? (
+            <span className="absolute bottom-4 right-4 z-20 px-2.5 py-0.5 rounded-full bg-amber-600 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-sm pointer-events-none">
+              <Clock className="w-3 h-3" aria-hidden="true" />
+              <span>به‌زودی</span>
+            </span>
+          ) : discountPercent > 0 ? (
             <span className="absolute bottom-4 right-4 z-20 px-2.5 py-0.5 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-bold tabular-nums shadow-sm pointer-events-none">
               {discountPercent}٪ تخفیف
             </span>
@@ -322,21 +331,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         <button
           type="button"
-          onClick={() => onAddToCart(product)}
-          disabled={isOutOfStock}
+          onClick={() => (isComingSoon ? handleSelect(product) : onAddToCart(product))}
+          disabled={!isComingSoon && isOutOfStock}
           aria-label={
-            isOutOfStock
+            isComingSoon
+              ? `${product.title} به‌زودی موجود می‌شود؛ برای ثبت خبرم کن کلیک کنید`
+              : isOutOfStock
               ? `${product.title} در حال حاضر ناموجود است`
               : `افزودن ${product.title} به سبد خرید با قیمت ${formatCurrency(product.retailPrice, currency)}`
           }
           className={`w-full min-h-[40px] py-2 px-3 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-            isOutOfStock
+            isComingSoon
+              ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40'
+              : isOutOfStock
               ? 'bg-[var(--bg-card)] text-[var(--text-muted)] cursor-not-allowed border border-[var(--border-color)]'
               : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-white shadow-sm'
           }`}
         >
-          <ShoppingBag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
+          {isComingSoon ? (
+            <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <ShoppingBag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{isComingSoon ? 'به‌زودی · خبرم کن' : isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
         </button>
       </div>
     </div>

@@ -46,6 +46,7 @@ interface CatalogBrainViewProps {
   onAddProduct?: (product: CanonicalProduct) => void;
   onUpdateProduct?: (product: CanonicalProduct) => void;
   onBulkImportProducts?: (imported: CanonicalProduct[]) => void;
+  onRefreshState?: () => void;
 }
 
 const STORAGE_KEY = 'commerce_os_catalog_filters';
@@ -114,6 +115,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   onAddProduct,
   onUpdateProduct,
   onBulkImportProducts,
+  onRefreshState,
 }) => {
   const initial = useMemo(() => getInitialFilters(), []);
   const [searchTerm, setSearchTerm] = useState(initial.searchTerm);
@@ -156,6 +158,12 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [manualVideoInput, setManualVideoInput] = useState('');
+  const [adBudgetDraft, setAdBudgetDraft] = useState<number>(500000);
+  const [maxPriceCapDraft, setMaxPriceCapDraft] = useState<number>(15);
+  const [maxAdCapDraft, setMaxAdCapDraft] = useState<number>(35);
+  const [surgeSavingId, setSurgeSavingId] = useState<string | null>(null);
+  const [surgeProposalLoadingId, setSurgeProposalLoadingId] = useState<string | null>(null);
+  const [surgeFeedback, setSurgeFeedback] = useState<{ kind: 'success' | 'info' | 'error'; text: string } | null>(null);
 
   // WordPress Media Picker Modal State
   const [mediaPickerState, setMediaPickerState] = useState<{
@@ -287,6 +295,10 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       return;
     }
     setIsEditingPrice(false);
+    setSurgeFeedback(null);
+    setAdBudgetDraft(selectedProduct.adBudgetDaily ?? 500000);
+    setMaxPriceCapDraft(selectedProduct.autoSurgeMaxPricePercent ?? 15);
+    setMaxAdCapDraft(selectedProduct.autoSurgeMaxAdPercent ?? 35);
     setEditDraft({
       title: selectedProduct.title || '',
       category: selectedProduct.category || '',
@@ -337,6 +349,91 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       setIsEditingPrice(false);
       setSaveNotice('قیمت کالا بروزرسانی و ذخیره شد.');
       setTimeout(() => setSaveNotice(null), 2500);
+    }
+  };
+
+  const handleSaveAutoSurgePolicy = async (
+    product: CanonicalProduct,
+    nextMode: 'REQUIRE_APPROVAL' | 'AUTO_APPLY',
+    withPolicyInputs = false
+  ) => {
+    if (surgeSavingId) return;
+    setSurgeSavingId(product.id);
+    setSurgeFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/admin/products/${encodeURIComponent(product.id)}/auto-surge-policy`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          autoSurgeMode: nextMode,
+          ...(withPolicyInputs
+            ? {
+                adBudgetDaily: adBudgetDraft,
+                autoSurgeMaxPricePercent: maxPriceCapDraft,
+                autoSurgeMaxAdPercent: maxAdCapDraft,
+              }
+            : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSurgeFeedback({ kind: 'error', text: data?.error || 'ذخیره سیاست محصول ناموفق بود.' });
+        return;
+      }
+      if (data.product) onUpdateProduct?.(data.product);
+      onRefreshState?.();
+      setSurgeFeedback({
+        kind: 'success',
+        text:
+          nextMode === 'AUTO_APPLY'
+            ? `کالا روی «افزایش خودکار بدون نیاز به تأیید» قرار گرفت.`
+            : `کالا روی «نیازمند تأیید ناظر انسانی» قرار گرفت.`,
+      });
+    } catch {
+      setSurgeFeedback({ kind: 'error', text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setSurgeSavingId(null);
+    }
+  };
+
+  const handleTriggerSurgeProposal = async (
+    product: CanonicalProduct,
+    signalType: 'COMPETITOR_OUT_OF_STOCK' | 'DEMAND_SPIKE'
+  ) => {
+    if (surgeProposalLoadingId) return;
+    setSurgeProposalLoadingId(product.id);
+    setSurgeFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/admin/products/${encodeURIComponent(product.id)}/surge-proposal`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signalType }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSurgeFeedback({ kind: 'error', text: data?.error || 'اجرای پیشنهاد افزایش قیمت و تبلیغ ناموفق بود.' });
+        return;
+      }
+      if (data.executionMode === 'AUTO_APPLIED' && data.product) {
+        onUpdateProduct?.(data.product);
+        setAdBudgetDraft(data.product.adBudgetDaily ?? adBudgetDraft);
+        setSurgeFeedback({
+          kind: 'success',
+          text: `افزایش خودکار (+${data.priceIncreasePercent}٪ قیمت، +${data.adIncreasePercent}٪ تبلیغ) بدون نیاز به تأیید اعمال شد.`,
+        });
+      } else {
+        setSurgeFeedback({
+          kind: 'info',
+          text: `پیشنهاد افزایش (+${data.priceIncreasePercent}٪ قیمت و +${data.adIncreasePercent}٪ بودجه تبلیغ) به «صف تأیید ناظر» ارسال شد تا با نظر مدیر تایید یا ویرایش شود.`,
+        });
+      }
+      onRefreshState?.();
+    } catch {
+      setSurgeFeedback({ kind: 'error', text: 'خطا در ارتباط با سرور هنگام ارزیابی افزایش.' });
+    } finally {
+      setSurgeProposalLoadingId(null);
     }
   };
 
@@ -917,6 +1014,24 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                                 >
                                   {isKill ? 'بازگردانی به ویترین' : 'توقف فروش'}
                                 </button>
+                                <span className="text-[var(--border-color)]">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSaveAutoSurgePolicy(
+                                      p,
+                                      p.autoSurgeMode === 'AUTO_APPLY' ? 'REQUIRE_APPROVAL' : 'AUTO_APPLY'
+                                    )
+                                  }
+                                  className={`font-bold hover:underline cursor-pointer ${
+                                    p.autoSurgeMode === 'AUTO_APPLY'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-amber-600 dark:text-amber-400'
+                                  }`}
+                                  title="کلیک برای جابه‌جایی بین افزایش خودکار و نیاز به تأیید ناظر"
+                                >
+                                  {p.autoSurgeMode === 'AUTO_APPLY' ? 'رشد: خودکار' : 'رشد: تایید ناظر'}
+                                </button>
                               </div>
                             </td>
                             <td className="py-2.5 px-3 align-top whitespace-nowrap">
@@ -1196,6 +1311,135 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                         />
                         <span>نمایش در جایگاه کالاهای ویژه صفحه اول</span>
                       </label>
+
+                      {/* Per-Product Price & Ad Budget Auto-Surge Policy Box */}
+                      <div className="mt-3 p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-xs text-[var(--text-main)] flex items-center gap-1.5">
+                            <TrendingUp className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                            <span>کنترل افزایش خودکار قیمت و بودجه تبلیغ</span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              selectedProduct.autoSurgeMode === 'AUTO_APPLY'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {selectedProduct.autoSurgeMode === 'AUTO_APPLY'
+                              ? 'حالت فعلی: خودکار بدون تأیید'
+                              : 'حالت فعلی: نیازمند تأیید ناظر'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={surgeSavingId === selectedProduct.id}
+                            onClick={() => void handleSaveAutoSurgePolicy(selectedProduct, 'REQUIRE_APPROVAL', true)}
+                            className={`py-2 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                              (selectedProduct.autoSurgeMode || 'REQUIRE_APPROVAL') === 'REQUIRE_APPROVAL'
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'
+                            }`}
+                          >
+                            نیازمند تأیید کاربر انسانی
+                          </button>
+                          <button
+                            type="button"
+                            disabled={surgeSavingId === selectedProduct.id}
+                            onClick={() => void handleSaveAutoSurgePolicy(selectedProduct, 'AUTO_APPLY', true)}
+                            className={`py-2 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                              selectedProduct.autoSurgeMode === 'AUTO_APPLY'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-color)]'
+                            }`}
+                          >
+                            افزایش خودکار بدون نیاز به تأیید
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 tabular-nums">
+                          <div>
+                            <label className="block text-[10px] text-[var(--text-muted)] mb-1">بودجه تبلیغ روزانه (تومان)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={50000}
+                              value={adBudgetDraft}
+                              onChange={(e) => setAdBudgetDraft(Number(e.target.value || 0))}
+                              className="w-full px-2 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[var(--text-muted)] mb-1">سقف رشد قیمت (٪)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={50}
+                              value={maxPriceCapDraft}
+                              onChange={(e) => setMaxPriceCapDraft(Number(e.target.value || 15))}
+                              className="w-full px-2 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[var(--text-muted)] mb-1">سقف رشد تبلیغ (٪)</label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={100}
+                              value={maxAdCapDraft}
+                              onChange={(e) => setMaxAdCapDraft(Number(e.target.value || 35))}
+                              className="w-full px-2 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={surgeSavingId === selectedProduct.id}
+                            onClick={() =>
+                              void handleSaveAutoSurgePolicy(
+                                selectedProduct,
+                                selectedProduct.autoSurgeMode || 'REQUIRE_APPROVAL',
+                                true
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] text-[11px] font-bold cursor-pointer"
+                          >
+                            ذخیره بودجه و سقف‌ها
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={surgeProposalLoadingId === selectedProduct.id}
+                            onClick={() => void handleTriggerSurgeProposal(selectedProduct, 'COMPETITOR_OUT_OF_STOCK')}
+                            className="px-3 py-1.5 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            <Zap className="w-3 h-3" />
+                            <span>
+                              {surgeProposalLoadingId === selectedProduct.id
+                                ? 'در حال محاسبه...'
+                                : 'اعمال/پیشنهاد افزایش (اتمام موجودی رقیب)'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {surgeFeedback && (
+                          <div
+                            className={`p-2 rounded-lg text-[11px] font-medium ${
+                              surgeFeedback.kind === 'error'
+                                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                                : surgeFeedback.kind === 'success'
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {surgeFeedback.text}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}

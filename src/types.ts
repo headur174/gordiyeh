@@ -165,6 +165,13 @@ export interface CanonicalProduct {
   targetMargin: number; // %
   minMargin: number; // %
   status: 'PUBLISHED' | 'UNPUBLISHED' | 'OUT_OF_STOCK' | 'KILL_LIST';
+  availabilityStatus?: 'IN_STOCK' | 'COMING_SOON' | 'OUT_OF_STOCK';
+  comingSoonNote?: string;
+  sourceWatchlistId?: string;
+  adBudgetDaily?: number;
+  autoSurgeMode?: 'REQUIRE_APPROVAL' | 'AUTO_APPLY';
+  autoSurgeMaxPricePercent?: number;
+  autoSurgeMaxAdPercent?: number;
   winnerScore: number; // 0 - 100
   confidenceScore: number; // 0 - 100
   rating?: number;
@@ -199,6 +206,109 @@ export interface CanonicalProduct {
   isFeatured: boolean;
   totalSold30d: number;
   marketMedianPrice: number;
+}
+
+export interface WatchlistCategoryTarget {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface WatchlistTarget {
+  id: string;
+  name: string;
+  siteUrl: string;
+  scope: 'FULL_SITE' | 'CATEGORIES';
+  categoryUrls: WatchlistCategoryTarget[];
+  scheduleMinutes: number;
+  enabled: boolean;
+  maxItemsPerScan: number;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
+  lastStatus: 'IDLE' | 'SUCCESS' | 'PARTIAL' | 'ERROR';
+  lastError?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WatchlistSupplierMatch {
+  supplierId: string;
+  supplierName: string;
+  productName: string;
+  productId?: string;
+  matchType: 'EXACT' | 'SIMILAR';
+  similarityScore: number;
+  matchedTerms: string[];
+  purchasePrice: number;
+  estimatedStock: number;
+  leadTimeHours: number;
+  phone?: string;
+  website?: string;
+  source: 'SUPPLIER_DB' | 'SOURCED_LIST' | 'CATALOG_OFFER';
+}
+
+export interface WatchlistRewrittenContent {
+  title: string;
+  titleEn: string;
+  slug: string;
+  category: string;
+  description: string;
+  keyFeatures: string[];
+  notSuitableFor: string;
+  seoTitle: string;
+  seoDescription: string;
+  suggestedRetailPrice: number;
+  generatedBy: 'GEMINI' | 'MANUAL';
+  updatedAt: string;
+}
+
+export interface SimilarStrategyAdvice {
+  strategyCode: 'BETTER_MARGIN_ALT' | 'BUNDLE_UPGRADE' | 'TARGETED_RFQ';
+  headlineFa: string;
+  explanationFa: string;
+  suggestedActionFa: string;
+  marginDeltaPercent?: number;
+}
+
+export interface WatchlistFinding {
+  id: string;
+  targetId: string;
+  targetName: string;
+  sourceUrl: string;
+  sourceTitle: string;
+  sourceCategory: string;
+  sourcePrice: number;
+  sourceImage: string;
+  sourceRank: number;
+  sourceSalesBadge: string;
+  sourceSpecs: string[];
+  matchStatus: 'EXACT_SUPPLIER' | 'SIMILAR_SUPPLIER' | 'NO_SUPPLIER';
+  matchedSuppliers: WatchlistSupplierMatch[];
+  supplierCount: number;
+  bestSupplierCost: number;
+  totalSupplierStock: number;
+  importStatus: 'PENDING' | 'IMPORTED_IN_STOCK' | 'IMPORTED_COMING_SOON' | 'DISMISSED';
+  importedProductId?: string | null;
+  rewrittenDraft?: WatchlistRewrittenContent | null;
+  similarStrategyAdvice?: SimilarStrategyAdvice[];
+  discoveredAt: string;
+  updatedAt: string;
+}
+
+export interface WatchlistRunRecord {
+  id: string;
+  targetId: string;
+  targetName: string;
+  triggerType: 'MANUAL' | 'SCHEDULED' | 'PASTE_IMPORT';
+  status: 'SUCCESS' | 'PARTIAL' | 'ERROR';
+  scannedUrls: string[];
+  foundCount: number;
+  exactMatchCount: number;
+  similarMatchCount: number;
+  noSupplierCount: number;
+  errorMessage?: string | null;
+  startedAt: string;
+  finishedAt: string;
 }
 
 export interface BusinessRule {
@@ -240,6 +350,16 @@ export interface ApprovalItem {
   createdAt: string;
   ruleRefId?: string;
   category: 'PRICING' | 'INVENTORY' | 'SUPPLIER' | 'ORDERS' | 'RISK' | 'CAMPAIGN' | 'AI_STRATEGY';
+  payload?: {
+    kind: 'PRICE_AND_AD_SURGE';
+    productId: string;
+    previousRetailPrice: number;
+    proposedRetailPrice: number;
+    previousAdBudgetDaily: number;
+    proposedAdBudgetDaily: number;
+    competitorSignal?: string;
+    watchlistFindingId?: string;
+  };
 }
 
 export interface DecisionLog {

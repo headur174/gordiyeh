@@ -111,6 +111,7 @@ export function getSiteUrl(req?: any): string {
  */
 export function getRobotsTxt(siteUrl: string): string {
   return `User-agent: *
+Disallow: /api
 Disallow: /cart
 Disallow: /checkout
 Disallow: /receipt
@@ -126,6 +127,7 @@ Disallow: /compare
 Allow: /
 
 Sitemap: ${siteUrl}/sitemap.xml
+# LLMs Guide: ${siteUrl}/llms.txt
 `;
 }
 
@@ -405,6 +407,24 @@ export async function renderStorefrontSeoPageAsync(
         resolveWithLiveCatalog(p, liveMap)
       );
 
+      jsonLdList.push({
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": category.h1,
+        "description": category.description,
+        "url": canonicalUrl,
+        "mainEntity": {
+          "@type": "ItemList",
+          "numberOfItems": catProducts.length,
+          "itemListElement": catProducts.map((p, idx) => ({
+            "@type": "ListItem",
+            "position": idx + 1,
+            "url": `${cleanBase}/product/${p.slug}`,
+            "name": p.title,
+          })),
+        },
+      });
+
       bodyContent = `
         <div class="ssr-category-page">
           <nav aria-label="Breadcrumb">
@@ -650,6 +670,39 @@ export async function renderStorefrontSeoPageAsync(
         });
       }
 
+      if (!isBlog && document.slug === "faq") {
+        jsonLdList.push({
+          "@context": "https://schema.org",
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "مهلت تست فنی و بازگشت کالا در گُردیه چقدر است؟",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "همه کالاهای گُردیه با ۷ روز مهلت تست فنی واقعی عرضه می‌شوند تا مطمئن شوید محصول دقیقاً همان کاری را که انتظار دارید انجام می‌دهد.",
+              },
+            },
+            {
+              "@type": "Question",
+              "name": "زمان ارسال و تحویل سفارش‌ها چطور است؟",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "سفارش‌های ثبت‌شده پس از تایید موجودی تأمین‌کننده با بسته‌بندی ایمن و کد رهگیری معتبر پستی یا پیک ارسال می‌شوند.",
+              },
+            },
+            {
+              "@type": "Question",
+              "name": "چرا در صفحه هر محصول بخش «به چه کسی توصیه نمی‌شود» وجود دارد؟",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "سیاست گُردیه صداقت پیش از خرید است؛ برای هر کالا علاوه بر کاربردها، محدودیت‌های فنی آن نیز شفاف نوشته می‌شود تا خرید اشتباهی نداشته باشید.",
+              },
+            },
+          ],
+        });
+      }
+
       // Pre-fetch product_card items for SSR & Hydration (live SQLite price + fallback to seed)
       const productIds = document.blocks
         .filter((b) => b.type === "product_card")
@@ -688,6 +741,26 @@ export async function renderStorefrontSeoPageAsync(
     title = "آرشیو و فهرست کامل محصولات | گُردیه";
     description = "مشاهده و فیلتر همه گجت‌های کاربردی فروشگاه گُردیه با مشخصات واقعی و شرایط تست و تعویض.";
     h1Text = "همه‌ی محصول‌های گُردیه";
+    breadcrumbItems.push({ name: "کاتالوگ محصولات", url: canonicalUrl });
+    const liveMap = getLiveProductMap();
+    const catList = SEO_PRODUCTS.map((p) => resolveWithLiveCatalog(p, liveMap));
+    jsonLdList.push({
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      "name": h1Text,
+      "description": description,
+      "url": canonicalUrl,
+      "mainEntity": {
+        "@type": "ItemList",
+        "numberOfItems": catList.length,
+        "itemListElement": catList.map((p, idx) => ({
+          "@type": "ListItem",
+          "position": idx + 1,
+          "url": `${cleanBase}/product/${p.slug}`,
+          "name": p.title,
+        })),
+      },
+    });
     bodyContent = `<h1>${h1Text}</h1><p>${description}</p>`;
   } else if (
     cleanPath === "/help" ||
@@ -697,6 +770,29 @@ export async function renderStorefrontSeoPageAsync(
     title = "راهنما و پشتیبانی مشتریان | گُردیه";
     description = "پاسخ سوالات متداول، پیگیری سفارش و راهنمای شرایط تست و تعویض کالا در گُردیه.";
     h1Text = "مرکز راهنما و پشتیبانی گُردیه";
+    breadcrumbItems.push({ name: "راهنما و سوالات متداول", url: canonicalUrl });
+    jsonLdList.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "مهلت تست فنی و بازگشت کالا در گُردیه چقدر است؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "همه کالاهای گُردیه با ۷ روز مهلت تست فنی واقعی عرضه می‌شوند.",
+          },
+        },
+        {
+          "@type": "Question",
+          "name": "چطور سفارشم را پیگیری یا درخواست پشتیبانی ثبت کنم؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "از صفحه پیگیری سفارش یا مرکز راهنما می‌توانید با شماره سفارش و موبایل، وضعیت مرسوله و تیکت پشتیبانی را بررسی کنید.",
+          },
+        },
+      ],
+    });
     bodyContent = `<h1>${h1Text}</h1><p>${description}</p>`;
   } else if (
     cleanPath === "/cart" ||
@@ -728,6 +824,20 @@ export async function renderStorefrontSeoPageAsync(
     description = "این صفحه توی فروشگاه گُردیه پیدا نشد.";
     h1Text = "صفحه پیدا نشد - خطای ۴۰۴";
     bodyContent = `<h1>${h1Text}</h1><p>${description}</p>`;
+  }
+
+  // Attach BreadcrumbList JSON-LD on public indexable pages with breadcrumb trail
+  if (!isNoindex && statusCode === 200 && breadcrumbItems.length > 1) {
+    jsonLdList.push({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      "itemListElement": breadcrumbItems.map((item, idx) => ({
+        "@type": "ListItem",
+        "position": idx + 1,
+        "name": item.name,
+        "item": item.url,
+      })),
+    });
   }
 
   // Construct meta injection tags
@@ -796,4 +906,200 @@ export function renderStorefrontSeoPage(
     isNoindex: false,
     html: rawHtmlTemplate,
   };
+}
+
+/**
+ * Dynamic llms.txt & llms-full.txt (https://llmstxt.org specification)
+ * Helps AI assistants and shopping agents understand Gordiyeh's verified catalog, limits, and guides.
+ */
+export async function getLlmsTxtAsync(siteUrl: string, full = false): Promise<string> {
+  const cleanBase = siteUrl.replace(/\/+$/, "");
+  const liveMap = getLiveProductMap();
+  let publishedDocs: any[] = [];
+  try {
+    publishedDocs = await listAllDocuments("all", false);
+  } catch {
+    publishedDocs = [];
+  }
+
+  let siteBrandName = "گُردیه (GORDIYEH)";
+  try {
+    const cfg = CommerceDB.getSiteConfig();
+    if (cfg?.header?.brandTitle) {
+      siteBrandName = `${cfg.header.brandTitle} (GORDIYEH)`;
+    }
+  } catch {
+    // ignore
+  }
+
+  const lines: string[] = [
+    `# ${siteBrandName}`,
+    "",
+    "> فروشگاه تخصصی گجت‌های کاربردی خانه، سفر، زیبایی و ابزار روزمره در ایران. فلسفه گُردیه شفافیت پیش از خرید است: برای هر محصول دقیقاً بیان می‌شود چه مشکلی را حل می‌کند، برای چه کارهایی مناسب نیست و با ۷ روز مهلت تست فنی واقعی عرضه می‌شود.",
+    "",
+    "## Store Policies & Trust Guarantees",
+    "- **Language / Currency**: Persian (fa-IR), Iranian Toman (UI) / IRR (Schema.org)",
+    "- **Return Policy**: 7-day transparent technical test guarantee (`7-day technical test`)",
+    "- **Honest Limitations**: Each product explicitly lists what it cannot do (`به چه کسی توصیه نمی‌شود`) alongside real specifications.",
+    "- **Zero Customer Tracking**: No behavioral telemetry or third-party ad tracking cookies.",
+    "",
+    "## Categories",
+    ...SEO_CATEGORIES.map((c) => `- [${c.h1}](${cleanBase}/category/${c.slug}): ${c.description}`),
+    "",
+    "## Published Products",
+  ];
+
+  const seoById = new Map(SEO_PRODUCTS.map((p) => [p.id, p]));
+  const listedIds = new Set<string>();
+
+  for (const seoProd of SEO_PRODUCTS) {
+    const live = liveMap.get(seoProd.id);
+    if (live && (live.status === "KILL_LIST" || live.status === "UNPUBLISHED")) continue;
+    const resolved = resolveWithLiveCatalog(seoProd, liveMap);
+    listedIds.add(seoProd.id);
+    const availabilityLabel =
+      live?.availabilityStatus === "COMING_SOON"
+        ? "COMING_SOON (به‌زودی)"
+        : resolved.inStock
+        ? "IN_STOCK"
+        : "OUT_OF_STOCK";
+    lines.push(
+      `- [${resolved.title}](${cleanBase}/product/${resolved.slug}) — SKU: ${resolved.sku} | Price: ${formatToman(resolved.retailPriceToman)} Toman | Status: ${availabilityLabel}`
+    );
+    if (full) {
+      lines.push(`  - Summary: ${resolved.description}`);
+      if (live?.keyFeatures?.length) {
+        lines.push(`  - Key Features: ${live.keyFeatures.slice(0, 4).join("؛ ")}`);
+      }
+      if (live?.notSuitableFor) {
+        lines.push(`  - Not Suitable For: ${live.notSuitableFor}`);
+      }
+    }
+  }
+
+  for (const live of liveMap.values()) {
+    if (listedIds.has(live.id)) continue;
+    if (live.status !== "PUBLISHED" || !live.slug) continue;
+    const availabilityLabel =
+      live.availabilityStatus === "COMING_SOON"
+        ? "COMING_SOON (به‌زودی)"
+        : "IN_STOCK";
+    lines.push(
+      `- [${live.title}](${cleanBase}/product/${live.slug}) — SKU: ${live.sku} | Price: ${formatToman(live.retailPrice)} Toman | Status: ${availabilityLabel}`
+    );
+    if (full) {
+      if (live.description) lines.push(`  - Summary: ${live.description.slice(0, 260)}`);
+      if (live.notSuitableFor) lines.push(`  - Not Suitable For: ${live.notSuitableFor}`);
+    }
+  }
+
+  const articles = publishedDocs.filter((d) => d.kind === "article" && !d.noindex && d.status === "PUBLISHED");
+  const pages = publishedDocs.filter((d) => d.kind === "page" && !d.noindex && d.status === "PUBLISHED");
+
+  lines.push("", "## Buying Guides & Articles");
+  if (articles.length > 0) {
+    for (const a of articles) {
+      lines.push(`- [${a.title}](${cleanBase}/blog/${a.slug}): ${a.seoDescription || (a.derivedPlainText || "").slice(0, 140)}`);
+    }
+  } else {
+    for (const a of SEO_ARTICLES) {
+      lines.push(`- [${a.title}](${cleanBase}/blog/${a.slug}): ${a.description}`);
+    }
+  }
+
+  lines.push("", "## Help & Policy Pages");
+  if (pages.length > 0) {
+    for (const p of pages) {
+      lines.push(`- [${p.title}](${cleanBase}/page/${p.slug}): ${p.seoDescription || (p.derivedPlainText || "").slice(0, 120)}`);
+    }
+  } else {
+    for (const p of SEO_STATIC_PAGES.filter((sp) => !sp.noindex)) {
+      lines.push(`- [${p.title}](${cleanBase}/page/${p.slug}): ${p.description}`);
+    }
+  }
+  lines.push(`- [مرکز راهنما و سوالات متداول](${cleanBase}/help)`);
+
+  lines.push(
+    "",
+    "## Machine-Readable Endpoints & Feeds",
+    `- Full LLM Catalog Context: ${cleanBase}/llms-full.txt`,
+    `- XML Sitemap: ${cleanBase}/sitemap.xml`,
+    `- Crawler Directives: ${cleanBase}/robots.txt`,
+    `- Blog RSS 2.0 Feed: ${cleanBase}/blog/rss.xml`,
+    `- Torob Product Feed (JSON): ${cleanBase}/api/v1/torob/feed`,
+    `- Emalls Product Feed (JSON): ${cleanBase}/api/v1/emalls/feed`,
+    `- Podcast RSS 2.0 Feed: ${cleanBase}/api/v1/podcast/rss.xml`,
+    ""
+  );
+
+  // Also ensure seoById unused warning avoided
+  void seoById;
+  return lines.join("\n");
+}
+
+/**
+ * Dynamic RSS 2.0 feed for published blog buying guides & articles
+ */
+export async function getBlogRssXmlAsync(siteUrl: string): Promise<string> {
+  const cleanBase = siteUrl.replace(/\/+$/, "");
+  let articles: Array<{ title: string; slug: string; description: string; pubDate: string }> = [];
+  try {
+    const docs = await listAllDocuments("article", false);
+    if (docs.length > 0) {
+      articles = docs
+        .filter((d) => !d.noindex && d.status === "PUBLISHED")
+        .map((d) => ({
+          title: d.title,
+          slug: d.slug,
+          description: d.seoDescription || (d.derivedPlainText || "").slice(0, 260),
+          pubDate: new Date(d.publishedAt || d.updatedAt || Date.now()).toUTCString(),
+        }));
+    }
+  } catch {
+    articles = [];
+  }
+  if (articles.length === 0) {
+    articles = SEO_ARTICLES.map((a) => ({
+      title: a.title,
+      slug: a.slug,
+      description: a.description,
+      pubDate: new Date(a.updatedAt).toUTCString(),
+    }));
+  }
+
+  const itemsXml = articles
+    .map(
+      (a) => `    <item>
+      <title>${escapeXml(a.title)}</title>
+      <link>${escapeXml(`${cleanBase}/blog/${a.slug}`)}</link>
+      <guid isPermaLink="true">${escapeXml(`${cleanBase}/blog/${a.slug}`)}</guid>
+      <description>${escapeXml(a.description)}</description>
+      <pubDate>${escapeXml(a.pubDate)}</pubDate>
+    </item>`
+    )
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>راهنمای انتخاب گجت‌ها | گُردیه</title>
+    <link>${escapeXml(`${cleanBase}/blog`)}</link>
+    <atom:link href="${escapeXml(`${cleanBase}/blog/rss.xml`)}" rel="self" type="application/rss+xml" />
+    <description>مقالات تخصصی، راهنمای خرید و بررسی صادقانه گجت‌های کاربردی در گُردیه</description>
+    <language>fa-ir</language>
+${itemsXml}
+  </channel>
+</rss>`;
+}
+
+/**
+ * RFC 9116 security.txt
+ */
+export function getSecurityTxt(siteUrl: string): string {
+  const cleanBase = siteUrl.replace(/\/+$/, "");
+  return `Contact: ${cleanBase}/page/contact
+Preferred-Languages: fa, en
+Canonical: ${cleanBase}/.well-known/security.txt
+Policy: ${cleanBase}/page/privacy
+`;
 }

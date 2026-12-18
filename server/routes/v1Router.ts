@@ -28,7 +28,19 @@ import {
   recordPodcastApiUsage,
 } from "../services/podcastStudioService";
 import { SOURCED_SUPPLIERS_DATA } from "../data/procurementSuppliers";
-import { validateWebhookUrl } from "../utils/ssrfGuard";
+import { validateWebhookUrl, validateWebhookUrlAsync } from "../utils/ssrfGuard";
+import {
+  buildSimilarProductAdvice,
+  evaluatePriceAndAdSurgeOpportunity,
+  importWatchlistFindingToCatalog,
+  importWatchlistProductByUrl,
+  ingestWatchlistManualItems,
+  rematchAllFindingsWithSuppliers,
+  requestSimilarSupplierSourcing,
+  rewriteFindingWithGemini,
+  scanWatchlistTarget,
+  updateProductAutoSurgePolicy,
+} from "../services/watchlistHunterService";
 import { verifyDatabaseIntegrity, getDatabaseConfig } from "../dbConfig";
 import {
   getSmsGatewayPublicStatus,
@@ -2040,9 +2052,25 @@ v1Router.put("/automation-matrix", requirePermission("rules.automation", "EDIT")
 
 v1Router.put("/approvals/:id", requirePermission(["catalog.manage", "orders.manager_approve"], "APPROVE"), async (req, res) => {
   try {
-    const { status, reason } = req.body;
-    await commerceRepo.rules.updateApprovalStatus(req.params.id, status, reason);
-    res.json({ success: true });
+    const status = req.body?.status === "REJECTED" ? "REJECTED" : "APPROVED";
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+    const payloadOverride =
+      req.body?.payloadOverride && typeof req.body.payloadOverride === "object"
+        ? {
+            proposedRetailPrice: req.body.payloadOverride.proposedRetailPrice
+              ? Number(req.body.payloadOverride.proposedRetailPrice)
+              : undefined,
+            proposedAdBudgetDaily:
+              req.body.payloadOverride.proposedAdBudgetDaily !== undefined
+                ? Number(req.body.payloadOverride.proposedAdBudgetDaily)
+                : undefined,
+          }
+        : undefined;
+    const result = CommerceDB.updateApprovalStatus(req.params.id, status, reason, payloadOverride);
+    if (!result.item) {
+      return res.status(404).json({ error: "آیتم تایید یافت نشد." });
+    }
+    res.json({ success: true, item: result.item, updatedProduct: result.updatedProduct });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to update approval" });
   }
@@ -7590,6 +7618,359 @@ v1Router.put("/admin/rbac/section", requireRole("SUPER_ADMIN"), (req, res) => {
   } catch (err: any) {
     console.error("RBAC section update error:", err);
     return res.status(500).json({ error: "خطا در ذخیره دسترسی‌های بخش." });
+  }
+});
+
+// ============================================================================
+// WATCHLIST BEST-SELLER HUNTER, SUPPLIER MATCHING & COMING-SOON ALERTS
+// ============================================================================
+v1Router.get("/admin/watchlist/overview", requirePermission("catalog.manage", "VIEW"), (req, res) => {
+  try {
+    const targetId = typeof req.query.targetId === "string" ? req.query.targetId.trim() : undefined;
+    const matchStatus = typeof req.query.matchStatus === "string" ? req.query.matchStatus.trim() : undefined;
+    const targets = CommerceDB.listWatchlistTargets();
+    const findings = CommerceDB.listWatchlistFindings({ targetId, matchStatus }).map((f) => ({
+      ...f,
+      similarStrategyAdvice: buildSimilarProductAdvice(f),
+    }));
+    const runs = CommerceDB.listWatchlistRuns(30);
+    const stockAlerts = CommerceDB.listProductStockAlerts();
+
+    const summary = {
+      targetsCount: targets.length,
+      activeTargetsCount: targets.filter((t) => t.enabled).length,
+      totalFindings: findings.length,
+      exactSupplierCount: findings.filter((f) => f.matchStatus === "EXACT_SUPPLIER").length,
+      similarSupplierCount: findings.filter((f) => f.matchStatus === "SIMILAR_SUPPLIER").length,
+      noSupplierCount: findings.filter((f) => f.matchStatus === "NO_SUPPLIER").length,
+      importedInStockCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK").length,
+      importedComingSoonCount: findings.filter((f) => f.importStatus === "IMPORTED_COMING_SOON").length,
+      stockAlertsWaitingCount: stockAlerts.length,
+    };
+
+    return res.json({ success: true, targets, findings, runs, stockAlerts, summary });
+  } catch (err: any) {
+    console.error("Watchlist overview error:", err);
+    return res.status(500).json({ error: "خطا در خواندن اطلاعات دیده‌بان پرفروش‌ها." });
+  }
+});
+
+v1Router.post("/admin/watchlist/targets", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const name = String(req.body?.name || "").trim();
+    const siteUrl = String(req.body?.siteUrl || "").trim();
+    const scope = req.body?.scope === "FULL_SITE" ? "FULL_SITE" : "CATEGORIES";
+    const scheduleMinutes = Math.max(5, Math.min(43200, Math.round(Number(req.body?.scheduleMinutes || 360))));
+    const maxItemsPerScan = Math.max(1, Math.min(40, Math.round(Number(req.body?.maxItemsPerScan || 15))));
+    const enabled = req.body?.enabled !== false;
+
+    if (name.length < 2) {
+      return res.status(400).json({ error: "نام سایت یا لیست دیده‌بان باید حداقل ۲ کاراکتر باشد." });
+    }
+
+    const siteCheck = await validateWebhookUrlAsync(siteUrl);
+    if (!siteCheck.isSafe) {
+      return res.status(400).json({ error: `نشانی سایت هدف نامعتبر یا غیرمجاز است: ${siteCheck.reason}` });
+    }
+
+    const rawCats = Array.isArray(req.body?.categoryUrls) ? req.body.categoryUrls : [];
+    const categoryUrls: Array<{ id: string; label: string; url: string }> = [];
+    for (let i = 0; i < Math.min(12, rawCats.length); i++) {
+      const c = rawCats[i];
+      const catUrl = String(c?.url || "").trim();
+      if (!catUrl) continue;
+      const catCheck = await validateWebhookUrlAsync(catUrl);
+      if (!catCheck.isSafe) {
+        return res.status(400).json({ error: `نشانی دسته‌بندی «${c?.label || i + 1}» نامعتبر است: ${catCheck.reason}` });
+      }
+      categoryUrls.push({
+        id: String(c?.id || `wcat_${i}_${Date.now().toString().slice(-4)}`),
+        label: String(c?.label || `دسته ${i + 1}`).trim().slice(0, 80),
+        url: catUrl,
+      });
+    }
+
+    if (scope === "CATEGORIES" && categoryUrls.length === 0) {
+      categoryUrls.push({ id: `wcat_main_${Date.now().toString().slice(-4)}`, label: "صفحه مرجع دسته‌بندی", url: siteUrl });
+    }
+
+    const id = typeof req.body?.id === "string" && req.body.id.trim() ? req.body.id.trim() : `wt_${crypto.randomUUID().slice(0, 10)}`;
+    const saved = CommerceDB.saveWatchlistTarget({
+      id,
+      name: name.slice(0, 120),
+      siteUrl,
+      scope,
+      categoryUrls,
+      scheduleMinutes,
+      enabled,
+      maxItemsPerScan,
+    });
+
+    return res.status(201).json({ success: true, target: saved });
+  } catch (err: any) {
+    console.error("Save watchlist target error:", err);
+    return res.status(500).json({ error: "خطا در ذخیره هدف دیده‌بان." });
+  }
+});
+
+v1Router.delete("/admin/watchlist/targets/:id", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const deleted = CommerceDB.deleteWatchlistTarget(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: "هدف دیده‌بان یافت نشد." });
+    }
+    return res.json({ success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: "خطا در حذف هدف دیده‌بان." });
+  }
+});
+
+v1Router.post("/admin/watchlist/targets/:id/scan", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const result = await scanWatchlistTarget(req.params.id, "MANUAL");
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    console.error("Watchlist scan error:", err);
+    return res.status(err?.message?.includes("یافت نشد") ? 404 : 500).json({
+      error: err?.message || "خطا در اسکن سایت دیده‌بان.",
+    });
+  }
+});
+
+v1Router.post("/admin/watchlist/targets/:id/ingest", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const rawLines = typeof req.body?.rawText === "string" ? req.body.rawText : "";
+    const parsedItems: Array<{ title: string; url?: string; category?: string; price?: number; image?: string }> = [...rawItems];
+
+    if (parsedItems.length === 0 && rawLines.trim()) {
+      const lines = rawLines
+        .split(/\r?\n/)
+        .map((l: string) => l.trim())
+        .filter(Boolean)
+        .slice(0, 40);
+      for (const line of lines) {
+        // Supports formats: "عنوان | قیمت | لینک | دسته‌بندی" or simple title
+        const parts = line.split("|").map((p: string) => p.trim());
+        const title = parts[0] || "";
+        const priceNum = parts[1] ? Number(String(parts[1]).replace(/[^\d]/g, "")) : 0;
+        const url = parts[2] || undefined;
+        const category = parts[3] || String(req.body?.defaultCategory || "عمومی");
+        if (title.length >= 3) {
+          parsedItems.push({ title, price: Number.isFinite(priceNum) ? priceNum : 0, url, category });
+        }
+      }
+    }
+
+    if (parsedItems.length === 0) {
+      return res.status(400).json({ error: "حداقل یک محصول معتبر برای ثبت در لیست دیده‌بان وارد کنید." });
+    }
+
+    const findings = ingestWatchlistManualItems(req.params.id, parsedItems);
+    return res.json({ success: true, findings, count: findings.length });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "خطا در ثبت لیست محصولات دیده‌بان." });
+  }
+});
+
+v1Router.post("/admin/watchlist/rematch", requirePermission("catalog.manage", "EDIT"), (_req, res) => {
+  try {
+    const stats = rematchAllFindingsWithSuppliers();
+    return res.json({ success: true, stats });
+  } catch (err: any) {
+    return res.status(500).json({ error: "خطا در تطبیق مجدد با لیست تأمین‌کنندگان." });
+  }
+});
+
+v1Router.post("/admin/watchlist/findings/:id/rewrite", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const result = await rewriteFindingWithGemini(req.params.id);
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || (err?.message?.includes("یافت نشد") ? 404 : 500));
+    return res.status(code).json({
+      error: err?.message || "خطا در بازتولید محتوای محصول با هوش مصنوعی.",
+    });
+  }
+});
+
+v1Router.patch("/admin/watchlist/findings/:id/draft", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const finding = CommerceDB.getWatchlistFinding(req.params.id);
+    if (!finding) {
+      return res.status(404).json({ error: "آیتم دیده‌بان یافت نشد." });
+    }
+
+    if (req.body?.importStatus === "DISMISSED" || req.body?.importStatus === "PENDING") {
+      const updated = CommerceDB.upsertWatchlistFinding({
+        ...finding,
+        importStatus: req.body.importStatus,
+      });
+      return res.json({ success: true, finding: updated });
+    }
+
+    const d = req.body?.draft;
+    if (!d || typeof d !== "object") {
+      return res.status(400).json({ error: "پیش‌نویس نامعتبر است." });
+    }
+
+    const nextDraft = {
+      title: String(d.title || "").trim().slice(0, 140),
+      titleEn: String(d.titleEn || finding.sourceTitle).trim().slice(0, 140),
+      slug:
+        String(d.slug || `wl-${Date.now()}`)
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-|-$/g, "") || `wl-${Date.now()}`,
+      category: String(d.category || finding.sourceCategory || "کالای دیجیتال").trim().slice(0, 60),
+      description: String(d.description || "").trim().slice(0, 1200),
+      keyFeatures: Array.isArray(d.keyFeatures)
+        ? d.keyFeatures.map((x: any) => String(x || "").trim()).filter(Boolean).slice(0, 6)
+        : [],
+      notSuitableFor: String(d.notSuitableFor || "").trim().slice(0, 400),
+      seoTitle: String(d.seoTitle || "").trim().slice(0, 90),
+      seoDescription: String(d.seoDescription || "").trim().slice(0, 220),
+      suggestedRetailPrice: Math.max(0, Math.round(Number(d.suggestedRetailPrice || finding.sourcePrice || 0))),
+      generatedBy: (d.generatedBy === "GEMINI" ? "GEMINI" : "MANUAL") as "GEMINI" | "MANUAL",
+      updatedAt: new Date().toISOString(),
+    };
+
+    const updated = CommerceDB.upsertWatchlistFinding({
+      ...finding,
+      rewrittenDraft: nextDraft,
+    });
+    return res.json({ success: true, finding: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: "خطا در ذخیره پیش‌نویس بازنویسی‌شده." });
+  }
+});
+
+v1Router.post("/admin/watchlist/findings/:id/import", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const mode = req.body?.mode === "IN_STOCK" ? "IN_STOCK" : "COMING_SOON";
+    const result = importWatchlistFindingToCatalog({
+      findingId: req.params.id,
+      mode,
+      draftOverride: req.body?.draftOverride,
+      retailPrice: req.body?.retailPrice ? Number(req.body.retailPrice) : undefined,
+      selectedSupplierId: typeof req.body?.selectedSupplierId === "string" ? req.body.selectedSupplierId : undefined,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || (err?.message?.includes("یافت نشد") ? 404 : 500));
+    return res.status(code).json({ error: err?.message || "خطا در ایمپورت محصول به کاتالوگ." });
+  }
+});
+
+v1Router.post("/products/:id/stock-alert", (req, res) => {
+  try {
+    const product = CommerceDB.getProductById(req.params.id);
+    if (!product) {
+      return res.status(404).json({ error: "محصول یافت نشد." });
+    }
+    const contact = normalizeDigits(String(req.body?.contact || "")).trim();
+    const isIranPhone = /^09\d{9}$/.test(contact);
+    if (!isIranPhone && !isValidEmail(contact)) {
+      return res.status(400).json({ error: "لطفاً شماره موبایل معتبر (09...) یا ایمیل وارد کنید." });
+    }
+    const alert = CommerceDB.createProductStockAlert({
+      productId: product.id,
+      productTitle: product.title,
+      contact,
+      note: String(req.body?.note || "").trim().slice(0, 200),
+    });
+    return res.status(201).json({
+      success: true,
+      alert,
+      message: "ثبت شد! به‌محض موجود شدن این کالا به شما اطلاع می‌دهیم.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: "خطا در ثبت اطلاع‌رسانی موجودی." });
+  }
+});
+
+// Direct Single-Product URL Import
+v1Router.post("/admin/watchlist/import-url", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const productUrl = String(req.body?.productUrl || "").trim();
+    if (!productUrl) {
+      return res.status(400).json({ error: "لینک صفحه محصول الزامی است." });
+    }
+    const result = await importWatchlistProductByUrl({
+      productUrl,
+      overrideTitle: typeof req.body?.overrideTitle === "string" ? req.body.overrideTitle : undefined,
+      overridePrice: req.body?.overridePrice ? Number(req.body.overridePrice) : undefined,
+      categoryHint: typeof req.body?.categoryHint === "string" ? req.body.categoryHint : undefined,
+      autoRewrite: req.body?.autoRewrite === true,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || 500);
+    return res.status(code).json({
+      error: err?.message || "خطا در استخراج و ثبت لینک محصول.",
+      blockedByAntiBot: Boolean(err?.blockedByAntiBot),
+    });
+  }
+});
+
+// Send RFQ / Sourcing Request to a supplier who already carries a similar item
+v1Router.post("/admin/watchlist/findings/:id/request-sourcing", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const result = requestSimilarSupplierSourcing({
+      findingId: req.params.id,
+      supplierId: typeof req.body?.supplierId === "string" ? req.body.supplierId : undefined,
+      note: typeof req.body?.note === "string" ? req.body.note : undefined,
+      actorUsername: actor?.username,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || 500);
+    return res.status(code).json({ error: err?.message || "خطا در ثبت درخواست استعلام تأمین‌کننده." });
+  }
+});
+
+// Toggle per-product Auto-Surge Policy (REQUIRE_APPROVAL vs AUTO_APPLY + daily adBudget + max caps)
+v1Router.patch("/admin/products/:id/auto-surge-policy", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const product = updateProductAutoSurgePolicy({
+      productId: req.params.id,
+      autoSurgeMode: req.body?.autoSurgeMode,
+      adBudgetDaily: req.body?.adBudgetDaily !== undefined ? Number(req.body.adBudgetDaily) : undefined,
+      autoSurgeMaxPricePercent:
+        req.body?.autoSurgeMaxPricePercent !== undefined ? Number(req.body.autoSurgeMaxPricePercent) : undefined,
+      autoSurgeMaxAdPercent:
+        req.body?.autoSurgeMaxAdPercent !== undefined ? Number(req.body.autoSurgeMaxAdPercent) : undefined,
+      actorUsername: actor?.username,
+    });
+    return res.json({ success: true, product });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || 500);
+    return res.status(code).json({ error: err?.message || "خطا در تغییر سیاست افزایش قیمت و بودجه تبلیغ." });
+  }
+});
+
+// Trigger Price & Ad Budget Surge Proposal (auto-applies if AUTO_APPLY, or queues for human approval if REQUIRE_APPROVAL)
+v1Router.post("/admin/products/:id/surge-proposal", requirePermission(["catalog.manage", "rules.automation"], "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const signalType =
+      req.body?.signalType === "COMPETITOR_OUT_OF_STOCK" || req.body?.signalType === "COMPETITOR_PRICE_SPIKE"
+        ? req.body.signalType
+        : "DEMAND_SPIKE";
+    const result = evaluatePriceAndAdSurgeOpportunity({
+      productId: req.params.id,
+      signalType,
+      competitorPrice: req.body?.competitorPrice ? Number(req.body.competitorPrice) : undefined,
+      watchlistFindingId: typeof req.body?.watchlistFindingId === "string" ? req.body.watchlistFindingId : undefined,
+      note: typeof req.body?.note === "string" ? req.body.note : undefined,
+      actorUsername: actor?.username,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    const code = Number(err?.statusCode || 500);
+    return res.status(code).json({ error: err?.message || "خطا در ارزیابی پیشنهاد افزایش قیمت و بودجه تبلیغ." });
   }
 });
 

@@ -872,6 +872,7 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["GET"], `/products/${SEG}/videos`),
   rule(["POST"], `/products/${SEG}/discover-media`),
   rule(["GET", "POST"], `/products/${SEG}/reviews`),
+  rule(["POST"], `/products/${SEG}/stock-alert`),
   rule(["POST"], "/a11y/tts"),
   rule(["GET"], "/podcast/rss.xml"),
   rule(["GET"], "/podcast/public"),

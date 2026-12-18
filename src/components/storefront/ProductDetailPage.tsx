@@ -19,6 +19,8 @@ import {
   Star,
   MessageSquare,
   FileDown,
+  Clock,
+  Bell,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
@@ -89,12 +91,16 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [reviewComment, setReviewComment] = useState<string>('');
   const [reviewSubmitting, setReviewSubmitting] = useState<boolean>(false);
   const [reviewFeedback, setReviewFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [stockAlertContact, setStockAlertContact] = useState<string>('');
+  const [stockAlertSubmitting, setStockAlertSubmitting] = useState<boolean>(false);
+  const [stockAlertFeedback, setStockAlertFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   React.useEffect(() => {
     setSelectedMedia({ type: 'image', url: product.image });
     setSelectedColor(product.colors && product.colors.length > 0 ? product.colors[0].name : '');
     setQuantity(1);
     setReviewFeedback(null);
+    setStockAlertFeedback(null);
     let active = true;
     setReviewsLoading(true);
     fetch(`/api/v1/products/${encodeURIComponent(product.id)}/reviews`)
@@ -172,8 +178,37 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   };
 
   const activeOffer = product.supplierOffers?.[0];
-  const stockCount = activeOffer?.stock ?? 10;
-  const isOutOfStock = stockCount <= 0;
+  const isComingSoon = product.availabilityStatus === 'COMING_SOON';
+  const stockCount = isComingSoon ? 0 : activeOffer?.stock ?? 0;
+  const isOutOfStock = isComingSoon || stockCount <= 0;
+
+  const handleSubmitStockAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (stockAlertSubmitting) return;
+    setStockAlertSubmitting(true);
+    setStockAlertFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/products/${encodeURIComponent(product.id)}/stock-alert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact: stockAlertContact.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStockAlertFeedback({ ok: false, text: data?.error || 'ثبت درخواست ناموفق بود.' });
+        return;
+      }
+      setStockAlertContact('');
+      setStockAlertFeedback({
+        ok: true,
+        text: data?.message || 'ثبت شد! به‌محض موجود شدن این کالا به شما اطلاع می‌دهیم.',
+      });
+    } catch {
+      setStockAlertFeedback({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
+    } finally {
+      setStockAlertSubmitting(false);
+    }
+  };
 
   const discountPercent = product.discountPercent || (product.originalPrice && product.originalPrice > product.retailPrice 
     ? Math.round(((product.originalPrice - product.retailPrice) / product.originalPrice) * 100) 
@@ -466,7 +501,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 type="button"
                 onClick={() => {
                   const spokenPrice = numberToPersianWords(product.retailPrice);
-                  const availabilityText = isOutOfStock
+                  const availabilityText = isComingSoon
+                    ? 'به‌زودی موجود می‌شود'
+                    : isOutOfStock
                     ? 'فعلاً ناموجود است'
                     : 'موجود در انبار';
                   const parts = [
@@ -601,8 +638,20 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             <div className="space-y-2 pb-3 border-b border-[var(--border-color)]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[var(--text-main)]">{pdText('sellerLabel')}</span>
-                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold tabular-nums">
-                  {isOutOfStock ? pdText('outOfStockLabel') : stockCount <= 5 ? `فقط ${stockCount} عدد` : pdText('inStockLabel')}
+                <span
+                  className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold tabular-nums ${
+                    isComingSoon
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                  }`}
+                >
+                  {isComingSoon
+                    ? 'به‌زودی موجود می‌شود'
+                    : isOutOfStock
+                    ? pdText('outOfStockLabel')
+                    : stockCount <= 5
+                    ? `فقط ${stockCount} عدد`
+                    : pdText('inStockLabel')}
                 </span>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -639,43 +688,76 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </div>
 
             {/* Quantity Stepper */}
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-color)]">
-              <span className="text-xs text-[var(--text-muted)]">تعداد:</span>
-              <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-full p-1">
-                <button
-                  type="button"
-                  onClick={() => setQuantity(prev => Math.max(1, prev - 1))}
-                  className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
-                >
-                  -
-                </button>
-                <span className="w-8 text-center tabular-nums font-bold text-sm text-[var(--text-main)]">
-                  {quantity}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setQuantity(prev => Math.min(stockCount, prev + 1))}
-                  className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
-                >
-                  +
-                </button>
+            {!isComingSoon && (
+              <div className="flex items-center justify-between pt-2 border-t border-[var(--border-color)]">
+                <span className="text-xs text-[var(--text-muted)]">تعداد:</span>
+                <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-full p-1">
+                  <button
+                    type="button"
+                    onClick={() => setQuantity(prev => Math.max(1, prev - 1))}
+                    className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <span className="w-8 text-center tabular-nums font-bold text-sm text-[var(--text-main)]">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuantity(prev => Math.min(Math.max(1, stockCount), prev + 1))}
+                    className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] text-[var(--text-main)] font-bold flex items-center justify-center text-sm border border-[var(--border-color)] cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Add to Cart Button */}
-            <button
-              type="button"
-              onClick={() => onAddToCart(product, quantity, selectedColor)}
-              disabled={isOutOfStock}
-              className={`w-full py-3 px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                isOutOfStock
-                  ? 'bg-[var(--bg-card)] text-[var(--text-muted)] cursor-not-allowed border border-[var(--border-color)]'
-                  : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] shadow-sm'
-              }`}
-            >
-              <ShoppingCart className="w-4 h-4" />
-              <span>{isOutOfStock ? pdText('outOfStockLabel') : pdText('addToCartLabel')}</span>
-            </button>
+            {/* Add to Cart OR Coming Soon Stock Alert Box */}
+            {isComingSoon || isOutOfStock ? (
+              <div id="stock-alert-box" className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>{isComingSoon ? 'این کالا به‌زودی موجود می‌شود' : 'فعلاً در انبار موجود نیست'}</span>
+                </div>
+                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  {product.comingSoonNote || 'شماره موبایل یا ایمیل خود را بگذارید تا به‌محض تأمین موجودی فوری خبرتان کنیم.'}
+                </p>
+                <form onSubmit={(e) => void handleSubmitStockAlert(e)} className="space-y-2">
+                  <input
+                    type="text"
+                    required
+                    dir="ltr"
+                    value={stockAlertContact}
+                    onChange={(e) => setStockAlertContact(e.target.value)}
+                    placeholder="09123456789 یا email"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={stockAlertSubmitting}
+                    className="w-full py-2.5 px-3 rounded-full bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span>{stockAlertSubmitting ? 'در حال ثبت...' : 'به‌زودی · موجود شد خبرم کن'}</span>
+                  </button>
+                </form>
+                {stockAlertFeedback && (
+                  <p className={`text-[11px] font-medium ${stockAlertFeedback.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    {stockAlertFeedback.text}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onAddToCart(product, quantity, selectedColor)}
+                className="w-full py-3 px-4 rounded-full text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] shadow-sm"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                <span>{pdText('addToCartLabel')}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1205,16 +1287,23 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         </div>
         <button
-          onClick={() => onAddToCart(product, quantity, selectedColor)}
-          disabled={isOutOfStock}
-          className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 ${
-            isOutOfStock
-              ? 'bg-[var(--bg-card)] text-[var(--text-muted)] cursor-not-allowed'
+          type="button"
+          onClick={() => {
+            if (isComingSoon || isOutOfStock) {
+              const el = document.getElementById('stock-alert-box');
+              if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return;
+            }
+            onAddToCart(product, quantity, selectedColor);
+          }}
+          className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            isComingSoon || isOutOfStock
+              ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
               : 'bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] shadow-sm'
           }`}
         >
-          <ShoppingCart className="w-4 h-4" />
-          <span>{isOutOfStock ? 'فعلاً ناموجوده' : 'افزودن به سبد'}</span>
+          {isComingSoon || isOutOfStock ? <Bell className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
+          <span>{isComingSoon ? 'به‌زودی · خبرم کن' : isOutOfStock ? 'موجود شد خبرم کن' : 'افزودن به سبد'}</span>
         </button>
       </div>
     </div>
