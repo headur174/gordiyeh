@@ -2,10 +2,12 @@
   "platform": "node",
   "app": "gordiyeh",
   "port": 3000,
+  "node": {
+    "version": 22
+  },
   "build": {
     "command": "npm run build"
   },
-  "start": "npm start",
   "disks": [
     {
       "name": "commerce-data",
