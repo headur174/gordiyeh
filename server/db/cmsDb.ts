@@ -14,11 +14,17 @@ const databaseUrl = process.env.DATABASE_URL || process.env.LIARA_POSTGRES_URL |
 let pool: Pool | null = null;
 let isPgConnected = false;
 
+
 if (databaseUrl && databaseUrl.trim()) {
   try {
+    const dbHost = new URL(databaseUrl.trim()).hostname.toLowerCase();
+
+    // Liara private PostgreSQL does not support SSL on this internal host.
+    const useSsl = !['localhost', '127.0.0.1', 'gordiyeh-db'].includes(dbHost);
+
     pool = new Pool({
       connectionString: databaseUrl.trim(),
-      ssl: databaseUrl.includes('localhost') ? false : { rejectUnauthorized: false },
+      ssl: useSsl ? { rejectUnauthorized: false } : false,
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 30000,
     });
@@ -26,6 +32,7 @@ if (databaseUrl && databaseUrl.trim()) {
     console.warn('[CMS:DB] Failed to initialize PostgreSQL pool:', err);
   }
 }
+
 
 // In-Memory mirror and isolated fallback store (non-production only for writes)
 const memoryDocuments = new Map<string, UnifiedDocument>();
