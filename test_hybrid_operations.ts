@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { assertSafeTestEnvironment } from "./test_support_auth";
 
@@ -183,6 +183,37 @@ async function runHybridSuite() {
     const origProdJson = await origProdRes.json();
     const seededProduct = origProdJson?.product;
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
+
+    // Server-side session revocation and multi-signal login-risk regression checks.
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+    const sessionSeedScript = [
+      'import { CommerceDB } from "./server/db";',
+      'import { signCustomerToken } from "./server/security/customerAuth";',
+      'const phone = "09127770000";',
+      'CommerceDB.createOtpChallenge(phone, "314159");',
+      'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
+      'if (!verified.ok) throw new Error(verified.error || "OTP verification failed");',
+      'const token = signCustomerToken(phone, { userAgent: "SessionTest/1.0", ipHash: "ip_existing" });',
+      'const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-a", userAgent: "Device-A", ipHash: "ip_a", expiresAt });',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
+      'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
+      'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
+      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
+    ].join("\n");
+    const sessionSeed = JSON.parse(execFileSync(tsxBin, ["-e", sessionSeedScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret },
+      encoding: "utf8",
+    }));
+    const sessionToken = String(sessionSeed.token || "");
+    const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
+    assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session");
+    assert(sessionSeed.suspicious?.suspicious === true && sessionSeed.ipOnly?.suspicious === false, "AUTH-RISK-1", "Suspicious login requires new device + new IP + multiple recent sessions; IP change alone is not enough");
+    const logoutAllRes = await fetch(baseUrl + "/api/v1/auth/session/logout-all", { method: "POST", headers: { Authorization: "Bearer " + sessionToken } });
+    const logoutAllJson = await logoutAllRes.json();
+    const revokedSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
+    assert(logoutAllRes.status === 200 && logoutAllJson?.revokedCount >= 3 && revokedSessionRes.status === 401, "AUTH-SESSION-2", "Logout-all revokes every server-side session and immediately invalidates the current token");
 
     // -----------------------------------------------------------------------
     // SCENARIO 1: Production Payment Gateway Safety (No Fake Gateway URL)
