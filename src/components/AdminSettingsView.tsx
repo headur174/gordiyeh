@@ -150,9 +150,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [provider, setProvider] = useState<SmsProviderType>('smsir');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [templateId, setTemplateId] = useState('');
-  const [eventTemplateIds, setEventTemplateIds] = useState<Record<SmsTemplateEventKey, string>>({
-    ORDER_CREATED: '', PAYMENT_CONFIRMED: '', ORDER_SHIPPED: '', ORDER_DELIVERED: '', REFUND_UPDATED: '',
-  });
+  const [eventTemplateRows, setEventTemplateRows] = useState<Array<{ id: string; event: SmsTemplateEventKey; templateId: string }>>([]);
   const [lineNumber, setLineNumber] = useState('');
   const [paramName, setParamName] = useState('Code');
   const [customUrl, setCustomUrl] = useState('');
@@ -253,13 +251,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           setSmsStatus(cfg);
           setProvider(cfg.provider || 'smsir');
           setTemplateId(cfg.templateId || '');
-          setEventTemplateIds({
-            ORDER_CREATED: cfg.eventTemplateIds?.ORDER_CREATED || '',
-            PAYMENT_CONFIRMED: cfg.eventTemplateIds?.PAYMENT_CONFIRMED || '',
-            ORDER_SHIPPED: cfg.eventTemplateIds?.ORDER_SHIPPED || '',
-            ORDER_DELIVERED: cfg.eventTemplateIds?.ORDER_DELIVERED || '',
-            REFUND_UPDATED: cfg.eventTemplateIds?.REFUND_UPDATED || '',
-          });
+          setEventTemplateRows(SMS_EVENT_TEMPLATE_FIELDS
+            .filter((field) => Boolean(cfg.eventTemplateIds?.[field.key]))
+            .map((field) => ({ id: field.key, event: field.key, templateId: cfg.eventTemplateIds?.[field.key] || '' })));
           setLineNumber(cfg.lineNumber || '');
           setParamName(cfg.paramName || 'Code');
           setCustomUrl(cfg.customUrl || '');
@@ -391,7 +385,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           provider,
           apiKey: apiKeyInput.trim(),
           templateId: templateId.trim(),
-          eventTemplateIds,
+          eventTemplateIds: eventTemplateRows.reduce((acc, row) => {
+            if (row.templateId.trim()) acc[row.event] = row.templateId.trim();
+            return acc;
+          }, {} as Partial<Record<SmsTemplateEventKey, string>>),
           lineNumber: lineNumber.trim(),
           paramName: paramName.trim() || 'Code',
           customUrl: customUrl.trim(),
@@ -864,16 +861,39 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                       <div className="font-bold text-[var(--text-main)]">الگوهای جداگانه اطلاع‌رسانی سفارش</div>
                       <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">برای هر رخداد، یک الگوی خدماتی تأییدشده در SMS.ir بساز و شناسه عددی آن را وارد کن. نام متغیرها باید دقیقاً با همین حروف انگلیسی و همین بزرگ/کوچکی ثبت شود.</p>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {SMS_EVENT_TEMPLATE_FIELDS.map((field) => (
-                        <div key={field.key} className="space-y-1.5">
-                          <label className="font-bold text-[var(--text-main)] block">{field.label} — Template ID</label>
-                          <input type="text" inputMode="numeric" dir="ltr" value={eventTemplateIds[field.key]} onChange={(e) => setEventTemplateIds((prev) => ({ ...prev, [field.key]: e.target.value.replace(/[^0-9]/g, '') }))} placeholder="مثلاً 100001" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none font-mono" />
-                          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed" dir="ltr">{field.variables}</p>
-                        </div>
-                      ))}
+                    <div className="space-y-3">
+                      {eventTemplateRows.map((row) => {
+                        const field = SMS_EVENT_TEMPLATE_FIELDS.find((item) => item.key === row.event)!;
+                        return (
+                          <div key={row.id} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 items-end rounded-xl border border-[var(--border-color)] p-3">
+                            <div className="space-y-1.5">
+                              <label className="font-bold text-[var(--text-main)] block">کاربرد پیامک</label>
+                              <select value={row.event} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, event: e.target.value as SmsTemplateEventKey } : item))} className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)]">
+                                {SMS_EVENT_TEMPLATE_FIELDS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+                              </select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <label className="font-bold text-[var(--text-main)] block">شناسه الگو (Template ID)</label>
+                              <input type="text" inputMode="numeric" dir="ltr" value={row.templateId} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, templateId: e.target.value.replace(/[^0-9]/g, '') } : item))} placeholder="مثلاً 100001" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none font-mono" />
+                            </div>
+                            <button type="button" onClick={() => setEventTemplateRows((prev) => prev.filter((item) => item.id !== row.id))} className="px-3 py-2.5 rounded-xl border border-red-500/30 text-red-600 hover:bg-red-500/10">حذف</button>
+                            <p className="sm:col-span-3 text-[10px] text-[var(--text-muted)]" dir="ltr">متغیرهای لازم: {field.variables}</p>
+                          </div>
+                        );
+                      })}
+                      <button type="button" onClick={() => {
+                        const used = new Set(eventTemplateRows.map((row) => row.event));
+                        const next = SMS_EVENT_TEMPLATE_FIELDS.find((field) => !used.has(field.key));
+                        if (!next) {
+                          setSmsSaveFeedback({ ok: false, text: 'برای همه رخدادهای پشتیبانی‌شده الگو اضافه شده است.' });
+                          return;
+                        }
+                        setEventTemplateRows((prev) => [...prev, { id: `${next.key}-${Date.now()}`, event: next.key, templateId: '' }]);
+                      }} disabled={eventTemplateRows.length >= SMS_EVENT_TEMPLATE_FIELDS.length} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] text-white font-bold disabled:opacity-50 disabled:cursor-not-allowed">
+                        <span aria-hidden="true">＋</span> افزودن الگو
+                      </button>
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">شناسه‌ها فعلاً می‌توانند خالی بمانند؛ برای آن رخدادها در صورت تعریف خط اختصاصی، ارسال متنی جایگزین استفاده می‌شود.</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">برای هر کاربرد یک الگوی خدماتی تأییدشده در SMS.ir اضافه کن. هر کاربرد فقط یک الگوی فعال دارد؛ برای کاربردهای بدون الگو، در صورت تنظیم خط اختصاصی، ارسال متنی جایگزین می‌شود.</div>
                   </div>
                 )}
 
