@@ -6683,6 +6683,14 @@ v1Router.post("/contact", (req, res) => {
       initialMessage: message,
       senderActor: name || "مشتری",
     });
+    void dispatchHybridNotification({
+      orderId: ticket.id,
+      orderNumber: ticket.ticketNumber,
+      eventType: "SUPPORT_TICKET_CREATED",
+      recipientPhone: normalizedContactPhone,
+      customerName: name || "مشتری",
+      customMessage: "گُردیه | درخواست پشتیبانی شما با شماره تیکت " + ticket.ticketNumber + " ثبت شد.",
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
