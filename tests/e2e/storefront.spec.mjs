@@ -18,7 +18,7 @@ test("renders the Persian RTL storefront without a browser runtime error", async
 test("opens and closes the empty cart", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByRole("button", { name: /سبد خرید/ }).first().click();
+  await page.locator("header").getByRole("button", { name: /سبد خرید/ }).click();
   await expect(page.getByText(/^۱\.\s*سبد خرید\s*\(0\)/)).toBeVisible();
 
   await page.getByRole("button", { name: "بستن" }).click();
