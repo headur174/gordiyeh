@@ -161,7 +161,7 @@ async function runHybridSuite() {
     const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
     const sessionSeedScript = [
       'import { CommerceDB } from "./server/db";',
-      'import { signCustomerToken } from "./server/security/customerAuth";',
+      'import { signCustomerToken, verifyCustomerToken } from "./server/security/customerAuth";',
       'const phone = "09127770000";',
       'CommerceDB.createOtpChallenge(phone, "314159");',
       'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
@@ -172,7 +172,7 @@ async function runHybridSuite() {
       'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
       'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
       'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
-      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
+      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly, verify: verifyCustomerToken(token) }));',
     ].join("\n");
     const sessionSeedRawOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
       cwd: process.cwd(),
@@ -213,7 +213,8 @@ async function runHybridSuite() {
 
     const sessionToken = String(sessionSeed.token || "");
     const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
-    assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session");
+    const activeSessionJson = await activeSessionRes.json();
+    assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session", "status=" + activeSessionRes.status + " body=" + JSON.stringify(activeSessionJson) + " seedVerify=" + JSON.stringify(sessionSeed.verify));
     const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
     const consentOptInJson = await consentOptInRes.json();
     assert(consentOptInRes.status === 200 && consentOptInJson?.consents?.marketingSms === true, "CONSENT-1", "Verified customer can explicitly opt in to marketing SMS");
