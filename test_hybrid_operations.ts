@@ -157,6 +157,30 @@ async function runHybridSuite() {
     const testPort = await findFreePort();
     const baseUrl = `http://127.0.0.1:${testPort}`;
 
+    // Server-side session revocation and multi-signal login-risk regression checks.
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+    const sessionSeedScript = [
+      'import { CommerceDB } from "./server/db";',
+      'import { signCustomerToken } from "./server/security/customerAuth";',
+      'const phone = "09127770000";',
+      'CommerceDB.createOtpChallenge(phone, "314159");',
+      'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
+      'if (!verified.ok) throw new Error(verified.error || "OTP verification failed");',
+      'const token = signCustomerToken(phone, { userAgent: "SessionTest/1.0", ipHash: "ip_existing" });',
+      'const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-a", userAgent: "Device-A", ipHash: "ip_a", expiresAt });',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
+      'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
+      'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
+      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
+    ].join("\n");
+    const sessionSeedOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
+      encoding: "utf8",
+    }).trim().split(/\\r?\\n/).pop() || "{}";
+    const sessionSeed = JSON.parse(sessionSeedOutput);
+
     const { proc: tProc, getLogs: getTestLogs } = spawnServerProcess({
       NODE_ENV: "test",
       PORT: String(testPort),
@@ -185,29 +209,6 @@ async function runHybridSuite() {
     const seededProduct = origProdJson?.product;
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
 
-    // Server-side session revocation and multi-signal login-risk regression checks.
-    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
-    const sessionSeedScript = [
-      'import { CommerceDB } from "./server/db";',
-      'import { signCustomerToken } from "./server/security/customerAuth";',
-      'const phone = "09127770000";',
-      'CommerceDB.createOtpChallenge(phone, "314159");',
-      'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
-      'if (!verified.ok) throw new Error(verified.error || "OTP verification failed");',
-      'const token = signCustomerToken(phone, { userAgent: "SessionTest/1.0", ipHash: "ip_existing" });',
-      'const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();',
-      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-a", userAgent: "Device-A", ipHash: "ip_a", expiresAt });',
-      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
-      'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
-      'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
-      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
-    ].join("\n");
-    const sessionSeedOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
-      cwd: process.cwd(),
-      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
-      encoding: "utf8",
-    }).trim().split(/\\r?\\n/).pop() || "{}";
-    const sessionSeed = JSON.parse(sessionSeedOutput);
     const sessionToken = String(sessionSeed.token || "");
     const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
     assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session");
@@ -1868,6 +1869,56 @@ async function runHybridSuite() {
       "HYB-14.6",
       "Deleting custom role WAREHOUSE_LEAD cleanly reassigns its staff members to AUTHOR"
     );
+    // ---------------------------------------------------------
+    // SCENARIO 15: CUSTOMER-REQUESTED BACK-IN-STOCK ALERT
+    // ---------------------------------------------------------
+    const stockProductRes = await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`);
+    const stockProductJson = await stockProductRes.json();
+    const stockProduct = stockProductJson?.product;
+    const activeOfferIndex = Array.isArray(stockProduct?.supplierOffers)
+      ? stockProduct.supplierOffers.findIndex((offer: any) => offer.id === stockProduct.selectedOfferId)
+      : -1;
+    const offerIndex = activeOfferIndex >= 0 ? activeOfferIndex : 0;
+    if (stockProduct && stockProduct.supplierOffers?.[offerIndex]) {
+      stockProduct.supplierOffers[offerIndex].stock = 0;
+      const outOfStockRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(stockProduct),
+      });
+      const stockAlertRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}/stock-alert`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact: "09127770001" }),
+      });
+      stockProduct.supplierOffers[offerIndex].stock = 10;
+      const restockRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(stockProduct),
+      });
+      let backInStockNotification: any = null;
+      let stockAlerts: any[] = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const notificationsRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent("product:" + stockProduct.id)}`, { headers: adminHeaders() });
+        const notificationsJson = await notificationsRes.json();
+        backInStockNotification = (notificationsJson?.notifications || []).find((n: any) => n.eventType === "PRODUCT_BACK_IN_STOCK" && n.recipientPhone === "09127770001");
+        const overviewRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders() });
+        const overviewJson = await overviewRes.json();
+        stockAlerts = overviewJson?.stockAlerts || [];
+        if (backInStockNotification) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      const savedStockAlert = stockAlerts.find((alert: any) => alert.productId === stockProduct.id && alert.contact === "09127770001");
+      assert(
+        outOfStockRes.status === 200 && stockAlertRes.status === 201 && restockRes.status === 200 && backInStockNotification?.status === "MANUAL_REQUIRED" && savedStockAlert?.status === "MANUAL_REQUIRED",
+        "NTF-STOCK-1",
+        "A customer-requested restock alert is dispatched once stock returns and honestly remains manual-required when SMS is not configured"
+      );
+    } else {
+      assert(false, "NTF-STOCK-1", "Seed product has an active supplier offer for back-in-stock notification coverage");
+    }
+
   } finally {
     await stopServerProcess(prodServerProc);
     await stopServerProcess(testServerProc);

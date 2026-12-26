@@ -15,6 +15,8 @@ export function buildCustomerOrderMessage(params: {
   carrierName?: string;
   trackingCode?: string;
   refundStatus?: string;
+  productTitle?: string;
+  stockQuantity?: number;
   customMessage?: string;
 }): string {
   const name = params.customerName ? `${params.customerName} عزیز، ` : "";
@@ -116,7 +118,9 @@ export async function dispatchHybridNotification(params: {
 
     const adminLabel = eventDefinition?.labelFa || "رخداد عملیاتی";
     const safeOrderNumber = String(params.orderNumber || "").slice(0, 40);
-    const adminMessage = `گُردیه | ${adminLabel}${safeOrderNumber && safeOrderNumber !== "-" ? ` | سفارش #${safeOrderNumber}` : ""}`;
+    const productTitleFromMessage = String(params.customMessage || "").match(/کالای «([^»]+)»/)?.[1] || "";
+    const stockQuantityFromMessage = String(params.customMessage || "").match(/به (\d+) عدد رسید/)?.[1] || "";
+    const adminMessage = String(params.customMessage || ("گُردیه | " + adminLabel + (safeOrderNumber && safeOrderNumber !== "-" ? " | سفارش #" + safeOrderNumber : ""))).slice(0, 500);
 
     if (isAdminAudience) {
       if (!adminPanelPrior) {
@@ -144,7 +148,13 @@ export async function dispatchHybridNotification(params: {
       }
       }
       if (adminPhone && (!adminSmsPrior || (adminSmsPrior.status !== "SENT" && adminSmsPrior.status !== "MANUALLY_SENT") || params.forceRetry)) {
-        const adminParams = params.eventType === "ORDER_SHIPPED"
+        const adminParams = params.eventType === "INVENTORY_LOW"
+          ? [
+              { name: "ProductName", value: String(params.productTitle || productTitleFromMessage || adminLabel) },
+              { name: "Sku", value: safeOrderNumber },
+              { name: "StockQuantity", value: String(params.stockQuantity ?? stockQuantityFromMessage) },
+            ]
+          : params.eventType === "ORDER_SHIPPED"
           ? [
               { name: "OrderNumber", value: safeOrderNumber },
               { name: "CustomerName", value: String(params.customerName || "مشتری") },
@@ -239,7 +249,12 @@ export async function dispatchHybridNotification(params: {
     const templateEvent = (eventDefinition || ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"].includes(params.eventType))
       ? params.eventType as SmsTemplateEventKey
       : undefined;
-    const templateParameters = templateEvent === "ORDER_SHIPPED"
+    const templateParameters = templateEvent === "PRODUCT_BACK_IN_STOCK"
+      ? [
+          { name: "ProductName", value: String(params.productTitle || productTitleFromMessage || "کالای موردنظر") },
+          { name: "Sku", value: String(params.orderNumber || "") },
+        ]
+      : templateEvent === "ORDER_SHIPPED"
       ? [
           { name: "OrderNumber", value: String(params.orderNumber || "") },
           { name: "CustomerName", value: String(params.customerName || "مشتری") },

@@ -56,7 +56,11 @@ const SMS_EVENT_TEMPLATE_FIELDS: Array<{ key: SmsTemplateEventKey; label: string
   ...NOTIFICATION_EVENT_CATALOG.map((event) => ({
     key: event.key,
     label: event.labelFa,
-    variables: event.key === 'ORDER_CREATED' || event.key === 'PAYMENT_CONFIRMED'
+    variables: event.key === 'INVENTORY_LOW'
+      ? '#ProductName# · #Sku# · #StockQuantity#'
+      : event.key === 'PRODUCT_BACK_IN_STOCK'
+        ? '#ProductName# · #Sku#'
+        : event.key === 'ORDER_CREATED' || event.key === 'PAYMENT_CONFIRMED'
       ? '#OrderNumber# · #CustomerName# · #Amount#'
       : event.key === 'ORDER_SHIPPED'
         ? '#OrderNumber# · #CustomerName# · #CarrierName# · #TrackingCode#'

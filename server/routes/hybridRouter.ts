@@ -977,8 +977,16 @@ hybridRouter.post("/admin/notifications/retry/:id", requirePermission("orders.no
     if (existing.dedupeKey.endsWith(":ADMIN_SMS")) {
       const definition = getNotificationEventDefinition(existing.eventType);
       const linkedOrder = CommerceDB.getOrderByIdOrNumber(existing.orderId);
-      const parameters = existing.eventType === "ORDER_CREATED" || existing.eventType === "PAYMENT_CONFIRMED"
+      const productTitleFromMessage = String(existing.messageText || "").match(/کالای «([^»]+)»/)?.[1] || "کالا";
+      const stockQuantityFromMessage = String(existing.messageText || "").match(/به (\d+) عدد رسید/)?.[1] || "";
+      const parameters = existing.eventType === "INVENTORY_LOW"
         ? [
+            { name: "ProductName", value: productTitleFromMessage },
+            { name: "Sku", value: String(existing.orderNumber || "") },
+            { name: "StockQuantity", value: stockQuantityFromMessage },
+          ]
+        : existing.eventType === "ORDER_CREATED" || existing.eventType === "PAYMENT_CONFIRMED"
+          ? [
             { name: "OrderNumber", value: String(existing.orderNumber || "") },
             { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
             { name: "Amount", value: Number(linkedOrder?.totalAmount || 0).toLocaleString("fa-IR") },
@@ -1098,6 +1106,11 @@ hybridRouter.post("/admin/notifications/:id/manual-confirm", requirePermission("
       manualNote,
       sentAt: nowIso,
     });
+
+    if (existing.eventType === "PRODUCT_BACK_IN_STOCK") {
+      const stockAlertId = existing.dedupeKey.split(":")[0];
+      CommerceDB.updateProductStockAlertStatus(stockAlertId, "NOTIFIED");
+    }
 
     CommerceDB.recordAdminOperation({
       operationType: "NOTIFICATION_MANUAL_CONFIRM",

@@ -5583,6 +5583,13 @@ export const CommerceDB = {
     return { id, productId: input.productId, productTitle: input.productTitle, contact: input.contact, createdAt: now };
   },
 
+  updateProductStockAlertStatus(id: string, status: string) {
+    const allowed = new Set(["WAITING", "NOTIFIED", "MANUAL_REQUIRED", "FAILED"]);
+    if (!allowed.has(status)) throw new Error("Invalid stock alert status");
+    const result = db.prepare("UPDATE product_stock_alerts SET status = ? WHERE id = ?").run(status, id);
+    return Number(result.changes || 0) > 0;
+  },
+
   listProductStockAlerts(productId?: string) {
     const rows = productId
       ? (db.prepare(`SELECT * FROM product_stock_alerts WHERE product_id = ? ORDER BY created_at DESC LIMIT 200`).all(productId) as any[])

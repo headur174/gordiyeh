@@ -102,7 +102,7 @@ const definitions: NotificationEventDefinition[] = [
   { key: "SUPPORT_ADMIN_REPLY", category: "SUPPORT", audience: "CUSTOMER", labelFa: "پاسخ پشتیبانی", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از ثبت پاسخ پشتیبان." },
   { key: "SUPPORT_TICKET_CLOSED", category: "SUPPORT", audience: "CUSTOMER", labelFa: "بسته‌شدن تیکت", defaultEnabled: false, optional: true, marketingConsentRequired: false, descriptionFa: "پس از بسته‌شدن تیکت." },
   { key: "INVENTORY_LOW", category: "INVENTORY", audience: "ADMIN", labelFa: "هشدار موجودی کم", defaultEnabled: false, optional: true, marketingConsentRequired: false, descriptionFa: "هنگام عبور موجودی از آستانه تنظیم‌شده." },
-  { key: "PRODUCT_BACK_IN_STOCK", category: "INVENTORY", audience: "CUSTOMER", labelFa: "موجودشدن مجدد کالا", defaultEnabled: false, optional: true, marketingConsentRequired: false, descriptionFa: "فقط برای درخواست‌کنندگان اطلاع‌رسانی موجودی." },
+  { key: "PRODUCT_BACK_IN_STOCK", category: "INVENTORY", audience: "CUSTOMER", labelFa: "موجودشدن مجدد کالا", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "فقط برای درخواست‌کنندگان اطلاع‌رسانی موجودی." },
   { key: "CART_ABANDONED", category: "MARKETING", audience: "CUSTOMER", labelFa: "سبد خرید رهاشده", defaultEnabled: false, optional: true, marketingConsentRequired: true, descriptionFa: "پیام بازاریابی؛ فقط با رضایت صریح و پس از مهلت مشخص." },
   { key: "MARKETING_CAMPAIGN", category: "MARKETING", audience: "CUSTOMER", labelFa: "کمپین تبلیغاتی", defaultEnabled: false, optional: true, marketingConsentRequired: true, descriptionFa: "فقط برای مشتریان دارای رضایت فعال بازاریابی." },
 ];
