@@ -162,6 +162,7 @@ async function runHybridSuite() {
       PORT: String(testPort),
       COMMERCE_DB_PATH: testDbPath,
       ADMIN_SECRET_KEY: adminSecret,
+      SESSION_SECRET: adminSecret,
       ADMIN_PASSWORD: adminPassword,
       PAYMENT_GATEWAY_SECRET: paymentSecret,
       DB_ENCRYPTION_KEY: encryptionKey,
@@ -203,7 +204,7 @@ async function runHybridSuite() {
     ].join("\n");
     const sessionSeedOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
       cwd: process.cwd(),
-      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret },
+      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
       encoding: "utf8",
     }).trim().split(/\\r?\\n/).pop() || "{}";
     const sessionSeed = JSON.parse(sessionSeedOutput);
