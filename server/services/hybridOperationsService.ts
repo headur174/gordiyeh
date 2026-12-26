@@ -2,14 +2,10 @@ import { CommerceDB } from "../db";
 import { getPaymentGatewayPublicStatus } from "./paymentGatewayService";
 import { getSmsGatewayPublicStatus, sendTransactionalSms } from "./smsService";
 import type { SmsTemplateEventKey } from "./smsService";
+import { eventBus } from "../core/eventBus";
+import { getNotificationEventDefinition, type NotificationEventKey } from "./notificationEventCatalog";
 
-export type NotificationEventType =
-  | "ORDER_CREATED"
-  | "PAYMENT_CONFIRMED"
-  | "ORDER_SHIPPED"
-  | "ORDER_DELIVERED"
-  | "REFUND_UPDATED"
-  | "MANUAL_MESSAGE";
+export type NotificationEventType = NotificationEventKey | "REFUND_UPDATED" | "MANUAL_MESSAGE";
 
 export function buildCustomerOrderMessage(params: {
   eventType: string;
@@ -41,7 +37,7 @@ export function buildCustomerOrderMessage(params: {
     case "REFUND_UPDATED":
       return `فروشگاه گُردیه | ${name}وضعیت درخواست عودت وجه سفارش ${ord} به «${params.refundStatus || "به‌روزرسانی‌شده"}» تغییر یافت.`;
     default:
-      return `فروشگاه گُردیه | اطلاع‌رسانی درباره سفارش ${ord}`;
+      return `فروشگاه گُردیه | ${name}${getNotificationEventDefinition(params.eventType)?.labelFa || "اطلاع‌رسانی درباره سفارش"}؛ شماره سفارش ${ord}.`;
   }
 }
 
@@ -68,6 +64,50 @@ export async function dispatchHybridNotification(params: {
         notification: existing,
         duplicatePrevented: true,
       };
+    }
+
+    const eventDefinition = getNotificationEventDefinition(params.eventType);
+    if (eventDefinition?.marketingConsentRequired) {
+      return { notification: null, duplicatePrevented: false, skipped: true, reason: "MARKETING_CONSENT_REQUIRED" };
+    }
+    if (eventDefinition && (eventDefinition.audience === "ADMIN" || eventDefinition.audience === "BOTH")) {
+      const adminMessage = `گُردیه | ${eventDefinition.labelFa} | سفارش #${String(params.orderNumber || "").slice(0, 40)}`;
+      eventBus.publish("supervisor:alert", {
+        id: `notification_${dedupeKey}`,
+        dedupeKey: `notification:${dedupeKey}`,
+        category: eventDefinition.category === "ORDER" ? "HIGH_RISK_ORDER" : "SYSTEM",
+        severity: "WARNING",
+        title: eventDefinition.labelFa,
+        message: `رخداد «${eventDefinition.labelFa}» برای سفارش #${String(params.orderNumber || "").slice(0, 40)} ثبت شد.`,
+        timestamp: new Date().toISOString(),
+      });
+      const adminPhone = getSmsGatewayPublicStatus().adminPhone;
+      if (adminPhone) {
+        const adminDedupeKey = `${dedupeKey}:ADMIN_SMS`;
+        const priorAdmin = CommerceDB.getOrderNotificationByDedupeKey(adminDedupeKey);
+        if (!priorAdmin || (priorAdmin.status !== "SENT" && priorAdmin.status !== "MANUALLY_SENT")) {
+          const adminResult = await sendTransactionalSms(adminPhone, adminMessage);
+          CommerceDB.upsertOrderNotification({
+            dedupeKey: adminDedupeKey,
+            orderId: params.orderId,
+            orderNumber: params.orderNumber,
+            eventType: params.eventType,
+            channel: "SMS",
+            mode: "AUTOMATIC",
+            recipientPhone: adminPhone,
+            messageText: adminMessage,
+            status: adminResult.ok ? "SENT" : adminResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
+            provider: adminResult.provider,
+            providerMessageId: adminResult.messageId || "",
+            errorMessage: adminResult.error || null,
+            attemptCount: (priorAdmin?.attemptCount || 0) + 1,
+            sentAt: adminResult.ok ? new Date().toISOString() : null,
+          });
+        }
+      }
+      if (eventDefinition.audience === "ADMIN") {
+        return { notification: null, duplicatePrevented: false, adminPanelQueued: true };
+      }
     }
 
     const messageText = buildCustomerOrderMessage({
@@ -101,7 +141,7 @@ export async function dispatchHybridNotification(params: {
       return { notification: saved, duplicatePrevented: false };
     }
 
-    const templateEvent = ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"].includes(params.eventType)
+    const templateEvent = (eventDefinition || ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"].includes(params.eventType))
       ? params.eventType as SmsTemplateEventKey
       : undefined;
     const templateParameters = templateEvent === "ORDER_SHIPPED"
@@ -122,13 +162,22 @@ export async function dispatchHybridNotification(params: {
               { name: "CustomerName", value: String(params.customerName || "مشتری") },
               { name: "RefundStatus", value: String(params.refundStatus || "به‌روزرسانی‌شده") },
             ]
-          : templateEvent
+          : templateEvent === "ORDER_CREATED" || templateEvent === "PAYMENT_CONFIRMED"
             ? [
                 { name: "OrderNumber", value: String(params.orderNumber || "") },
                 { name: "CustomerName", value: String(params.customerName || "مشتری") },
                 { name: "Amount", value: Number(params.totalAmount || 0).toLocaleString("fa-IR") },
               ]
-            : [];
+            : templateEvent
+              ? [
+                  { name: "EventLabel", value: String(eventDefinition?.labelFa || params.eventType) },
+                  { name: "OrderNumber", value: String(params.orderNumber || "") },
+                  { name: "CustomerName", value: String(params.customerName || "مشتری") },
+                  { name: "Amount", value: Number(params.totalAmount || 0).toLocaleString("fa-IR") },
+                  { name: "Status", value: String(params.refundStatus || "") },
+                  { name: "TrackingCode", value: String(params.trackingCode || "") },
+                ]
+              : [];
     const smsResult = await sendTransactionalSms(cleanPhone, messageText, {
       eventType: templateEvent,
       parameters: templateParameters,

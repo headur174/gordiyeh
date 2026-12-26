@@ -300,6 +300,13 @@ hybridRouter.post(
         reason,
         details: { orderId: order.id, previousStatus: order.status },
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_CANCELLED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated });
     }
 
@@ -367,6 +374,13 @@ hybridRouter.post(
           fulfillmentApproval,
         },
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_FULFILLING",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated, fulfillmentApproval });
     }
 

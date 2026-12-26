@@ -28,6 +28,7 @@ import {
   recordPodcastApiUsage,
 } from "../services/podcastStudioService";
 import { SOURCED_SUPPLIERS_DATA } from "../data/procurementSuppliers";
+import { NOTIFICATION_EVENT_KEYS, getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { validateWebhookUrl, validateWebhookUrlAsync } from "../utils/ssrfGuard";
 import {
   buildSimilarProductAdvice,
@@ -3598,6 +3599,10 @@ v1Router.put("/admin/integrations/payment", requirePermission("settings.system",
   }
 });
 
+v1Router.get("/admin/notifications/catalog", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  return res.json({ success: true, events: NOTIFICATION_EVENT_KEYS.map((key) => getNotificationEventDefinition(key)).filter(Boolean) });
+});
+
 v1Router.get("/admin/integrations/sms", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, config: getSmsGatewayPublicStatus() });
@@ -3620,6 +3625,10 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
     const nextApiKey = keepExistingKey ? String(existing.apiKey || "") : incomingKey;
 
     const customUrl = typeof body.customUrl === "string" ? body.customUrl.trim() : String(existing.customUrl || "");
+    const requestedAdminPhone = typeof body.adminPhone === "string" ? body.adminPhone.trim() : String(existing.adminPhone || "");
+    if (requestedAdminPhone && !/^09\d{9}$/.test(requestedAdminPhone)) {
+      return res.status(400).json({ error: "شماره موبایل مدیر باید با قالب 09123456789 وارد شود." });
+    }
     if (provider === "custom" && customUrl) {
       const ssrf = validateWebhookUrl(customUrl);
       if (!ssrf.isSafe) {
@@ -3627,8 +3636,9 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
       }
     }
 
-    const allowedTemplateEvents = ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"] as const;
-    const nextEventTemplateIds: Record<string, string> = { ...(existing.eventTemplateIds || {}) };
+    const allowedTemplateEvents = [...NOTIFICATION_EVENT_KEYS, "REFUND_UPDATED"] as const;
+    const hasEventTemplateUpdate = body.eventTemplateIds && typeof body.eventTemplateIds === "object" && !Array.isArray(body.eventTemplateIds);
+    const nextEventTemplateIds: Record<string, string> = hasEventTemplateUpdate ? {} : { ...(existing.eventTemplateIds || {}) };
     if (body.eventTemplateIds && typeof body.eventTemplateIds === "object" && !Array.isArray(body.eventTemplateIds)) {
       for (const eventKey of allowedTemplateEvents) {
         if (typeof body.eventTemplateIds[eventKey] === "string") {
@@ -3647,6 +3657,7 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
       templateId: typeof body.templateId === "string" ? body.templateId.trim() : String(existing.templateId || ""),
       eventTemplateIds: nextEventTemplateIds,
       lineNumber: typeof body.lineNumber === "string" ? body.lineNumber.trim() : String(existing.lineNumber || ""),
+      adminPhone: requestedAdminPhone,
       paramName: typeof body.paramName === "string" && body.paramName.trim() ? body.paramName.trim() : String(existing.paramName || "Code"),
       customUrl,
       enabled: typeof body.enabled === "boolean" ? body.enabled : Boolean(existing.enabled ?? true),

@@ -30,6 +30,7 @@ import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettin
 import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
+import { NOTIFICATION_EVENT_CATALOG, type NotificationEventKey } from '../../server/services/notificationEventCatalog';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
 
@@ -49,14 +50,15 @@ interface AdminSettingsViewProps {
 }
 
 type SmsProviderType = 'smsir' | 'kavenegar' | 'melipayamak' | 'ippanel' | 'custom';
-type SmsTemplateEventKey = 'ORDER_CREATED' | 'PAYMENT_CONFIRMED' | 'ORDER_SHIPPED' | 'ORDER_DELIVERED' | 'REFUND_UPDATED';
+type SmsTemplateEventKey = NotificationEventKey | 'REFUND_UPDATED';
 
 const SMS_EVENT_TEMPLATE_FIELDS: Array<{ key: SmsTemplateEventKey; label: string; variables: string }> = [
-  { key: 'ORDER_CREATED', label: 'ثبت سفارش جدید', variables: '#OrderNumber# · #CustomerName# · #Amount#' },
-  { key: 'PAYMENT_CONFIRMED', label: 'تأیید پرداخت', variables: '#OrderNumber# · #CustomerName# · #Amount#' },
-  { key: 'ORDER_SHIPPED', label: 'ارسال سفارش', variables: '#OrderNumber# · #CustomerName# · #CarrierName# · #TrackingCode#' },
-  { key: 'ORDER_DELIVERED', label: 'تحویل سفارش', variables: '#OrderNumber# · #CustomerName#' },
-  { key: 'REFUND_UPDATED', label: 'به‌روزرسانی عودت وجه', variables: '#OrderNumber# · #CustomerName# · #RefundStatus#' },
+  ...NOTIFICATION_EVENT_CATALOG.map((event) => ({
+    key: event.key,
+    label: event.labelFa,
+    variables: '#EventLabel# · #OrderNumber# · #CustomerName# · #Amount# · #Status# · #TrackingCode#',
+  })),
+  { key: 'REFUND_UPDATED', label: 'به‌روزرسانی عودت وجه (سازگاری قدیمی)', variables: '#OrderNumber# · #CustomerName# · #RefundStatus#' },
 ];
 
 interface SmsPublicConfig {
@@ -70,6 +72,7 @@ interface SmsPublicConfig {
   otpConfigured?: boolean;
   transactionalConfigured?: boolean;
   lineNumber: string;
+  adminPhone: string;
   paramName: string;
   customUrl: string;
   source: 'env' | 'database' | 'unconfigured';
@@ -152,6 +155,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [templateId, setTemplateId] = useState('');
   const [eventTemplateRows, setEventTemplateRows] = useState<Array<{ id: string; event: SmsTemplateEventKey; templateId: string }>>([]);
   const [lineNumber, setLineNumber] = useState('');
+  const [adminPhone, setAdminPhone] = useState('');
   const [paramName, setParamName] = useState('Code');
   const [customUrl, setCustomUrl] = useState('');
   const [smsEnabled, setSmsEnabled] = useState(true);
@@ -255,6 +259,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             .filter((field) => Boolean(cfg.eventTemplateIds?.[field.key]))
             .map((field) => ({ id: field.key, event: field.key, templateId: cfg.eventTemplateIds?.[field.key] || '' })));
           setLineNumber(cfg.lineNumber || '');
+          setAdminPhone(cfg.adminPhone || '');
           setParamName(cfg.paramName || 'Code');
           setCustomUrl(cfg.customUrl || '');
           setSmsEnabled(Boolean(cfg.enabled));
@@ -390,6 +395,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             return acc;
           }, {} as Partial<Record<SmsTemplateEventKey, string>>),
           lineNumber: lineNumber.trim(),
+          adminPhone: normalizeIranianPhoneStrict(adminPhone) || '',
           paramName: paramName.trim() || 'Code',
           customUrl: customUrl.trim(),
           enabled: smsEnabled,
@@ -897,6 +903,11 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                   </div>
                 )}
 
+                <div className="space-y-1.5 sm:col-span-2">
+                  <label className="font-bold text-[var(--text-main)] block">شماره موبایل مدیر برای هشدارهای عملیاتی</label>
+                  <input type="tel" dir="ltr" value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="09123456789" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] outline-none" />
+                  <p className="text-[10px] text-[var(--text-muted)]">رخدادهای مدیریتی علاوه بر پنل مدیریت، به این شماره پیامک می‌شوند.</p>
+                </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="font-bold text-[var(--text-main)] block">
                     شماره خط اختصاصی (Fallback — جایگزین الگوهای تنظیم‌نشده)
