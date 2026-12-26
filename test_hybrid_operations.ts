@@ -178,7 +178,7 @@ async function runHybridSuite() {
       cwd: process.cwd(),
       env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
       encoding: "utf8",
-    }).trim().split(/\\r?\\n/).pop() || "{}";
+    }).trim().split(/\r?\n/).pop() || "{}";
     const sessionSeed = JSON.parse(sessionSeedOutput);
 
     const { proc: tProc, getLogs: getTestLogs } = spawnServerProcess({
