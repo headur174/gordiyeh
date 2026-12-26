@@ -5690,8 +5690,39 @@ v1Router.post("/supervisor/products/:id/stock-adjust", requirePermission("catalo
     await commerceRepo.products.saveProduct(updatedProduct);
 
     const activeOffer = updatedOffers.find((o: any) => o.id === product.selectedOfferId) || updatedOffers[0];
+    const previousActiveOffer = (product.supplierOffers || []).find((o: any) => o.id === product.selectedOfferId) || (product.supplierOffers || [])[0];
+    const previousStock = Number(previousActiveOffer?.stock ?? 0);
     const fallbackOffer = updatedOffers.find((o: any) => o.id !== product.selectedOfferId && Number(o.stock || 0) > 5);
     const isBestseller = Number(product.winnerScore || 0) >= 85 || Boolean(product.isFeatured) || Number(product.totalSold30d || 0) >= 80;
+
+    if (isBestseller && previousStock > 5 && nextStock <= 5) {
+      void dispatchHybridNotification({
+        orderId: "product:" + product.id,
+        orderNumber: String(product.sku || product.id),
+        eventType: "INVENTORY_LOW",
+        productTitle: String(product.title || ""),
+        stockQuantity: nextStock,
+        customMessage: "گُردیه | موجودی کالای پرفروش «" + product.title + "» به " + nextStock + " عدد رسید؛ آستانه هشدار ۵ عدد است.",
+        dedupeKeyOverride: "product:" + product.id + ":INVENTORY_LOW:" + crypto.randomUUID(),
+      }).catch(() => {});
+    }
+    if (previousStock <= 0 && nextStock > 0) {
+      void (async () => {
+        const waitingAlerts = CommerceDB.listProductStockAlerts(product.id).filter((alert) => alert.status === "WAITING" && /^09\d{9}$/.test(alert.contact));
+        for (const alert of waitingAlerts) {
+          const result = await dispatchHybridNotification({
+            orderId: "product:" + product.id,
+            orderNumber: String(product.sku || product.id),
+            eventType: "PRODUCT_BACK_IN_STOCK",
+            recipientPhone: alert.contact,
+            productTitle: String(product.title || ""),
+            customMessage: "گُردیه | کالای «" + product.title + "» که موجودشدن آن را درخواست کرده بودید، دوباره موجود شده است.",
+            dedupeKeyOverride: alert.id + ":PRODUCT_BACK_IN_STOCK",
+          });
+          CommerceDB.updateProductStockAlertStatus(alert.id, result.notification?.status === "SENT" ? "NOTIFIED" : result.skipped ? "WAITING" : "MANUAL_REQUIRED");
+        }
+      })().catch((error) => console.warn("[StockAlert] Stock adjustment notification failed:", error?.message || error));
+    }
 
     if (isBestseller && nextStock <= 5) {
       eventBus.publish("inventory:depleted", {

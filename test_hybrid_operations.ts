@@ -1895,10 +1895,10 @@ async function runHybridSuite() {
         body: JSON.stringify({ contact: "09127770001" }),
       });
       stockProduct.supplierOffers[offerIndex].stock = 10;
-      const restockRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}`, {
-        method: "PUT",
+      const restockRes = await fetch(`${baseUrl}/api/v1/supervisor/products/${stockProduct.id}/stock-adjust`, {
+        method: "POST",
         headers: adminHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(stockProduct),
+        body: JSON.stringify({ stock: 10 }),
       });
       let backInStockNotification: any = null;
       let stockAlerts: any[] = [];
