@@ -84,6 +84,8 @@ export async function dispatchHybridNotification(params: {
   carrierName?: string;
   trackingCode?: string;
   refundStatus?: string;
+  productTitle?: string;
+  stockQuantity?: number;
   customMessage?: string;
   dedupeKeyOverride?: string;
   forceRetry?: boolean;

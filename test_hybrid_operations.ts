@@ -1410,6 +1410,9 @@ async function runHybridSuite() {
       "NTF-ADMIN-1",
       "Refund request persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
     );
+    const markAdminNoticeReadRes = await fetch(`${baseUrl}/api/v1/admin/notifications/${encodeURIComponent(refundAdminPanelNotice.id)}/read`, { method: "POST", headers: adminHeaders() });
+    const markAdminNoticeReadJson = await markAdminNoticeReadRes.json();
+    assert(markAdminNoticeReadRes.status === 200 && markAdminNoticeReadJson?.notification?.status === "READ", "NTF-ADMIN-2", "Admin can mark a durable in-panel notification as read without affecting the customer SMS record");
     assert(
       custRefundRes.status === 201 && refundReq?.status === "REQUESTED",
       "HYB-11.1",
