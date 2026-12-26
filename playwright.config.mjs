@@ -62,6 +62,7 @@ export default defineConfig({
       ADMIN_SECRET_KEY: randomBytes(32).toString("hex"),
       ADMIN_PASSWORD: randomBytes(24).toString("base64url"),
       DATABASE_URL: "",
+      LIARA_POSTGRES_URL: "",
       PAYMENT_GATEWAY_SECRET: "",
       DRAFT_PREVIEW_TOKEN: "",
     },
