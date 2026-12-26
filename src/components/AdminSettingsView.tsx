@@ -389,6 +389,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
   const handleSaveSmsConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (adminPhone.trim() && !normalizeIranianPhoneStrict(adminPhone)) {
+      setSmsSaveFeedback({ ok: false, text: 'شماره موبایل مدیر معتبر نیست؛ آن را به قالب 09123456789 وارد کنید.' });
+      return;
+    }
     setIsSavingSms(true);
     setSmsSaveFeedback(null);
     try {

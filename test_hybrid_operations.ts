@@ -1256,13 +1256,6 @@ async function runHybridSuite() {
       headers: adminHeaders(),
     });
     const notifListJson = await notifListRes.json();
-    const createdAdminPanelNotice = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_CREATED" && n.channel === "ADMIN_PANEL");
-    const createdCustomerSms = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_CREATED" && n.channel === "SMS");
-    assert(
-      Boolean(createdAdminPanelNotice?.dedupeKey && createdCustomerSms?.dedupeKey && createdAdminPanelNotice.dedupeKey !== createdCustomerSms.dedupeKey && createdAdminPanelNotice.status === "UNREAD"),
-      "NTF-ADMIN-1",
-      "Order creation persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
-    );
     const shippedNotif = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_SHIPPED");
     assert(
       Boolean(shippedNotif?.id) &&
@@ -1368,6 +1361,15 @@ async function runHybridSuite() {
     });
     const custRefundJson = await custRefundRes.json();
     const refundReq = custRefundJson?.refundRequest;
+    const refundNotifRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent(firstOrder.id)}`, { headers: adminHeaders() });
+    const refundNotifJson = await refundNotifRes.json();
+    const refundAdminPanelNotice = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "ADMIN_PANEL");
+    const refundCustomerSms = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "SMS");
+    assert(
+      Boolean(refundAdminPanelNotice?.dedupeKey && refundCustomerSms?.dedupeKey && refundAdminPanelNotice.dedupeKey !== refundCustomerSms.dedupeKey && refundAdminPanelNotice.status === "UNREAD"),
+      "NTF-ADMIN-1",
+      "Refund request persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
+    );
     assert(
       custRefundRes.status === 201 && refundReq?.status === "REQUESTED",
       "HYB-11.1",

@@ -5167,6 +5167,7 @@ v1Router.patch("/admin/support/tickets/:id", requirePermission("support.manage",
         eventType: "SUPPORT_TICKET_CLOSED",
         recipientPhone: existing.customerPhone || "",
         customerName: existing.customerName || "مشتری",
+        dedupeKeyOverride: existing.id + ":SUPPORT_TICKET_CLOSED:" + crypto.randomUUID(),
       }).catch(() => {});
     }
 

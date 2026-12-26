@@ -647,7 +647,10 @@ export const Navigation: React.FC<NavigationProps> = ({
         <button
           type="button"
           onClick={handleToggleCollapse}
-          className="w-full px-2.5 py-2 flex items-center gap-2 text-[11px] text-[#9EB6A9] hover:text-white hover:bg-white/5 rounded transition-colors cursor-pointer"
+          aria-label={collapsed ? 'باز کردن فهرست' : 'جمع‌کردن فهرست'}
+          aria-expanded={!collapsed}
+          aria-controls="gordiyeh-admin-sidebar"
+          className="w-full min-h-10 px-2.5 py-2 flex items-center gap-2 text-xs text-[#B4C8BD] hover:text-white hover:bg-white/5 rounded transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#6EE7B7]"
           title={collapsed ? 'باز کردن فهرست' : 'جمع‌کردن فهرست'}
         >
           {collapsed ? (
