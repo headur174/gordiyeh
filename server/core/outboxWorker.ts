@@ -228,6 +228,14 @@ export class OutboxProcessor {
 
       case "order:high_risk": {
         await eventBus.dispatchSync("order:high_risk", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "ORDER_REQUIRES_REVIEW",
+            totalAmount: payload.totalAmount,
+          }).catch(() => {});
+        }
         break;
       }
 
