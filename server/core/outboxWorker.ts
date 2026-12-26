@@ -269,6 +269,33 @@ export class OutboxProcessor {
         break;
       }
 
+      case "payment:failed": {
+        await eventBus.dispatchSync("payment:failed", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          let recipientPhone = "";
+          let customerName = "";
+          try {
+            const orderRow = this.getDb().prepare("SELECT data FROM orders WHERE id = ? LIMIT 1").get(payload.orderId) as { data?: string } | undefined;
+            if (orderRow?.data) {
+              const decoded = CryptoVault.decryptJson<any>(orderRow.data, null);
+              recipientPhone = decoded?.phone || "";
+              customerName = decoded?.customerName || "";
+            }
+          } catch {
+            // Ignore isolated test schemas; the notification hook handles missing recipients.
+          }
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: payload.eventType === "PAYMENT_CANCELLED" ? "PAYMENT_CANCELLED" : "PAYMENT_FAILED",
+            recipientPhone,
+            customerName,
+            totalAmount: payload.amount,
+          }).catch(() => {});
+        }
+        break;
+      }
+
       case "order:refunded": {
         await eventBus.dispatchSync("order:refunded", payload);
         break;

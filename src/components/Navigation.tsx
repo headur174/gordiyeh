@@ -125,6 +125,15 @@ export const Navigation: React.FC<NavigationProps> = ({
   const newMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSidebarOpen]);
+
+  useEffect(() => {
     const observer = new MutationObserver(() => {
       const current =
         (document.documentElement.getAttribute('data-theme') as GordiyehTheme) || 'forest-light';
@@ -544,7 +553,9 @@ export const Navigation: React.FC<NavigationProps> = ({
           id={`tab-${item.id}`}
           onClick={() => handleSelectTab(item.id)}
           title={collapsed ? item.label : undefined}
-          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-right text-xs transition-colors cursor-pointer relative ${
+          aria-label={collapsed ? item.label : undefined}
+          aria-current={isActive ? 'page' : undefined}
+          className={`w-full min-h-10 px-3 py-2 flex items-center justify-between gap-2 text-right text-[13px] transition-colors cursor-pointer relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#6EE7B7] ${
             isActive
               ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold'
               : 'text-[#CFDCD4] hover:bg-white/5 hover:text-white'
@@ -562,7 +573,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           </span>
           {!collapsed && item.badge !== undefined && (
             <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 ${
+              className={`px-1.5 py-0.5 rounded text-xs font-bold tabular-nums shrink-0 ${
                 isActive ? 'bg-[#F7F3EA] text-[#182B22]' : 'bg-amber-500 text-[#182B22]'
               }`}
             >
@@ -581,7 +592,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   key={sub.id}
                   type="button"
                   onClick={sub.onClick}
-                  className={`w-full pr-9 pl-3 py-1.5 text-right text-[11px] block transition-colors cursor-pointer ${
+                  className={`w-full min-h-9 pr-9 pl-3 py-1.5 text-right text-xs block transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#6EE7B7] ${
                     subActive
                       ? 'text-white font-semibold'
                       : 'text-[#9EB6A9] hover:text-white'
@@ -610,7 +621,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           <>
             <div className="my-2 border-t border-white/10" />
             {!collapsed && (
-              <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
+              <div className="px-3 py-1.5 text-xs font-semibold text-[#A9C1B4]">
                 عملیات فروشگاه
               </div>
             )}
@@ -704,7 +715,9 @@ export const Navigation: React.FC<NavigationProps> = ({
               type="button"
               onClick={() => setMobileSidebarOpen((v) => !v)}
               className="md:hidden p-1.5 rounded hover:bg-white/10 text-[#F2EFE7] cursor-pointer shrink-0"
-              aria-label="باز کردن فهرست مدیریت"
+              aria-label={mobileSidebarOpen ? "بستن فهرست مدیریت" : "باز کردن فهرست مدیریت"}
+              aria-expanded={mobileSidebarOpen}
+              aria-controls="gordiyeh-admin-mobile-menu"
             >
               {mobileSidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -901,9 +914,11 @@ export const Navigation: React.FC<NavigationProps> = ({
       {/* ================================================================
           2. WORDPRESS UNIFIED WORKSPACE BODY (RTL Sidebar + Main Viewport)
          ================================================================ */}
-      <div className="flex flex-1 min-h-[calc(100vh-44px)] relative">
+      <div className="admin-workspace flex flex-1 min-h-[calc(100vh-44px)] relative">
         {/* Desktop Persistent WordPress Sidebar */}
         <aside
+          id="gordiyeh-admin-sidebar"
+          aria-label="فهرست مدیریت گُردیه"
           className={`hidden md:block shrink-0 bg-[#182B22] border-l border-white/10 sticky top-11 h-[calc(100vh-44px)] overflow-y-auto transition-[width] duration-200 ${
             sidebarCollapsed ? 'w-14' : 'w-[228px]'
           }`}
@@ -914,18 +929,20 @@ export const Navigation: React.FC<NavigationProps> = ({
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
           <div className="md:hidden fixed inset-0 top-11 z-40 flex">
-            <div
-              className="fixed inset-0 top-11 bg-black/50"
+            <button
+              type="button"
+              className="fixed inset-0 top-11 bg-black/60 cursor-default"
+              aria-label="بستن فهرست مدیریت"
               onClick={() => setMobileSidebarOpen(false)}
             />
-            <aside className="relative w-64 max-w-[82vw] h-full bg-[#182B22] border-l border-white/10 overflow-y-auto z-50">
+            <aside id="gordiyeh-admin-mobile-menu" role="dialog" aria-modal="true" aria-label="فهرست مدیریت گُردیه" className="relative w-72 max-w-[86vw] h-full bg-[#182B22] border-l border-white/10 overflow-y-auto z-50">
               {renderSidebarBody(false)}
             </aside>
           </div>
         )}
 
         {/* Workspace Column */}
-        <div className="flex-1 min-w-0 flex flex-col bg-[var(--bg-main)]">
+        <div className="admin-workspace__content flex-1 min-w-0 flex flex-col bg-[var(--bg-main)]">
           {children}
           <footer className="mt-auto border-t border-[var(--border-color)] bg-[var(--bg-surface)] py-3 px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
             <span>پیشخوان مدیریت گُردیه · ساختار یکپارچه مدیریت فروشگاه و محتوا</span>

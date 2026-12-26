@@ -13,6 +13,7 @@ export interface SmsGatewayInternalConfig {
   eventTemplateIds: Record<string, string>;
   lineNumber: string;
   adminPhone: string;
+  eventEnabled: Record<string, boolean>;
   paramName: string;
   customUrl: string;
   enabled: boolean;
@@ -31,6 +32,7 @@ export interface SmsGatewayPublicStatus {
   transactionalConfigured: boolean;
   lineNumber: string;
   adminPhone: string;
+  eventEnabled: Record<string, boolean>;
   paramName: string;
   customUrl: string;
   source: "env" | "database" | "unconfigured";
@@ -83,6 +85,7 @@ export function resolveSmsGatewayConfig(): SmsGatewayInternalConfig {
   }
   const lineNumber = String(process.env.SMS_LINE_NUMBER || saved.lineNumber || "").trim();
   const adminPhone = String(process.env.SMS_ADMIN_PHONE || saved.adminPhone || "").trim();
+  const eventEnabled: Record<string, boolean> = saved.eventEnabled && typeof saved.eventEnabled === "object" ? Object.fromEntries(Object.entries(saved.eventEnabled).filter(([key, value]) => /^[A-Z][A-Z0-9_]{1,63}$/.test(key) && typeof value === "boolean")) as Record<string, boolean> : {};
   const paramName = String(saved.paramName || "Code").trim() || "Code";
   const customUrl = String(saved.customUrl || "").trim();
   const enabled = typeof saved.enabled === "boolean" ? saved.enabled : Boolean(activeApiKey);
@@ -94,6 +97,7 @@ export function resolveSmsGatewayConfig(): SmsGatewayInternalConfig {
     eventTemplateIds,
     lineNumber,
     adminPhone,
+    eventEnabled,
     paramName,
     customUrl,
     enabled,
@@ -126,6 +130,7 @@ export function getSmsGatewayPublicStatus(): SmsGatewayPublicStatus {
     eventTemplateIds: cfg.eventTemplateIds,
     lineNumber: cfg.lineNumber,
     adminPhone: cfg.adminPhone,
+    eventEnabled: cfg.eventEnabled,
     paramName: cfg.paramName,
     customUrl: cfg.customUrl,
     source: cfg.source,

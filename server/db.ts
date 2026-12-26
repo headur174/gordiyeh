@@ -249,6 +249,18 @@ function initSchema() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS customer_sessions (
+      session_id_hash TEXT PRIMARY KEY,
+      phone_blind_index TEXT NOT NULL,
+      user_agent_hash TEXT NOT NULL DEFAULT '',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_sessions_phone ON customer_sessions(phone_blind_index, revoked_at, expires_at);
+
     /* SMS OTP Verification Challenges (Hashed OTP Only, Zero-Plaintext) */
     CREATE TABLE IF NOT EXISTS otp_verifications (
       phone_blind_index TEXT PRIMARY KEY,
@@ -4896,6 +4908,68 @@ export const CommerceDB = {
       channel: input.channel || "WEB",
       createdAt: nowIso,
     };
+  },
+
+  assessCustomerLoginRisk(input: { phone: string; userAgent?: string; ipHash?: string }) {
+    const phoneBlind = CryptoVault.blindIndex(input.phone.trim());
+    const userAgentHash = input.userAgent ? CryptoVault.blindIndex(input.userAgent).slice(0, 32) : "";
+    const now = Date.now();
+    const rows = db.prepare(`
+      SELECT user_agent_hash, ip_hash, created_at
+      FROM customer_sessions
+      WHERE phone_blind_index = ? AND created_at >= ?
+      ORDER BY created_at DESC
+      LIMIT 30
+    `).all(phoneBlind, new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString()) as Array<{ user_agent_hash: string; ip_hash: string; created_at: string }>;
+    const isNewDevice = Boolean(userAgentHash) && !rows.some((row) => row.user_agent_hash === userAgentHash);
+    const isNewIp = Boolean(input.ipHash) && rows.length > 0 && !rows.some((row) => row.ip_hash === input.ipHash);
+    const recentSessionCount = rows.filter((row) => now - new Date(row.created_at).getTime() <= 10 * 60 * 1000).length;
+    return { isNewDevice, isNewIp, recentSessionCount, suspicious: isNewDevice && isNewIp && recentSessionCount >= 2 };
+  },
+
+  createCustomerSession(input: { phone: string; sessionId: string; userAgent?: string; ipHash?: string; expiresAt: string }) {
+    const now = new Date().toISOString();
+    db.prepare("DELETE FROM customer_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)").run(now, new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString());
+    const phoneBlind = CryptoVault.blindIndex(input.phone.trim());
+    const sessionHash = CryptoVault.blindIndex(`customer-session:${input.sessionId}`);
+    db.prepare(`
+      INSERT INTO customer_sessions (session_id_hash, phone_blind_index, user_agent_hash, ip_hash, created_at, last_seen_at, expires_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+    `).run(sessionHash, phoneBlind, input.userAgent ? CryptoVault.blindIndex(input.userAgent).slice(0, 32) : "", input.ipHash || "", now, now, input.expiresAt);
+    return { createdAt: now, expiresAt: input.expiresAt };
+  },
+
+  isCustomerSessionActive(sessionId: string, phone: string): boolean {
+    if (!sessionId || !phone) return false;
+    const row = db.prepare(`
+      SELECT s.expires_at, s.revoked_at, a.is_verified
+      FROM customer_sessions s
+      JOIN customer_accounts a ON a.phone_blind_index = s.phone_blind_index
+      WHERE s.session_id_hash = ? AND s.phone_blind_index = ?
+      LIMIT 1
+    `).get(CryptoVault.blindIndex(`customer-session:${sessionId}`), CryptoVault.blindIndex(phone.trim())) as any;
+    return Boolean(row && !row.revoked_at && row.is_verified && new Date(row.expires_at).getTime() > Date.now());
+  },
+
+  revokeCustomerSession(sessionId: string, phone: string): boolean {
+    if (!sessionId || !phone) return false;
+    const result = db.prepare(`
+      UPDATE customer_sessions SET revoked_at = ?
+      WHERE session_id_hash = ? AND phone_blind_index = ? AND revoked_at IS NULL
+    `).run(new Date().toISOString(), CryptoVault.blindIndex(`customer-session:${sessionId}`), CryptoVault.blindIndex(phone.trim()));
+    return Number(result.changes) > 0;
+  },
+
+  revokeAllCustomerSessions(phone: string): number {
+    const result = db.prepare(`
+      UPDATE customer_sessions SET revoked_at = ?
+      WHERE phone_blind_index = ? AND revoked_at IS NULL
+    `).run(new Date().toISOString(), CryptoVault.blindIndex(phone.trim()));
+    return Number(result.changes || 0);
+  },
+
+  hasMarketingSmsConsent(phone: string): boolean {
+    return this.getCustomerConsentsByPhone(phone).marketingSms === true;
   },
 
   getCustomerConsentsByPhone(phone: string) {

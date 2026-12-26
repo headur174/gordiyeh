@@ -469,12 +469,12 @@ export interface OrderNotificationRecord {
   orderId: string;
   orderNumber: string;
   eventType: string;
-  channel: 'SMS' | 'WHATSAPP' | 'EITAA' | 'BALE' | 'PHONE' | 'MANUAL';
+  channel: 'SMS' | 'ADMIN_PANEL' | 'WHATSAPP' | 'EITAA' | 'BALE' | 'PHONE' | 'MANUAL';
   mode: 'AUTOMATIC' | 'MANUAL';
   recipientMasked: string;
   recipientPhone?: string;
   messageText: string;
-  status: 'PENDING' | 'SENT' | 'FAILED' | 'MANUAL_REQUIRED' | 'MANUALLY_SENT';
+  status: 'PENDING' | 'UNREAD' | 'READ' | 'SENT' | 'FAILED' | 'MANUAL_REQUIRED' | 'MANUALLY_SENT';
   provider?: string;
   providerMessageId?: string;
   errorMessage?: string;

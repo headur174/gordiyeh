@@ -30,6 +30,7 @@ import {
   getHybridCapabilitiesStatus,
 } from "../services/hybridOperationsService";
 import { sendTransactionalSms } from "../services/smsService";
+import { getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
 
 export const hybridRouter = express.Router();
@@ -685,6 +686,16 @@ async function handleOrderVerifyOrManagerApprove(
       },
     });
 
+    if (status === "UNAVAILABLE" || status === "MANUAL_CONFIRMED" || status === "MANAGER_APPROVED") {
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: status === "UNAVAILABLE" ? "ORDER_STOCK_UNAVAILABLE" : "ORDER_CONFIRMED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       order: updatedOrder,
@@ -923,6 +934,26 @@ hybridRouter.post("/dropshipping/dispatch-slip/:orderId/tracking", requirePermis
 // ============================================================================
 // PHASE 5: HYBRID CUSTOMER NOTIFICATIONS (SMS AUTO + MANUAL COPY/CONFIRM/SEND)
 // ============================================================================
+hybridRouter.post("/admin/notifications/:id/read", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const existing = CommerceDB.getOrderNotificationById(req.params.id, false);
+  if (!existing || existing.channel !== "ADMIN_PANEL") {
+    return res.status(404).json({ error: "اعلان پنل یافت نشد." });
+  }
+  const updated = CommerceDB.upsertOrderNotification({
+    id: existing.id,
+    dedupeKey: existing.dedupeKey,
+    orderId: existing.orderId,
+    orderNumber: existing.orderNumber,
+    eventType: existing.eventType,
+    channel: "ADMIN_PANEL",
+    mode: "AUTOMATIC",
+    messageText: existing.messageText,
+    status: "READ",
+    attemptCount: existing.attemptCount || 0,
+  });
+  return res.json({ success: true, notification: updated });
+});
+
 hybridRouter.get("/admin/notifications", requirePermission("orders.notifications", "VIEW"), (req, res) => {
   try {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
@@ -939,6 +970,67 @@ hybridRouter.post("/admin/notifications/retry/:id", requirePermission("orders.no
     const existing = CommerceDB.getOrderNotificationById(req.params.id, true);
     if (!existing) {
       return res.status(404).json({ error: "رکورد پیام یافت نشد." });
+    }
+    if (existing.channel === "ADMIN_PANEL") {
+      return res.status(400).json({ error: "اعلان پنل پیامک نیست و نیازی به تلاش مجدد ارسال ندارد." });
+    }
+    if (existing.dedupeKey.endsWith(":ADMIN_SMS")) {
+      const definition = getNotificationEventDefinition(existing.eventType);
+      const linkedOrder = CommerceDB.getOrderByIdOrNumber(existing.orderId);
+      const parameters = existing.eventType === "ORDER_CREATED" || existing.eventType === "PAYMENT_CONFIRMED"
+        ? [
+            { name: "OrderNumber", value: String(existing.orderNumber || "") },
+            { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
+            { name: "Amount", value: Number(linkedOrder?.totalAmount || 0).toLocaleString("fa-IR") },
+          ]
+        : existing.eventType === "ORDER_SHIPPED"
+          ? [
+              { name: "OrderNumber", value: String(existing.orderNumber || "") },
+              { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
+              { name: "CarrierName", value: String(linkedOrder?.carrierName || "شرکت حمل‌ونقل") },
+              { name: "TrackingCode", value: String(linkedOrder?.trackingCode || "در انتظار ثبت") },
+            ]
+          : existing.eventType === "ORDER_DELIVERED"
+            ? [
+                { name: "OrderNumber", value: String(existing.orderNumber || "") },
+                { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
+              ]
+            : existing.eventType === "REFUND_UPDATED"
+              ? [
+                  { name: "OrderNumber", value: String(existing.orderNumber || "") },
+                  { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
+                  { name: "RefundStatus", value: "به‌روزرسانی‌شده" },
+                ]
+              : [
+                  { name: "EventLabel", value: definition?.labelFa || existing.eventType },
+                  { name: "OrderNumber", value: String(existing.orderNumber || "") },
+                  { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
+                  { name: "Amount", value: Number(linkedOrder?.totalAmount || 0).toLocaleString("fa-IR") },
+                  { name: "Status", value: "" },
+                  { name: "TrackingCode", value: String(linkedOrder?.trackingCode || "") },
+                ];
+      const smsResult = await sendTransactionalSms(existing.recipientPhone, existing.messageText, {
+        eventType: definition?.key,
+        parameters,
+      });
+      const updated = CommerceDB.upsertOrderNotification({
+        id: existing.id,
+        dedupeKey: existing.dedupeKey,
+        orderId: existing.orderId,
+        orderNumber: existing.orderNumber,
+        eventType: existing.eventType,
+        channel: "SMS",
+        mode: "AUTOMATIC",
+        recipientPhone: existing.recipientPhone,
+        messageText: existing.messageText,
+        status: smsResult.ok ? "SENT" : smsResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
+        provider: smsResult.provider,
+        providerMessageId: smsResult.messageId || "",
+        errorMessage: smsResult.error || null,
+        attemptCount: (existing.attemptCount || 0) + 1,
+        sentAt: smsResult.ok ? new Date().toISOString() : null,
+      });
+      return res.json({ success: smsResult.ok, notification: updated });
     }
     const order = CommerceDB.getOrderByIdOrNumber(existing.orderId);
     const phone = existing.recipientPhone || order?.phone || "";
@@ -1185,7 +1277,7 @@ hybridRouter.post("/customer/orders/:orderNumber/refund-request", async (req, re
     await dispatchHybridNotification({
       orderId: order.id,
       orderNumber: order.orderNumber,
-      eventType: "REFUND_UPDATED",
+      eventType: "REFUND_REQUESTED",
       recipientPhone: order.phone,
       customerName: order.customerName,
       refundStatus: "ثبت درخواست عودت وجه (در انتظار بررسی)",
@@ -1338,7 +1430,7 @@ hybridRouter.post("/admin/refund-requests/:id/review", requirePermission("orders
       await dispatchHybridNotification({
         orderId: order.id,
         orderNumber: order.orderNumber,
-        eventType: "REFUND_UPDATED",
+        eventType: nextStatus === "APPROVED" ? "REFUND_APPROVED" : "REFUND_REJECTED",
         recipientPhone: order.phone,
         customerName: order.customerName,
         refundStatus: nextStatus === "APPROVED" ? "تایید شده (در صف پرداخت مالی)" : "رد شده",
@@ -1435,7 +1527,7 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requirePermission("order
     await dispatchHybridNotification({
       orderId: order.id,
       orderNumber: order.orderNumber,
-      eventType: "REFUND_UPDATED",
+      eventType: "REFUND_EXECUTED",
       recipientPhone: order.phone,
       customerName: order.customerName,
       refundStatus: `وجه به مبلغ ${existing.requestedAmount.toLocaleString("fa-IR")} تومان بازپرداخت شد (مرجع: ${paymentReference || result.refundTransactionId})`,
@@ -1497,7 +1589,7 @@ hybridRouter.post("/admin/refund-requests/:id/verify", requirePermission("orders
       await dispatchHybridNotification({
         orderId: order.id,
         orderNumber: order.orderNumber,
-        eventType: "REFUND_UPDATED",
+        eventType: "REFUND_VERIFIED",
         recipientPhone: order.phone,
         customerName: order.customerName,
         refundStatus: "نهایی و تاییدشده در حساب مالی",

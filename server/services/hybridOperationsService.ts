@@ -26,6 +26,32 @@ export function buildCustomerOrderMessage(params: {
   }
 
   switch (params.eventType) {
+    case "CUSTOMER_LOGIN_NEW_DEVICE":
+      return "فروشگاه گُردیه | ورود جدیدی به حساب شما از دستگاهی که قبلاً استفاده نشده بود انجام شد. اگر شما نبودید، رمز یک‌بارمصرف را در اختیار کسی نگذارید و از همه دستگاه‌ها خارج شوید.";
+    case "CUSTOMER_LOGIN_SUSPICIOUS":
+      return "فروشگاه گُردیه | یک ورود غیرمعمول به حساب شما شناسایی شد. اگر این ورود متعلق به شما نیست، از همه دستگاه‌ها خارج شوید.";
+    case "CUSTOMER_ACCOUNT_CREATED":
+      return "فروشگاه گُردیه | " + name + "حساب کاربری شما با موفقیت ایجاد شد.";
+    case "CUSTOMER_LOGOUT_ALL":
+      return "فروشگاه گُردیه | خروج از همه دستگاه‌های حساب شما با موفقیت انجام شد.";
+    case "SUPPORT_TICKET_CREATED":
+      return "فروشگاه گُردیه | " + name + "درخواست پشتیبانی شما با شماره تیکت " + ord + " ثبت شد.";
+    case "SUPPORT_ADMIN_REPLY":
+      return "فروشگاه گُردیه | " + name + "پاسخ جدیدی برای تیکت " + ord + " ثبت شده است.";
+    case "SUPPORT_TICKET_CLOSED":
+      return "فروشگاه گُردیه | " + name + "تیکت پشتیبانی " + ord + " بسته شد.";
+    case "PAYMENT_FAILED":
+      return "فروشگاه گُردیه | " + name + "پرداخت سفارش " + ord + " ناموفق بود. اگر مبلغی از حساب شما کسر شده، پیش از پرداخت مجدد با پشتیبانی تماس بگیرید.";
+    case "PAYMENT_CANCELLED":
+      return "فروشگاه گُردیه | " + name + "پرداخت سفارش " + ord + " لغو شد و سفارش پرداخت‌شده محسوب نمی‌شود.";
+    case "ORDER_CONFIRMED":
+      return "فروشگاه گُردیه | " + name + "سفارش " + ord + " پس از بررسی تامین‌کننده تایید شد.";
+    case "ORDER_STOCK_UNAVAILABLE":
+      return "فروشگاه گُردیه | " + name + "تامین کالا برای سفارش " + ord + " با مشکل موجودی روبه‌رو شده است؛ پشتیبانی موضوع را پیگیری می‌کند.";
+    case "ORDER_CANCELLED":
+      return "فروشگاه گُردیه | " + name + "لغو سفارش " + ord + " ثبت شد.";
+    case "ORDER_FULFILLING":
+      return "فروشگاه گُردیه | " + name + "آماده‌سازی سفارش " + ord + " آغاز شد.";
     case "ORDER_CREATED":
       return `فروشگاه گُردیه | ${name}سفارش ${ord} به مبلغ ${amountFa} تومان ثبت شد و پس از تایید پرداخت، پردازش و هماهنگی ارسال انجام می‌شود.`;
     case "PAYMENT_CONFIRMED":
@@ -35,7 +61,12 @@ export function buildCustomerOrderMessage(params: {
     case "ORDER_DELIVERED":
       return `فروشگاه گُردیه | ${name}تحویل سفارش ${ord} ثبت شد. از خرید شما سپاسگزاریم.`;
     case "REFUND_UPDATED":
-      return `فروشگاه گُردیه | ${name}وضعیت درخواست عودت وجه سفارش ${ord} به «${params.refundStatus || "به‌روزرسانی‌شده"}» تغییر یافت.`;
+    case "REFUND_REQUESTED":
+    case "REFUND_APPROVED":
+    case "REFUND_REJECTED":
+    case "REFUND_EXECUTED":
+    case "REFUND_VERIFIED":
+      return `فروشگاه گُردیه | ${name}وضعیت بازپرداخت سفارش ${ord}: ${params.refundStatus || getNotificationEventDefinition(params.eventType)?.labelFa || "به‌روزرسانی‌شده"}.`;
     default:
       return `فروشگاه گُردیه | ${name}${getNotificationEventDefinition(params.eventType)?.labelFa || "اطلاع‌رسانی درباره سفارش"}؛ شماره سفارش ${ord}.`;
   }
@@ -55,59 +86,124 @@ export async function dispatchHybridNotification(params: {
   dedupeKeyOverride?: string;
   forceRetry?: boolean;
 }) {
-  const dedupeKey = params.dedupeKeyOverride || `${params.orderId}:${params.eventType}`;
+  const eventDefinition = getNotificationEventDefinition(params.eventType);
+  const baseKey = params.dedupeKeyOverride || `${params.orderId}:${params.eventType}`;
+  const adminPanelKey = `${baseKey}:ADMIN_PANEL`;
+  const adminSmsKey = `${baseKey}:ADMIN_SMS`;
 
   try {
-    const existing = CommerceDB.getOrderNotificationByDedupeKey(dedupeKey);
-    if (existing && (existing.status === "SENT" || existing.status === "MANUALLY_SENT") && !params.forceRetry) {
-      return {
-        notification: existing,
-        duplicatePrevented: true,
-      };
+    if (eventDefinition) {
+      const eventSettings = getSmsGatewayPublicStatus().eventEnabled || {};
+      const enabled = eventSettings[eventDefinition.key] ?? eventDefinition.defaultEnabled;
+      if (!enabled) {
+        return { notification: null, duplicatePrevented: false, skipped: true, reason: "EVENT_DISABLED" };
+      }
+    }
+    if (eventDefinition?.marketingConsentRequired) {
+      const consentPhone = String(params.recipientPhone || "").trim();
+      if (!consentPhone || !CommerceDB.hasMarketingSmsConsent(consentPhone)) {
+        return { notification: null, duplicatePrevented: false, skipped: true, reason: "MARKETING_CONSENT_REQUIRED" };
+      }
     }
 
-    const eventDefinition = getNotificationEventDefinition(params.eventType);
-    if (eventDefinition?.marketingConsentRequired) {
-      return { notification: null, duplicatePrevented: false, skipped: true, reason: "MARKETING_CONSENT_REQUIRED" };
-    }
-    if (eventDefinition && (eventDefinition.audience === "ADMIN" || eventDefinition.audience === "BOTH")) {
-      const adminMessage = `گُردیه | ${eventDefinition.labelFa} | سفارش #${String(params.orderNumber || "").slice(0, 40)}`;
-      eventBus.publish("supervisor:alert", {
-        id: `notification_${dedupeKey}`,
-        dedupeKey: `notification:${dedupeKey}`,
-        category: eventDefinition.category === "ORDER" ? "HIGH_RISK_ORDER" : "SYSTEM",
-        severity: "WARNING",
-        title: eventDefinition.labelFa,
-        message: `رخداد «${eventDefinition.labelFa}» برای سفارش #${String(params.orderNumber || "").slice(0, 40)} ثبت شد.`,
-        timestamp: new Date().toISOString(),
+    const audience = eventDefinition?.audience || "CUSTOMER";
+    const isAdminAudience = audience === "ADMIN" || audience === "BOTH";
+    const isCustomerAudience = audience === "CUSTOMER" || audience === "BOTH";
+    const adminPhone = isAdminAudience ? getSmsGatewayPublicStatus().adminPhone : "";
+    const adminPanelPrior = isAdminAudience ? CommerceDB.getOrderNotificationByDedupeKey(adminPanelKey) : null;
+    const adminSmsPrior = adminPhone ? CommerceDB.getOrderNotificationByDedupeKey(adminSmsKey) : null;
+    const customerPrior = isCustomerAudience ? CommerceDB.getOrderNotificationByDedupeKey(baseKey) : null;
+
+    const adminLabel = eventDefinition?.labelFa || "رخداد عملیاتی";
+    const safeOrderNumber = String(params.orderNumber || "").slice(0, 40);
+    const adminMessage = `گُردیه | ${adminLabel}${safeOrderNumber && safeOrderNumber !== "-" ? ` | سفارش #${safeOrderNumber}` : ""}`;
+
+    if (isAdminAudience) {
+      if (!adminPanelPrior) {
+      CommerceDB.upsertOrderNotification({
+        dedupeKey: adminPanelKey,
+        orderId: params.orderId || "system",
+        orderNumber: params.orderNumber || "-",
+        eventType: params.eventType,
+        channel: "ADMIN_PANEL",
+        mode: "AUTOMATIC",
+        messageText: adminMessage,
+        status: "UNREAD",
+        attemptCount: 0,
       });
-      const adminPhone = getSmsGatewayPublicStatus().adminPhone;
-      if (adminPhone) {
-        const adminDedupeKey = `${dedupeKey}:ADMIN_SMS`;
-        const priorAdmin = CommerceDB.getOrderNotificationByDedupeKey(adminDedupeKey);
-        if (!priorAdmin || (priorAdmin.status !== "SENT" && priorAdmin.status !== "MANUALLY_SENT")) {
-          const adminResult = await sendTransactionalSms(adminPhone, adminMessage);
-          CommerceDB.upsertOrderNotification({
-            dedupeKey: adminDedupeKey,
-            orderId: params.orderId,
-            orderNumber: params.orderNumber,
-            eventType: params.eventType,
-            channel: "SMS",
-            mode: "AUTOMATIC",
-            recipientPhone: adminPhone,
-            messageText: adminMessage,
-            status: adminResult.ok ? "SENT" : adminResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
-            provider: adminResult.provider,
-            providerMessageId: adminResult.messageId || "",
-            errorMessage: adminResult.error || null,
-            attemptCount: (priorAdmin?.attemptCount || 0) + 1,
-            sentAt: adminResult.ok ? new Date().toISOString() : null,
-          });
-        }
+      if (params.eventType !== "ORDER_REQUIRES_REVIEW") {
+        eventBus.publish("supervisor:alert", {
+          id: "notification_" + adminPanelKey,
+          dedupeKey: "notification:" + adminPanelKey,
+          category: eventDefinition?.category === "ORDER" ? "HIGH_RISK_ORDER" : "SYSTEM",
+          severity: "WARNING",
+          title: adminLabel,
+          message: adminMessage,
+          timestamp: new Date().toISOString(),
+        });
       }
-      if (eventDefinition.audience === "ADMIN") {
-        return { notification: null, duplicatePrevented: false, adminPanelQueued: true };
       }
+      if (adminPhone && (!adminSmsPrior || (adminSmsPrior.status !== "SENT" && adminSmsPrior.status !== "MANUALLY_SENT") || params.forceRetry)) {
+        const adminParams = params.eventType === "ORDER_SHIPPED"
+          ? [
+              { name: "OrderNumber", value: safeOrderNumber },
+              { name: "CustomerName", value: String(params.customerName || "مشتری") },
+              { name: "CarrierName", value: String(params.carrierName || "شرکت حمل‌ونقل") },
+              { name: "TrackingCode", value: String(params.trackingCode || "در انتظار ثبت") },
+            ]
+          : params.eventType === "ORDER_DELIVERED"
+            ? [
+                { name: "OrderNumber", value: safeOrderNumber },
+                { name: "CustomerName", value: String(params.customerName || "مشتری") },
+              ]
+            : params.eventType === "REFUND_UPDATED"
+              ? [
+                  { name: "OrderNumber", value: safeOrderNumber },
+                  { name: "CustomerName", value: String(params.customerName || "مشتری") },
+                  { name: "RefundStatus", value: String(params.refundStatus || "به‌روزرسانی‌شده") },
+                ]
+              : params.eventType === "ORDER_CREATED" || params.eventType === "PAYMENT_CONFIRMED"
+                ? [
+                    { name: "OrderNumber", value: safeOrderNumber },
+                    { name: "CustomerName", value: String(params.customerName || "مشتری") },
+                    { name: "Amount", value: Number(params.totalAmount || 0).toLocaleString("fa-IR") },
+                  ]
+                : [
+                    { name: "EventLabel", value: adminLabel },
+                    { name: "OrderNumber", value: safeOrderNumber },
+                    { name: "CustomerName", value: String(params.customerName || "مشتری") },
+                    { name: "Amount", value: Number(params.totalAmount || 0).toLocaleString("fa-IR") },
+                    { name: "Status", value: String(params.refundStatus || "") },
+                    { name: "TrackingCode", value: String(params.trackingCode || "") },
+                  ];
+        const adminResult = await sendTransactionalSms(adminPhone, adminMessage, {
+          eventType: eventDefinition?.key as SmsTemplateEventKey | undefined,
+          parameters: adminParams,
+        });
+        CommerceDB.upsertOrderNotification({
+          dedupeKey: adminSmsKey,
+          orderId: params.orderId || "system",
+          orderNumber: params.orderNumber || "-",
+          eventType: params.eventType,
+          channel: "SMS",
+          mode: "AUTOMATIC",
+          recipientPhone: adminPhone,
+          messageText: adminMessage,
+          status: adminResult.ok ? "SENT" : adminResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
+          provider: adminResult.provider,
+          providerMessageId: adminResult.messageId || "",
+          errorMessage: adminResult.error || null,
+          attemptCount: (adminSmsPrior?.attemptCount || 0) + 1,
+          sentAt: adminResult.ok ? new Date().toISOString() : null,
+        });
+      }
+    }
+
+    if (!isCustomerAudience) {
+      return { notification: null, duplicatePrevented: Boolean(adminPanelPrior), adminPanelQueued: true };
+    }
+    if (customerPrior && (customerPrior.status === "SENT" || customerPrior.status === "MANUALLY_SENT") && !params.forceRetry) {
+      return { notification: customerPrior, duplicatePrevented: true, adminPanelQueued: isAdminAudience };
     }
 
     const messageText = buildCustomerOrderMessage({
@@ -120,15 +216,14 @@ export async function dispatchHybridNotification(params: {
       refundStatus: params.refundStatus,
       customMessage: params.customMessage,
     });
-
-    const cleanPhone = String(params.recipientPhone || existing?.recipientPhone || "").trim();
-    const attemptCount = (existing?.attemptCount || 0) + 1;
+    const cleanPhone = String(params.recipientPhone || customerPrior?.recipientPhone || "").trim();
+    const attemptCount = (customerPrior?.attemptCount || 0) + 1;
 
     if (!cleanPhone) {
       const saved = CommerceDB.upsertOrderNotification({
-        dedupeKey,
-        orderId: params.orderId,
-        orderNumber: params.orderNumber,
+        dedupeKey: baseKey,
+        orderId: params.orderId || "system",
+        orderNumber: params.orderNumber || "-",
         eventType: params.eventType,
         channel: "SMS",
         mode: "MANUAL",
@@ -138,7 +233,7 @@ export async function dispatchHybridNotification(params: {
         errorMessage: "شماره تماس گیرنده برای ارسال خودکار در دسترس نیست.",
         attemptCount,
       });
-      return { notification: saved, duplicatePrevented: false };
+      return { notification: saved, duplicatePrevented: false, adminPanelQueued: isAdminAudience };
     }
 
     const templateEvent = (eventDefinition || ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"].includes(params.eventType))
@@ -183,48 +278,25 @@ export async function dispatchHybridNotification(params: {
       parameters: templateParameters,
     });
 
-    if (smsResult.ok) {
-      const saved = CommerceDB.upsertOrderNotification({
-        dedupeKey,
-        orderId: params.orderId,
-        orderNumber: params.orderNumber,
-        eventType: params.eventType,
-        channel: "SMS",
-        mode: "AUTOMATIC",
-        recipientPhone: cleanPhone,
-        messageText,
-        status: "SENT",
-        provider: smsResult.provider,
-        providerMessageId: smsResult.messageId || "",
-        errorMessage: null,
-        attemptCount,
-        sentAt: new Date().toISOString(),
-      });
-      return { notification: saved, duplicatePrevented: false };
-    }
-
     const saved = CommerceDB.upsertOrderNotification({
-      dedupeKey,
-      orderId: params.orderId,
-      orderNumber: params.orderNumber,
+      dedupeKey: baseKey,
+      orderId: params.orderId || "system",
+      orderNumber: params.orderNumber || "-",
       eventType: params.eventType,
       channel: "SMS",
       mode: "AUTOMATIC",
       recipientPhone: cleanPhone,
       messageText,
-      status: smsResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
+      status: smsResult.ok ? "SENT" : smsResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
       provider: smsResult.provider,
-      errorMessage: smsResult.error || "خطا در ارسال پیامک خودکار؛ نیاز به ارسال دستی",
+      providerMessageId: smsResult.messageId || "",
+      errorMessage: smsResult.ok ? null : (smsResult.error || "خطا در ارسال پیامک خودکار؛ نیاز به ارسال دستی"),
       attemptCount,
+      sentAt: smsResult.ok ? new Date().toISOString() : null,
     });
-    return { notification: saved, duplicatePrevented: false };
+    return { notification: saved, duplicatePrevented: false, adminPanelQueued: isAdminAudience };
   } catch (err: any) {
-    // Fail-safe for isolated unit test databases that may not run full schema init
-    return {
-      notification: null,
-      duplicatePrevented: false,
-      error: err?.message || String(err),
-    };
+    return { notification: null, duplicatePrevented: false, error: err?.message || String(err) };
   }
 }
 

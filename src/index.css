@@ -513,3 +513,52 @@ html[data-a11y-motion="reduced"] *::after {
 }
 
 
+
+
+/* Admin workspace readability and keyboard accessibility */
+.admin-workspace {
+  font-size: 15px;
+  line-height: 1.7;
+  font-family: 'Vazirmatn', sans-serif;
+}
+.admin-workspace :where(input, select, textarea, button) {
+  font-family: inherit;
+}
+.admin-workspace :where(input, select, textarea) {
+  min-height: 40px;
+}
+.admin-workspace :where(button, a, input, select, textarea, [tabindex]):focus-visible,
+body :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent-glow, #34D399);
+  outline-offset: 2px;
+}
+.admin-workspace :where(p, label, li, td, th) {
+  line-height: 1.65;
+}
+.admin-workspace [class~="text-[10px]"],
+.admin-workspace [class~="text-[11px]"] {
+  font-size: 0.75rem !important;
+  line-height: 1.6 !important;
+}
+.admin-workspace .text-xs {
+  font-size: 0.8125rem !important;
+  line-height: 1.65 !important;
+}
+.admin-workspace :where(button, a) {
+  touch-action: manipulation;
+}
+ .admin-workspace ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-workspace *,
+  .admin-workspace *::before,
+  .admin-workspace *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

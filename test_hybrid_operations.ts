@@ -1256,6 +1256,13 @@ async function runHybridSuite() {
       headers: adminHeaders(),
     });
     const notifListJson = await notifListRes.json();
+    const createdAdminPanelNotice = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_CREATED" && n.channel === "ADMIN_PANEL");
+    const createdCustomerSms = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_CREATED" && n.channel === "SMS");
+    assert(
+      Boolean(createdAdminPanelNotice?.dedupeKey && createdCustomerSms?.dedupeKey && createdAdminPanelNotice.dedupeKey !== createdCustomerSms.dedupeKey && createdAdminPanelNotice.status === "UNREAD"),
+      "NTF-ADMIN-1",
+      "Order creation persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
+    );
     const shippedNotif = (notifListJson?.notifications || []).find((n: any) => n.eventType === "ORDER_SHIPPED");
     assert(
       Boolean(shippedNotif?.id) &&

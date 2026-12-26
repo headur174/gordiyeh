@@ -746,6 +746,24 @@ export class PaymentStateMachine {
         if (orderRow.status === "PENDING_PAYMENT") {
           targetOrderStatus = "CANCELLED";
           this.cancelExpiredOrderInTx(db, orderRow, "Payment failed or cancelled by customer");
+          db.prepare(`
+            INSERT INTO outbox_events (
+              id, topic, schema_version, payload, status, next_retry_at, created_at
+            ) VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
+          `).run(
+            `evt_pay_fail_${nowMs}_${crypto.randomUUID().slice(0, 6)}`,
+            "payment:failed",
+            1,
+            JSON.stringify({
+              orderId: orderRow.id,
+              orderNumber: orderRow.orderNumber,
+              amount: params.amount,
+              eventType: providerRef === "cancelled" ? "PAYMENT_CANCELLED" : "PAYMENT_FAILED",
+              status: targetOrderStatus,
+            }),
+            now,
+            now
+          );
         }
       }
 

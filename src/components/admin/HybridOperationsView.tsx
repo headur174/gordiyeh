@@ -1062,17 +1062,17 @@ export const HybridOperationsView: React.FC = () => {
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                          n.status === 'SENT' || n.status === 'MANUALLY_SENT'
+                          n.status === 'SENT' || n.status === 'MANUALLY_SENT' || n.status === 'READ'
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}
                       >
-                        {n.status}
+                        {n.channel === 'ADMIN_PANEL' ? (n.status === 'READ' ? 'خوانده‌شده' : 'اعلان جدید') : n.status}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 font-mono text-[11px]">
-                      <span>{n.recipientPhone || n.recipientMasked}</span>
-                      {n.recipientPhone && (
+                      {n.channel === 'ADMIN_PANEL' ? <span className="font-sans text-[var(--text-muted)]">اعلان داخلی پنل</span> : <span>{n.recipientPhone || n.recipientMasked}</span>}
+                      {n.channel !== 'ADMIN_PANEL' && n.recipientPhone && (
                         <button
                           type="button"
                           onClick={() => handleCopy(`ph_${n.id}`, n.recipientPhone!)}
@@ -1101,7 +1101,12 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="text-[11px] text-amber-700 dark:text-amber-300">{n.errorMessage}</div>
                   )}
 
-                  {(n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
+                  {n.channel === 'ADMIN_PANEL' && n.status === 'UNREAD' && (
+                    <div className="flex justify-end">
+                      <button type="button" disabled={!canDo('orders.notifications', 'EDIT') || busyKey === ('read_' + n.id)} onClick={() => void runAction('read_' + n.id, '/api/v1/admin/notifications/' + encodeURIComponent(n.id) + '/read', {}, 'اعلان به‌عنوان خوانده‌شده ثبت شد.')} className="min-h-10 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] font-semibold cursor-pointer disabled:opacity-50">علامت‌گذاری به‌عنوان خوانده‌شده</button>
+                    </div>
+                  )}
+                  {n.channel !== 'ADMIN_PANEL' && (n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"

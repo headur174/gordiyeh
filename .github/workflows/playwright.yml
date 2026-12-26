@@ -18,7 +18,7 @@ jobs:
   browser:
     name: Storefront browser tests
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Check out repository
@@ -44,6 +44,14 @@ jobs:
 
       - name: Build storefront and server
         run: npm run build
+
+      - name: Run isolated hardening and commerce integration suites
+        env:
+          NODE_ENV: test
+        run: |
+          npm run test:hardening
+          npm run test:hybrid
+          npm run test:support
 
       - name: Install Chromium and system dependencies
         run: npx playwright install --with-deps chromium

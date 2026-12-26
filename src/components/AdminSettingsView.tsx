@@ -56,7 +56,13 @@ const SMS_EVENT_TEMPLATE_FIELDS: Array<{ key: SmsTemplateEventKey; label: string
   ...NOTIFICATION_EVENT_CATALOG.map((event) => ({
     key: event.key,
     label: event.labelFa,
-    variables: '#EventLabel# · #OrderNumber# · #CustomerName# · #Amount# · #Status# · #TrackingCode#',
+    variables: event.key === 'ORDER_CREATED' || event.key === 'PAYMENT_CONFIRMED'
+      ? '#OrderNumber# · #CustomerName# · #Amount#'
+      : event.key === 'ORDER_SHIPPED'
+        ? '#OrderNumber# · #CustomerName# · #CarrierName# · #TrackingCode#'
+        : event.key === 'ORDER_DELIVERED'
+          ? '#OrderNumber# · #CustomerName#'
+          : '#EventLabel# · #OrderNumber# · #CustomerName# · #Amount# · #Status# · #TrackingCode#',
   })),
   { key: 'REFUND_UPDATED', label: 'به‌روزرسانی عودت وجه (سازگاری قدیمی)', variables: '#OrderNumber# · #CustomerName# · #RefundStatus#' },
 ];
@@ -73,6 +79,7 @@ interface SmsPublicConfig {
   transactionalConfigured?: boolean;
   lineNumber: string;
   adminPhone: string;
+  eventEnabled?: Partial<Record<NotificationEventKey, boolean>>;
   paramName: string;
   customUrl: string;
   source: 'env' | 'database' | 'unconfigured';
@@ -156,6 +163,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [eventTemplateRows, setEventTemplateRows] = useState<Array<{ id: string; event: SmsTemplateEventKey; templateId: string }>>([]);
   const [lineNumber, setLineNumber] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
+  const [eventEnabled, setEventEnabled] = useState<Partial<Record<NotificationEventKey, boolean>>>({});
   const [paramName, setParamName] = useState('Code');
   const [customUrl, setCustomUrl] = useState('');
   const [smsEnabled, setSmsEnabled] = useState(true);
@@ -260,6 +268,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             .map((field) => ({ id: field.key, event: field.key, templateId: cfg.eventTemplateIds?.[field.key] || '' })));
           setLineNumber(cfg.lineNumber || '');
           setAdminPhone(cfg.adminPhone || '');
+          setEventEnabled(cfg.eventEnabled || {});
           setParamName(cfg.paramName || 'Code');
           setCustomUrl(cfg.customUrl || '');
           setSmsEnabled(Boolean(cfg.enabled));
@@ -396,6 +405,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           }, {} as Partial<Record<SmsTemplateEventKey, string>>),
           lineNumber: lineNumber.trim(),
           adminPhone: normalizeIranianPhoneStrict(adminPhone) || '',
+          eventEnabled,
           paramName: paramName.trim() || 'Code',
           customUrl: customUrl.trim(),
           enabled: smsEnabled,
@@ -867,6 +877,21 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                       <div className="font-bold text-[var(--text-main)]">الگوهای جداگانه اطلاع‌رسانی سفارش</div>
                       <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">برای هر رخداد، یک الگوی خدماتی تأییدشده در SMS.ir بساز و شناسه عددی آن را وارد کن. نام متغیرها باید دقیقاً با همین حروف انگلیسی و همین بزرگ/کوچکی ثبت شود.</p>
                     </div>
+                    <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)]/40 p-3 space-y-2">
+                      <div className="font-bold text-sm text-[var(--text-main)]">رخدادهای اختیاری</div>
+                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">موارد زیر به‌صورت پیش‌فرض خاموش‌اند. فقط رخدادهایی را روشن کن که واقعاً می‌خواهی برای مشتری یا مدیر ارسال شوند. پیام تبلیغاتی همچنان به رضایت صریح جداگانه نیاز دارد.</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {NOTIFICATION_EVENT_CATALOG.filter((event) => event.optional).map((event) => (
+                          <label key={event.key} className="flex items-start gap-2.5 rounded-lg border border-[var(--border-color)] p-2.5 cursor-pointer">
+                            <input type="checkbox" checked={eventEnabled[event.key] ?? event.defaultEnabled} onChange={(e) => setEventEnabled((prev) => ({ ...prev, [event.key]: e.target.checked }))} className="mt-1 h-4 w-4 accent-[var(--accent-primary)]" />
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold text-[var(--text-main)]">{event.labelFa}</span>
+                              <span className="block text-xs text-[var(--text-muted)] leading-relaxed">{event.descriptionFa}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                     <div className="space-y-3">
                       {eventTemplateRows.map((row) => {
                         const field = SMS_EVENT_TEMPLATE_FIELDS.find((item) => item.key === row.event)!;
@@ -875,14 +900,14 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                             <div className="space-y-1.5">
                               <label className="font-bold text-[var(--text-main)] block">کاربرد پیامک</label>
                               <select value={row.event} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, event: e.target.value as SmsTemplateEventKey } : item))} className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)]">
-                                {SMS_EVENT_TEMPLATE_FIELDS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+                                {SMS_EVENT_TEMPLATE_FIELDS.map((item) => <option key={item.key} value={item.key} disabled={eventTemplateRows.some((other) => other.id !== row.id && other.event === item.key)}>{item.label}</option>)}
                               </select>
                             </div>
                             <div className="space-y-1.5">
                               <label className="font-bold text-[var(--text-main)] block">شناسه الگو (Template ID)</label>
                               <input type="text" inputMode="numeric" dir="ltr" value={row.templateId} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, templateId: e.target.value.replace(/[^0-9]/g, '') } : item))} placeholder="مثلاً 100001" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none font-mono" />
                             </div>
-                            <button type="button" onClick={() => setEventTemplateRows((prev) => prev.filter((item) => item.id !== row.id))} className="px-3 py-2.5 rounded-xl border border-red-500/30 text-red-600 hover:bg-red-500/10">حذف</button>
+                            <button type="button" onClick={() => setEventTemplateRows((prev) => prev.filter((item) => item.id !== row.id))} className="min-h-10 px-3 py-2.5 rounded-xl border border-red-500/30 text-red-600 hover:bg-red-500/10">حذف</button>
                             <p className="sm:col-span-3 text-[10px] text-[var(--text-muted)]" dir="ltr">متغیرهای لازم: {field.variables}</p>
                           </div>
                         );
@@ -895,7 +920,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                           return;
                         }
                         setEventTemplateRows((prev) => [...prev, { id: `${next.key}-${Date.now()}`, event: next.key, templateId: '' }]);
-                      }} disabled={eventTemplateRows.length >= SMS_EVENT_TEMPLATE_FIELDS.length} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] text-white font-bold disabled:opacity-50 disabled:cursor-not-allowed">
+                      }} disabled={eventTemplateRows.length >= SMS_EVENT_TEMPLATE_FIELDS.length} className="inline-flex min-h-10 items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] text-white font-bold disabled:opacity-50 disabled:cursor-not-allowed">
                         <span aria-hidden="true">＋</span> افزودن الگو
                       </button>
                     </div>
@@ -904,15 +929,16 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                 )}
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="font-bold text-[var(--text-main)] block">شماره موبایل مدیر برای هشدارهای عملیاتی</label>
-                  <input type="tel" dir="ltr" value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="09123456789" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] outline-none" />
+                  <label htmlFor="sms-admin-phone" className="font-bold text-[var(--text-main)] block">شماره موبایل مدیر برای هشدارهای عملیاتی</label>
+                  <input id="sms-admin-phone" type="tel" dir="ltr" value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="09123456789" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] outline-none" />
                   <p className="text-[10px] text-[var(--text-muted)]">رخدادهای مدیریتی علاوه بر پنل مدیریت، به این شماره پیامک می‌شوند.</p>
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="font-bold text-[var(--text-main)] block">
+                  <label htmlFor="sms-line-number" className="font-bold text-[var(--text-main)] block">
                     شماره خط اختصاصی (Fallback — جایگزین الگوهای تنظیم‌نشده)
                   </label>
                   <input
+                    id="sms-line-number"
                     type="text"
                     dir="ltr"
                     value={lineNumber}

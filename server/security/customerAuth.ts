@@ -10,10 +10,21 @@ function getCustomerSigningKey(): Buffer {
   return crypto.createHmac("sha256", baseSecret).update("gordiyeh-customer-session-v1").digest();
 }
 
-export function signCustomerToken(phone: string): string {
+export function signCustomerToken(
+  phone: string,
+  metadata?: { userAgent?: string; ipHash?: string }
+): string {
   const exp = Date.now() + CUSTOMER_TTL_MS;
+  const sessionId = crypto.randomUUID();
+  CommerceDB.createCustomerSession({
+    phone,
+    sessionId,
+    userAgent: metadata?.userAgent,
+    ipHash: metadata?.ipHash,
+    expiresAt: new Date(exp).toISOString(),
+  });
   const payload = Buffer.from(
-    JSON.stringify({ phone, sub: phone, verified: true, exp }),
+    JSON.stringify({ phone, sub: phone, verified: true, exp, sid: sessionId }),
     "utf8"
   ).toString("base64url");
   const sig = crypto.createHmac("sha256", getCustomerSigningKey()).update(payload).digest("base64url");
@@ -60,9 +71,23 @@ export function verifyCustomerToken(token: string | null | undefined, expectedPh
     if (expectedPhone && decoded.phone !== expectedPhone) {
       return { valid: false };
     }
+    if (typeof decoded.sid !== "string" || !CommerceDB.isCustomerSessionActive(decoded.sid, decoded.phone)) {
+      return { valid: false };
+    }
     return { valid: true, phone: decoded.phone };
   } catch {
     return { valid: false };
+  }
+}
+
+export function revokeCustomerToken(token: string | null | undefined): boolean {
+  const verified = verifyCustomerToken(token);
+  if (!verified.valid || !verified.phone || !token) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+    return typeof payload.sid === "string" && CommerceDB.revokeCustomerSession(payload.sid, verified.phone);
+  } catch {
+    return false;
   }
 }
 

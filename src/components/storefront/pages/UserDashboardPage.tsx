@@ -190,6 +190,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [marketingEmailConsent, setMarketingEmailConsent] = useState(false);
   const [consentsLoading, setConsentsLoading] = useState(false);
   const [consentsSaving, setConsentsSaving] = useState(false);
+  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
   const [deletionReason, setDeletionReason] = useState('');
   const [deletionSubmitting, setDeletionSubmitting] = useState(false);
   const [deletionResult, setDeletionResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -400,6 +401,27 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       .catch(() => {})
       .finally(() => setConsentsLoading(false));
   }, [activeTab, supportPhone]);
+
+  const handleLogoutAllDevices = async () => {
+    setLogoutAllBusy(true);
+    try {
+      const res = await fetch('/api/v1/auth/session/logout-all', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'خروج از همه دستگاه‌ها انجام نشد.');
+        return;
+      }
+      showToast('نشست‌های فعال حساب لغو شدند و از همه دستگاه‌ها خارج شدید.');
+      await handleLogoutCustomer();
+    } catch {
+      showToast('ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.');
+    } finally {
+      setLogoutAllBusy(false);
+    }
+  };
 
   const handleSaveMarketingConsents = async (nextSms: boolean, nextEmail: boolean) => {
     if (!supportPhone) return;
@@ -2261,6 +2283,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     سیاست کوکی‌ها
                   </a>
                 </div>
+              </div>
+
+              <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-2">
+                <div className="font-bold text-[var(--text-main)]">امنیت نشست‌های حساب</div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">اگر روی دستگاه دیگری وارد حساب شده‌اید یا دستگاهی را گم کرده‌اید، می‌توانید همه نشست‌های فعال را هم‌زمان لغو کنید. برای استفاده دوباره باید کد یک‌بارمصرف دریافت کنید.</p>
+                <button type="button" disabled={logoutAllBusy || !hasCustomerSession} onClick={() => void handleLogoutAllDevices()} className="min-h-10 px-4 py-2 rounded-xl border border-amber-600/40 text-amber-800 dark:text-amber-200 font-bold hover:bg-amber-500/10 disabled:opacity-50">
+                  {logoutAllBusy ? 'در حال خروج از دستگاه‌ها…' : 'خروج از همه دستگاه‌ها'}
+                </button>
               </div>
 
               {/* Optional Marketing Consents */}
