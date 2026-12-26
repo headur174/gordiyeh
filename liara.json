@@ -3,7 +3,7 @@
   "app": "gordiyeh",
   "port": 3000,
   "node": {
-    "version": 22
+    "version": "22"
   },
   "build": {
     "command": "npm run build"
