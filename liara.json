@@ -10,7 +10,7 @@
   },
   "disks": [
     {
-      "name": "commerce-data",
+      "name": "go-disk",
       "mountTo": "/data"
     }
   ]
