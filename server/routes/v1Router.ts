@@ -101,10 +101,14 @@ import {
 import {
   checkPhoneAccess,
   checkCustomerMemoryAccess,
+  extractPresentedCustomerToken,
   extractPresentedGuestToken,
   isVerifiedCustomerAuthorized,
+  setCustomerSessionCookie,
+  clearCustomerSessionCookie,
   setGuestSessionCookie,
   signCustomerToken,
+  verifyCustomerToken,
   signGuestPhoneToken,
   signPaymentVerifyToken,
   verifyGuestPhoneToken,
@@ -3623,10 +3627,25 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
       }
     }
 
+    const allowedTemplateEvents = ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"] as const;
+    const nextEventTemplateIds: Record<string, string> = { ...(existing.eventTemplateIds || {}) };
+    if (body.eventTemplateIds && typeof body.eventTemplateIds === "object" && !Array.isArray(body.eventTemplateIds)) {
+      for (const eventKey of allowedTemplateEvents) {
+        if (typeof body.eventTemplateIds[eventKey] === "string") {
+          const id = body.eventTemplateIds[eventKey].trim();
+          if (id && !/^[0-9]+$/.test(id)) {
+            return res.status(400).json({ error: `شناسه الگوی ${eventKey} باید فقط عدد باشد.` });
+          }
+          nextEventTemplateIds[eventKey] = id;
+        }
+      }
+    }
+
     const updated = {
       provider,
       apiKey: nextApiKey,
       templateId: typeof body.templateId === "string" ? body.templateId.trim() : String(existing.templateId || ""),
+      eventTemplateIds: nextEventTemplateIds,
       lineNumber: typeof body.lineNumber === "string" ? body.lineNumber.trim() : String(existing.lineNumber || ""),
       paramName: typeof body.paramName === "string" && body.paramName.trim() ? body.paramName.trim() : String(existing.paramName || "Code"),
       customUrl,
@@ -3817,6 +3836,23 @@ v1Router.patch("/customer/account", (req, res) => {
   }
 });
 
+v1Router.get("/auth/session", (req, res) => {
+  const presented = verifyCustomerToken(extractPresentedCustomerToken(req));
+  if (!presented.valid || !presented.phone) {
+    return res.status(401).json({ success: false, error: "برای مشاهده حساب کاربری، ابتدا با کد پیامکی وارد شوید." });
+  }
+  const account = CommerceDB.getCustomerAccountByPhone(presented.phone);
+  if (!account?.isVerified) {
+    return res.status(401).json({ success: false, error: "نشست کاربری معتبر نیست؛ لطفاً دوباره وارد شوید." });
+  }
+  return res.json({ success: true, account });
+});
+
+v1Router.post("/auth/session/logout", (req, res) => {
+  clearCustomerSessionCookie(res, req);
+  return res.json({ success: true, message: "از حساب کاربری خارج شدید." });
+});
+
 v1Router.post("/auth/otp/send", async (req, res) => {
   try {
     const clientIp = req.ip || req.socket.remoteAddress || "unknown";
@@ -3847,7 +3883,8 @@ v1Router.post("/auth/otp/send", async (req, res) => {
       });
     }
 
-    CommerceDB.identifyOrCreateCustomerAccount(phone);
+    // Do not create a customer account when a code is only requested.
+    // verifyOtpChallenge creates or upgrades the account after successful OTP entry.
     CommerceDB.createOtpChallenge(phone, otpCode);
 
     return res.json({
@@ -3865,6 +3902,11 @@ v1Router.post("/auth/otp/verify", (req, res) => {
   try {
     const phone = normalizeSupportPhone(req.body?.phone);
     const code = normalizeDigits(req.body?.code || "");
+    const acceptTerms = req.body?.acceptTerms === true;
+    const acceptPrivacy = req.body?.acceptPrivacy === true;
+    if (acceptTerms !== acceptPrivacy) {
+      return res.status(400).json({ success: false, error: "برای ادامه، پذیرش هم‌زمان شرایط استفاده و سیاست حریم خصوصی الزامی است." });
+    }
     if (!phone || !/^\d{4,8}$/.test(code)) {
       return res.status(400).json({ error: "شماره موبایل و کد تایید پیامکی معتبر الزامی است." });
     }
@@ -3875,6 +3917,22 @@ v1Router.post("/auth/otp/verify", (req, res) => {
     }
 
     const sessionToken = signCustomerToken(phone);
+    setCustomerSessionCookie(res, sessionToken, req);
+
+    if (acceptTerms && acceptPrivacy) {
+      const termsDoc = CommerceDB.getLegalDocumentBySlug("terms");
+      const privacyDoc = CommerceDB.getLegalDocumentBySlug("privacy");
+      const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 16);
+      const userAgentShort = String(req.headers["user-agent"] || "").slice(0, 100);
+      CommerceDB.recordCustomerConsent({ phone, category: "TERMS_OF_USE", accepted: true, documentSlug: "terms", documentVersion: termsDoc?.version || "1.0.0", channel: "WEB", ipHash, userAgentShort });
+      CommerceDB.recordCustomerConsent({ phone, category: "PRIVACY_NECESSARY", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "WEB", ipHash, userAgentShort });
+      if (req.body?.acceptMarketingSms === true) {
+        CommerceDB.recordCustomerConsent({ phone, category: "MARKETING_SMS", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "SMS", ipHash, userAgentShort });
+      }
+      if (req.body?.acceptMarketingEmail === true) {
+        CommerceDB.recordCustomerConsent({ phone, category: "MARKETING_EMAIL", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "EMAIL", ipHash, userAgentShort });
+      }
+    }
 
     return res.json({
       success: true,
@@ -4573,6 +4631,9 @@ v1Router.post("/customer/register", (req, res) => {
     const phone = normalizeSupportPhone(body.phone);
     if (!phone) {
       return res.status(400).json({ error: "شماره موبایل معتبر ۱۱ رقمی الزامی است." });
+    }
+    if (!isVerifiedCustomerAuthorized(req, phone)) {
+      return res.status(401).json({ error: "برای ایجاد حساب یا ثبت اطلاعات، ابتدا شماره موبایل را با کد یک‌بارمصرف تایید کنید.", code: "CUSTOMER_AUTH_REQUIRED" });
     }
     if (body.acceptTerms !== true) {
       return res.status(400).json({ error: "پذیرش شرایط استفاده از خدمات گوردیه برای ایجاد حساب الزامی است." });

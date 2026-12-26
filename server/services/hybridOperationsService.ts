@@ -1,11 +1,13 @@
 import { CommerceDB } from "../db";
 import { getPaymentGatewayPublicStatus } from "./paymentGatewayService";
 import { getSmsGatewayPublicStatus, sendTransactionalSms } from "./smsService";
+import type { SmsTemplateEventKey } from "./smsService";
 
 export type NotificationEventType =
   | "ORDER_CREATED"
   | "PAYMENT_CONFIRMED"
   | "ORDER_SHIPPED"
+  | "ORDER_DELIVERED"
   | "REFUND_UPDATED"
   | "MANUAL_MESSAGE";
 
@@ -34,6 +36,8 @@ export function buildCustomerOrderMessage(params: {
       return `فروشگاه گُردیه | ${name}پرداخت سفارش ${ord} با موفقیت تایید شد. تیم تامین و ارسال در حال آماده‌سازی مرسوله شماست.`;
     case "ORDER_SHIPPED":
       return `فروشگاه گُردیه | ${name}سفارش ${ord} از طریق ${params.carrierName || "شرکت حمل‌ونقل"} ارسال شد.${params.trackingCode ? ` کد رهگیری پستی: ${params.trackingCode}` : ""}`;
+    case "ORDER_DELIVERED":
+      return `فروشگاه گُردیه | ${name}تحویل سفارش ${ord} ثبت شد. از خرید شما سپاسگزاریم.`;
     case "REFUND_UPDATED":
       return `فروشگاه گُردیه | ${name}وضعیت درخواست عودت وجه سفارش ${ord} به «${params.refundStatus || "به‌روزرسانی‌شده"}» تغییر یافت.`;
     default:
@@ -97,7 +101,38 @@ export async function dispatchHybridNotification(params: {
       return { notification: saved, duplicatePrevented: false };
     }
 
-    const smsResult = await sendTransactionalSms(cleanPhone, messageText);
+    const templateEvent = ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"].includes(params.eventType)
+      ? params.eventType as SmsTemplateEventKey
+      : undefined;
+    const templateParameters = templateEvent === "ORDER_SHIPPED"
+      ? [
+          { name: "OrderNumber", value: String(params.orderNumber || "") },
+          { name: "CustomerName", value: String(params.customerName || "مشتری") },
+          { name: "CarrierName", value: String(params.carrierName || "شرکت حمل‌ونقل") },
+          { name: "TrackingCode", value: String(params.trackingCode || "در انتظار ثبت") },
+        ]
+      : templateEvent === "ORDER_DELIVERED"
+        ? [
+            { name: "OrderNumber", value: String(params.orderNumber || "") },
+            { name: "CustomerName", value: String(params.customerName || "مشتری") },
+          ]
+        : templateEvent === "REFUND_UPDATED"
+          ? [
+              { name: "OrderNumber", value: String(params.orderNumber || "") },
+              { name: "CustomerName", value: String(params.customerName || "مشتری") },
+              { name: "RefundStatus", value: String(params.refundStatus || "به‌روزرسانی‌شده") },
+            ]
+          : templateEvent
+            ? [
+                { name: "OrderNumber", value: String(params.orderNumber || "") },
+                { name: "CustomerName", value: String(params.customerName || "مشتری") },
+                { name: "Amount", value: Number(params.totalAmount || 0).toLocaleString("fa-IR") },
+              ]
+            : [];
+    const smsResult = await sendTransactionalSms(cleanPhone, messageText, {
+      eventType: templateEvent,
+      parameters: templateParameters,
+    });
 
     if (smsResult.ok) {
       const saved = CommerceDB.upsertOrderNotification({

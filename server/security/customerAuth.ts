@@ -32,7 +32,7 @@ export function extractPresentedCustomerToken(req: Request): string | null {
       return m[1].trim();
     }
   }
-  return null;
+  return readCookieValue(req, "gordiyeh_customer_session");
 }
 
 export function verifyCustomerToken(token: string | null | undefined, expectedPhone?: string): { valid: boolean; phone?: string } {
@@ -201,6 +201,42 @@ export function setGuestSessionCookie(res: { setHeader: (name: string, val: stri
   } else {
     res.setHeader("Set-Cookie", nextCookie);
   }
+}
+
+export function setCustomerSessionCookie(
+  res: { setHeader: (name: string, value: string | string[]) => any; getHeader: (name: string) => any },
+  token: string,
+  req?: Request
+): void {
+  const isHttps = process.env.NODE_ENV === "production" || Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  const parts = [
+    `gordiyeh_customer_session=${encodeURIComponent(token)}`,
+    "Path=/", "HttpOnly", "SameSite=Lax",
+    `Max-Age=${Math.floor(CUSTOMER_TTL_MS / 1000)}`,
+  ];
+  if (isHttps) parts.push("Secure");
+  const cookie = parts.join("; ");
+  const previous = res.getHeader("Set-Cookie");
+  if (Array.isArray(previous)) res.setHeader("Set-Cookie", [...previous, cookie]);
+  else if (typeof previous === "string" && previous) res.setHeader("Set-Cookie", [previous, cookie]);
+  else res.setHeader("Set-Cookie", cookie);
+}
+
+export function clearCustomerSessionCookie(
+  res: { setHeader: (name: string, value: string | string[]) => any; getHeader: (name: string) => any },
+  req?: Request
+): void {
+  const isHttps = process.env.NODE_ENV === "production" || Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  const parts = [
+    "gordiyeh_customer_session=", "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+  ];
+  if (isHttps) parts.push("Secure");
+  const cookie = parts.join("; ");
+  const previous = res.getHeader("Set-Cookie");
+  if (Array.isArray(previous)) res.setHeader("Set-Cookie", [...previous, cookie]);
+  else if (typeof previous === "string" && previous) res.setHeader("Set-Cookie", [previous, cookie]);
+  else res.setHeader("Set-Cookie", cookie);
 }
 
 export function isVerifiedCustomerAuthorized(req: Request, phone: string): boolean {

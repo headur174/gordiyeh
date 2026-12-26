@@ -387,6 +387,13 @@ hybridRouter.post(
         actorRole: actor.role,
         reason,
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_DELIVERED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated });
     }
 

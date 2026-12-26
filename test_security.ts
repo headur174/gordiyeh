@@ -417,6 +417,21 @@ async function runSecurityTests() {
       "ACC-1",
       "Unauthenticated /api/v1/customer/account/identify strips email, nationalId, addresses, and fullName"
     );
+
+    const [sessionUnauth, registrationUnauth] = await Promise.all([
+      fetch(`${baseUrl}/api/v1/auth/session`),
+      fetch(`${baseUrl}/api/v1/customer/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "09120001122", acceptTerms: true, acceptPrivacy: true }),
+      }),
+    ]);
+    check(
+      sessionUnauth.status === 401 && registrationUnauth.status === 401,
+      "ACC-2",
+      "Customer session is private and direct account registration is blocked until OTP verification",
+      `session=${sessionUnauth.status}, register=${registrationUnauth.status}`
+    );
   } catch (err: any) {
     check(false, "PRIV", "Customer privacy regression checks", err?.message);
   }

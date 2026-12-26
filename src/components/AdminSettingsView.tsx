@@ -49,6 +49,15 @@ interface AdminSettingsViewProps {
 }
 
 type SmsProviderType = 'smsir' | 'kavenegar' | 'melipayamak' | 'ippanel' | 'custom';
+type SmsTemplateEventKey = 'ORDER_CREATED' | 'PAYMENT_CONFIRMED' | 'ORDER_SHIPPED' | 'ORDER_DELIVERED' | 'REFUND_UPDATED';
+
+const SMS_EVENT_TEMPLATE_FIELDS: Array<{ key: SmsTemplateEventKey; label: string; variables: string }> = [
+  { key: 'ORDER_CREATED', label: 'ثبت سفارش جدید', variables: '#OrderNumber# · #CustomerName# · #Amount#' },
+  { key: 'PAYMENT_CONFIRMED', label: 'تأیید پرداخت', variables: '#OrderNumber# · #CustomerName# · #Amount#' },
+  { key: 'ORDER_SHIPPED', label: 'ارسال سفارش', variables: '#OrderNumber# · #CustomerName# · #CarrierName# · #TrackingCode#' },
+  { key: 'ORDER_DELIVERED', label: 'تحویل سفارش', variables: '#OrderNumber# · #CustomerName#' },
+  { key: 'REFUND_UPDATED', label: 'به‌روزرسانی عودت وجه', variables: '#OrderNumber# · #CustomerName# · #RefundStatus#' },
+];
 
 interface SmsPublicConfig {
   provider: SmsProviderType;
@@ -57,6 +66,9 @@ interface SmsPublicConfig {
   hasApiKey: boolean;
   maskedApiKey: string;
   templateId: string;
+  eventTemplateIds?: Partial<Record<SmsTemplateEventKey, string>>;
+  otpConfigured?: boolean;
+  transactionalConfigured?: boolean;
   lineNumber: string;
   paramName: string;
   customUrl: string;
@@ -138,6 +150,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [provider, setProvider] = useState<SmsProviderType>('smsir');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [templateId, setTemplateId] = useState('');
+  const [eventTemplateIds, setEventTemplateIds] = useState<Record<SmsTemplateEventKey, string>>({
+    ORDER_CREATED: '', PAYMENT_CONFIRMED: '', ORDER_SHIPPED: '', ORDER_DELIVERED: '', REFUND_UPDATED: '',
+  });
   const [lineNumber, setLineNumber] = useState('');
   const [paramName, setParamName] = useState('Code');
   const [customUrl, setCustomUrl] = useState('');
@@ -238,6 +253,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           setSmsStatus(cfg);
           setProvider(cfg.provider || 'smsir');
           setTemplateId(cfg.templateId || '');
+          setEventTemplateIds({
+            ORDER_CREATED: cfg.eventTemplateIds?.ORDER_CREATED || '',
+            PAYMENT_CONFIRMED: cfg.eventTemplateIds?.PAYMENT_CONFIRMED || '',
+            ORDER_SHIPPED: cfg.eventTemplateIds?.ORDER_SHIPPED || '',
+            ORDER_DELIVERED: cfg.eventTemplateIds?.ORDER_DELIVERED || '',
+            REFUND_UPDATED: cfg.eventTemplateIds?.REFUND_UPDATED || '',
+          });
           setLineNumber(cfg.lineNumber || '');
           setParamName(cfg.paramName || 'Code');
           setCustomUrl(cfg.customUrl || '');
@@ -369,6 +391,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           provider,
           apiKey: apiKeyInput.trim(),
           templateId: templateId.trim(),
+          eventTemplateIds,
           lineNumber: lineNumber.trim(),
           paramName: paramName.trim() || 'Code',
           customUrl: customUrl.trim(),
@@ -499,14 +522,14 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
         <span
           className={`px-3 py-1 rounded-full text-xs font-bold border ${
-            smsStatus?.configured
+            smsStatus?.configured || smsStatus?.transactionalConfigured
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
               : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
           }`}
         >
-          {smsStatus?.configured
-            ? `درگاه پیامک فعال (${smsStatus.provider})`
-            : 'درگاه پیامک هنوز متصل نشده'}
+          {smsStatus?.enabled && (smsStatus?.configured || smsStatus?.transactionalConfigured)
+            ? `درگاه ${smsStatus.provider} فعال · ورود: ${(smsStatus.otpConfigured ?? smsStatus.configured) ? 'آماده' : 'نیازمند الگو'} · اطلاع‌رسانی: ${smsStatus.transactionalConfigured ? 'آماده' : 'نیازمند تنظیم'}`
+            : 'درگاه پیامک هنوز برای ارسال تنظیم نشده'}
         </span>
       </div>
 
@@ -808,7 +831,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                 <div className="space-y-1.5">
                   <label className="font-bold text-[var(--text-main)] block">
                     {provider === 'smsir'
-                      ? 'شناسه الگو (Template ID) برای ارسال سریع'
+                      ? 'شناسه الگوی کد یک‌بارمصرف (OTP)'
                       : 'نام یا شناسه پترن / الگو'}
                   </label>
                   <input
@@ -835,9 +858,28 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                   />
                 </div>
 
+                {provider === 'smsir' && (
+                  <div className="sm:col-span-2 space-y-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3.5">
+                    <div className="space-y-1">
+                      <div className="font-bold text-[var(--text-main)]">الگوهای جداگانه اطلاع‌رسانی سفارش</div>
+                      <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">برای هر رخداد، یک الگوی خدماتی تأییدشده در SMS.ir بساز و شناسه عددی آن را وارد کن. نام متغیرها باید دقیقاً با همین حروف انگلیسی و همین بزرگ/کوچکی ثبت شود.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {SMS_EVENT_TEMPLATE_FIELDS.map((field) => (
+                        <div key={field.key} className="space-y-1.5">
+                          <label className="font-bold text-[var(--text-main)] block">{field.label} — Template ID</label>
+                          <input type="text" inputMode="numeric" dir="ltr" value={eventTemplateIds[field.key]} onChange={(e) => setEventTemplateIds((prev) => ({ ...prev, [field.key]: e.target.value.replace(/[^0-9]/g, '') }))} placeholder="مثلاً 100001" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none font-mono" />
+                          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed" dir="ltr">{field.variables}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">شناسه‌ها فعلاً می‌توانند خالی بمانند؛ برای آن رخدادها در صورت تعریف خط اختصاصی، ارسال متنی جایگزین استفاده می‌شود.</div>
+                  </div>
+                )}
+
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="font-bold text-[var(--text-main)] block">
-                    شماره خط اختصاصی (اختیاری — برای ارسال بدون الگو)
+                    شماره خط اختصاصی (Fallback — جایگزین الگوهای تنظیم‌نشده)
                   </label>
                   <input
                     type="text"

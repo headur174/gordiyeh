@@ -2,11 +2,15 @@ import { CommerceDB } from "../db";
 import { validateWebhookUrl } from "../utils/ssrfGuard";
 
 export type SmsProviderType = "smsir" | "kavenegar" | "melipayamak" | "ippanel" | "custom";
+export type SmsTemplateEventKey = "ORDER_CREATED" | "PAYMENT_CONFIRMED" | "ORDER_SHIPPED" | "ORDER_DELIVERED" | "REFUND_UPDATED";
+export type SmsTemplateParameter = { name: string; value: string };
+const SMS_TEMPLATE_EVENT_KEYS: SmsTemplateEventKey[] = ["ORDER_CREATED", "PAYMENT_CONFIRMED", "ORDER_SHIPPED", "ORDER_DELIVERED", "REFUND_UPDATED"];
 
 export interface SmsGatewayInternalConfig {
   provider: SmsProviderType;
   apiKey: string;
   templateId: string;
+  eventTemplateIds: Record<SmsTemplateEventKey, string>;
   lineNumber: string;
   paramName: string;
   customUrl: string;
@@ -21,6 +25,9 @@ export interface SmsGatewayPublicStatus {
   hasApiKey: boolean;
   maskedApiKey: string;
   templateId: string;
+  eventTemplateIds: Record<SmsTemplateEventKey, string>;
+  otpConfigured: boolean;
+  transactionalConfigured: boolean;
   lineNumber: string;
   paramName: string;
   customUrl: string;
@@ -56,6 +63,14 @@ export function resolveSmsGatewayConfig(): SmsGatewayInternalConfig {
     : "smsir";
 
   const templateId = String(process.env.SMSIR_TEMPLATE_ID || saved.templateId || "").trim();
+  const savedEventTemplates = saved.eventTemplateIds && typeof saved.eventTemplateIds === "object" ? saved.eventTemplateIds : {};
+  const eventTemplateIds: Record<SmsTemplateEventKey, string> = {
+    ORDER_CREATED: String(process.env.SMSIR_TEMPLATE_ORDER_CREATED_ID || savedEventTemplates.ORDER_CREATED || "").trim(),
+    PAYMENT_CONFIRMED: String(process.env.SMSIR_TEMPLATE_PAYMENT_CONFIRMED_ID || savedEventTemplates.PAYMENT_CONFIRMED || "").trim(),
+    ORDER_SHIPPED: String(process.env.SMSIR_TEMPLATE_ORDER_SHIPPED_ID || savedEventTemplates.ORDER_SHIPPED || "").trim(),
+    ORDER_DELIVERED: String(process.env.SMSIR_TEMPLATE_ORDER_DELIVERED_ID || savedEventTemplates.ORDER_DELIVERED || "").trim(),
+    REFUND_UPDATED: String(process.env.SMSIR_TEMPLATE_REFUND_UPDATED_ID || savedEventTemplates.REFUND_UPDATED || "").trim(),
+  };
   const lineNumber = String(process.env.SMS_LINE_NUMBER || saved.lineNumber || "").trim();
   const paramName = String(saved.paramName || "Code").trim() || "Code";
   const customUrl = String(saved.customUrl || "").trim();
@@ -65,6 +80,7 @@ export function resolveSmsGatewayConfig(): SmsGatewayInternalConfig {
     provider,
     apiKey: activeApiKey,
     templateId,
+    eventTemplateIds,
     lineNumber,
     paramName,
     customUrl,
@@ -80,13 +96,22 @@ export function getSmsGatewayPublicStatus(): SmsGatewayPublicStatus {
     Boolean(cfg.apiKey) &&
     (cfg.provider === "custom" ? Boolean(cfg.customUrl) : Boolean(cfg.templateId || cfg.lineNumber || cfg.provider === "kavenegar" || cfg.provider === "melipayamak"));
 
+  const otpConfigured = configured;
+  const transactionalConfigured = cfg.enabled && Boolean(cfg.apiKey) && (
+    cfg.provider === "smsir"
+      ? Boolean(cfg.lineNumber || SMS_TEMPLATE_EVENT_KEYS.some((key) => /^[0-9]+$/.test(cfg.eventTemplateIds[key])))
+      : configured
+  );
   return {
     provider: cfg.provider,
     enabled: cfg.enabled,
     configured,
+    otpConfigured,
+    transactionalConfigured,
     hasApiKey: Boolean(cfg.apiKey),
     maskedApiKey: maskKey(cfg.apiKey),
     templateId: cfg.templateId,
+    eventTemplateIds: cfg.eventTemplateIds,
     lineNumber: cfg.lineNumber,
     paramName: cfg.paramName,
     customUrl: cfg.customUrl,
@@ -305,7 +330,11 @@ export async function sendVerificationSms(phone: string, code: string): Promise<
   }
 }
 
-export async function sendTransactionalSms(phone: string, message: string): Promise<SmsSendResult> {
+export async function sendTransactionalSms(
+  phone: string,
+  message: string,
+  options?: { eventType?: SmsTemplateEventKey; parameters?: SmsTemplateParameter[] }
+): Promise<SmsSendResult> {
   const cfg = resolveSmsGatewayConfig();
   if (!cfg.enabled || !cfg.apiKey) {
     return {
@@ -329,6 +358,28 @@ export async function sendTransactionalSms(phone: string, message: string): Prom
 
   try {
     if (cfg.provider === "smsir") {
+      const eventTemplateId = options?.eventType ? cfg.eventTemplateIds[options.eventType] : "";
+      if (eventTemplateId && /^[0-9]+$/.test(eventTemplateId)) {
+        const parameters = Array.isArray(options?.parameters)
+          ? options.parameters.filter((item) => item && /^[A-Za-z][A-Za-z0-9_]*$/.test(item.name) && typeof item.value === "string")
+          : [];
+        const resp = await fetch("https://api.sms.ir/v1/send/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json", "x-api-key": cfg.apiKey },
+          body: JSON.stringify({ mobile: cleanPhone, templateId: Number(eventTemplateId), parameters }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const data: any = await resp.json().catch(() => ({}));
+        if (resp.ok && Number(data?.status) === 1) {
+          return { ok: true, provider: "smsir", messageId: String(data?.data?.messageId || data?.data?.packId || "") };
+        }
+        return {
+          ok: false,
+          provider: "smsir",
+          code: "SMS_SEND_FAILED",
+          error: data?.message || `خطای ارسال الگوی اطلاع‌رسانی SMS.ir (کد HTTP ${resp.status})`,
+        };
+      }
       if (!cfg.lineNumber) {
         return {
           ok: false,
