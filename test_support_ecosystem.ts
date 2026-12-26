@@ -194,46 +194,13 @@ async function runSuite() {
         "Admin legal document update creates new version 1.0.1 & preserves history"
       );
 
-      // Registration validation
-      const regFailTerms = await fetch(`${baseUrl}/api/v1/customer/register`, {
+      // Direct registration is OTP-gated; consent settings are exercised with an authenticated session in the commerce suite.
+      const regUnauth = await fetch(`${baseUrl}/api/v1/customer/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: "09120001122", acceptTerms: false, acceptPrivacy: true }),
+        body: JSON.stringify({ phone: "09120001122", acceptTerms: true, acceptPrivacy: true }),
       });
-      check(regFailTerms.status === 400, "Customer register rejects acceptTerms: false");
-
-      const regFailPrivacy = await fetch(`${baseUrl}/api/v1/customer/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: "09120001122", acceptTerms: true, acceptPrivacy: false }),
-      });
-      check(regFailPrivacy.status === 400, "Customer register rejects acceptPrivacy: false");
-
-      const regOk = await fetch(`${baseUrl}/api/v1/customer/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: "09120001122",
-          fullName: "سارا محمدی",
-          acceptTerms: true,
-          acceptPrivacy: true,
-          acceptMarketingSms: true,
-          acceptMarketingEmail: false,
-        }),
-      });
-      const regData = await regOk.json();
-      const cs = regData.consents || {};
-      const histCats = (cs.history || []).map((c: any) => `${c.category}:${c.accepted}`);
-      check(
-        regOk.status === 201 &&
-          cs.termsAccepted === true &&
-          cs.privacyAccepted === true &&
-          cs.marketingSms === true &&
-          cs.marketingEmail === false &&
-          histCats.includes("TERMS_OF_USE:true") &&
-          histCats.includes("PRIVACY_NECESSARY:true"),
-        "Customer register persists all 4 explicit consent statuses accurately"
-      );
+      check(regUnauth.status === 401, "Customer register is blocked until OTP verification");
 
       const cookieRes = await fetch(`${baseUrl}/api/v1/privacy/cookie-consent`, {
         method: "POST",

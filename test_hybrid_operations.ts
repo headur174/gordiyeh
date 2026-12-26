@@ -201,14 +201,21 @@ async function runHybridSuite() {
       'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
       'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
     ].join("\n");
-    const sessionSeed = JSON.parse(execFileSync(tsxBin, ["-e", sessionSeedScript], {
+    const sessionSeedOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
       cwd: process.cwd(),
       env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret },
       encoding: "utf8",
-    }));
+    }).trim().split(/\\r?\\n/).pop() || "{}";
+    const sessionSeed = JSON.parse(sessionSeedOutput);
     const sessionToken = String(sessionSeed.token || "");
     const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
     assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session");
+    const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
+    const consentOptInJson = await consentOptInRes.json();
+    assert(consentOptInRes.status === 200 && consentOptInJson?.consents?.marketingSms === true, "CONSENT-1", "Verified customer can explicitly opt in to marketing SMS");
+    const consentOptOutRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: false, marketingEmail: false }) });
+    const consentOptOutJson = await consentOptOutRes.json();
+    assert(consentOptOutRes.status === 200 && consentOptOutJson?.consents?.marketingSms === false, "CONSENT-2", "Verified customer can withdraw marketing SMS consent at any time");
     assert(sessionSeed.suspicious?.suspicious === true && sessionSeed.ipOnly?.suspicious === false, "AUTH-RISK-1", "Suspicious login requires new device + new IP + multiple recent sessions; IP change alone is not enough");
     const logoutAllRes = await fetch(baseUrl + "/api/v1/auth/session/logout-all", { method: "POST", headers: { Authorization: "Bearer " + sessionToken } });
     const logoutAllJson = await logoutAllRes.json();
