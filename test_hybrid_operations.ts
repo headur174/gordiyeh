@@ -212,10 +212,10 @@ async function runHybridSuite() {
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
 
     const sessionToken = String(sessionSeed.token || "");
-    const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
+    const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { "x-customer-token": sessionToken } });
     const activeSessionJson = await activeSessionRes.json();
     assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session", "status=" + activeSessionRes.status + " body=" + JSON.stringify(activeSessionJson) + " seedVerify=" + JSON.stringify(sessionSeed.verify));
-    const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
+    const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { "x-customer-token": sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
     const consentOptInJson = await consentOptInRes.json();
     assert(consentOptInRes.status === 200 && consentOptInJson?.consents?.marketingSms === true, "CONSENT-1", "Verified customer can explicitly opt in to marketing SMS");
     const consentOptOutRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: false, marketingEmail: false }) });
