@@ -174,12 +174,14 @@ async function runHybridSuite() {
       'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
       'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly }));',
     ].join("\n");
-    const sessionSeedOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
+    const sessionSeedRawOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
       cwd: process.cwd(),
       env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
       encoding: "utf8",
-    }).trim().split(/\r?\n/).pop() || "{}";
-    const sessionSeed = JSON.parse(sessionSeedOutput);
+    }).trim();
+    const sessionSeedJsonStart = sessionSeedRawOutput.lastIndexOf('{"token"');
+    if (sessionSeedJsonStart < 0) throw new Error("Session seed subprocess did not return its JSON payload: " + sessionSeedRawOutput.slice(-500));
+    const sessionSeed = JSON.parse(sessionSeedRawOutput.slice(sessionSeedJsonStart));
 
     const { proc: tProc, getLogs: getTestLogs } = spawnServerProcess({
       NODE_ENV: "test",
