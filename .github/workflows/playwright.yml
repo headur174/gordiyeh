@@ -1,0 +1,100 @@
+name: Playwright CI and Liara deployment
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gordiyeh-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  browser:
+    name: Storefront browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci
+
+      # Keep the test runner out of package.json/package-lock.json.
+      - name: Install pinned Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.66.1
+
+      - name: Type-check project
+        run: npm run lint
+
+      - name: Build storefront and server
+        run: npm run build
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: npx playwright test
+
+      - name: Upload Playwright report and traces
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gordiyeh-playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  deploy:
+    name: Deploy production to Liara
+    needs: browser
+    # Never deploy pull requests or non-main branches.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Validate Liara API token is configured
+        env:
+          LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
+        run: |
+          if [ -z "$LIARA_API_TOKEN" ]; then
+            echo "::error::Missing repository Actions secret LIARA_API_TOKEN. Add it before enabling production deployment."
+            exit 1
+          fi
+
+      - name: Install Liara CLI
+        run: npm install --global @liara/cli@9
+
+      - name: Deploy tested commit to Liara
+        env:
+          LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
+        run: |
+          liara deploy --app="gordiyeh" --api-token="$LIARA_API_TOKEN" --no-app-logs --no-cache --message="GitHub Actions ${GITHUB_SHA}"
