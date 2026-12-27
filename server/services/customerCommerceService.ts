@@ -378,6 +378,27 @@ export class CustomerCommerceService {
     return Number(row.amount);
   }
 
+  /** Must be called inside the surrounding order/payment SQLite transaction. */
+  public static settleCouponReservationInTransaction(db: DatabaseSync, orderId: string, action: "REDEEMED" | "RELEASED"): boolean {
+    let row: any;
+    try {
+      row = db.prepare("SELECT * FROM customer_coupon_redemptions WHERE order_id = ? LIMIT 1").get(orderId);
+    } catch {
+      return false;
+    }
+    if (!row || row.state !== "RESERVED") return false;
+    const now = nowIso();
+    const update = db.prepare(`
+      UPDATE customer_coupon_redemptions
+      SET state = ?, redeemed_at = ?, expires_at = NULL
+      WHERE id = ? AND state = 'RESERVED'
+    `).run(action, action === "REDEEMED" ? now : null, row.id);
+    if (Number(update.changes) > 0 && action === "REDEEMED") {
+      db.prepare("UPDATE customer_coupons SET usage_count = usage_count + 1, updated_at = ? WHERE id = ?").run(now, row.coupon_id);
+    }
+    return Number(update.changes) > 0;
+  }
+
   public getWishlist(phone: string) {
     const owner = this.phoneBlindIndex(phone);
     return this.db.prepare(`
@@ -708,6 +729,11 @@ export class CustomerCommerceService {
 /** Utility used by the payment state machine while it already owns BEGIN IMMEDIATE. */
 export function settleWalletReservationInTransaction(db: DatabaseSync, orderId: string, action: "CAPTURE" | "RELEASE"): number {
   return CustomerCommerceService.settleWalletReservationInTransaction(db, orderId, action);
+}
+
+/** Must be called inside the payment/order transaction to atomically redeem or release a coupon. */
+export function settleCouponReservationInTransaction(db: DatabaseSync, orderId: string, action: "REDEEMED" | "RELEASED"): boolean {
+  return CustomerCommerceService.settleCouponReservationInTransaction(db, orderId, action);
 }
 
 /** Returns the amount reserved from a customer's wallet for an order, if any. */
