@@ -168,4 +168,26 @@ assert.equal(service.quoteCoupon({
 }).valid, false);
 
 db.close();
-console.log("✅ Customer commerce ledger, wishlist, and coupon tests passed.");
+
+// Existing pre-audit draft schema receives the additive updated_by migration.
+const legacyDb = new DatabaseSync(":memory:");
+legacyDb.exec(`
+  CREATE TABLE customer_coupons (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    starts_at TEXT,
+    ends_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+`);
+new CustomerCommerceService(legacyDb);
+const couponColumns = legacyDb.prepare("PRAGMA table_info(customer_coupons)").all() as Array<{ name: string; dflt_value: unknown }>;
+const updatedByColumn = couponColumns.find((column) => column.name === "updated_by");
+assert.ok(updatedByColumn, "existing coupon table should gain updated_by column");
+assert.equal(String(updatedByColumn?.dflt_value), "'admin'");
+legacyDb.close();
+
+console.log("✅ Customer commerce ledger, wishlist, coupon, and schema-upgrade tests passed.");
