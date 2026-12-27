@@ -140,6 +140,7 @@ export class CustomerCommerceService {
         excluded_categories_json TEXT NOT NULL DEFAULT '[]',
         usage_count INTEGER NOT NULL DEFAULT 0,
         created_by TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -693,7 +694,7 @@ export class CustomerCommerceService {
       JSON.stringify((input.excludedProducts || []).slice(0, 500)),
       JSON.stringify((input.includedCategories || []).slice(0, 100)),
       JSON.stringify((input.excludedCategories || []).slice(0, 100)),
-      String(input.actor || "admin").slice(0, 100), now, now
+      String(input.actor || "admin").slice(0, 100), String(input.actor || "admin").slice(0, 100), now, now
     );
     return this.getCouponById(id);
   }
@@ -729,6 +730,7 @@ export class CustomerCommerceService {
       excludedCategories: parseJsonArray(row.excluded_categories_json),
       usageCount: Number(row.usage_count || 0),
       createdBy: row.created_by,
+      updatedBy: row.updated_by,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -737,7 +739,7 @@ export class CustomerCommerceService {
   public setCouponEnabled(id: string, enabled: boolean, actor: string) {
     const row = this.db.prepare("SELECT id FROM customer_coupons WHERE id = ?").get(id);
     if (!row) throw new CustomerCommerceError("کد تخفیف پیدا نشد.", 404, "COUPON_NOT_FOUND");
-    this.db.prepare("UPDATE customer_coupons SET enabled = ?, created_by = ?, updated_at = ? WHERE id = ?")
+    this.db.prepare("UPDATE customer_coupons SET enabled = ?, updated_by = ?, updated_at = ? WHERE id = ?")
       .run(enabled ? 1 : 0, String(actor || "admin").slice(0, 100), nowIso(), id);
     return this.getCouponById(id);
   }
