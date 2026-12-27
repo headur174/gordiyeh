@@ -1796,6 +1796,18 @@ v1Router.post("/orders", async (req, res) => {
         throw reservationError;
       }
 
+      let walletSettled = false;
+      if (totalAmount - walletAppliedAmount === 0) {
+        const settlement = paymentStateMachine.processCallback({
+          orderId: savedOrder.id,
+          idempotencyKey: ["internal_settlement:", savedOrder.id].join(""),
+          status: "SUCCESS",
+          providerRef: ["internal:", savedOrder.id].join(""),
+          amount: 0,
+          provider: walletAppliedAmount > 0 ? "INTERNAL_WALLET" : "INTERNAL_PROMOTION",
+        });
+        walletSettled = settlement.success;
+      }
       // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
       if (!reused) {
         try {
@@ -1868,8 +1880,12 @@ v1Router.post("/orders", async (req, res) => {
         idempotentReused: reused,
         order: responseOrder,
         paymentVerifyToken,
+        walletSettled,
+        walletAppliedAmount,
         ...(guestToken ? { guestToken } : {}),
-        message: reused
+        message: walletSettled
+          ? "اعتبار کیف پول/تخفیف سفارش ثبت و تسویه شد."
+          : reused
           ? "سفارش قبلی شما با همین شناسه بازیابی شد و سفارش تکراری ثبت نگردید."
           : isHighRisk
           ? "سفارش ثبت شد و به دلیل مبلغ بالا جهت بررسی امنیتی به صف تأیید ناظر ارسال شد."
