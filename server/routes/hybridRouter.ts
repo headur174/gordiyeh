@@ -33,10 +33,12 @@ import { sendTransactionalSms } from "../services/smsService";
 import { getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
 import { AdminNotificationService } from "../services/adminNotificationService";
+import { SmsEventTemplateService, type SmsProviderKey } from "../services/smsEventTemplateService";
 
 export const hybridRouter = express.Router();
 
 const adminNotificationInbox = new AdminNotificationService(CommerceDB.getRawDb());
+const smsEventTemplates = new SmsEventTemplateService(CommerceDB.getRawDb());
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -103,6 +105,83 @@ hybridRouter.post("/admin/inbox/:id/read", requirePermission("orders.notificatio
     return res.json({ success: true, read: true });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error?.message || "ثبت وضعیت اعلان ناموفق بود." });
+  }
+});
+
+// ============================================================================
+// PROVIDER-SPECIFIC SMS EVENT TEMPLATES, CREDENTIALS AND ADMIN RECIPIENTS
+// ============================================================================
+hybridRouter.get("/admin/sms/config", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  return res.json({
+    success: true,
+    bindings: smsEventTemplates.listBindings(),
+    providers: smsEventTemplates.listProviderCredentialStatus(),
+    adminRecipients: smsEventTemplates.listAdminRecipients(),
+  });
+});
+
+hybridRouter.put("/admin/sms/templates", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const binding = smsEventTemplates.upsertBinding(req.body, actor.username);
+    return res.json({ success: true, binding });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ذخیره قالب پیامک ناموفق بود." });
+  }
+});
+
+hybridRouter.put("/admin/sms/providers/:provider/credentials", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const provider = String(req.params.provider || "").toUpperCase() as SmsProviderKey;
+    const status = smsEventTemplates.saveProviderCredentials(provider, req.body || {}, actor.username);
+    return res.json({ success: true, provider: status });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ذخیره تنظیمات سرویس‌دهنده ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/sms/recipients", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const recipients = smsEventTemplates.addAdminRecipient({
+      label: String(req.body?.label || ""),
+      phone: String(req.body?.phone || ""),
+      roles: Array.isArray(req.body?.roles) ? req.body.roles : [],
+    }, actor.username);
+    return res.status(201).json({ success: true, recipients });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ثبت گیرنده پیامک مدیران ناموفق بود." });
+  }
+});
+
+hybridRouter.patch("/admin/sms/recipients/:id/status", requirePermission("settings.system", "EDIT"), (req, res) => {
+  try {
+    const recipients = smsEventTemplates.setAdminRecipientEnabled(req.params.id, req.body?.enabled === true);
+    return res.json({ success: true, recipients });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "تغییر وضعیت گیرنده پیامک ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/sms/test", requirePermission("settings.system", "EDIT"), async (req, res) => {
+  if (req.body?.confirm !== true) {
+    return res.status(400).json({ success: false, error: "برای ارسال پیامک واقعی آزمایشی، تأیید صریح الزامی است." });
+  }
+  try {
+    const result = await smsEventTemplates.sendEvent({
+      eventKey: String(req.body?.eventKey || ""),
+      recipientType: "CUSTOMER",
+      recipient: String(req.body?.phone || ""),
+      parameters: req.body?.parameters && typeof req.body.parameters === "object" ? req.body.parameters : {},
+      dedupeKey: `manual-sms-test:${crypto.randomUUID()}`,
+    });
+    return res.status(result.success ? 200 : 502).json({ success: result.success, result });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ارسال پیامک آزمایشی ناموفق بود." });
   }
 });
 
