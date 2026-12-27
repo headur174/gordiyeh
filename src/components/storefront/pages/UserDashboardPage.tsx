@@ -24,6 +24,8 @@ import {
   AlertCircle,
   Home,
   RotateCcw,
+  Heart,
+  Wallet,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../../types';
 import { formatCurrency } from '../../../utils';
@@ -79,7 +81,7 @@ interface UserDashboardPageProps {
   onSelectProduct: (product: CanonicalProduct) => void;
   onAddToCart: (product: CanonicalProduct) => void;
   onBackToHome: () => void;
-  initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy';
+  initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy' | 'wishlist' | 'wallet';
   siteConfig?: SiteConfig;
 }
 
@@ -98,7 +100,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const pageSubtitle = pickSiteText(dt?.pageSubtitle, defDt.pageSubtitle);
   const backToHomeLabel = pickSiteText(dt?.backToHomeLabel, defDt.backToHomeLabel);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy' | 'wishlist' | 'wallet'>(
     initialTab
   );
   const [orderSubFilter, setOrderSubFilter] = useState<'all' | 'processing' | 'delivered' | 'cancelled'>('all');
@@ -107,6 +109,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [featureSettings, setFeatureSettings] = useState<StoreFeatureSettings>(
     DEFAULT_STORE_FEATURE_SETTINGS
   );
+  const [wishlistItems, setWishlistItems] = useState<Array<{ productId: string; variantId?: string; createdAt?: string }>>([]);
+  const [commerceWallet, setCommerceWallet] = useState<{ availableBalance: number; reservedBalance: number; history: any[] } | null>(null);
+  const [commerceLoading, setCommerceLoading] = useState(false);
+  const [commerceError, setCommerceError] = useState<string | null>(null);
 
   // Clean up any legacy raw PII key from earlier versions
   useEffect(() => {
@@ -203,6 +209,40 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!supportPhone || (activeTab !== "wishlist" && activeTab !== "wallet")) return;
+    let cancelled = false;
+    const loadCustomerCommerce = async () => {
+      setCommerceLoading(true);
+      setCommerceError(null);
+      try {
+        const endpoint = activeTab === "wishlist"
+          ? "/api/v1/customer/commerce/wishlist"
+          : "/api/v1/customer/commerce/wallet";
+        const response = await fetch(endpoint, { headers: getCustomerAuthHeaders({}, supportPhone) });
+        const data = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!response.ok) {
+          setCommerceError(response.status === 401
+            ? "برای مشاهده این بخش، ابتدا با کد یک‌بارمصرف وارد حساب مشتری شوید."
+            : data?.error || "دریافت اطلاعات با خطا مواجه شد.");
+          return;
+        }
+        if (activeTab === "wishlist") {
+          setWishlistItems(Array.isArray(data?.items) ? data.items : []);
+        } else if (data?.wallet) {
+          setCommerceWallet(data.wallet);
+        }
+      } catch {
+        if (!cancelled) setCommerceError("ارتباط با سرویس حساب مشتری برقرار نشد.");
+      } finally {
+        if (!cancelled) setCommerceLoading(false);
+      }
+    };
+    void loadCustomerCommerce();
+    return () => { cancelled = true; };
+  }, [activeTab, supportPhone]);
 
   useEffect(() => {
     void fetchStoreFeatureSettings().then(setFeatureSettings);
@@ -1241,6 +1281,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 {[
                   { id: 'overview' as const, label: 'خلاصه فعالیت‌ها', icon: Home },
                   { id: 'orders' as const, label: 'سفارش‌های من', icon: Package, badge: orders.length },
+                  { id: 'wishlist' as const, label: 'علاقه‌مندی‌های من', icon: Heart, badge: wishlistItems.length },
+                  { id: 'wallet' as const, label: 'کیف پول', icon: Wallet },
                   { id: 'chats' as const, label: 'چت‌ها و پشتیبانی', icon: MessageSquare, badge: supportSessions.length },
                   { id: 'addresses' as const, label: 'دفترچه آدرس‌ها و کد پستی', icon: MapPin, badge: addresses.length },
                   { id: 'profile' as const, label: 'مشخصات حساب کاربری', icon: User },
@@ -2554,6 +2596,105 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'wishlist' && (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-5 shadow-sm">
+              <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-color)]">
+                <Heart className="w-5 h-5 text-rose-500" />
+                <h3 className="text-sm font-bold text-[var(--text-main)]">علاقه‌مندی‌های من</h3>
+              </div>
+              {commerceLoading && <div className="text-xs text-[var(--text-muted)]">در حال دریافت فهرست...</div>}
+              {commerceError && <div role="alert" className="text-xs text-rose-600">{commerceError}</div>}
+              {!commerceLoading && !commerceError && wishlistItems.length === 0 && (
+                <div className="py-10 text-center text-sm text-[var(--text-muted)]">
+                  هنوز کالایی به علاقه‌مندی‌ها اضافه نکرده‌اید. روی نشان قلب در کارت هر محصول بزنید.
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {wishlistItems.map((item) => {
+                  const product = products.find((candidate) => candidate.id === item.productId);
+                  if (!product) {
+                    return (
+                      <div key={item.productId + (item.variantId || '')} className="rounded-2xl border border-[var(--border-color)] p-3 flex items-center justify-between gap-3">
+                        <span className="text-xs text-[var(--text-muted)]">این کالا دیگر در کاتالوگ فعال نیست.</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const response = await fetch('/api/v1/customer/commerce/wishlist/' + encodeURIComponent(item.productId), {
+                              method: 'DELETE',
+                              headers: getCustomerAuthHeaders({}, supportPhone),
+                            });
+                            if (response.ok) setWishlistItems((prev) => prev.filter((entry) => entry.productId !== item.productId));
+                          }}
+                          className="text-xs text-rose-600 font-bold"
+                        >حذف</button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={item.productId + (item.variantId || '')} className="rounded-2xl border border-[var(--border-color)] p-3 flex gap-3 items-center">
+                      <img src={product.image} alt={product.title} className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-main)]" loading="lazy" />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <button type="button" onClick={() => onSelectProduct(product)} className="text-right text-xs font-bold text-[var(--text-main)] line-clamp-2">
+                          {product.title}
+                        </button>
+                        <div className="text-xs font-bold text-[var(--accent-primary)]">{formatCurrency(product.retailPrice, currency)}</div>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button type="button" onClick={() => onAddToCart(product)} className="text-[11px] font-bold text-[var(--accent-primary)]">افزودن به سبد</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const response = await fetch('/api/v1/customer/commerce/wishlist/' + encodeURIComponent(item.productId), {
+                                method: 'DELETE',
+                                headers: getCustomerAuthHeaders({}, supportPhone),
+                              });
+                              if (response.ok) setWishlistItems((prev) => prev.filter((entry) => entry.productId !== item.productId || entry.variantId !== item.variantId));
+                            }}
+                            className="text-[11px] font-bold text-rose-600"
+                          >حذف</button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'wallet' && (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-5 shadow-sm">
+              <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-color)]">
+                <Wallet className="w-5 h-5 text-[var(--accent-primary)]" />
+                <h3 className="text-sm font-bold text-[var(--text-main)]">کیف پول گُردیه</h3>
+              </div>
+              {commerceLoading && <div className="text-xs text-[var(--text-muted)]">در حال دریافت موجودی...</div>}
+              {commerceError && <div role="alert" className="text-xs text-rose-600">{commerceError}</div>}
+              {commerceWallet && !commerceError && (
+                <>
+                  <div className="rounded-2xl border border-[var(--border-color)] p-5 bg-[var(--bg-main)]">
+                    <div className="text-xs text-[var(--text-muted)]">موجودی قابل استفاده</div>
+                    <div className="text-2xl font-bold text-[var(--accent-primary)] tabular-nums mt-1">{formatCurrency(commerceWallet.availableBalance, currency)}</div>
+                    <div className="text-xs text-[var(--text-muted)] mt-3">اعتبار رزروشده برای سفارش‌های در حال پرداخت: {formatCurrency(commerceWallet.reservedBalance, currency)}</div>
+                  </div>
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[var(--text-main)]">تاریخچه تراکنش‌ها</h4>
+                    {commerceWallet.history.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-[var(--text-muted)]">هنوز تراکنشی برای کیف پول ثبت نشده است.</div>
+                    ) : commerceWallet.history.map((entry: any) => (
+                      <div key={entry.id} className="flex justify-between gap-3 border-b border-[var(--border-color)] py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--text-main)]">{entry.description}</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">{entry.createdAt ? new Date(entry.createdAt).toLocaleString('fa-IR') : ''}</div>
+                        </div>
+                        <div className="font-bold tabular-nums whitespace-nowrap">{formatCurrency(entry.amount, currency)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">شارژ مستقیم کیف پول در حال حاضر فعال نیست. اعتبارهای ثبت‌شده، بازپرداخت‌ها و اصلاحات مجاز در این بخش نمایش داده می‌شوند.</p>
+                </>
               )}
             </div>
           )}
