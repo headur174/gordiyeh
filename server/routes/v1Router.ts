@@ -429,6 +429,22 @@ v1Router.post("/admin/customer-commerce/coupons", requirePermission("catalog.man
   }
 });
 
+v1Router.patch("/admin/customer-commerce/coupons/:id", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const coupon = customerCommerce.updateCoupon(req.params.id, {
+      ...req.body,
+      discountType: req.body?.discountType === undefined
+        ? undefined
+        : String(req.body.discountType).toUpperCase() as "PERCENTAGE" | "FIXED" | "FREE_SHIPPING",
+      actor: actor?.username || "admin",
+    });
+    return res.json({ success: true, coupon });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در ویرایش کد تخفیف" });
+  }
+});
+
 v1Router.patch("/admin/customer-commerce/coupons/:id/status", requirePermission("catalog.manage", "EDIT"), (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
