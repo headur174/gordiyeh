@@ -1077,6 +1077,13 @@ export class PaymentStateMachine {
       }
 
       const orderTotal = Math.round(Number(orderRow.totalAmount || 0));
+      const externalPaidAgg = db.prepare(`
+        SELECT COALESCE(SUM(amount), 0) AS totalPaid
+        FROM payment_transactions
+        WHERE order_id = ? AND status = 'SUCCESS'
+          AND LOWER(provider) NOT IN ('internal_wallet', 'internal_promotion')
+      `).get(orderRow.id) as { totalPaid: number };
+      const externalPaidAmount = Math.max(0, Number(externalPaidAgg?.totalPaid || 0));
       const refundedAgg = db
         .prepare(
           `SELECT COALESCE(SUM(amount), 0) as totalRefunded FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'`
@@ -1100,9 +1107,12 @@ export class PaymentStateMachine {
         // Wallet tables may not exist in isolated legacy tests/databases.
       }
 
+      // Only real external collections and captured customer-wallet credit are refundable.
+      // Coupon discounts and free-promotion value are not money received by Gordiyeh.
+      const totalActuallyFunded = Math.min(orderTotal, externalPaidAmount + capturedWalletAmount);
       const remainingRefundable = Math.max(
         0,
-        orderTotal - Number(refundedAgg?.totalRefunded || 0) - walletAlreadyRefunded
+        totalActuallyFunded - Number(refundedAgg?.totalRefunded || 0) - walletAlreadyRefunded
       );
       if (remainingRefundable <= 0) {
         const err = new Error("مانده قابل بازپرداخت این سفارش صفر است (قبلاً مسترد شده است).");
@@ -1139,7 +1149,16 @@ export class PaymentStateMachine {
       }
 
       const walletRefundAmount = Math.min(requestedAmount, Math.max(0, capturedWalletAmount - walletAlreadyRefunded));
-      const externalRefundAmount = Math.max(0, requestedAmount - walletRefundAmount);
+      const externalRefundAmount = Math.min(
+        Math.max(0, requestedAmount - walletRefundAmount),
+        Math.max(0, externalPaidAmount - Number(refundedAgg?.totalRefunded || 0))
+      );
+      if (walletRefundAmount + externalRefundAmount !== requestedAmount) {
+        const err = new Error("مبلغ بازپرداخت با مبالغ واقعاً دریافت‌شده از درگاه و کیف پول تطابق ندارد.");
+        (err as any).statusCode = 409;
+        (err as any).code = "REFUND_FUNDING_MISMATCH";
+        throw err;
+      }
       const refundSettlementMode = externalRefundAmount === 0
         ? "WALLET_REFUND"
         : isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
