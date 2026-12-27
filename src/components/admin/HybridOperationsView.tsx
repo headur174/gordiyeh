@@ -62,6 +62,12 @@ export const HybridOperationsView: React.FC = () => {
     maxDiscountAmount: "",
     totalUsageLimit: "",
     perCustomerLimit: "",
+    startsAt: "",
+    endsAt: "",
+    includedProductsCsv: "",
+    excludedProductsCsv: "",
+    includedCategoriesCsv: "",
+    excludedCategoriesCsv: "",
     firstOrderOnly: false,
   });
   const [walletLookupPhone, setWalletLookupPhone] = useState("");
@@ -1616,6 +1622,12 @@ export const HybridOperationsView: React.FC = () => {
                       maxDiscountAmount: couponForm.maxDiscountAmount ? Number(couponForm.maxDiscountAmount) : null,
                       totalUsageLimit: couponForm.totalUsageLimit ? Number(couponForm.totalUsageLimit) : null,
                       perCustomerLimit: couponForm.perCustomerLimit ? Number(couponForm.perCustomerLimit) : null,
+                      startsAt: couponForm.startsAt || null,
+                      endsAt: couponForm.endsAt || null,
+                      includedProducts: couponForm.includedProductsCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      excludedProducts: couponForm.excludedProductsCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      includedCategories: couponForm.includedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      excludedCategories: couponForm.excludedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
                     },
                     "کد تخفیف ساخته شد."
                   );
@@ -1623,7 +1635,10 @@ export const HybridOperationsView: React.FC = () => {
                     setCouponForm({
                       code: "", title: "", discountType: "PERCENTAGE", discountValue: "10",
                       minimumSubtotal: "0", maxDiscountAmount: "", totalUsageLimit: "",
-                      perCustomerLimit: "", firstOrderOnly: false,
+                      perCustomerLimit: "", startsAt: "", endsAt: "",
+                      includedProductsCsv: "", excludedProductsCsv: "",
+                      includedCategoriesCsv: "", excludedCategoriesCsv: "",
+                      firstOrderOnly: false,
                     });
                   }
                 }}
@@ -1699,6 +1714,58 @@ export const HybridOperationsView: React.FC = () => {
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, perCustomerLimit: event.target.value }))}
                     placeholder="سقف استفاده هر مشتری"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="space-y-2 rounded-xl border border-[var(--border-color)] p-3">
+                  <div className="text-[11px] font-bold text-[var(--text-secondary)]">زمان‌بندی کمپین (اختیاری)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="space-y-1 text-[10px] text-[var(--text-muted)]">
+                      <span>شروع</span>
+                      <input
+                        type="datetime-local"
+                        value={couponForm.startsAt}
+                        onChange={(event) => setCouponForm((prev) => ({ ...prev, startsAt: event.target.value }))}
+                        className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[10px] text-[var(--text-muted)]">
+                      <span>پایان</span>
+                      <input
+                        type="datetime-local"
+                        value={couponForm.endsAt}
+                        onChange={(event) => setCouponForm((prev) => ({ ...prev, endsAt: event.target.value }))}
+                        className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                      />
+                    </label>
+                  </div>
+                  <div className="text-[11px] font-bold text-[var(--text-secondary)] pt-1">محدوده کالا و دسته (اختیاری؛ شناسه‌ها با ویرگول جدا شوند)</div>
+                  <input
+                    value={couponForm.includedProductsCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, includedProductsCsv: event.target.value }))}
+                    placeholder="فقط این شناسه کالاها: product-id-1, product-id-2"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.excludedProductsCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedProductsCsv: event.target.value }))}
+                    placeholder="استثنای کالاها: product-id-3, product-id-4"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.includedCategoriesCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, includedCategoriesCsv: event.target.value }))}
+                    placeholder="فقط دسته‌های مجاز: category-id-1, category-id-2"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.excludedCategoriesCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedCategoriesCsv: event.target.value }))}
+                    placeholder="استثنای دسته‌ها: category-id-3, category-id-4"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                 </div>
                 <label className="flex items-center gap-2 text-xs">
