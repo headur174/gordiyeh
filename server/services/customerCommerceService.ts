@@ -448,6 +448,7 @@ export class CustomerCommerceService {
     shippingAmount: number;
     items: CouponLine[];
     customerBlindIndex: string;
+    excludeOrderId?: string;
   }): CouponQuote {
     const code = String(row.code || "");
     const currentTime = nowIso();
@@ -471,7 +472,9 @@ export class CustomerCommerceService {
     if (eligibleSubtotal <= 0) return { valid: false, code, discountAmount: 0, message: "این کد شامل کالاهای سبد خرید شما نمی‌شود." };
 
     if (Number(row.first_order_only) === 1) {
-      const previous = this.db.prepare("SELECT COUNT(*) AS count FROM orders WHERE phone_blind_index = ?").get(input.customerBlindIndex) as { count: number };
+      const previous = input.excludeOrderId
+        ? this.db.prepare("SELECT COUNT(*) AS count FROM orders WHERE phone_blind_index = ? AND id <> ?").get(input.customerBlindIndex, input.excludeOrderId) as { count: number }
+        : this.db.prepare("SELECT COUNT(*) AS count FROM orders WHERE phone_blind_index = ?").get(input.customerBlindIndex) as { count: number };
       if (Number(previous.count || 0) > 0) return { valid: false, code, discountAmount: 0, message: "این کد فقط برای اولین سفارش قابل استفاده است." };
     }
 
@@ -507,6 +510,7 @@ export class CustomerCommerceService {
     subtotal: number;
     shippingAmount: number;
     items: CouponLine[];
+    excludeOrderId?: string;
   }): CouponQuote {
     const code = normalizedCode(input.code);
     if (!/^[A-Z0-9_-]{4,32}$/.test(code)) return { valid: false, code, discountAmount: 0, message: "فرمت کد تخفیف معتبر نیست." };
@@ -519,6 +523,7 @@ export class CustomerCommerceService {
       shippingAmount: safeAmount(input.shippingAmount),
       items: input.items,
       customerBlindIndex: owner,
+      excludeOrderId: input.excludeOrderId,
     });
     if (!quote.valid) return quote;
 
@@ -566,7 +571,7 @@ export class CustomerCommerceService {
         this.db.exec("COMMIT;");
         return { ...this.mapRedemption(prior), alreadyProcessed: true };
       }
-      const quote = this.quoteCoupon(input);
+      const quote = this.quoteCoupon({ ...input, excludeOrderId: orderId });
       if (!quote.valid || !quote.couponId) {
         throw new CustomerCommerceError(quote.message, 409, "COUPON_NOT_APPLICABLE");
       }
