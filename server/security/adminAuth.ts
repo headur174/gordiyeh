@@ -880,6 +880,10 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/podcast/webhooks/video"), // signature verified via HMAC / webhook secret inside handler
   rule(["GET"], "/podcast/oauth/youtube/callback"), // Google OAuth callback; verified via signed HMAC state
   rule(["GET"], `/orders/track/${SEG}`),
+  rule(["GET"], "/customer/commerce/wallet"),
+  rule(["GET", "POST"], "/customer/commerce/wishlist"),
+  rule(["DELETE"], `/customer/commerce/wishlist/${SEG}`),
+  rule(["POST"], "/customer/commerce/coupon/quote"),
   rule(["GET"], "/settings/store-features"),
   rule(["GET"], "/site-config"),
   rule(["GET"], "/documents"),
