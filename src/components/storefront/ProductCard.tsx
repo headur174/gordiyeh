@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Truck,
   ShoppingBag,
@@ -6,11 +6,13 @@ import {
   Eye,
   Scale,
   Clock,
+  Heart,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
 import { toCanonicalProductUrl } from '../../gordiyehKit';
 import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
+import { getCustomerAuthHeaders, getSavedSupportPhone } from '../../utils/supportChatStore';
 
 export function slugify(text: string): string {
   return text
@@ -46,6 +48,62 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onToggleCompare,
 }) => {
   const handleSelect = onSelectProduct || onSelect || (() => {});
+  const [isInWishlist, setIsInWishlist] = useState(false);
+  const [wishlistBusy, setWishlistBusy] = useState(false);
+  const [wishlistMessage, setWishlistMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const phone = getSavedSupportPhone();
+    if (!phone) return;
+    void fetch('/api/v1/customer/commerce/wishlist', {
+      headers: getCustomerAuthHeaders({}, phone),
+    })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return response.json().catch(() => null);
+      })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.items)) {
+          setIsInWishlist(data.items.some((item: any) => item.productId === product.id));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [product.id]);
+
+  const handleToggleWishlist = async () => {
+    if (wishlistBusy) return;
+    const phone = getSavedSupportPhone();
+    if (!phone) {
+      setWishlistMessage('برای ذخیره علاقه‌مندی، ابتدا وارد حساب شوید.');
+      return;
+    }
+    setWishlistBusy(true);
+    setWishlistMessage(null);
+    try {
+      const response = await fetch(
+        isInWishlist
+          ? `/api/v1/customer/commerce/wishlist/${encodeURIComponent(product.id)}`
+          : '/api/v1/customer/commerce/wishlist',
+        {
+          method: isInWishlist ? 'DELETE' : 'POST',
+          headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, phone),
+          ...(isInWishlist ? {} : { body: JSON.stringify({ productId: product.id }) }),
+        }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setWishlistMessage(data?.error || 'ذخیره علاقه‌مندی انجام نشد.');
+        return;
+      }
+      setIsInWishlist(!isInWishlist);
+    } catch {
+      setWishlistMessage('ارتباط با فهرست علاقه‌مندی برقرار نشد.');
+    } finally {
+      setWishlistBusy(false);
+    }
+  };
   const activeOffer = product.supplierOffers?.find(o => o.id === product.selectedOfferId) || product.supplierOffers?.[0];
   const isComingSoon = product.availabilityStatus === 'COMING_SOON';
   const isOutOfStock = isComingSoon || !activeOffer || activeOffer.stock <= 0;
@@ -150,6 +208,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               {isComingSoon ? <Clock className="w-3.5 h-3.5" /> : <ShoppingBag className="w-3.5 h-3.5" />}
               <span>{isComingSoon ? 'به‌زودی · خبرم کن' : isOutOfStock ? 'ناموجوده' : 'افزودن به سبد'}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleWishlist()}
+              disabled={wishlistBusy}
+              title={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+              aria-label={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${isInWishlist ? 'bg-rose-500/10 border-rose-500 text-rose-600' : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-muted)] hover:text-rose-600'}`}
+            >
+              <Heart className="w-4 h-4" fill={isInWishlist ? 'currentColor' : 'none'} />
+            </button>
             {onToggleCompare && (
               <button
                 type="button"
@@ -229,6 +297,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               aria-label={`مشاهده جزئیات ${product.title}`}
             >
               <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleWishlist()}
+              disabled={wishlistBusy}
+              className={`w-8 h-8 rounded-full backdrop-blur-sm border flex items-center justify-center transition-all cursor-pointer disabled:opacity-50 ${isInWishlist ? 'bg-rose-500 text-white border-rose-500' : 'bg-[var(--bg-glass)] border-[var(--border-color)] text-[var(--text-main)] hover:text-rose-600'}`}
+              title={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+              aria-label={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+            >
+              <Heart className="w-3.5 h-3.5" fill={isInWishlist ? 'currentColor' : 'none'} aria-hidden="true" />
             </button>
             {onToggleCompare && (
               <button
