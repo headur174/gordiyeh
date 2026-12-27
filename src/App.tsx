@@ -804,12 +804,13 @@ export default function App() {
       reportApprovalError('نام و آستانه سیاست معتبر نیست.');
       return false;
     }
+    const ruleId = `rule_review_${approvalItem.id}`;
     const newRule: BusinessRule = {
-      id: `rule_review_${Date.now()}`,
+      id: ruleId,
       name: newRuleName.trim(),
       nameFa: newRuleName.trim(),
       category: approvalItem.category === 'AI_STRATEGY' ? 'RISK' : approvalItem.category,
-      conditionDescription: `سیاست ثبت‌شده بر اساس تصمیم ناظر درباره «${approvalItem.productTitle}». موارد مشابه باید مطابق همین معیار برای بررسی انسانی ارجاع شوند.`,
+      conditionDescription: `سیاست ذخیره‌شده برای «${approvalItem.productTitle}». موارد مشابه برای بررسی انسانی ارجاع می‌شوند و اجرای خودکار از این سیاست فعال نمی‌شود.`,
       thresholdValue: newThreshold,
       thresholdUnit: approvalItem.category === 'ORDERS' ? 'تومان' : '%',
       action: 'APPROVAL_QUEUE',
@@ -817,8 +818,9 @@ export default function App() {
       isEnabled: true,
       isSystemCore: false,
     };
-    const previousRules = rules;
-    const updatedRules = [newRule, ...previousRules];
+    // Stable ID makes a retry idempotent and avoids duplicate rules.
+    const updatedRules = [newRule, ...rules.filter((rule) => rule.id !== ruleId)];
+    let persistedRules: BusinessRule[] | null = null;
 
     try {
       const rulesResponse = await fetch('/api/rules', {
@@ -832,38 +834,33 @@ export default function App() {
         reportApprovalError(rulesResult?.error || 'ذخیره سیاست جدید در سرور تأیید نشد؛ مورد اصلی تأیید نشده باقی ماند.');
         return false;
       }
+      persistedRules = rulesResult.rules as BusinessRule[];
+      setRules(persistedRules);
 
       const approvalResponse = await fetch(`/api/approvals/${encodeURIComponent(approvalItem.id)}`, {
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'APPROVED', reason: `سیاست ارجاع دستی «${newRuleName.trim()}» ذخیره و مورد فعلی تأیید شد.` }),
+        body: JSON.stringify({
+          status: 'APPROVED',
+          reason: `سیاست ارجاع انسانی «${newRuleName.trim()}» ذخیره شد؛ تصمیم فعلی نیز برای تأیید ارسال شد.`,
+        }),
       });
       const approvalResult = await approvalResponse.json().catch(() => ({}));
       if (!approvalResponse.ok || approvalResult?.success !== true || !approvalResult?.item) {
-        const rollbackResponse = await fetch('/api/rules', {
-          method: 'PUT',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rules: previousRules }),
-        });
-        const rollbackResult = await rollbackResponse.json().catch(() => ({}));
-        if (rollbackResponse.ok && rollbackResult?.success === true) {
-          reportApprovalError('تأیید مورد ناموفق بود؛ سیاست جدید نیز از سرور بازگردانده شد. مورد در صف باقی ماند.');
-        } else {
-          setRules(rulesResult.rules);
-          reportApprovalError('تأیید مورد ناموفق بود و بازگردانی سیاست جدید نیز تأیید نشد؛ فهرست قوانین را بررسی کنید.');
-          refreshBootstrapData();
-        }
+        // Keep the safe, human-review policy. Never overwrite the full rules
+        // collection with a stale snapshot to "roll back" a partial success.
+        reportApprovalError('سیاست ارجاع انسانی ذخیره شد، اما تعیین تکلیف مورد جاری از سرور تأیید نشد. سیاست باقی مانده و وضعیت صف تازه‌سازی شد.');
+        refreshBootstrapData();
         return false;
       }
 
-      setRules(rulesResult.rules);
       setApprovals((previous) => previous.filter((approval) => approval.id !== approvalItem.id));
       refreshBootstrapData();
       return true;
     } catch {
-      reportApprovalError('ارتباط با سرور در ذخیره سیاست یا تأیید مورد قطع شد؛ وضعیت نهایی را از سرور تازه‌سازی کنید.');
+      if (persistedRules) setRules(persistedRules);
+      reportApprovalError('ارتباط با سرور هنگام ذخیره سیاست یا تأیید مورد قطع شد؛ وضعیت نهایی از سرور تازه‌سازی می‌شود.');
       refreshBootstrapData();
       return false;
     }

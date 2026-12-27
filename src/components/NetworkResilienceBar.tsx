@@ -30,7 +30,20 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
 }) => {
   const { latencyMs, requestFailureRate, sampleCount } = useNetworkDiagnostics();
   const [showDetails, setShowDetails] = useState<boolean>(false);
-  const [isSimulatingLatency, setIsSimulatingLatency] = useState<boolean>(false);
+
+  const selectNetworkMode = (mode: NetworkResilienceMode) => {
+    onNetworkModeChange(mode);
+    setShowDetails(false);
+  };
+  const handleModeCardKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+    mode: NetworkResilienceMode
+  ) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selectNetworkMode(mode);
+    }
+  };
 
 const getModeInfo = () => {
     switch (networkMode) {
@@ -161,11 +174,12 @@ const getModeInfo = () => {
             <div className="space-y-2.5">
               {/* Option 1: Global */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('GLOBAL');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'GLOBAL'}
+                onClick={() => selectNetworkMode('GLOBAL')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'GLOBAL')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'GLOBAL'
                     ? 'bg-[var(--accent-soft)] border-[var(--border-active)] shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -193,11 +207,12 @@ const getModeInfo = () => {
 
               {/* Option 2: Sovereign Intranet */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('INTRANET');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'INTRANET'}
+                onClick={() => selectNetworkMode('INTRANET')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'INTRANET')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'INTRANET'
                     ? 'bg-amber-500/15 border-amber-500 shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -225,11 +240,12 @@ const getModeInfo = () => {
 
               {/* Option 3: Airgap Offline */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('AIRGAP_OFFLINE');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'AIRGAP_OFFLINE'}
+                onClick={() => selectNetworkMode('AIRGAP_OFFLINE')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'AIRGAP_OFFLINE')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'AIRGAP_OFFLINE'
                     ? 'bg-rose-500/15 border-rose-500 shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'

@@ -203,7 +203,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
         </div>
       )}
 
-      {/* Approvals List with Framer Motion Entry / Exit & Layout Reflow */>
+      {/* Approvals List with Framer Motion Entry / Exit & Layout Reflow */}
       <AnimatePresence mode="wait" initial={false}>
         {filteredApprovals.length === 0 ? (
           <motion.div
@@ -389,7 +389,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                     >
                       <BookmarkPlus className="w-4 h-4 text-amber-300 shrink-0" />
                       <span>ذخیره سیاست بررسی انسانی و تأیید مورد فعلی</span>
-                    </motion.button>
+                    </motion.button>}
                   </div>
                 </div>
               </motion.div>

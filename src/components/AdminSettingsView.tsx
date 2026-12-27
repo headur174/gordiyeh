@@ -239,7 +239,12 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       ));
       const supportGrant = meData.permissionDetails?.['support.manage'];
       const hasSupportGrantDetails = Boolean(supportGrant && typeof supportGrant === 'object');
-      const allowSupportView = isSuper || (hasSupportGrantDetails
+      const briefingGrant = meData.permissionDetails?.['dashboard.briefing'];
+      const allowBriefingView = isSuper || Boolean(
+        briefingGrant && briefingGrant.level !== 'NONE' &&
+        Array.isArray(briefingGrant.actions) && briefingGrant.actions.includes('VIEW')
+      ) || (!meData.permissionDetails && perms.has('dashboard.briefing'));
+      const allowSupportView = isSuper || allowViewSystem || allowBriefingView || (hasSupportGrantDetails
         ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) &&
           (supportGrant.actions.includes('VIEW') || supportGrant.actions.includes('EDIT'))
         : perms.has('support.manage'));
@@ -250,10 +255,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       setCanViewSystem(allowViewSystem);
       setCanManageSystem(allowSystem);
       setCanManagePronunciation(allowPron);
-      const briefingGrant = meData.permissionDetails?.['dashboard.briefing'];
-      const allowViewNewsletter = isSuper || allowViewSystem || Boolean(
-        briefingGrant && briefingGrant.level !== 'NONE' && Array.isArray(briefingGrant.actions) && briefingGrant.actions.includes('VIEW')
-      ) || (!meData.permissionDetails && perms.has('dashboard.briefing'));
+      const allowViewNewsletter = isSuper || allowViewSystem || allowBriefingView;
       setCanViewSupport(allowSupportView);
       setCanManageSupport(allowSupport);
       setCanViewNewsletter(allowViewNewsletter);
