@@ -52,7 +52,7 @@ function parseJsonArray(value: unknown): string[] {
 }
 
 function safeAmount(value: unknown, max = 1_000_000_000): number {
-  const amount = Math.round(Number(value));
+  const amount = Number(value);
   if (!Number.isSafeInteger(amount) || amount < 0 || amount > max) {
     throw new CustomerCommerceError("مبلغ واردشده معتبر نیست.", 400, "INVALID_AMOUNT");
   }
@@ -85,6 +85,16 @@ export class CustomerCommerceService {
         ON customer_wallet_transactions(customer_blind_index, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_customer_wallet_reference
         ON customer_wallet_transactions(reference_type, reference_id);
+      CREATE TRIGGER IF NOT EXISTS trg_customer_wallet_no_update
+      BEFORE UPDATE ON customer_wallet_transactions
+      BEGIN
+        SELECT RAISE(ABORT, 'customer wallet ledger is append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS trg_customer_wallet_no_delete
+      BEFORE DELETE ON customer_wallet_transactions
+      BEGIN
+        SELECT RAISE(ABORT, 'customer wallet ledger is append-only');
+      END;
 
       CREATE TABLE IF NOT EXISTS customer_wallet_reservations (
         id TEXT PRIMARY KEY,
@@ -212,6 +222,9 @@ export class CustomerCommerceService {
     referenceId?: string;
   }) {
     const owner = this.phoneBlindIndex(input.phone);
+    if (input.direction !== "CREDIT" && input.direction !== "DEBIT") {
+      throw new CustomerCommerceError("نوع اصلاح کیف پول معتبر نیست.", 400, "INVALID_WALLET_DIRECTION");
+    }
     const amount = safeAmount(input.amount);
     const reason = String(input.reason || "").trim().slice(0, 300);
     const actor = String(input.actor || "").trim().slice(0, 100);
@@ -358,22 +371,15 @@ export class CustomerCommerceService {
       INSERT INTO customer_wallet_transactions
       (id, customer_blind_index, entry_type, amount, available_delta, reserved_delta,
        reference_type, reference_id, idempotency_key, description, actor, created_at)
-      VALUES (?, ?, ?, ?, 0, ?, 'ORDER', ?, ?, ?, 'system', ?)
+      VALUES (?, ?, ?, ?, ?, ?, 'ORDER', ?, ?, ?, 'system', ?)
     `).run(
       `wtx_${crypto.randomUUID()}`, row.customer_blind_index, type, row.amount,
-      action === "CAPTURE" ? -Number(row.amount) : -Number(row.amount),
+      action === 'RELEASE' ? Number(row.amount) : 0,
+      -Number(row.amount),
       orderId, idem,
-      action === "CAPTURE" ? "مصرف اعتبار کیف پول برای سفارش" : "آزادسازی رزرو اعتبار سفارش",
+      action === 'CAPTURE' ? 'مصرف اعتبار کیف پول برای سفارش' : 'آزادسازی رزرو اعتبار سفارش',
       now
-    );
-    if (action === "RELEASE") {
-      db.prepare(`
-        UPDATE customer_wallet_transactions
-        SET available_delta = ?
-        WHERE customer_blind_index = ? AND idempotency_key = ?
-      `).run(Number(row.amount), row.customer_blind_index, idem);
-    }
-    db.prepare("UPDATE customer_wallet_reservations SET state = ?, updated_at = ? WHERE id = ? AND state = 'RESERVED'")
+    );    db.prepare("UPDATE customer_wallet_reservations SET state = ?, updated_at = ? WHERE id = ? AND state = 'RESERVED'")
       .run(action === "CAPTURE" ? "CAPTURED" : "RELEASED", now, row.id);
     return Number(row.amount);
   }
