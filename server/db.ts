@@ -3415,6 +3415,17 @@ export const CommerceDB = {
       const hydrated = { ...current, status: row.status || current.status };
       const outcome = updater(hydrated);
       const nextStatus = outcome.status || outcome.order.status || row.status;
+      if (outcome.releaseStock && nextStatus === "CANCELLED") {
+        const successfulPayment = db.prepare(
+          "SELECT id FROM payment_transactions WHERE order_id = ? AND status = 'SUCCESS' LIMIT 1"
+        ).get(row.id);
+        if (successfulPayment) {
+          const err = new Error("سفارشی که پرداخت موفق دارد از مسیر لغو مستقیم قابل لغو نیست؛ ابتدا بازپرداخت را اجرا کنید.");
+          (err as any).statusCode = 409;
+          (err as any).code = "PAID_ORDER_REQUIRES_REFUND";
+          throw err;
+        }
+      }
       outcome.order.status = nextStatus;
 
       if (outcome.releaseStock && Number(row.stock_released || 0) === 0) {
