@@ -99,7 +99,7 @@ export class AdminNotificationService {
     const roles = (input.targetRoles || ["SUPER_ADMIN", "ADMIN", "OPERATOR"])
       .filter((role): role is AdminNotificationRole => validRole(String(role)));
     const severity = input.severity || "INFO";
-    this.db.prepare(`
+    const inserted = this.db.prepare(`
       INSERT OR IGNORE INTO admin_notification_inbox
       (id, dedupe_key, event_key, severity, title, message, entity_type, entity_id,
        target_roles_json, route, created_by, created_at)
@@ -114,7 +114,7 @@ export class AdminNotificationService {
       now
     );
     const row = this.db.prepare("SELECT * FROM admin_notification_inbox WHERE dedupe_key = ? LIMIT 1").get(dedupeKey) as any;
-    return row ? this.mapRow(row, null) : null;
+    return row ? { ...this.mapRow(row, null), isNew: Number(inserted.changes || 0) > 0 } : null;
   }
 
   private mapRow(row: any, readAt: string | null) {
