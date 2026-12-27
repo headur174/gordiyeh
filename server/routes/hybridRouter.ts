@@ -32,8 +32,11 @@ import {
 import { sendTransactionalSms } from "../services/smsService";
 import { getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
+import { AdminNotificationService } from "../services/adminNotificationService";
 
 export const hybridRouter = express.Router();
+
+const adminNotificationInbox = new AdminNotificationService(CommerceDB.getRawDb());
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -59,6 +62,49 @@ function isOrderOwnerOrAdmin(req: express.Request, order: any): boolean {
   }
   return false;
 }
+
+// ============================================================================
+// DURABLE ADMIN NOTIFICATION INBOX (PER-STAFF READ STATE)
+// ============================================================================
+hybridRouter.get("/admin/inbox", requirePermission("orders.notifications", "VIEW"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const result = adminNotificationInbox.listForActor({
+      actorId: actor.username,
+      role: actor.role,
+      unreadOnly: String(req.query.unreadOnly || "") === "true",
+      limit: Number(req.query.limit) || 50,
+      before: typeof req.query.before === "string" ? req.query.before : undefined,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "دریافت صندوق اعلان‌ها ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/inbox/read-all", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const updated = adminNotificationInbox.markAllRead(actor.username, actor.role);
+    return res.json({ success: true, updated });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "ثبت وضعیت خوانده‌شدن اعلان‌ها ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/inbox/:id/read", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const updated = adminNotificationInbox.markRead(req.params.id, actor.username, actor.role);
+    if (!updated) return res.status(404).json({ success: false, error: "اعلان پیدا نشد یا برای نقش شما قابل مشاهده نیست." });
+    return res.json({ success: true, read: true });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "ثبت وضعیت اعلان ناموفق بود." });
+  }
+});
 
 // ============================================================================
 // PHASE 2: CUSTOMER PAYMENT RETRY (PRESERVES SAME ORDER ID)
