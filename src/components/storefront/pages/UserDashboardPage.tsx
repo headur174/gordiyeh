@@ -2689,7 +2689,11 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                           <div className="font-semibold text-[var(--text-main)]">{entry.description}</div>
                           <div className="text-[10px] text-[var(--text-muted)]">{entry.createdAt ? new Date(entry.createdAt).toLocaleString('fa-IR') : ''}</div>
                         </div>
-                        <div className="font-bold tabular-nums whitespace-nowrap">{formatCurrency(entry.amount, currency)}</div>
+                        <div className={`font-bold tabular-nums whitespace-nowrap ${Number(entry.availableDelta) > 0 ? 'text-emerald-600 dark:text-emerald-400' : Number(entry.availableDelta) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--text-secondary)]'}`}>
+                          {entry.type === 'RESERVE' ? 'رزرو ' : entry.type === 'CAPTURE' ? 'مصرف ' : entry.type === 'RELEASE' ? 'آزادسازی ' : ''}
+                          {Number(entry.availableDelta) > 0 ? '+' : Number(entry.availableDelta) < 0 ? '−' : ''}
+                          {formatCurrency(Math.abs(Number(entry.availableDelta)), currency)}
+                        </div>
                       </div>
                     ))}
                   </div>
