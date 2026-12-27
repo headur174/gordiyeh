@@ -53,6 +53,7 @@ export const HybridOperationsView: React.FC = () => {
   const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
   const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
   const [customerCoupons, setCustomerCoupons] = useState<any[]>([]);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [couponForm, setCouponForm] = useState({
     code: "",
     title: "",
@@ -363,12 +364,18 @@ export const HybridOperationsView: React.FC = () => {
     }
   };
 
-  const runAction = async (key: string, url: string, body: Record<string, any>, successMsg: string) => {
+  const runAction = async (
+    key: string,
+    url: string,
+    body: Record<string, any>,
+    successMsg: string,
+    method: "POST" | "PATCH" = "POST"
+  ) => {
     setBusyKey(key);
     setFeedback(null);
     try {
       const res = await fetch(url, {
-        method: 'POST',
+        method,
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1613,8 +1620,10 @@ export const HybridOperationsView: React.FC = () => {
                     return;
                   }
                   const ok = await runAction(
-                    "create-coupon",
-                    "/api/v1/admin/customer-commerce/coupons",
+                    editingCouponId ? "update-coupon" : "create-coupon",
+                    editingCouponId
+                      ? `/api/v1/admin/customer-commerce/coupons/${encodeURIComponent(editingCouponId)}`
+                      : "/api/v1/admin/customer-commerce/coupons",
                     {
                       ...couponForm,
                       discountValue: Number(couponForm.discountValue || 0),
@@ -1629,9 +1638,11 @@ export const HybridOperationsView: React.FC = () => {
                       includedCategories: couponForm.includedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
                       excludedCategories: couponForm.excludedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
                     },
-                    "کد تخفیف ساخته شد."
+                    editingCouponId ? "کد تخفیف ویرایش شد." : "کد تخفیف ساخته شد.",
+                    editingCouponId ? "PATCH" : "POST"
                   );
                   if (ok) {
+                    setEditingCouponId(null);
                     setCouponForm({
                       code: "", title: "", discountType: "PERCENTAGE", discountValue: "10",
                       minimumSubtotal: "0", maxDiscountAmount: "", totalUsageLimit: "",
@@ -1781,8 +1792,27 @@ export const HybridOperationsView: React.FC = () => {
                   disabled={busyKey === "create-coupon" || !canDo("catalog.manage", "EDIT")}
                   className="rounded-xl bg-[var(--accent-primary)] text-white px-4 py-2.5 text-xs font-bold disabled:opacity-50"
                 >
-                  ساخت کد تخفیف
+                  {editingCouponId ? "ذخیره تغییرات کد تخفیف" : "ساخت کد تخفیف"}
                 </button>
+                {editingCouponId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCouponId(null);
+                      setCouponForm({
+                        code: "", title: "", discountType: "PERCENTAGE", discountValue: "10",
+                        minimumSubtotal: "0", maxDiscountAmount: "", totalUsageLimit: "",
+                        perCustomerLimit: "", startsAt: "", endsAt: "",
+                        includedProductsCsv: "", excludedProductsCsv: "",
+                        includedCategoriesCsv: "", excludedCategoriesCsv: "",
+                        firstOrderOnly: false,
+                      });
+                    }}
+                    className="mr-2 rounded-xl border border-[var(--border-color)] px-4 py-2.5 text-xs font-bold"
+                  >
+                    لغو ویرایش
+                  </button>
+                )}
               </form>
 
               <div className="border-t border-[var(--border-color)] pt-3 space-y-2">
@@ -1799,6 +1829,40 @@ export const HybridOperationsView: React.FC = () => {
                         استفاده: {coupon.usageCount}{coupon.totalUsageLimit ? ` / ${coupon.totalUsageLimit}` : ""}
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      disabled={!canDo("catalog.manage", "EDIT")}
+                      onClick={() => {
+                        const toLocalInput = (value: string | null) => {
+                          if (!value) return "";
+                          const date = new Date(value);
+                          if (Number.isNaN(date.getTime())) return "";
+                          return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                        };
+                        setEditingCouponId(coupon.id);
+                        setCouponForm({
+                          code: coupon.code || "",
+                          title: coupon.title || "",
+                          discountType: coupon.discountType,
+                          discountValue: String(coupon.discountValue ?? 0),
+                          minimumSubtotal: String(coupon.minimumSubtotal ?? 0),
+                          maxDiscountAmount: coupon.maxDiscountAmount == null ? "" : String(coupon.maxDiscountAmount),
+                          totalUsageLimit: coupon.totalUsageLimit == null ? "" : String(coupon.totalUsageLimit),
+                          perCustomerLimit: coupon.perCustomerLimit == null ? "" : String(coupon.perCustomerLimit),
+                          startsAt: toLocalInput(coupon.startsAt),
+                          endsAt: toLocalInput(coupon.endsAt),
+                          includedProductsCsv: (coupon.includedProducts || []).join(", "),
+                          excludedProductsCsv: (coupon.excludedProducts || []).join(", "),
+                          includedCategoriesCsv: (coupon.includedCategories || []).join(", "),
+                          excludedCategoriesCsv: (coupon.excludedCategories || []).join(", "),
+                          firstOrderOnly: coupon.firstOrderOnly === true,
+                        });
+                        setFeedback({ ok: true, text: `ویرایش کد ${coupon.code} در فرم بالا آماده شد.` });
+                      }}
+                      className="rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-[11px] font-bold"
+                    >
+                      ویرایش
+                    </button>
                     <button
                       type="button"
                       disabled={busyKey === `coupon-${coupon.id}` || !canDo("catalog.manage", "EDIT")}
