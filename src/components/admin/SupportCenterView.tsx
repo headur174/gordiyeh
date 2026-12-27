@@ -138,13 +138,13 @@ export const SupportCenterView: React.FC = () => {
   const visibleSubTabs = useMemo(() => {
     const tabs = [
       { id: 'inbox' as const, label: 'صندوق یکپارچه پشتیبانی', icon: Inbox, count: tickets.length, allowed: canManageSupport },
-      { id: 'owner_decisions' as const, label: 'تصمیم‌های مالک گوردیه', icon: ShieldAlert, count: ownerDecisions.filter((decision) => decision.status === 'PENDING').length, allowed: canOwnerApprove },
-      { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: reports.filter((report) => report.status === 'NEW' || report.status === 'UNDER_REVIEW').length, allowed: canManageSupport },
+      { id: 'owner_decisions' as const, label: 'تصمیم‌های مالک گوردیه', icon: ShieldAlert, count: pendingDecisionsCount, allowed: canOwnerApprove },
+      { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: openReportsCount, allowed: canManageSupport },
       { id: 'config_kb_legal' as const, label: 'پیکربندی، دانش و اسناد حقوقی', icon: Settings, allowed: canConfigure },
       { id: 'analytics' as const, label: 'گزارش‌ها و آمار', icon: BarChart3, allowed: canManageSupport },
     ];
     return tabs.filter((tab) => tab.allowed);
-  }, [tickets.length, ownerDecisions, reports, canManageSupport, canOwnerApprove, canConfigure]);
+  }, [tickets.length, pendingDecisionsCount, openReportsCount, canManageSupport, canOwnerApprove, canConfigure]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((tab) => tab.id === subTab)) {

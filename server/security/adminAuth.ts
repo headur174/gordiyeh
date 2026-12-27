@@ -847,6 +847,17 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
     setAdminSessionCookie(res, matchedActor);
     return next();
   }
+
+  // The /admin route serves only the public SPA shell. Every privileged view
+  // is gated by React session verification and every admin API is still
+  // protected by apiAccessGuard + server-side RBAC. This allows the dedicated
+  // rate-limited POST /api/v1/admin/login form to be reachable without HTTP
+  // Basic's browser-native challenge. /tasks remains Basic-protected.
+  const pagePath = (req.originalUrl || req.url).split("?")[0].replace(/\/+$/, "") || "/";
+  if (pagePath === "/admin" && (req.method === "GET" || req.method === "HEAD")) {
+    return next();
+  }
+
   if (typeof req.headers.authorization === "string") recordLoginFailure(ip);
   res.setHeader("WWW-Authenticate", 'Basic realm="Gordiyeh Admin", charset="UTF-8"');
   res.status(401).send("Authentication required.");

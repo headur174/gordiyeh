@@ -33,3 +33,20 @@ test("encryption metadata endpoint rejects anonymous access", async ({ request }
   const response = await request.get("/api/security/vault-status");
   expect([401, 403]).toContain(response.status());
 });
+
+
+test("admin workspace remains locked when identity verification returns a server error", async ({ page }) => {
+  await page.route("**/api/v1/admin/me", async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ success: false, error: "identity service unavailable" }),
+    });
+  });
+
+  await page.goto("/admin?tab=finances");
+  await expect(page.getByRole("heading", { name: "ورود امن به پنل مدیریت گُردیه" })).toBeVisible();
+  await expect(page.locator("#admin-main-content")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "فهرست اصلی مدیریت" })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("دریافت هویت مدیر از سرور ناموفق بود");
+});
