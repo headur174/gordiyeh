@@ -270,6 +270,13 @@ hybridRouter.post(
     }
 
     if (action === "CANCEL") {
+      const paymentTransactions = CommerceDB.getPaymentTransactionsByOrder(order.id);
+      if (paymentTransactions.some((transaction) => String(transaction.status).toUpperCase() === "SUCCESS")) {
+        return res.status(409).json({
+          error: "برای سفارشی که پرداخت موفق ثبت‌شده دارد، لغو مستقیم مجاز نیست؛ ابتدا گردش کار بازپرداخت و تطبیق مالی را انجام دهید.",
+          code: "PAID_ORDER_REQUIRES_REFUND",
+        });
+      }
       if (order.status === "PAID" || order.status === "SHIPPED" || order.status === "DELIVERED" || order.status === "REFUNDED") {
         return res.status(409).json({
           error: `سفارش در وضعیت ${order.status} قابل لغو مستقیم نیست؛ در صورت نیاز از گردش کار بازپرداخت استفاده کنید.`,
