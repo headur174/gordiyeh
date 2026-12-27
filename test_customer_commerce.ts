@@ -126,6 +126,25 @@ const coupon = service.createCoupon({
 });
 assert.equal(coupon?.code, "SAVE10");
 assert.equal(coupon?.updatedBy, "test-admin");
+const editedCoupon = service.updateCoupon(coupon!.id, {
+  title: "ده درصد تست ویرایش‌شده",
+  startsAt: new Date(Date.now() - 60_000).toISOString(),
+  endsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  includedProducts: ["p-1"],
+  actor: "test-editor",
+});
+assert.equal(editedCoupon?.title, "ده درصد تست ویرایش‌شده");
+assert.equal(editedCoupon?.updatedBy, "test-editor");
+assert.deepEqual(editedCoupon?.includedProducts, ["p-1"]);
+assert.throws(
+  () => service.updateCoupon(coupon!.id, {
+    startsAt: new Date(Date.now() + 60_000).toISOString(),
+    endsAt: new Date(Date.now() - 60_000).toISOString(),
+    actor: "test-editor",
+  }),
+  (error: unknown) => error instanceof CustomerCommerceError && error.code === "INVALID_COUPON_DATES"
+);
+
 const lines = [{ productId: "p-1", quantity: 2, unitPrice: 100_000 }];
 const quote = service.quoteCoupon({
   code: "save10",
