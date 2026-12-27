@@ -155,7 +155,7 @@ export async function dispatchHybridNotification(params: {
         route: params.orderId && params.orderId !== "system" ? "/admin/orders" : "/admin/operations",
         createdBy: "system",
       });
-      if (inboxEntry) {
+      if (inboxEntry?.isNew) {
         adminNotificationService.recordDelivery({
           notificationId: inboxEntry.id,
           channel: "PANEL",
