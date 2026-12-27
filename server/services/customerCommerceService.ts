@@ -167,6 +167,8 @@ export class CustomerCommerceService {
         ON customer_coupon_redemptions(coupon_id, customer_blind_index, state);
       CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_order
         ON customer_coupon_redemptions(order_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_coupon_redemptions_order_unique
+        ON customer_coupon_redemptions(order_id);
     `);
   }
 
@@ -379,7 +381,8 @@ export class CustomerCommerceService {
       orderId, idem,
       action === 'CAPTURE' ? 'مصرف اعتبار کیف پول برای سفارش' : 'آزادسازی رزرو اعتبار سفارش',
       now
-    );    db.prepare("UPDATE customer_wallet_reservations SET state = ?, updated_at = ? WHERE id = ? AND state = 'RESERVED'")
+    );
+    db.prepare("UPDATE customer_wallet_reservations SET state = ?, updated_at = ? WHERE id = ? AND state = 'RESERVED'")
       .run(action === "CAPTURE" ? "CAPTURED" : "RELEASED", now, row.id);
     return Number(row.amount);
   }
