@@ -399,7 +399,11 @@ hybridRouter.post(
 
     return res.status(400).json({ error: "عملیات درخواستی نامعتبر است." });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "خطا در تغییر وضعیت سفارش" });
+    const statusCode = Number(err?.statusCode) || 500;
+    return res.status(statusCode).json({
+      error: statusCode >= 400 && statusCode < 500 ? err?.message : "خطا در تغییر وضعیت سفارش",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 
