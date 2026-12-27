@@ -39,7 +39,7 @@ function nowIso(): string {
 }
 
 function normalizedCode(value: unknown): string {
-  return String(value || "").trim().toUpperCase().replace(/\\s+/g, "");
+  return String(value || "").trim().toUpperCase().replace(/\s+/g, "");
 }
 
 function parseJsonArray(value: unknown): string[] {
@@ -162,7 +162,7 @@ export class CustomerCommerceService {
 
   public phoneBlindIndex(phone: string): string {
     const clean = String(phone || "").trim();
-    if (!/^09\\d{9}$/.test(clean)) {
+    if (!/^09\d{9}$/.test(clean)) {
       throw new CustomerCommerceError("شماره موبایل معتبر الزامی است.", 400, "INVALID_PHONE");
     }
     return CryptoVault.blindIndex(clean);
