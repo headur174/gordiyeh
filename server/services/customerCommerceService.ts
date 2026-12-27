@@ -190,7 +190,7 @@ export class CustomerCommerceService {
       WHERE customer_blind_index = ?
     `).get(owner) as { available: number; reserved: number };
     const rows = this.db.prepare(`
-      SELECT id, entry_type, amount, available_delta, reserved_delta, reference_type, reference_id, description, created_at
+      SELECT id, entry_type, amount, available_delta, reserved_delta, reference_type, reference_id, description, actor, created_at
       FROM customer_wallet_transactions
       WHERE customer_blind_index = ?
       ORDER BY created_at DESC, id DESC
@@ -209,6 +209,7 @@ export class CustomerCommerceService {
         referenceType: r.reference_type,
         referenceId: r.reference_id,
         description: r.description,
+        actor: r.actor,
         createdAt: r.created_at,
       })),
       fundingEnabled: false,
