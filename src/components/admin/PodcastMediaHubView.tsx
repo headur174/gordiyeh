@@ -3000,8 +3000,8 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </div>
                 ))}
               </div>
-            )}
             </div>
+            )}
           </div>
         </div>
       )}

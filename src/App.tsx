@@ -810,12 +810,12 @@ export default function App() {
       name: newRuleName.trim(),
       nameFa: newRuleName.trim(),
       category: approvalItem.category === 'AI_STRATEGY' ? 'RISK' : approvalItem.category,
-      conditionDescription: `سیاست ذخیره‌شده برای «${approvalItem.productTitle}». موارد مشابه برای بررسی انسانی ارجاع می‌شوند و اجرای خودکار از این سیاست فعال نمی‌شود.`,
+      conditionDescription: `پیش‌نویس غیرفعال برای «${approvalItem.productTitle}». موتور اجرای قوانین به این سیاست متصل نیست؛ این رکورد فعلاً هیچ تغییری در رفتار آینده سیستم ایجاد نمی‌کند.`,
       thresholdValue: newThreshold,
       thresholdUnit: approvalItem.category === 'ORDERS' ? 'تومان' : '%',
       action: 'APPROVAL_QUEUE',
-      actionFa: 'ارجاع به صف تأیید انسانی',
-      isEnabled: true,
+      actionFa: 'پیش‌نویس سیاست ارجاع انسانی (غیرفعال)',
+      isEnabled: false,
       isSystemCore: false,
     };
     // Stable ID makes a retry idempotent and avoids duplicate rules.
@@ -843,14 +843,14 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'APPROVED',
-          reason: `سیاست ارجاع انسانی «${newRuleName.trim()}» ذخیره شد؛ تصمیم فعلی نیز برای تأیید ارسال شد.`,
+          reason: `پیش‌نویس غیرفعال سیاست «${newRuleName.trim()}» ذخیره شد؛ تصمیم فعلی نیز برای تأیید ارسال شد.`,
         }),
       });
       const approvalResult = await approvalResponse.json().catch(() => ({}));
       if (!approvalResponse.ok || approvalResult?.success !== true || !approvalResult?.item) {
         // Keep the safe, human-review policy. Never overwrite the full rules
         // collection with a stale snapshot to "roll back" a partial success.
-        reportApprovalError('سیاست ارجاع انسانی ذخیره شد، اما تعیین تکلیف مورد جاری از سرور تأیید نشد. سیاست باقی مانده و وضعیت صف تازه‌سازی شد.');
+        reportApprovalError('پیش‌نویس غیرفعال سیاست ذخیره شد، اما تعیین تکلیف مورد جاری از سرور تأیید نشد. پیش‌نویس باقی مانده و وضعیت صف تازه‌سازی شد.');
         refreshBootstrapData();
         return false;
       }

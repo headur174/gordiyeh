@@ -126,7 +126,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
     const saved = await runApprovalAction(
       rememberRuleItem.id,
       () => onApproveAndRememberRule(rememberRuleItem, newRuleName.trim(), newRuleThreshold),
-      'مورد فعلی تأیید شد و سیاست ارجاع به بررسی انسانی در سرور ذخیره شد.'
+      'مورد فعلی تأیید شد و پیش‌نویس غیرفعال سیاست در سرور ذخیره شد.'
     );
     if (saved) setRememberRuleItem(null);
   };
@@ -388,7 +388,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                       title="ثبت یک سیاست ذخیره‌شده که همچنان به بررسی و تأیید انسانی نیاز دارد"
                     >
                       <BookmarkPlus className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>ذخیره سیاست بررسی انسانی و تأیید مورد فعلی</span>
+                      <span>ثبت پیش‌نویس سیاست و تأیید مورد فعلی</span>
                     </motion.button>}
                   </div>
                 </div>
@@ -482,7 +482,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
               </div>
               <div>
                 <h3 className="text-base font-bold text-[var(--text-main)]">
-                  تأیید مورد و ذخیره سیاست بررسی انسانی
+                  تأیید مورد و ثبت پیش‌نویس سیاست غیرفعال
                 </h3>
                 <p className="text-xs text-[var(--accent-text)]">Approve & Remember This Rule</p>
               </div>
@@ -490,7 +490,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
 
             <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs space-y-1">
               <p className="font-bold text-[var(--text-main)]">مورد انتخابی: {rememberRuleItem.productTitle}</p>
-              <p className="text-[var(--text-muted)]">با ذخیره این سیاست، موارد مشابه برای بررسی انسانی ارجاع می‌شوند. این تنظیم به‌تنهایی موتور اجرای خودکار ایجاد یا فعال نمی‌کند و تأیید هر اقدام همچنان لازم است.</p>
+              <p className="text-[var(--text-muted)]">این مورد فقط به‌صورت پیش‌نویس غیرفعال در فهرست قوانین ذخیره می‌شود. چون موتور اجرای قوانین به آن متصل نیست، فعلاً هیچ اثری بر رفتار آینده سیستم ندارد. تصمیم مربوط به این مورد جاری جداگانه با تأیید انسانی ثبت می‌شود.</p>
             </div>
 
             <div className="space-y-4">
@@ -508,7 +508,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-[var(--text-main)] block mb-1">
-                  آستانه راهنمای ارجاع برای بررسی انسانی:
+                  آستانه ثبت‌شده در پیش‌نویس (بدون اثر اجرایی):
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -536,7 +536,7 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
                 onClick={() => void submitRememberRule()}
                 className="px-5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold shadow-md cursor-pointer"
               >
-                ذخیره سیاست بررسی انسانی و تأیید مورد فعلی
+                ثبت پیش‌نویس غیرفعال و تأیید مورد فعلی
               </button>
             </div>
           </motion.div>
