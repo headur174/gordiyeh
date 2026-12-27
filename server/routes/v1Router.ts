@@ -1528,6 +1528,11 @@ v1Router.get("/orders/track/:query", async (req, res) => {
 v1Router.post("/orders", async (req, res) => {
   try {
     const { items, customer, discountAmount = 0 } = req.body;
+    const couponCode = String(req.body?.couponCode || "").trim();
+    const rawWalletAmount = req.body?.walletAmount === undefined || req.body?.walletAmount === null || req.body?.walletAmount === "" ? 0 : Number(req.body.walletAmount);
+    if (!Number.isSafeInteger(rawWalletAmount) || rawWalletAmount < 0) {
+      return res.status(400).json({ error: "مبلغ مصرفی کیف پول باید عدد صحیح و معتبر باشد.", code: "INVALID_WALLET_AMOUNT" });
+    }
     if (!items || !items.length) {
       return res.status(400).json({ error: "سبد خرید نمی‌تواند خالی باشد." });
     }
@@ -1597,6 +1602,7 @@ v1Router.post("/orders", async (req, res) => {
         offerId: targetOfferId,
         quantity: qty,
         unitPrice,
+        categoryId: String((dbProd as any).categoryId || dbProd.category || ""),
         unitCost: targetOffer?.offerPrice || dbProd.baseCost || Math.round(unitPrice * 0.75),
       });
     }
