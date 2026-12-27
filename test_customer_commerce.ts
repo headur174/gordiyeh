@@ -125,6 +125,7 @@ const coupon = service.createCoupon({
   actor: "test-admin",
 });
 assert.equal(coupon?.code, "SAVE10");
+assert.equal(coupon?.updatedBy, "test-admin");
 const lines = [{ productId: "p-1", quantity: 2, unitPrice: 100_000 }];
 const quote = service.quoteCoupon({
   code: "save10",
