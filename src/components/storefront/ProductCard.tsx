@@ -14,6 +14,43 @@ import { toCanonicalProductUrl } from '../../gordiyehKit';
 import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
 import { getCustomerAuthHeaders, getSavedSupportPhone } from '../../utils/supportChatStore';
 
+type WishlistCacheEntry = { items: Set<string>; fetchedAt: number; pending?: Promise<Set<string>> };
+const wishlistCache = new Map<string, WishlistCacheEntry>();
+
+async function loadWishlistIds(phone: string): Promise<Set<string>> {
+  const cached = wishlistCache.get(phone);
+  if (cached?.pending) return cached.pending;
+  if (cached && Date.now() - cached.fetchedAt < 30_000) return cached.items;
+  const entry: WishlistCacheEntry = cached || { items: new Set<string>(), fetchedAt: 0 };
+  const pending = fetch('/api/v1/customer/commerce/wishlist', {
+    headers: getCustomerAuthHeaders({}, phone),
+  }).then(async (response) => {
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data?.items)) {
+      throw new Error(data?.error || 'wishlist_fetch_failed');
+    }
+    const ids = new Set<string>(data.items.map((item: any) => String(item.productId)));
+    wishlistCache.set(phone, { items: ids, fetchedAt: Date.now() });
+    return ids;
+  }).catch((error) => {
+    wishlistCache.delete(phone);
+    throw error;
+  });
+  wishlistCache.set(phone, { ...entry, pending });
+  return pending;
+}
+
+function updateWishlistCache(phone: string, productId: string, saved: boolean): void {
+  const entry = wishlistCache.get(phone);
+  const items = new Set(entry?.items || []);
+  if (saved) items.add(productId);
+  else items.delete(productId);
+  wishlistCache.set(phone, { items, fetchedAt: Date.now() });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('gordiyeh:wishlist-updated', { detail: { productId, saved } }));
+  }
+}
+
 export function slugify(text: string): string {
   return text
     .toString()
@@ -55,21 +92,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   useEffect(() => {
     let cancelled = false;
     const phone = getSavedSupportPhone();
-    if (!phone) return;
-    void fetch('/api/v1/customer/commerce/wishlist', {
-      headers: getCustomerAuthHeaders({}, phone),
-    })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return response.json().catch(() => null);
-      })
-      .then((data) => {
-        if (!cancelled && Array.isArray(data?.items)) {
-          setIsInWishlist(data.items.some((item: any) => item.productId === product.id));
-        }
+    if (!phone) {
+      setIsInWishlist(false);
+      return;
+    }
+    void loadWishlistIds(phone)
+      .then((ids) => {
+        if (!cancelled) setIsInWishlist(ids.has(product.id));
       })
       .catch(() => {});
-    return () => { cancelled = true; };
+    const onWishlistUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ productId?: string; saved?: boolean }>).detail;
+      if (detail?.productId === product.id) setIsInWishlist(detail.saved === true);
+    };
+    window.addEventListener('gordiyeh:wishlist-updated', onWishlistUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('gordiyeh:wishlist-updated', onWishlistUpdated);
+    };
   }, [product.id]);
 
   const handleToggleWishlist = async () => {
@@ -97,7 +137,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         setWishlistMessage(data?.error || 'ذخیره علاقه‌مندی انجام نشد.');
         return;
       }
-      setIsInWishlist(!isInWishlist);
+      const nextSaved = !isInWishlist;
+      updateWishlistCache(phone, product.id, nextSaved);
+      setIsInWishlist(nextSaved);
     } catch {
       setWishlistMessage('ارتباط با فهرست علاقه‌مندی برقرار نشد.');
     } finally {
