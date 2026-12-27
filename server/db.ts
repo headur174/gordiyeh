@@ -4,6 +4,7 @@ import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
+import { settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "./services/customerCommerceService";
 import {
   AccessActionType,
   AccessLevel,
@@ -3429,6 +3430,17 @@ export const CommerceDB = {
             db.prepare("UPDATE kv_store SET value = ? WHERE key = 'financial_summary'").run(JSON.stringify(summary));
           }
         }
+      }
+
+      if (outcome.releaseStock && (row.status === "PENDING_PAYMENT" || row.status === "HIGH_RISK_HOLD")) {
+        const now = new Date().toISOString();
+        db.prepare(`
+          UPDATE payment_transactions
+          SET status = 'FAILED', error_message = COALESCE(error_message, ?), updated_at = ?
+          WHERE order_id = ? AND status = 'INITIATED'
+        `).run("Order cancelled by an authorized operator", now, row.id);
+        settleWalletReservationInTransaction(db, row.id, "RELEASE");
+        settleCouponReservationInTransaction(db, row.id, "RELEASED");
       }
 
       const encrypted = CryptoVault.encryptJson(outcome.order);
