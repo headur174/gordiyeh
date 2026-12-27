@@ -112,7 +112,7 @@ import {
   verifyCustomerToken,
   extractPresentedCustomerToken,
 } from "../security/customerAuth";
-import { CustomerCommerceService } from "../services/customerCommerceService";
+import { CustomerCommerceService, settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "../services/customerCommerceService";
 import { checkDbConnection } from "../db/cmsDb";
 import { getSiteUrl } from "../seoEngine";
 import { CryptoVault } from "../cryptoVault";
@@ -1745,6 +1745,56 @@ v1Router.post("/orders", async (req, res) => {
 
       // 1. ATOMIC PERSISTENT TRANSACTION WITH IDEMPOTENCY:
       const { order: savedOrder, reused } = CommerceDB.createOrderIdempotent(orderData);
+
+      // Reserve wallet and coupon entitlements only after the authoritative order exists.
+      try {
+        if (couponQuote?.code && verifiedCustomerPhone) {
+          customerCommerce.reserveCoupon({
+            code: couponQuote.code,
+            phone: verifiedCustomerPhone,
+            orderId: savedOrder.id,
+            idempotencyKey: ["coupon:", idempotencyKey || savedOrder.id].join(""),
+            subtotal: totalItemsPrice,
+            shippingAmount: shippingCost,
+            items: verifiedItems.map((item) => ({
+              productId: String(item.id),
+              categoryId: String(item.categoryId || ""),
+              quantity: Number(item.quantity),
+              unitPrice: Number(item.unitPrice),
+            })),
+          });
+        }
+        if (walletAppliedAmount > 0 && verifiedCustomerPhone) {
+          customerCommerce.reserveWallet({
+            phone: verifiedCustomerPhone,
+            orderId: savedOrder.id,
+            amount: walletAppliedAmount,
+            idempotencyKey: ["wallet:", idempotencyKey || savedOrder.id].join(""),
+          });
+        }
+      } catch (reservationError) {
+        const db = CommerceDB.getRawDb();
+        db.exec("BEGIN IMMEDIATE;");
+        try {
+          const orderRow = db.prepare("SELECT id, status, stock_released, data FROM orders WHERE id = ? LIMIT 1").get(savedOrder.id) as any;
+          if (orderRow && orderRow.status === "PENDING_PAYMENT") {
+            paymentStateMachine.cancelExpiredOrderInTx(db, orderRow, "Wallet/coupon reservation failed; checkout compensated");
+          } else if (orderRow && orderRow.status === "HIGH_RISK_HOLD") {
+            db.prepare("UPDATE orders SET status = 'CANCELLED' WHERE id = ? AND status = 'HIGH_RISK_HOLD'").run(savedOrder.id);
+            if (Number(orderRow.stock_released || 0) === 0) {
+              paymentStateMachine.restockOrderItems(db, savedOrder.id, orderRow.data);
+              db.prepare("UPDATE orders SET stock_released = 1 WHERE id = ?").run(savedOrder.id);
+            }
+          }
+          settleWalletReservationInTransaction(db, savedOrder.id, "RELEASE");
+          settleCouponReservationInTransaction(db, savedOrder.id, "RELEASED");
+          db.exec("COMMIT;");
+        } catch (compensationError) {
+          try { db.exec("ROLLBACK;"); } catch {}
+          console.error("[CustomerCommerce] Checkout compensation failed:", (compensationError as any)?.message || compensationError);
+        }
+        throw reservationError;
+      }
 
       // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
       if (!reused) {
