@@ -401,10 +401,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     try {
       const orderRes = await fetch('/api/v1/orders', {
         method: 'POST',
-        headers: {
+        headers: getCustomerAuthHeaders({
           'Content-Type': 'application/json',
           'x-idempotency-key': checkoutIdemKey,
-        },
+        }, cleanPhone),
         body: JSON.stringify({
           idempotencyKey: checkoutIdemKey,
           items: requestItems,
@@ -420,7 +420,9 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             unit: unit || undefined,
             postalCode: cleanPostal || undefined,
           },
-          discountAmount,
+          discountAmount: 0,
+          couponCode: appliedCouponCode || undefined,
+          walletAmount,
         }),
       });
 
@@ -446,34 +448,35 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         } catch {}
       }
 
-      const payRes = await fetch('/api/v1/payment/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId: persistedId,
-          phone: cleanPhone,
-          email: cleanEmail || undefined,
-        }),
-      });
-      const payData = await payRes.json().catch(() => ({}));
-      if (!payRes.ok || !payData?.session) {
-        setCheckoutError(payData?.error || 'ایجاد نشست پرداخت ناموفق بود. لطفاً مجدداً اقدام کنید.');
-        return;
+      const walletSettled = orderResp.walletSettled === true;
+      let payData: any = { session: { liveGateway: false, gatewayUrl: null } };
+      if (!walletSettled) {
+        const payRes = await fetch('/api/v1/payment/initiate', {
+          method: 'POST',
+          headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, cleanPhone),
+          body: JSON.stringify({
+            orderId: persistedId,
+            phone: cleanPhone,
+            email: cleanEmail || undefined,
+          }),
+        });
+        payData = await payRes.json().catch(() => ({}));
+        if (!payRes.ok || !payData?.session) {
+          setCheckoutError(payData?.error || 'ایجاد نشست پرداخت ناموفق بود. لطفاً مجدداً اقدام کنید.');
+          return;
+        }
+        if (typeof payData.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
+          setGuestPhoneToken(cleanPhone, payData.guestToken);
+        }
+        const verifyTok = payData.paymentVerifyToken || payData.session?.paymentVerifyToken;
+        if (typeof verifyTok === 'string' && orderNumKey) {
+          try { sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, verifyTok); } catch {}
+        }
       }
-
-      if (typeof payData.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
-        setGuestPhoneToken(cleanPhone, payData.guestToken);
-      }
-      const verifyTok = payData.paymentVerifyToken || payData.session?.paymentVerifyToken;
-      if (typeof verifyTok === 'string' && orderNumKey) {
-        try {
-          sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, verifyTok);
-        } catch {}
-      }
-
       const isLiveGateway = Boolean(payData.session.liveGateway && payData.session.gatewayUrl);
-      const nextStatus: Order['status'] =
-        persistedOrder.status === 'HIGH_RISK_HOLD' ? 'HIGH_RISK_HOLD' : 'PENDING_PAYMENT';
+      const nextStatus: Order['status'] = walletSettled
+        ? (persistedOrder.status || 'PAID')
+        : persistedOrder.status === 'HIGH_RISK_HOLD' ? 'HIGH_RISK_HOLD' : 'PENDING_PAYMENT';
 
       const newOrder: Order = {
         id: persistedOrder.id,
@@ -485,7 +488,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         totalAmount: Number(persistedOrder.totalAmount ?? finalPayable),
         shippingCost: Number(persistedOrder.shippingCost ?? shippingFee),
         paymentFee: 0,
-        discountAmount,
+        discountAmount: Number(persistedOrder.discountAmount ?? discountAmount),
         supplierCost: 0,
         marketingAllocation: 0,
         contributionProfit: 0,
@@ -495,7 +498,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         routingSupplier: 'انبار مرکزی',
         shippingMethod: 'post',
         deliveryTimeSlot: 'morning',
-        paymentMethod: 'gateway',
+        paymentMethod: walletSettled ? 'wallet' : 'gateway',
         trackingCode: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || null,
         trackingNumber: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || undefined,
         createdAt: persistedOrder.createdAt || new Date().toISOString(),
