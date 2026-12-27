@@ -1,0 +1,247 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export type AdminNotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
+export type AdminNotificationRole = "SUPER_ADMIN" | "ADMIN" | "OPERATOR" | "FINANCE" | "SUPPORT" | "AUTHOR";
+
+export interface CreateAdminNotificationInput {
+  dedupeKey: string;
+  eventKey: string;
+  severity?: AdminNotificationSeverity;
+  title: string;
+  message: string;
+  entityType?: string;
+  entityId?: string;
+  targetRoles?: AdminNotificationRole[];
+  route?: string;
+  createdBy?: string;
+}
+
+function safeJsonArray(value: unknown): string[] {
+  try {
+    const data = JSON.parse(String(value || "[]"));
+    return Array.isArray(data) ? data.map((item) => String(item)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function validRole(value: string): value is AdminNotificationRole {
+  return ["SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR"].includes(value);
+}
+
+export class AdminNotificationService {
+  constructor(private readonly db: DatabaseSync) {
+    this.ensureSchema();
+  }
+
+  public ensureSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS admin_notification_inbox (
+        id TEXT PRIMARY KEY,
+        dedupe_key TEXT NOT NULL UNIQUE,
+        event_key TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK(severity IN ('INFO','SUCCESS','WARNING','CRITICAL')),
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        entity_type TEXT NOT NULL DEFAULT '',
+        entity_id TEXT NOT NULL DEFAULT '',
+        target_roles_json TEXT NOT NULL DEFAULT '[]',
+        route TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT 'system',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_admin_notification_inbox_created
+        ON admin_notification_inbox(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_admin_notification_inbox_event
+        ON admin_notification_inbox(event_key, created_at DESC);
+      CREATE TABLE IF NOT EXISTS admin_notification_reads (
+        notification_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        read_at TEXT NOT NULL,
+        PRIMARY KEY(notification_id, actor_id),
+        FOREIGN KEY(notification_id) REFERENCES admin_notification_inbox(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_admin_notification_reads_actor
+        ON admin_notification_reads(actor_id, read_at DESC);
+      CREATE TABLE IF NOT EXISTS admin_notification_deliveries (
+        id TEXT PRIMARY KEY,
+        notification_id TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK(channel IN ('PANEL','SMS','EMAIL','WEBHOOK')),
+        recipient_masked TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        provider_message_id TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK(status IN ('QUEUED','SENT','FAILED','MANUAL_REQUIRED','SKIPPED')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        attempted_at TEXT,
+        delivered_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(notification_id) REFERENCES admin_notification_inbox(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_admin_notification_deliveries_notification
+        ON admin_notification_deliveries(notification_id, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_notification_sms_delivery_attempt
+        ON admin_notification_deliveries(notification_id, channel, recipient_masked, attempt_count);
+    `);
+  }
+
+  public create(input: CreateAdminNotificationInput) {
+    const dedupeKey = String(input.dedupeKey || "").trim().slice(0, 240);
+    const eventKey = String(input.eventKey || "").trim().toUpperCase().slice(0, 80);
+    const title = String(input.title || "").trim().slice(0, 180);
+    const message = String(input.message || "").trim().slice(0, 1200);
+    if (!dedupeKey || !eventKey || !title || !message) {
+      throw new Error("اطلاعات اعلان مدیریتی کامل نیست.");
+    }
+    const now = new Date().toISOString();
+    const id = `aninbox_${crypto.randomUUID()}`;
+    const roles = (input.targetRoles || ["SUPER_ADMIN", "ADMIN", "OPERATOR"])
+      .filter((role): role is AdminNotificationRole => validRole(String(role)));
+    const severity = input.severity || "INFO";
+    this.db.prepare(`
+      INSERT OR IGNORE INTO admin_notification_inbox
+      (id, dedupe_key, event_key, severity, title, message, entity_type, entity_id,
+       target_roles_json, route, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, dedupeKey, eventKey, severity, title, message,
+      String(input.entityType || "").slice(0, 60),
+      String(input.entityId || "").slice(0, 160),
+      JSON.stringify([...new Set(roles)]),
+      String(input.route || "").slice(0, 240),
+      String(input.createdBy || "system").slice(0, 80),
+      now
+    );
+    const row = this.db.prepare("SELECT * FROM admin_notification_inbox WHERE dedupe_key = ? LIMIT 1").get(dedupeKey) as any;
+    return row ? this.mapRow(row, null) : null;
+  }
+
+  private mapRow(row: any, readAt: string | null) {
+    return {
+      id: String(row.id),
+      eventKey: String(row.event_key),
+      severity: String(row.severity),
+      title: String(row.title),
+      message: String(row.message),
+      entityType: String(row.entity_type || ""),
+      entityId: String(row.entity_id || ""),
+      targetRoles: safeJsonArray(row.target_roles_json),
+      route: String(row.route || ""),
+      createdBy: String(row.created_by || "system"),
+      createdAt: String(row.created_at),
+      readAt,
+      isRead: Boolean(readAt),
+    };
+  }
+
+  public listForActor(input: {
+    actorId: string;
+    role: string;
+    unreadOnly?: boolean;
+    limit?: number;
+    before?: string;
+  }) {
+    const actorId = String(input.actorId || "").trim().slice(0, 120);
+    const role = String(input.role || "").trim().toUpperCase();
+    if (!actorId || !validRole(role)) throw new Error("هویت یا نقش مدیر معتبر نیست.");
+    const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit) || 50)));
+    const rows = this.db.prepare(`
+      SELECT n.*, r.read_at
+      FROM admin_notification_inbox n
+      LEFT JOIN admin_notification_reads r
+        ON r.notification_id = n.id AND r.actor_id = ?
+      ORDER BY n.created_at DESC, n.id DESC
+      LIMIT ?
+    `).all(actorId, Math.min(500, limit * 5)) as any[];
+    const visible = rows
+      .filter((row) => {
+        const roles = safeJsonArray(row.target_roles_json);
+        return roles.length === 0 || roles.includes(role) || role === "SUPER_ADMIN";
+      })
+      .filter((row) => !input.unreadOnly || !row.read_at)
+      .filter((row) => !input.before || String(row.created_at) < input.before)
+      .slice(0, limit)
+      .map((row) => this.mapRow(row, row.read_at || null));
+    const unreadCount = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM admin_notification_inbox n
+      LEFT JOIN admin_notification_reads r
+        ON r.notification_id = n.id AND r.actor_id = ?
+      WHERE r.notification_id IS NULL
+    `).get(actorId) as { count: number };
+    return {
+      items: visible,
+      unreadCount: Number(unreadCount?.count || 0),
+      hasMore: rows.length >= Math.min(500, limit * 5),
+    };
+  }
+
+  public markRead(notificationId: string, actorId: string, role: string): boolean {
+    const id = String(notificationId || "").trim();
+    const actor = String(actorId || "").trim();
+    if (!id || !actor || !validRole(String(role || "").toUpperCase())) return false;
+    const row = this.db.prepare("SELECT target_roles_json FROM admin_notification_inbox WHERE id = ?").get(id) as any;
+    if (!row) return false;
+    const roles = safeJsonArray(row.target_roles_json);
+    if (roles.length > 0 && !roles.includes(String(role).toUpperCase()) && String(role).toUpperCase() !== "SUPER_ADMIN") return false;
+    this.db.prepare(`
+      INSERT INTO admin_notification_reads(notification_id, actor_id, read_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(notification_id, actor_id) DO UPDATE SET read_at = excluded.read_at
+    `).run(id, actor, new Date().toISOString());
+    return true;
+  }
+
+  public markAllRead(actorId: string, role: string): number {
+    const actor = String(actorId || "").trim();
+    const normalizedRole = String(role || "").toUpperCase();
+    if (!actor || !validRole(normalizedRole)) return 0;
+    const rows = this.db.prepare("SELECT id, target_roles_json FROM admin_notification_inbox").all() as any[];
+    const now = new Date().toISOString();
+    let changes = 0;
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const insert = this.db.prepare(`
+        INSERT OR IGNORE INTO admin_notification_reads(notification_id, actor_id, read_at)
+        VALUES (?, ?, ?)
+      `);
+      for (const row of rows) {
+        const roles = safeJsonArray(row.target_roles_json);
+        if (roles.length > 0 && !roles.includes(normalizedRole) && normalizedRole !== "SUPER_ADMIN") continue;
+        changes += Number(insert.run(row.id, actor, now).changes || 0);
+      }
+      this.db.exec("COMMIT;");
+      return changes;
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
+    }
+  }
+
+  public recordDelivery(input: {
+    notificationId: string;
+    channel: "PANEL" | "SMS" | "EMAIL" | "WEBHOOK";
+    recipientMasked?: string;
+    provider?: string;
+    providerMessageId?: string;
+    status: "QUEUED" | "SENT" | "FAILED" | "MANUAL_REQUIRED" | "SKIPPED";
+    attemptCount?: number;
+    errorMessage?: string | null;
+  }) {
+    const now = new Date().toISOString();
+    const id = `andelivery_${crypto.randomUUID()}`;
+    this.db.prepare(`
+      INSERT INTO admin_notification_deliveries
+      (id, notification_id, channel, recipient_masked, provider, provider_message_id,
+       status, attempt_count, error_message, attempted_at, delivered_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, input.notificationId, input.channel, String(input.recipientMasked || "").slice(0, 40),
+      String(input.provider || "").slice(0, 40), String(input.providerMessageId || "").slice(0, 120),
+      input.status, Math.max(0, Math.trunc(input.attemptCount || 0)),
+      input.errorMessage ? String(input.errorMessage).slice(0, 500) : null,
+      now, input.status === "SENT" ? now : null, now
+    );
+    return id;
+  }
+}
