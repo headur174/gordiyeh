@@ -140,7 +140,6 @@ export const HybridOperationsView: React.FC = () => {
         fetch('/api/v1/orders', { credentials: 'include' }),
         fetch('/api/v1/admin/notifications', { credentials: 'include' }),
         fetch('/api/v1/admin/refund-requests', { credentials: 'include' }),
-        fetch('/api/v1/admin/customer-commerce/coupons', { credentials: 'include' }),
       ]);
 
       const [statusJson, ordersJson, notifJson, refundJson, couponJson] = await Promise.all([
