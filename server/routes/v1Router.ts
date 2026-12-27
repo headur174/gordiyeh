@@ -381,6 +381,16 @@ v1Router.post("/customer/commerce/coupon/quote", async (req, res) => {
   }
 });
 
+v1Router.post("/admin/customer-commerce/wallet/lookup", requirePermission("orders.payments_refunds", "VIEW"), (req, res) => {
+  try {
+    const phone = normalizeSupportPhone(String(req.body?.phone || ""));
+    if (!phone) return res.status(400).json({ success: false, error: "شماره موبایل معتبر نیست." });
+    return res.json({ success: true, wallet: customerCommerce.getWalletSummary(phone) });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || "خطا در دریافت کیف پول" });
+  }
+});
+
 v1Router.get("/admin/customer-commerce/wallet/:phone", requirePermission("orders.payments_refunds", "VIEW"), (req, res) => {
   try {
     const phone = normalizeSupportPhone(req.params.phone);
