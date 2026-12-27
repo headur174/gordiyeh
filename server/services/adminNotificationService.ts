@@ -152,28 +152,21 @@ export class AdminNotificationService {
       LEFT JOIN admin_notification_reads r
         ON r.notification_id = n.id AND r.actor_id = ?
       ORDER BY n.created_at DESC, n.id DESC
-      LIMIT ?
-    `).all(actorId, Math.min(500, limit * 5)) as any[];
-    const visible = rows
+      LIMIT 2000
+    `).all(actorId) as any[];
+    const eligible = rows
       .filter((row) => {
         const roles = safeJsonArray(row.target_roles_json);
         return roles.length === 0 || roles.includes(role) || role === "SUPER_ADMIN";
       })
-      .filter((row) => !input.unreadOnly || !row.read_at)
-      .filter((row) => !input.before || String(row.created_at) < input.before)
-      .slice(0, limit)
-      .map((row) => this.mapRow(row, row.read_at || null));
-    const unreadCount = this.db.prepare(`
-      SELECT COUNT(*) AS count
-      FROM admin_notification_inbox n
-      LEFT JOIN admin_notification_reads r
-        ON r.notification_id = n.id AND r.actor_id = ?
-      WHERE r.notification_id IS NULL
-    `).get(actorId) as { count: number };
+      .filter((row) => !input.before || String(row.created_at) < input.before);
+    const unreadCount = eligible.filter((row) => !row.read_at).length;
+    const filtered = input.unreadOnly ? eligible.filter((row) => !row.read_at) : eligible;
+    const page = filtered.slice(0, limit);
     return {
-      items: visible,
-      unreadCount: Number(unreadCount?.count || 0),
-      hasMore: rows.length >= Math.min(500, limit * 5),
+      items: page.map((row) => this.mapRow(row, row.read_at || null)),
+      unreadCount,
+      hasMore: filtered.length > limit,
     };
   }
 
