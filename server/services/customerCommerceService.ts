@@ -171,6 +171,12 @@ export class CustomerCommerceService {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_coupon_redemptions_order_unique
         ON customer_coupon_redemptions(order_id);
     `);
+
+    // Additive compatibility guard for a database created by an earlier draft build.
+    const couponColumns = this.db.prepare("PRAGMA table_info(customer_coupons)").all() as Array<{ name: string }>;
+    if (!couponColumns.some((column) => column.name === "updated_by")) {
+      this.db.exec("ALTER TABLE customer_coupons ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'admin'");
+    }
   }
 
   public phoneBlindIndex(phone: string): string {
@@ -682,8 +688,8 @@ export class CustomerCommerceService {
         id, code, title, description, discount_type, discount_value, max_discount_amount,
         minimum_subtotal, starts_at, ends_at, enabled, total_usage_limit, per_customer_limit,
         first_order_only, included_products_json, excluded_products_json,
-        included_categories_json, excluded_categories_json, created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        included_categories_json, excluded_categories_json, created_by, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, code, title, description, type, value,
       input.maxDiscountAmount == null ? null : safeAmount(input.maxDiscountAmount),
