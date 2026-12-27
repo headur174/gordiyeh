@@ -4,6 +4,9 @@ import { getSmsGatewayPublicStatus, sendTransactionalSms } from "./smsService";
 import type { SmsTemplateEventKey } from "./smsService";
 import { eventBus } from "../core/eventBus";
 import { getNotificationEventDefinition, type NotificationEventKey } from "./notificationEventCatalog";
+import { AdminNotificationService } from "./adminNotificationService";
+
+const adminNotificationService = new AdminNotificationService(CommerceDB.getRawDb());
 
 export type NotificationEventType = NotificationEventKey | "REFUND_UPDATED" | "MANUAL_MESSAGE";
 
@@ -125,6 +128,42 @@ export async function dispatchHybridNotification(params: {
     const adminMessage = String(params.customMessage || ("گُردیه | " + adminLabel + (safeOrderNumber && safeOrderNumber !== "-" ? " | سفارش #" + safeOrderNumber : ""))).slice(0, 500);
 
     if (isAdminAudience) {
+      const eventCategory = eventDefinition?.category || "ORDER";
+      const targetRoles = eventCategory === "PAYMENT" || eventCategory === "REFUND"
+        ? ["SUPER_ADMIN", "ADMIN", "FINANCE"]
+        : eventCategory === "SUPPORT"
+          ? ["SUPER_ADMIN", "ADMIN", "SUPPORT"]
+          : eventCategory === "INVENTORY"
+            ? ["SUPER_ADMIN", "ADMIN", "OPERATOR"]
+            : ["SUPER_ADMIN", "ADMIN", "OPERATOR"];
+      const severity = ["PAYMENT_FAILED", "ORDER_REQUIRES_REVIEW", "ORDER_STOCK_UNAVAILABLE", "ORDER_DELIVERY_FAILED"].includes(params.eventType)
+        ? "CRITICAL" as const
+        : ["REFUND_REQUESTED", "RETURN_REQUESTED", "SUPPORT_CUSTOMER_MESSAGE"].includes(params.eventType)
+          ? "WARNING" as const
+          : ["PAYMENT_CONFIRMED", "ORDER_DELIVERED"].includes(params.eventType)
+            ? "SUCCESS" as const
+            : "INFO" as const;
+      const inboxEntry = adminNotificationService.create({
+        dedupeKey: `admin-inbox:${adminPanelKey}`,
+        eventKey: params.eventType,
+        severity,
+        title: adminLabel,
+        message: adminMessage,
+        entityType: params.orderId && params.orderId !== "system" ? "ORDER" : "SYSTEM",
+        entityId: params.orderId || "system",
+        targetRoles: targetRoles as any,
+        route: params.orderId && params.orderId !== "system" ? "/admin/orders" : "/admin/operations",
+        createdBy: "system",
+      });
+      if (inboxEntry) {
+        adminNotificationService.recordDelivery({
+          notificationId: inboxEntry.id,
+          channel: "PANEL",
+          status: "SENT",
+          provider: "INTERNAL_INBOX",
+          attemptCount: 1,
+        });
+      }
       if (!adminPanelPrior) {
       CommerceDB.upsertOrderNotification({
         dedupeKey: adminPanelKey,
