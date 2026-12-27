@@ -663,7 +663,7 @@ export class PaymentStateMachine {
 
         const walletReservedAmount = getReservedWalletAmount(db, orderRow.id);
         const expectedExternalAmount = Math.max(0, Number(orderRow.totalAmount || 0) - walletReservedAmount);
-        const isInternalWalletSettlement = provLower === "internal_wallet";
+        const isInternalWalletSettlement = provLower === "internal_wallet" || provLower === "internal_promotion";
         if (
           !Number.isFinite(params.amount) ||
           (isInternalWalletSettlement
@@ -728,6 +728,8 @@ export class PaymentStateMachine {
             parsedOrder.paymentReference = providerRef || txId;
             parsedOrder.paymentMode = effectiveProvider.toLowerCase() === "internal_wallet"
               ? "WALLET"
+              : effectiveProvider.toLowerCase() === "internal_promotion"
+              ? "PROMOTION"
               : effectiveProvider.toLowerCase().includes("sandbox") ? "SANDBOX" : "AUTOMATIC";
             parsedOrder.requiresPaymentVerification = false;
             parsedOrder.paymentReconciliation = {
