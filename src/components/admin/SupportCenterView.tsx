@@ -706,7 +706,7 @@ export const SupportCenterView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           <button
             type="button"
-            disabled={busyId === 'presence' || loading || !canManageSupport}
+            disabled={busyId === 'presence' || loading || !canEditSupport}
             onClick={() => void handleTogglePresence()}
             className={`px-3.5 py-2 rounded-xl font-bold border flex items-center gap-2 cursor-pointer transition-colors ${
               isSelfOnline
