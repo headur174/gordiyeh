@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export type AdminNotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
@@ -26,7 +27,7 @@ function safeJsonArray(value: unknown): string[] {
 }
 
 function validRole(value: string): value is AdminNotificationRole {
-  return ["SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR"].includes(value);
+  return /^[A-Z][A-Z0-9_]{1,39}$/.test(value);
 }
 
 export class AdminNotificationService {
