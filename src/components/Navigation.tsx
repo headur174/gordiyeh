@@ -71,6 +71,7 @@ interface NavigationProps {
   onQuickCreateDocument?: (kind: 'article' | 'page') => void;
   adminRole?: string | null;
   adminPermissions?: string[] | null;
+  adminPermissionDetails?: Record<string, { level: string; actions: string[] }>;
   children?: React.ReactNode;
 }
 
@@ -101,6 +102,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onQuickCreateDocument,
   adminRole,
   adminPermissions,
+  adminPermissionDetails,
   children,
 }) => {
   const { latencyMs, requestFailureRate, sampleCount, lastResult, isChecking, lastCheckedAt } = useNetworkDiagnostics();
@@ -171,10 +173,37 @@ export const Navigation: React.FC<NavigationProps> = ({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const handleDrawerKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileSidebarOpen(false);
+      if (event.key === 'Escape') {
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const drawer = mobileDrawerRef.current;
+      if (!drawer) return;
+      const focusable = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((element) => element.tabIndex >= 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !drawer.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !drawer.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', handleDrawerKeyDown);
-    mobileDrawerRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    mobileDrawerRef.current?.querySelector<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+    )?.focus();
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener('keydown', handleDrawerKeyDown);
@@ -239,6 +268,10 @@ export const Navigation: React.FC<NavigationProps> = ({
       case 'support_center':
         return hasAny('support.manage', 'support.configure', 'support.owner_approve');
       case 'approvals':
+        return ['catalog.manage', 'orders.manager_approve'].some((key) => {
+          const grant = adminPermissionDetails?.[key];
+          return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('APPROVE'));
+        });
       case 'manual_tasks':
       case 'catalog':
       case 'watchlist':

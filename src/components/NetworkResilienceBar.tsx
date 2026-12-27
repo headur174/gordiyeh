@@ -67,7 +67,7 @@ const getModeInfo = () => {
   return (
     <>
       {/* Network Alert Notification for Packet Loss / Intranet recommendation */}
-      {networkMode === 'GLOBAL' && requestFailureRate !== null && requestFailureRate > 0 && sampleCount >= 3 && (
+      {requestFailureRate !== null && requestFailureRate > 0 && sampleCount >= 3 && (
         <div className="bg-amber-950/90 border-b border-amber-500/40 px-4 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />

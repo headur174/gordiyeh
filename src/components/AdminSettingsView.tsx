@@ -133,6 +133,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [canManagePronunciation, setCanManagePronunciation] = useState<boolean>(false);
   const [canViewSupport, setCanViewSupport] = useState<boolean>(false);
   const [canManageSupport, setCanManageSupport] = useState<boolean>(false);
+  const [canViewNewsletter, setCanViewNewsletter] = useState<boolean>(false);
   const [permissionsLoading, setPermissionsLoading] = useState(true);
   const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
   const [features, setFeatures] = useState<StoreFeatureSettings>(DEFAULT_STORE_FEATURE_SETTINGS);
@@ -196,6 +197,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
     setCanManagePronunciation(false);
     setCanViewSupport(false);
     setCanManageSupport(false);
+    setCanViewNewsletter(false);
     setSupportTickets([]);
     setNewsletterSubscribers([]);
     setInboxNotice(null);
@@ -241,31 +243,55 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) &&
           (supportGrant.actions.includes('VIEW') || supportGrant.actions.includes('EDIT'))
         : perms.has('support.manage'));
-      const allowSupport = isSuper || (hasSupportGrantDetails
+      const allowSupport = isSuper || allowSystem || (hasSupportGrantDetails
         ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) && supportGrant.actions.includes('EDIT')
         : (!meData.permissionDetails && perms.has('support.manage')));
 
       setCanViewSystem(allowViewSystem);
       setCanManageSystem(allowSystem);
       setCanManagePronunciation(allowPron);
+      const briefingGrant = meData.permissionDetails?.['dashboard.briefing'];
+      const allowViewNewsletter = isSuper || allowViewSystem || Boolean(
+        briefingGrant && briefingGrant.level !== 'NONE' && Array.isArray(briefingGrant.actions) && briefingGrant.actions.includes('VIEW')
+      ) || (!meData.permissionDetails && perms.has('dashboard.briefing'));
       setCanViewSupport(allowSupportView);
       setCanManageSupport(allowSupport);
+      setCanViewNewsletter(allowViewNewsletter);
+
+      const [supportTicketsRes, newsletterRes] = await Promise.all([
+        allowSupportView
+          ? fetch('/api/v1/admin/tickets', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        allowViewNewsletter
+          ? fetch('/api/v1/admin/newsletter', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
+      if (supportTicketsRes?.ok) {
+        const data = await supportTicketsRes.json().catch(() => null);
+        if (Array.isArray(data?.tickets)) setSupportTickets(data.tickets);
+      } else if (allowSupportView) {
+        setPermissionsLoadError('دسترسی پشتیبانی تأیید شد، اما دریافت فهرست تیکت‌ها ناموفق بود.');
+      }
+      if (newsletterRes?.ok) {
+        const data = await newsletterRes.json().catch(() => null);
+        if (Array.isArray(data?.subscribers)) setNewsletterSubscribers(data.subscribers);
+      } else if (allowViewNewsletter) {
+        setPermissionsLoadError('دریافت مشترکان خبرنامه ناموفق بود.');
+      }
 
       if (!allowViewSystem && !allowPron) {
-        setActiveSettingsTab('rbac');
+        setActiveSettingsTab(allowSupportView || allowViewNewsletter ? 'general' : 'rbac');
         return;
       }
       if (!allowViewSystem) {
-        setActiveSettingsTab('pronunciation');
+        setActiveSettingsTab(allowSupportView || allowViewNewsletter ? 'general' : 'pronunciation');
         return;
       }
 
-      const [featRes, smsRes, payRes, tktRes, nlRes] = await Promise.all([
+      const [featRes, smsRes, payRes] = await Promise.all([
         fetch('/api/v1/settings/store-features', { credentials: 'include', cache: 'no-store' }),
         fetch('/api/v1/admin/integrations/sms', { credentials: 'include', cache: 'no-store' }),
         fetch('/api/v1/admin/integrations/payment', { credentials: 'include', cache: 'no-store' }),
-        allowSupportView ? fetch('/api/v1/admin/tickets', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
-        allowSupportView ? fetch('/api/v1/admin/newsletter', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
       ]);
 
       const protectedResponses = [featRes, smsRes, payRes];
@@ -275,6 +301,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         setCanManagePronunciation(false);
         setCanViewSupport(false);
         setCanManageSupport(false);
+        setCanViewNewsletter(false);
         setSupportTickets([]);
         setNewsletterSubscribers([]);
         setAuthRequired(true);
@@ -317,24 +344,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       setPaymentCallbackUrl(pCfg.callbackUrl || '');
       setPaymentEnabled(Boolean(pCfg.enabled));
 
-      if (tktRes?.ok) {
-        const tData = await tktRes.json().catch(() => null);
-        if (Array.isArray(tData?.tickets)) setSupportTickets(tData.tickets);
-      } else if (allowSupportView) {
-        setPermissionsLoadError('تنظیمات اصلی بارگذاری شد، اما صندوق تیکت‌ها در دسترس نیست.');
-      }
-      if (nlRes?.ok) {
-        const nData = await nlRes.json().catch(() => null);
-        if (Array.isArray(nData?.subscribers)) setNewsletterSubscribers(nData.subscribers);
-      } else if (allowSupportView) {
-        setPermissionsLoadError('بخشی از داده‌های صندوق پشتیبانی/خبرنامه بارگذاری نشد.');
-      }
     } catch (error) {
       setCanViewSystem(false);
       setCanManageSystem(false);
       setCanManagePronunciation(false);
       setCanViewSupport(false);
       setCanManageSupport(false);
+      setCanViewNewsletter(false);
       setSupportTickets([]);
       setNewsletterSubscribers([]);
       setActiveSettingsTab('rbac');
@@ -596,7 +612,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
       {/* Admin Settings Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-color)] pb-3">
-        {canViewSystem && (
+        {(canViewSystem || canViewSupport || canViewNewsletter) && (
           <button
             type="button"
             onClick={() => setActiveSettingsTab('general')}
@@ -607,7 +623,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>تنظیمات عمومی، درگاه‌ها و هوش مصنوعی</span>
+            {canViewSystem ? 'تنظیمات عمومی، درگاه‌ها و هوش مصنوعی' : 'صندوق پشتیبانی و خبرنامه'}
           </button>
         )}
 
@@ -647,7 +663,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         </div>
       ) : activeSettingsTab === 'pronunciation' && canManagePronunciation ? (
         <PronunciationDictionaryTab />
-      ) : activeSettingsTab === 'rbac' || (!canViewSystem && !canManagePronunciation) ? (
+      ) : activeSettingsTab === 'rbac' || (!canViewSystem && !canManagePronunciation && !canViewSupport && !canViewNewsletter) ? (
         <div className="space-y-4">
           {permissionsLoadError && (
             <div role="alert" className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs leading-6">
@@ -681,7 +697,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           )}
 
           {canViewSystem && !canManageSystem && <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این حساب فقط مجوز مشاهدهٔ تنظیمات را دارد؛ تمام کنترل‌های تغییر و ذخیره غیرفعال‌اند. برای ویرایش به <code>settings.system / EDIT</code> نیاز است.</div>}
-          <fieldset disabled={!canManageSystem} className="space-y-6 border-0 p-0 m-0 min-w-0">
+          {canViewSystem && <fieldset disabled={!canManageSystem} className="space-y-6 border-0 p-0 m-0 min-w-0">
           {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
           <MultiAiRouterPanel />
 
@@ -1276,12 +1292,18 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       {/* SECTION 5–7: MARKETPLACES (TOROB, EMALLS, DIGIKALA) & SOCIAL AUTO-PUBLISH */}
       <MarketplaceAndSocialSettings onAuthRequired={() => setAuthRequired(true)} />
 
-      {canViewSupport && (
-      <fieldset disabled={!canManageSupport} className="space-y-6 border-0 p-0 m-0 min-w-0">
-      {!canManageSupport && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">این صندوق فقط‌خواندنی است؛ به‌روزرسانی تیکت و پاسخ به مشتری نیازمند <code>support.manage / EDIT</code> است.</div>}
-      {/* SECTION 8: LIVE SUPPORT TICKETS INBOX & NEWSLETTER SUBSCRIBERS */}
+          </fieldset>}
+
+        </>
+      )}
+
+      {(canViewSupport || canViewNewsletter) && (
+      <>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+      {canViewSupport && <fieldset disabled={!canManageSupport} className="lg:col-span-8 border-0 p-0 m-0 min-w-0">
+        {!canManageSupport && <div role="status" className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">این صندوق فقط‌خواندنی است؛ به‌روزرسانی تیکت و پاسخ به مشتری نیازمند <code>support.manage / EDIT</code> است.</div>}
+      {/* SECTION 8: LIVE SUPPORT TICKETS INBOX */}
+      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -1401,8 +1423,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </div>
           )}
         </div>
+      </fieldset>}
 
-        <div className="lg:col-span-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+        {canViewNewsletter && <div className="lg:col-span-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
             <div className="flex items-center gap-2">
               <Mail className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -1433,12 +1456,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </div>
-      </fieldset>
-      )}
-          </fieldset>
-        </>
+      </>
       )}
     </div>
   );

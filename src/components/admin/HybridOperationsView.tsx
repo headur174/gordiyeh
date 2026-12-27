@@ -147,8 +147,6 @@ export const HybridOperationsView: React.FC = () => {
       setGatewayReadiness(statusJson.gatewayReadiness || null);
       setCounts(statusJson.counts || {});
       setRecentOps(Array.isArray(statusJson.recentOperations) ? statusJson.recentOperations : []);
-      setAccessLoadState('ready');
-
       const isSuperAdmin = actor.role === 'SUPER_ADMIN';
       const hasView = (keys: string[]) => {
         if (isSuperAdmin) return true;
@@ -215,6 +213,7 @@ export const HybridOperationsView: React.FC = () => {
         setSelectedOrderKey(nextOrders[0].orderNumber || nextOrders[0].id);
       }
       setDataLoadWarning(warnings.length > 0 ? warnings.join(' ') : null);
+      setAccessLoadState('ready');
     } catch (error) {
       setCurrentActor(null);
       setOrders([]);

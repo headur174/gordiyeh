@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -51,17 +51,36 @@ const REPORT_CATEGORY_MAP = Object.fromEntries(
   REPORT_CATEGORIES_LIST.map((r) => [r.key, r.labelFa])
 );
 
+type SupportPermissionAction = 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE';
+type SupportAuthInfo = {
+  username: string;
+  role: string;
+  isSuperAdmin: boolean;
+  permissions: string[];
+  permissionDetails: Record<string, { level: string; actions: string[] }>;
+};
+
+function hasSupportAction(
+  actor: SupportAuthInfo | null,
+  key: string,
+  action: SupportPermissionAction
+): boolean {
+  if (!actor) return false;
+  if (actor.isSuperAdmin || actor.role === 'SUPER_ADMIN') return true;
+  const grant = actor.permissionDetails?.[key];
+  if (grant && typeof grant === 'object' && Array.isArray(grant.actions)) {
+    return grant.level !== 'NONE' && grant.actions.includes(action);
+  }
+  // Older identity payloads only prove visibility; never infer write/approve.
+  return action === 'VIEW' && actor.permissions.includes(key);
+}
+
 export const SupportCenterView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('inbox');
   const [inboxSubView, setInboxSubView] = useState<InboxSubView>('tickets');
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
-  const [authInfo, setAuthInfo] = useState<{
-    username: string;
-    role: string;
-    isSuperAdmin: boolean;
-    permissions: string[];
-  } | null>(null);
+  const [authInfo, setAuthInfo] = useState<SupportAuthInfo | null>(null);
 
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -91,6 +110,8 @@ export const SupportCenterView: React.FC = () => {
     session: any;
     relatedOrders: any[];
   } | null>(null);
+  const [sessionDetailLoading, setSessionDetailLoading] = useState(false);
+  const sessionRequestSequence = useRef(0);
 
   // Ticket Edit Drafts
   const [ticketReplyDraft, setTicketReplyDraft] = useState('');
@@ -124,27 +145,28 @@ export const SupportCenterView: React.FC = () => {
   const [legalEditChangeNote, setLegalEditChangeNote] = useState('');
   const [legalEditBodyJson, setLegalEditBodyJson] = useState('');
 
-  const canManageSupport = Boolean(
-    authInfo?.isSuperAdmin || authInfo?.role === 'SUPER_ADMIN' || authInfo?.permissions?.includes('support.manage')
-  );
-  const canConfigure = Boolean(
-    authInfo?.isSuperAdmin || authInfo?.role === 'SUPER_ADMIN' || authInfo?.permissions?.includes('support.configure')
-  );
-  const canOwnerApprove =
-    authInfo?.isSuperAdmin ||
-    authInfo?.role === 'SUPER_ADMIN' ||
-    Boolean(authInfo?.permissions?.includes('support.owner_approve'));
+  const canViewSupport = hasSupportAction(authInfo, 'support.manage', 'VIEW');
+  const canEditSupport = hasSupportAction(authInfo, 'support.manage', 'EDIT');
+  const canConfigure = hasSupportAction(authInfo, 'support.configure', 'VIEW');
+  const canEditConfigure = hasSupportAction(authInfo, 'support.configure', 'EDIT');
+  const canViewOwnerDecisions = hasSupportAction(authInfo, 'support.owner_approve', 'VIEW');
+  const canOwnerApprove = hasSupportAction(authInfo, 'support.owner_approve', 'APPROVE');
+
+  const pendingDecisionsCount = ownerDecisions.filter((d) => d.status === 'PENDING').length;
+  const openReportsCount = reports.filter(
+    (r) => r.status === 'NEW' || r.status === 'UNDER_REVIEW'
+  ).length;
 
   const visibleSubTabs = useMemo(() => {
     const tabs = [
-      { id: 'inbox' as const, label: 'صندوق یکپارچه پشتیبانی', icon: Inbox, count: tickets.length, allowed: canManageSupport },
-      { id: 'owner_decisions' as const, label: 'تصمیم‌های مالک گوردیه', icon: ShieldAlert, count: pendingDecisionsCount, allowed: canOwnerApprove },
-      { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: openReportsCount, allowed: canManageSupport },
+      { id: 'inbox' as const, label: 'صندوق یکپارچه پشتیبانی', icon: Inbox, count: tickets.length, allowed: canViewSupport },
+      { id: 'owner_decisions' as const, label: 'تصمیم‌های مالک گوردیه', icon: ShieldAlert, count: pendingDecisionsCount, allowed: canViewSupport && canViewOwnerDecisions },
+      { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: openReportsCount, allowed: canViewSupport },
       { id: 'config_kb_legal' as const, label: 'پیکربندی، دانش و اسناد حقوقی', icon: Settings, allowed: canConfigure },
-      { id: 'analytics' as const, label: 'گزارش‌ها و آمار', icon: BarChart3, allowed: canManageSupport },
+      { id: 'analytics' as const, label: 'گزارش‌ها و آمار', icon: BarChart3, allowed: canViewSupport },
     ];
     return tabs.filter((tab) => tab.allowed);
-  }, [tickets.length, pendingDecisionsCount, openReportsCount, canManageSupport, canOwnerApprove, canConfigure]);
+  }, [tickets.length, pendingDecisionsCount, openReportsCount, canViewSupport, canViewOwnerDecisions, canOwnerApprove, canConfigure]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((tab) => tab.id === subTab)) {
@@ -152,103 +174,112 @@ export const SupportCenterView: React.FC = () => {
     }
   }, [visibleSubTabs, subTab]);
 
-
   const loadAll = useCallback(async () => {
     setLoading(true);
     setAccessError(null);
     setAuthInfo(null);
+    sessionRequestSequence.current += 1;
+    setSessionDetailLoading(false);
     setTickets([]);
     setSessions([]);
     setReports([]);
     setOwnerDecisions([]);
     setSourcingRequests([]);
     setAnalytics(null);
+    setAiConfig(null);
+    setAiCapabilities(null);
+    setKbEntries([]);
+    setLegalDocs([]);
+    setAvailability({ liveAvailable: false, onlineAgentsCount: 0, agents: [] });
     setSelectedSessionDetail(null);
-    try {
-      const [meRes, inboxRes, analyticsRes, legalRes] = await Promise.all([
-        fetch('/api/v1/admin/me', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/admin/support/inbox', { credentials: 'include' }).then((r) =>
-          r.ok ? r.json() : null
-        ),
-        fetch('/api/v1/admin/support/analytics', { credentials: 'include' }).then((r) =>
-          r.ok ? r.json() : null
-        ),
-        fetch('/api/v1/legal/documents', { credentials: 'include' }).then((r) =>
-          r.ok ? r.json() : null
-        ),
-      ]);
+    setSessionDetailLoading(false);
 
-      if (!meRes?.actor || !Array.isArray(meRes.permissions)) {
-        setAuthInfo(null);
-        setTickets([]);
-        setSessions([]);
-        setReports([]);
-        setOwnerDecisions([]);
-        setSourcingRequests([]);
-        setAnalytics(null);
-        setLegalDocs([]);
-        setAvailability({ liveAvailable: false, onlineAgentsCount: 0, agents: [] });
-        setAccessError('هویت یا مجوزهای مرکز پشتیبانی از سرور تأیید نشد. برای جلوگیری از نمایش اطلاعات کهنه، این بخش قفل شده است.');
+    const readJson = async (url: string): Promise<any | null> => {
+      try {
+        const response = await fetch(url, { credentials: 'include', cache: 'no-store' });
+        if (!response.ok) return null;
+        return await response.json().catch(() => null);
+      } catch {
+        return null;
+      }
+    };
+
+    try {
+      const meResponse = await fetch('/api/v1/admin/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const meData = await meResponse.json().catch(() => null);
+      if (!meResponse.ok || !meData?.actor || !Array.isArray(meData.permissions)) {
+        setAccessError(
+          meResponse.status === 401 || meResponse.status === 403
+            ? 'نشست مدیریت معتبر نیست یا مجوز مشاهده مرکز پشتیبانی تأیید نشد.'
+            : 'هویت و مجوزهای مرکز پشتیبانی از سرور قابل تأیید نیست.'
+        );
         return;
       }
 
-      {
-        const nextMe = {
-          username: meRes.actor.username,
-          role: meRes.actor.role,
-          isSuperAdmin: Boolean(meRes.isSuperAdmin || meRes.actor.role === 'SUPER_ADMIN'),
-          permissions: Array.isArray(meRes.permissions) ? meRes.permissions : [],
-        };
-        setAuthInfo(nextMe);
+      const nextMe: SupportAuthInfo = {
+        username: String(meData.actor.username || ''),
+        role: String(meData.actor.role || ''),
+        isSuperAdmin: Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN'),
+        permissions: meData.permissions,
+        permissionDetails:
+          meData.permissionDetails && typeof meData.permissionDetails === 'object'
+            ? meData.permissionDetails
+            : {},
+      };
+      setAuthInfo(nextMe);
 
-        // Fetch config/KB if authorized
-        if (nextMe.isSuperAdmin || nextMe.permissions.includes('support.configure')) {
-          const [cfgRes, kbRes] = await Promise.all([
-            fetch('/api/v1/admin/support/config', { credentials: 'include' }).then((r) =>
-              r.ok ? r.json() : null
-            ),
-            fetch('/api/v1/admin/support/knowledge', { credentials: 'include' }).then((r) =>
-              r.ok ? r.json() : null
-            ),
-          ]);
-          if (cfgRes?.config) {
-            setAiConfig(cfgRes.config);
-            setAiCapabilities(cfgRes.capabilities || null);
-          }
-          if (Array.isArray(kbRes?.entries)) {
-            setKbEntries(kbRes.entries);
-          }
-        }
-      }
+      const canReadInbox = hasSupportAction(nextMe, 'support.manage', 'VIEW');
+      const canReadConfig = hasSupportAction(nextMe, 'support.configure', 'VIEW');
 
-      if (inboxRes?.success) {
-        setTickets(Array.isArray(inboxRes.tickets) ? inboxRes.tickets : []);
-        setSessions(Array.isArray(inboxRes.sessions) ? inboxRes.sessions : []);
-        setReports(Array.isArray(inboxRes.reports) ? inboxRes.reports : []);
-        setOwnerDecisions(Array.isArray(inboxRes.ownerDecisions) ? inboxRes.ownerDecisions : []);
-        setSourcingRequests(Array.isArray(inboxRes.sourcingRequests) ? inboxRes.sourcingRequests : []);
-        if (inboxRes.availability) {
-          setAvailability(inboxRes.availability);
-        }
+      const [inboxData, analyticsData, configData, knowledgeData, legalData] = await Promise.all([
+        canReadInbox ? readJson('/api/v1/admin/support/inbox') : Promise.resolve(null),
+        canReadInbox ? readJson('/api/v1/admin/support/analytics') : Promise.resolve(null),
+        canReadConfig ? readJson('/api/v1/admin/support/config') : Promise.resolve(null),
+        canReadConfig ? readJson('/api/v1/admin/support/knowledge') : Promise.resolve(null),
+        canReadConfig ? readJson('/api/v1/legal/documents') : Promise.resolve(null),
+      ]);
+
+      if (canReadInbox && inboxData?.success) {
+        const nextTickets = Array.isArray(inboxData.tickets) ? inboxData.tickets : [];
+        const nextSessions = Array.isArray(inboxData.sessions) ? inboxData.sessions : [];
+        const nextReports = Array.isArray(inboxData.reports) ? inboxData.reports : [];
+        setTickets(nextTickets);
+        setSessions(nextSessions);
+        setReports(nextReports);
+        setOwnerDecisions(Array.isArray(inboxData.ownerDecisions) ? inboxData.ownerDecisions : []);
+        setSourcingRequests(Array.isArray(inboxData.sourcingRequests) ? inboxData.sourcingRequests : []);
+        if (inboxData.availability) setAvailability(inboxData.availability);
+
         const drafts: Record<string, any> = {};
-        for (const r of inboxRes.reports || []) {
-          drafts[r.id] = {
-            status: r.status || 'NEW',
-            severity: r.severity || 'LOW',
-            internalNotes: r.internalNotes || '',
-            correctiveAction: r.correctiveAction || '',
+        for (const report of nextReports) {
+          drafts[report.id] = {
+            status: report.status || 'NEW',
+            severity: report.severity || 'LOW',
+            internalNotes: report.internalNotes || '',
+            correctiveAction: report.correctiveAction || '',
           };
         }
         setReportDrafts(drafts);
+      } else if (canReadInbox) {
+        setFeedback({ ok: false, text: 'هویت تأیید شد، اما دریافت صندوق پشتیبانی ناموفق بود. برای تازه‌سازی دوباره تلاش کنید.' });
       }
 
-      if (analyticsRes?.analytics) {
-        setAnalytics(analyticsRes.analytics);
+      if (canReadInbox && analyticsData?.analytics) setAnalytics(analyticsData.analytics);
+      if (canReadConfig && configData?.config) {
+        setAiConfig(configData.config);
+        setAiCapabilities(configData.capabilities || null);
       }
-      if (Array.isArray(legalRes?.documents)) {
-        setLegalDocs(legalRes.documents);
+      if (canReadConfig && Array.isArray(knowledgeData?.entries)) {
+        setKbEntries(knowledgeData.entries);
       }
-    } catch {
+      if (canReadConfig && Array.isArray(legalData?.documents)) {
+        setLegalDocs(legalData.documents);
+      }
+    } catch (error) {
       setAuthInfo(null);
       setTickets([]);
       setSessions([]);
@@ -256,10 +287,18 @@ export const SupportCenterView: React.FC = () => {
       setOwnerDecisions([]);
       setSourcingRequests([]);
       setAnalytics(null);
+      setAiConfig(null);
+      setAiCapabilities(null);
+      setKbEntries([]);
       setLegalDocs([]);
       setAvailability({ liveAvailable: false, onlineAgentsCount: 0, agents: [] });
-      setAccessError('ارتباط با سرور برقرار نشد؛ اطلاعات قبلی مرکز پشتیبانی پاک شد و بخش قفل ماند.');
-      setFeedback({ ok: false, text: 'خطا در دریافت اطلاعات مرکز پشتیبانی.' });
+      setSelectedSessionDetail(null);
+      setAccessError(
+        error instanceof Error
+          ? `بارگذاری مرکز پشتیبانی ناموفق بود: ${error.message}`
+          : 'ارتباط با سرور برای تأیید هویت برقرار نشد.'
+      );
+      setFeedback({ ok: false, text: 'خطا در دریافت اطلاعات مرکز پشتیبانی؛ داده‌های قبلی پاک شدند.' });
     } finally {
       setLoading(false);
     }
@@ -279,7 +318,7 @@ export const SupportCenterView: React.FC = () => {
   }, [availability, authInfo?.username]);
 
   useEffect(() => {
-    if (!isSelfOnline) return;
+    if (!isSelfOnline || !canEditSupport) return;
     const timer = window.setInterval(() => {
       void fetch('/api/v1/admin/support/presence', {
         method: 'POST',
@@ -289,7 +328,7 @@ export const SupportCenterView: React.FC = () => {
       }).catch(() => {});
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [isSelfOnline]);
+  }, [isSelfOnline, canEditSupport]);
 
   // Sync active legal document draft when slug changes
   useEffect(() => {
@@ -303,6 +342,7 @@ export const SupportCenterView: React.FC = () => {
   }, [activeLegalSlug, legalDocs]);
 
   const handleTogglePresence = async () => {
+    if (!canEditSupport) { setFeedback({ ok: false, text: 'مجوز support.manage / EDIT برای تغییر وضعیت حضور لازم است.' }); return; }
     setBusyId('presence');
     try {
       const res = await fetch('/api/v1/admin/support/presence', {
@@ -321,7 +361,11 @@ export const SupportCenterView: React.FC = () => {
             ? 'وضعیت شما به «پشتیبان آنلاین» تغییر یافت و مشتریان امکان اتصال زنده دارند.'
             : 'وضعیت آنلاین شما غیرفعال شد.',
         });
+      } else {
+        setFeedback({ ok: false, text: 'ثبت وضعیت حضور در سرور تأیید نشد.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای تغییر وضعیت حضور برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
@@ -336,24 +380,38 @@ export const SupportCenterView: React.FC = () => {
   }, [selectedTicket?.id]);
 
   const handleSelectSession = async (sessId: string) => {
+    if (!canViewSupport) return;
+    const requestId = ++sessionRequestSequence.current;
     setSelectedSessionId(sessId);
     setSelectedSessionDetail(null);
-    const res = await fetch(`/api/v1/admin/support/sessions/${encodeURIComponent(sessId)}`, {
-      credentials: 'include',
-    });
-    if (res.ok) {
+    setSessionDetailLoading(true);
+    try {
+      const res = await fetch(`/api/v1/admin/support/sessions/${encodeURIComponent(sessId)}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const data = await res.json().catch(() => ({}));
-      if (data.session) {
-        setSelectedSessionDetail({
-          session: data.session,
-          relatedOrders: Array.isArray(data.relatedOrders) ? data.relatedOrders : [],
-        });
+      if (requestId !== sessionRequestSequence.current) return;
+      if (!res.ok || !data.session) {
+        setFeedback({ ok: false, text: data?.error || 'جزئیات گفتگو دریافت نشد.' });
+        return;
       }
+      setSelectedSessionDetail({
+        session: data.session,
+        relatedOrders: Array.isArray(data.relatedOrders) ? data.relatedOrders : [],
+      });
+    } catch {
+      if (requestId === sessionRequestSequence.current) {
+        setFeedback({ ok: false, text: 'ارتباط با سرور برای دریافت جزئیات گفتگو برقرار نشد.' });
+      }
+    } finally {
+      if (requestId === sessionRequestSequence.current) setSessionDetailLoading(false);
     }
   };
 
   const handleSendSessionReply = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditSupport) { setFeedback({ ok: false, text: 'مجوز support.manage / EDIT برای پاسخ‌گویی لازم است.' }); return; }
     if (!selectedSessionDetail?.session?.id || !sessionReplyDraft.trim()) return;
     setBusyId('session_reply');
     try {
@@ -375,6 +433,8 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'ارسال پاسخ انجام نشد.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارسال پاسخ انسانی به دلیل خطای ارتباط ناموفق بود.' });
     } finally {
       setBusyId(null);
     }
@@ -384,6 +444,7 @@ export const SupportCenterView: React.FC = () => {
     ticketId: string,
     patch: { status?: string; priority?: string; adminReply?: string; internalNotes?: string }
   ) => {
+    if (!canEditSupport) { setFeedback({ ok: false, text: 'مجوز support.manage / EDIT برای تغییر تیکت لازم است.' }); return; }
     setBusyId(`tkt_${ticketId}`);
     try {
       const res = await fetch(`/api/v1/admin/support/tickets/${encodeURIComponent(ticketId)}`, {
@@ -400,12 +461,15 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'خطا در به‌روزرسانی تیکت.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای به‌روزرسانی تیکت برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleOwnerDecision = async (decisionId: string, decision: 'APPROVED' | 'REJECTED') => {
+    if (!canOwnerApprove) { setFeedback({ ok: false, text: 'برای ثبت تصمیم، مجوز support.owner_approve / APPROVE لازم است.' }); return; }
     setBusyId(`dec_${decisionId}`);
     try {
       const res = await fetch(
@@ -433,12 +497,15 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'مجوز ثبت تصمیم مالک وجود ندارد.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای ثبت تصمیم مالک برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleSaveReportReview = async (reportId: string) => {
+    if (!canEditSupport) { setFeedback({ ok: false, text: 'مجوز support.manage / EDIT برای بررسی گزارش لازم است.' }); return; }
     const draft = reportDrafts[reportId];
     if (!draft) return;
     setBusyId(`rpt_${reportId}`);
@@ -456,12 +523,15 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'خطا در ثبت بررسی گزارش.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای ذخیره بررسی گزارش برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleUpdateSourcingStatus = async (reqId: string, status: string, adminNote?: string) => {
+    if (!canEditSupport) { setFeedback({ ok: false, text: 'مجوز support.manage / EDIT برای تغییر درخواست تأمین لازم است.' }); return; }
     setBusyId(`src_${reqId}`);
     try {
       const res = await fetch(
@@ -477,13 +547,18 @@ export const SupportCenterView: React.FC = () => {
       if (res.ok && data.request) {
         setSourcingRequests((prev) => prev.map((s) => (s.id === data.request.id ? data.request : s)));
         setFeedback({ ok: true, text: `درخواست تامین ${reqId} به‌روزرسانی شد.` });
+      } else {
+        setFeedback({ ok: false, text: data?.error || 'به‌روزرسانی درخواست تأمین ناموفق بود.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای تغییر درخواست تأمین برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleSaveAiConfig = async () => {
+    if (!canEditConfigure) { setFeedback({ ok: false, text: 'مجوز support.configure / EDIT برای ذخیره پیکربندی لازم است.' }); return; }
     if (!aiConfig) return;
     setBusyId('save_config');
     try {
@@ -500,12 +575,15 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'ذخیره تنظیمات ناموفق بود.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای ذخیره پیکربندی برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleSaveKbEntries = async (nextList: any[]) => {
+    if (!canEditConfigure) { setFeedback({ ok: false, text: 'مجوز support.configure / EDIT برای تغییر پایگاه دانش لازم است.' }); return; }
     setBusyId('save_kb');
     try {
       const res = await fetch('/api/v1/admin/support/knowledge', {
@@ -518,7 +596,11 @@ export const SupportCenterView: React.FC = () => {
       if (res.ok && Array.isArray(data.entries)) {
         setKbEntries(data.entries);
         setFeedback({ ok: true, text: 'پایگاه دانش پشتیبانی به‌روزرسانی شد.' });
+      } else {
+        setFeedback({ ok: false, text: data?.error || 'ذخیره پایگاه دانش ناموفق بود.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای ذخیره پایگاه دانش برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
@@ -526,6 +608,7 @@ export const SupportCenterView: React.FC = () => {
 
   const handlePublishLegalDoc = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditConfigure) { setFeedback({ ok: false, text: 'مجوز support.configure / EDIT برای انتشار سند حقوقی لازم است.' }); return; }
     let parsedSections: any[] = [];
     try {
       parsedSections = JSON.parse(legalEditBodyJson);
@@ -560,6 +643,8 @@ export const SupportCenterView: React.FC = () => {
       } else {
         setFeedback({ ok: false, text: data?.error || 'انتشار سند حقوقی ناموفق بود.' });
       }
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با سرور برای انتشار سند حقوقی برقرار نشد.' });
     } finally {
       setBusyId(null);
     }
@@ -577,11 +662,6 @@ export const SupportCenterView: React.FC = () => {
     if (reportSeverityFilter !== 'ALL' && r.severity !== reportSeverityFilter) return false;
     return true;
   });
-
-  const pendingDecisionsCount = ownerDecisions.filter((d) => d.status === 'PENDING').length;
-  const openReportsCount = reports.filter(
-    (r) => r.status === 'NEW' || r.status === 'UNDER_REVIEW'
-  ).length;
 
   if (loading) {
     return (
@@ -839,7 +919,7 @@ export const SupportCenterView: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <select
                           value={selectedTicket.status}
-                          disabled={busyId === `tkt_${selectedTicket.id}`}
+                          disabled={!canEditSupport || busyId === `tkt_${selectedTicket.id}`}
                           onChange={(e) =>
                             void handleUpdateTicket(selectedTicket.id, { status: e.target.value })
                           }
@@ -928,6 +1008,7 @@ export const SupportCenterView: React.FC = () => {
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          disabled={!canEditSupport}
                           value={ticketReplyDraft}
                           onChange={(e) => setTicketReplyDraft(e.target.value)}
                           placeholder="پاسخ کارشناس پشتیبانی..."
@@ -935,7 +1016,7 @@ export const SupportCenterView: React.FC = () => {
                         />
                         <button
                           type="button"
-                          disabled={busyId === `tkt_${selectedTicket.id}` || !ticketReplyDraft.trim()}
+                          disabled={!canEditSupport || busyId === `tkt_${selectedTicket.id}` || !ticketReplyDraft.trim()}
                           onClick={() =>
                             void handleUpdateTicket(selectedTicket.id, {
                               adminReply: ticketReplyDraft.trim(),
@@ -956,6 +1037,7 @@ export const SupportCenterView: React.FC = () => {
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          disabled={!canEditSupport}
                           value={ticketNotesDraft}
                           onChange={(e) => setTicketNotesDraft(e.target.value)}
                           placeholder="ثبت یادداشت بررسی داخلی..."
@@ -1085,6 +1167,7 @@ export const SupportCenterView: React.FC = () => {
                     <form onSubmit={handleSendSessionReply} className="flex gap-2">
                       <input
                         type="text"
+                        disabled={!canEditSupport}
                         value={sessionReplyDraft}
                         onChange={(e) => setSessionReplyDraft(e.target.value)}
                         placeholder="ارسال پاسخ مستقیم پشتیبان انسانی به همین گفتگو..."
@@ -1092,7 +1175,7 @@ export const SupportCenterView: React.FC = () => {
                       />
                       <button
                         type="submit"
-                        disabled={busyId === 'session_reply' || !sessionReplyDraft.trim()}
+                        disabled={!canEditSupport || busyId === 'session_reply' || !sessionReplyDraft.trim()}
                         className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer flex items-center gap-1.5"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -1128,7 +1211,7 @@ export const SupportCenterView: React.FC = () => {
                     </div>
                     <select
                       value={req.status}
-                      disabled={busyId === `src_${req.id}`}
+                      disabled={!canEditSupport || busyId === `src_${req.id}`}
                       onChange={(e) => void handleUpdateSourcingStatus(req.id, e.target.value)}
                       className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold"
                     >
@@ -1328,6 +1411,7 @@ export const SupportCenterView: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       <select
+                        disabled={!canEditSupport}
                         value={draft.status}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1344,6 +1428,7 @@ export const SupportCenterView: React.FC = () => {
                       </select>
 
                       <select
+                        disabled={!canEditSupport}
                         value={draft.severity}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1361,6 +1446,7 @@ export const SupportCenterView: React.FC = () => {
 
                       <input
                         type="text"
+                        disabled={!canEditSupport}
                         value={draft.internalNotes}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1375,6 +1461,7 @@ export const SupportCenterView: React.FC = () => {
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          disabled={!canEditSupport}
                           value={draft.correctiveAction}
                           onChange={(e) =>
                             setReportDrafts((prev) => ({
@@ -1387,7 +1474,7 @@ export const SupportCenterView: React.FC = () => {
                         />
                         <button
                           type="button"
-                          disabled={busyId === `rpt_${rpt.id}`}
+                          disabled={!canEditSupport || busyId === `rpt_${rpt.id}`}
                           onClick={() => void handleSaveReportReview(rpt.id)}
                           className="px-3 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold cursor-pointer"
                         >
@@ -1412,6 +1499,7 @@ export const SupportCenterView: React.FC = () => {
             </div>
           ) : (
             <>
+              {!canEditConfigure && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این بخش برای شما فقط‌خواندنی است. ذخیره پیکربندی، تغییر پایگاه دانش و انتشار سند به <code>support.configure / EDIT</code> نیاز دارد.</div>}
               {/* AI Config Card */}
               {aiConfig && (
                 <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
@@ -1437,6 +1525,7 @@ export const SupportCenterView: React.FC = () => {
                       <span>فعال بودن پاسخ‌گوی هوشمند</span>
                       <input
                         type="checkbox"
+                        disabled={!canEditConfigure}
                         checked={Boolean(aiConfig.aiEnabled)}
                         onChange={(e) =>
                           setAiConfig({ ...aiConfig, aiEnabled: e.target.checked })
@@ -1448,6 +1537,7 @@ export const SupportCenterView: React.FC = () => {
                       <span>پیشنهاد ارجاع اختیاری به گوردیه</span>
                       <input
                         type="checkbox"
+                        disabled={!canEditConfigure}
                         checked={Boolean(aiConfig.escalationEnabled)}
                         onChange={(e) =>
                           setAiConfig({ ...aiConfig, escalationEnabled: e.target.checked })
@@ -1459,6 +1549,7 @@ export const SupportCenterView: React.FC = () => {
                       <span>آستانه تلاش ناموفق</span>
                       <input
                         type="number"
+                        disabled={!canEditConfigure}
                         min={1}
                         max={6}
                         value={Number(aiConfig.escalationFailureThreshold || 2)}
@@ -1487,7 +1578,8 @@ export const SupportCenterView: React.FC = () => {
                       >
                         <input
                           type="checkbox"
-                          checked={Boolean(aiConfig.journeys?.[k])}
+                          disabled={!canEditConfigure}
+                        checked={Boolean(aiConfig.journeys?.[k])}
                           onChange={(e) =>
                             setAiConfig({
                               ...aiConfig,
@@ -1508,6 +1600,7 @@ export const SupportCenterView: React.FC = () => {
                     <label className="font-bold block">متن اعلان شفافیت و یادگیری هوش مصنوعی:</label>
                     <textarea
                       rows={2}
+                      disabled={!canEditConfigure}
                       value={aiConfig.learningDisclosureText || ''}
                       onChange={(e) =>
                         setAiConfig({ ...aiConfig, learningDisclosureText: e.target.value })
@@ -1518,7 +1611,7 @@ export const SupportCenterView: React.FC = () => {
 
                   <button
                     type="button"
-                    disabled={busyId === 'save_config'}
+                    disabled={!canEditConfigure || busyId === 'save_config'}
                     onClick={() => void handleSaveAiConfig()}
                     className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
                   >
@@ -1538,6 +1631,7 @@ export const SupportCenterView: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   <input
                     type="text"
+                    disabled={!canEditConfigure}
                     value={newKbTitle}
                     onChange={(e) => setNewKbTitle(e.target.value)}
                     placeholder="عنوان موضوع (مثلاً زمان ارسال تهران)"
@@ -1545,6 +1639,7 @@ export const SupportCenterView: React.FC = () => {
                   />
                   <input
                     type="text"
+                    disabled={!canEditConfigure}
                     value={newKbTags}
                     onChange={(e) => setNewKbTags(e.target.value)}
                     placeholder="کلیدواژه‌ها با ویرگول (ارسال، پست، تحویل)"
@@ -1553,13 +1648,15 @@ export const SupportCenterView: React.FC = () => {
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      value={newKbContent}
+                      disabled={!canEditConfigure}
+                    value={newKbContent}
                       onChange={(e) => setNewKbContent(e.target.value)}
                       placeholder="پاسخ رسمی تاییدشده..."
                       className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none"
                     />
                     <button
                       type="button"
+                      disabled={!canEditConfigure || busyId === 'save_kb'}
                       onClick={() => {
                         if (!newKbTitle.trim() || !newKbContent.trim()) return;
                         const next = [
@@ -1599,6 +1696,7 @@ export const SupportCenterView: React.FC = () => {
                       </div>
                       <button
                         type="button"
+                        disabled={!canEditConfigure || busyId === 'save_kb'}
                         onClick={() =>
                           void handleSaveKbEntries(kbEntries.filter((k) => k.id !== entry.id))
                         }
@@ -1658,6 +1756,7 @@ export const SupportCenterView: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <input
                     type="text"
+                    disabled={!canEditConfigure}
                     value={legalEditTitle}
                     onChange={(e) => setLegalEditTitle(e.target.value)}
                     placeholder="عنوان سند"
@@ -1666,6 +1765,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     dir="ltr"
+                    disabled={!canEditConfigure}
                     value={legalEditVersion}
                     onChange={(e) => setLegalEditVersion(e.target.value)}
                     placeholder="1.0.1"
@@ -1673,6 +1773,7 @@ export const SupportCenterView: React.FC = () => {
                   />
                   <input
                     type="text"
+                    disabled={!canEditConfigure}
                     value={legalEditChangeNote}
                     onChange={(e) => setLegalEditChangeNote(e.target.value)}
                     placeholder="توضیح تغییرات این نسخه..."
@@ -1682,7 +1783,8 @@ export const SupportCenterView: React.FC = () => {
 
                 <textarea
                   rows={2}
-                  value={legalEditSummary}
+                  disabled={!canEditConfigure}
+                    value={legalEditSummary}
                   onChange={(e) => setLegalEditSummary(e.target.value)}
                   placeholder="خلاصه سند..."
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none"
@@ -1691,14 +1793,15 @@ export const SupportCenterView: React.FC = () => {
                 <textarea
                   rows={6}
                   dir="ltr"
-                  value={legalEditBodyJson}
+                  disabled={!canEditConfigure}
+                    value={legalEditBodyJson}
                   onChange={(e) => setLegalEditBodyJson(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none font-mono text-[11px]"
                 />
 
                 <button
                   type="submit"
-                  disabled={busyId === 'save_legal'}
+                  disabled={!canEditConfigure || busyId === 'save_legal'}
                   className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4" />

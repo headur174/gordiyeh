@@ -44,6 +44,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
     setLoading(true);
     setLoadError(null);
     setData(null);
+    setCanEditBudget(false);
     try {
       const meRes = await fetch('/api/v1/admin/me', { credentials: 'include', cache: 'no-store' });
       const meData = await meRes.json().catch(() => null);
@@ -74,6 +75,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
         setPreferEconomyModel(Boolean(json.budget.preferEconomyModel));
       }
     } catch {
+      setCanEditBudget(false);
       setData(null);
       setLoadError('ارتباط با سرور برای دریافت گزارش مالی برقرار نشد؛ فرم‌های بودجه قفل ماندند.');
       setFeedback({ ok: false, text: 'ارتباط با سرور برای دریافت گزارش مالی برقرار نشد.' });

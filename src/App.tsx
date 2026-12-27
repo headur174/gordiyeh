@@ -111,6 +111,7 @@ export default function App() {
     actor: { username: string; displayName: string; role: string };
     isSuperAdmin: boolean;
     permissions: string[];
+    permissionDetails: Record<string, { level: string; actions: string[] }>;
   } | null>(null);
   const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>(
     navInit.initialView === 'SUPERVISOR' ? 'loading' : 'idle'
@@ -142,6 +143,7 @@ export default function App() {
         actor: data.actor,
         isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
         permissions: data.permissions,
+        permissionDetails: data.permissionDetails && typeof data.permissionDetails === 'object' ? data.permissionDetails : {},
       });
       setAdminAuthStatus('authenticated');
       return true;
@@ -206,6 +208,10 @@ export default function App() {
         case 'support_center':
           return hasAny('support.manage', 'support.configure', 'support.owner_approve');
         case 'approvals':
+          return ['catalog.manage', 'orders.manager_approve'].some((key) => {
+            const grant = adminMe.permissionDetails?.[key];
+            return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('APPROVE'));
+          });
         case 'manual_tasks':
         case 'catalog':
         case 'watchlist':
@@ -469,6 +475,7 @@ export default function App() {
   const [automationMatrixStatus, setAutomationMatrixStatus] = useState<{ state: 'idle' | 'saving' | 'saved' | 'error'; message: string }>({ state: 'idle', message: '' });
   const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
   const [decisionLogs, setDecisionLogs] = useState<DecisionLog[]>(INITIAL_DECISION_LOGS);
+  const [approvalActionFeedback, setApprovalActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
   const [summary, setSummary] = useState<StoreFinancialSummary>(INITIAL_FINANCIAL_SUMMARY);
 
@@ -650,163 +657,221 @@ export default function App() {
     }
   };
 
-  // Approval Queue Actions with SQLite Persistence
-  const handleApprove = (id: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
+  const hasGrantAction = (keys: string[], action: 'VIEW' | 'EDIT' | 'APPROVE'): boolean => {
+    if (!adminMe) return false;
+    if (adminMe.isSuperAdmin || adminMe.actor.role === 'SUPER_ADMIN') return true;
+    return keys.some((key) => {
+      const grant = adminMe.permissionDetails?.[key];
+      return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes(action));
+    });
+  };
+  const canApproveApprovals = hasGrantAction(['catalog.manage', 'orders.manager_approve'], 'APPROVE');
+  const canEditRules = hasGrantAction(['rules.automation'], 'EDIT');
+  const canRememberApprovalRules = canApproveApprovals && canEditRules;
 
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: item.reason })
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res?.updatedProduct) {
-          setProducts((prev) =>
-            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
-          );
-        }
-        refreshBootstrapData();
-      })
-      .catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `تأیید اقدام برای: ${item.productTitle}`,
-      decisionTaken: item.proposedValue,
-      reason: item.reason,
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Human Supervisor Approval Override',
-      status: 'APPROVED_BY_OPERATOR',
-      outcome: `تأیید شد و اقدام '${item.actionType}' با موفقیت اعمال شد.`,
-      operatorNote: 'دستور تأیید صادر شد.',
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
+  const reportApprovalError = (message: string) => {
+    setApprovalActionFeedback({ ok: false, text: message });
   };
 
-  const handleReject = (id: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
-
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'REJECTED', reason: 'رد شده توسط ناظر' })
-    }).catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `رد اقدام برای: ${item.productTitle}`,
-      decisionTaken: 'لغو و بایگانی اقدام پیشنهادی',
-      reason: 'ناظر به دلیل ریسک بالا یا عدم تطابق با اولویت‌های روز دستور رد صادر کرد.',
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Supervisor Reject Policy',
-      status: 'REJECTED_BY_OPERATOR',
-      outcome: 'اقدام پیشنهادی لغو شد و وضعیت قبلی کالا یا سفارش تثبیت شد.',
-      operatorNote: 'اقدام رد شد.',
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
+  // Approval actions only update the UI after the protected API confirms persistence.
+  const handleApprove = async (id: string): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) {
+      reportApprovalError('برای تأیید یا رد، مجوز catalog.manage یا orders.manager_approve با سطح APPROVE لازم است.');
+      return false;
+    }
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item) return false;
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED', reason: item.reason }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'سرور تأیید این اقدام را ثبت نکرد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      if (result.updatedProduct) {
+        setProducts((previous) => previous.map((product) =>
+          product.id === result.updatedProduct.id ? result.updatedProduct : product
+        ));
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای تأیید اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
+    }
   };
 
-  const handleEditAndApprove = (id: string, newProposedValue: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
-
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: `تعدیل شد به: ${newProposedValue}` })
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res?.updatedProduct) {
-          setProducts((prev) =>
-            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
-          );
-        }
-        refreshBootstrapData();
-      })
-      .catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `ویرایش و اجرای اقدام برای: ${item.productTitle}`,
-      decisionTaken: `مقدار تعدیل شده: ${newProposedValue}`,
-      reason: item.reason,
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Supervisor Custom Adjusted Value',
-      status: 'APPROVED_BY_OPERATOR',
-      outcome: 'پارامترهای جدید طبق نظر ناظر وارد چرخه اتوماسیون شد.',
-      operatorNote: `مقدار به '${newProposedValue}' تغییر یافت و تأیید شد.`,
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
+  const handleReject = async (id: string): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) {
+      reportApprovalError('برای تأیید یا رد، مجوز catalog.manage یا orders.manager_approve با سطح APPROVE لازم است.');
+      return false;
+    }
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item) return false;
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'REJECTED', reason: 'رد شده توسط ناظر' }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'سرور رد این اقدام را ثبت نکرد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای رد اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
+    }
   };
 
-  // Crucial User Requirement: "Approve & Remember This Rule"
-  const handleApproveAndRememberRule = (
+  const handleEditAndApprove = async (
+    id: string,
+    values: { proposedRetailPrice: number; proposedAdBudgetDaily: number }
+  ): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) return false;
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item?.payload || item.payload.kind !== 'PRICE_AND_AD_SURGE') {
+      reportApprovalError('ویرایش ساختاریافته فقط برای پیشنهادهای قیمت و بودجه تبلیغاتی پشتیبانی می‌شود.');
+      return false;
+    }
+    if (
+      !Number.isFinite(values.proposedRetailPrice) ||
+      values.proposedRetailPrice < 10000 ||
+      !Number.isFinite(values.proposedAdBudgetDaily) ||
+      values.proposedAdBudgetDaily < 0
+    ) {
+      reportApprovalError('قیمت باید حداقل ۱۰٬۰۰۰ تومان و بودجه تبلیغات باید عددی نامنفی باشد.');
+      return false;
+    }
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'APPROVED',
+          reason: 'مقادیر قیمت و بودجه پس از ویرایش ناظر تأیید شد.',
+          payloadOverride: {
+            proposedRetailPrice: values.proposedRetailPrice,
+            proposedAdBudgetDaily: values.proposedAdBudgetDaily,
+          },
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'ویرایش و تأیید در سرور ثبت نشد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      if (result.updatedProduct) {
+        setProducts((previous) => previous.map((product) =>
+          product.id === result.updatedProduct.id ? result.updatedProduct : product
+        ));
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای ویرایش و تأیید اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
+    }
+  };
+
+  const handleApproveAndRememberRule = async (
     approvalItem: ApprovalItem,
     newRuleName: string,
     newThreshold: number
-  ) => {
-    setApprovals(prev => prev.filter(a => a.id !== approvalItem.id));
-    fetch(`/api/approvals/${approvalItem.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: `یادگیری قانون جدید: ${newRuleName}` })
-    }).catch(() => {});
-
+  ): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canRememberApprovalRules) {
+      reportApprovalError('برای ذخیره سیاست، علاوه بر APPROVE به مجوز rules.automation / EDIT نیز نیاز است.');
+      return false;
+    }
+    if (!newRuleName.trim() || !Number.isFinite(newThreshold) || newThreshold < 0) {
+      reportApprovalError('نام و آستانه سیاست معتبر نیست.');
+      return false;
+    }
     const newRule: BusinessRule = {
-      id: `rule_dynamic_${Date.now()}`,
-      name: newRuleName,
-      nameFa: newRuleName,
+      id: `rule_review_${Date.now()}`,
+      name: newRuleName.trim(),
+      nameFa: newRuleName.trim(),
       category: approvalItem.category === 'AI_STRATEGY' ? 'RISK' : approvalItem.category,
-      conditionDescription: `این قانون بر اساس تأیید ناظر برای '${approvalItem.productTitle}' ساخته شد تا موارد مشابه بدون توقف اجرا شوند.`,
+      conditionDescription: `سیاست ثبت‌شده بر اساس تصمیم ناظر درباره «${approvalItem.productTitle}». موارد مشابه باید مطابق همین معیار برای بررسی انسانی ارجاع شوند.`,
       thresholdValue: newThreshold,
       thresholdUnit: approvalItem.category === 'ORDERS' ? 'تومان' : '%',
-      action: 'AUTO_APPLY',
-      actionFa: 'اجرای خودکار اتوپایلوت',
+      action: 'APPROVAL_QUEUE',
+      actionFa: 'ارجاع به صف تأیید انسانی',
       isEnabled: true,
       isSystemCore: false,
     };
+    const previousRules = rules;
+    const updatedRules = [newRule, ...previousRules];
 
-    const updatedRules = [newRule, ...rules];
-    setRules(updatedRules);
-    fetch('/api/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rules: updatedRules })
-    }).catch(() => {});
+    try {
+      const rulesResponse = await fetch('/api/rules', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules: updatedRules }),
+      });
+      const rulesResult = await rulesResponse.json().catch(() => ({}));
+      if (!rulesResponse.ok || rulesResult?.success !== true || !Array.isArray(rulesResult.rules)) {
+        reportApprovalError(rulesResult?.error || 'ذخیره سیاست جدید در سرور تأیید نشد؛ مورد اصلی تأیید نشده باقی ماند.');
+        return false;
+      }
 
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `تأیید اقدام و یادگیری قانون دائمی جدید (Approve & Remember)`,
-      decisionTaken: `ثبت قانون: ${newRuleName} با آستانه ${newThreshold}`,
-      reason: `ناظر این الگو را به عنوان رفتار استاندارد سیستم تأیید کرد.`,
-      evidence: approvalItem.evidence,
-      ruleMatched: newRule.nameFa,
-      status: 'RULE_CREATED',
-      outcome: `قانون به Rule Engine اضافه شد؛ از این پس اقدامات مشابه تا سقف ${newThreshold} به صورت Autopilot اجرا خواهند شد.`,
-      operatorNote: `قانون '${newRuleName}' به طور دائم ذخیره شد.`,
-    };
+      const approvalResponse = await fetch(`/api/approvals/${encodeURIComponent(approvalItem.id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED', reason: `سیاست ارجاع دستی «${newRuleName.trim()}» ذخیره و مورد فعلی تأیید شد.` }),
+      });
+      const approvalResult = await approvalResponse.json().catch(() => ({}));
+      if (!approvalResponse.ok || approvalResult?.success !== true || !approvalResult?.item) {
+        const rollbackResponse = await fetch('/api/rules', {
+          method: 'PUT',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rules: previousRules }),
+        });
+        const rollbackResult = await rollbackResponse.json().catch(() => ({}));
+        if (rollbackResponse.ok && rollbackResult?.success === true) {
+          reportApprovalError('تأیید مورد ناموفق بود؛ سیاست جدید نیز از سرور بازگردانده شد. مورد در صف باقی ماند.');
+        } else {
+          setRules(rulesResult.rules);
+          reportApprovalError('تأیید مورد ناموفق بود و بازگردانی سیاست جدید نیز تأیید نشد؛ فهرست قوانین را بررسی کنید.');
+          refreshBootstrapData();
+        }
+        return false;
+      }
 
-    setDecisionLogs(prev => [newLog, ...prev]);
+      setRules(rulesResult.rules);
+      setApprovals((previous) => previous.filter((approval) => approval.id !== approvalItem.id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور در ذخیره سیاست یا تأیید مورد قطع شد؛ وضعیت نهایی را از سرور تازه‌سازی کنید.');
+      refreshBootstrapData();
+      return false;
+    }
   };
 
   // Rule Engine Handlers with SQLite Persistence
   const handleUpdateRuleThreshold = async (ruleId: string, newThreshold: number): Promise<boolean> => {
+    if (!canEditRules) return false;
     const targetRule = rules.find((rule) => rule.id === ruleId);
     if (!targetRule || !Number.isFinite(newThreshold)) return false;
     try {
@@ -817,7 +882,7 @@ export default function App() {
         body: JSON.stringify({ thresholdValue: newThreshold }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || data?.success === false) return false;
+      if (!response.ok || data?.success !== true) return false;
       setRules((previous) =>
         previous.map((rule) => rule.id === ruleId ? { ...rule, thresholdValue: newThreshold } : rule)
       );
@@ -840,6 +905,7 @@ export default function App() {
   };
 
   const handleToggleRule = async (ruleId: string): Promise<boolean> => {
+    if (!canEditRules) return false;
     const target = rules.find((rule) => rule.id === ruleId);
     if (!target) return false;
     const newStatus = !target.isEnabled;
@@ -851,7 +917,7 @@ export default function App() {
         body: JSON.stringify({ isEnabled: newStatus }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || data?.success === false) return false;
+      if (!response.ok || data?.success !== true) return false;
       setRules((previous) =>
         previous.map((rule) => rule.id === ruleId ? { ...rule, isEnabled: newStatus } : rule)
       );
@@ -865,6 +931,7 @@ export default function App() {
     module: keyof AutomationMatrix,
     level: AutomationLevel
   ): Promise<boolean> => {
+    if (!canEditRules) return false;
     const updated = { ...automationMatrix, [module]: level };
     setAutomationMatrixStatus({ state: 'saving', message: 'در حال ذخیره سیاست در سرور…' });
     try {
@@ -891,6 +958,7 @@ export default function App() {
   };
 
   const handleAddNewRule = async (newRuleData: Omit<BusinessRule, 'id'>): Promise<boolean> => {
+    if (!canEditRules) return false;
     const created: BusinessRule = {
       ...newRuleData,
       id: `rule_custom_${Date.now()}`,
@@ -904,7 +972,7 @@ export default function App() {
         body: JSON.stringify({ rules: updated }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || data?.success === false) return false;
+      if (!response.ok || data?.success !== true) return false;
       setRules(Array.isArray(data.rules) ? data.rules : updated);
       return true;
     } catch {
@@ -1165,6 +1233,7 @@ export default function App() {
           onQuickCreateDocument={handleQuickCreateDocument}
           adminRole={adminMe?.actor?.role || null}
           adminPermissions={adminMe?.permissions || null}
+          adminPermissionDetails={adminMe?.permissionDetails || {}}
         >
           <main id="admin-main-content" tabIndex={-1} className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
             {!canAccessAdminTab(activeTab) ? (
@@ -1216,13 +1285,18 @@ export default function App() {
               )}
 
               {activeTab === 'approvals' && (
+                <>
+                {approvalActionFeedback && <div role={approvalActionFeedback.ok ? 'status' : 'alert'} className={`mb-3 rounded-xl border p-3 text-xs ${approvalActionFeedback.ok ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800' : 'border-rose-500/35 bg-rose-500/10 text-rose-700'}`}>{approvalActionFeedback.text}</div>}
                 <ApprovalQueueView
                   approvals={approvals}
+                  canApprove={canApproveApprovals}
+                  canRememberRules={canRememberApprovalRules}
                   onApprove={handleApprove}
                   onReject={handleReject}
                   onEditAndApprove={handleEditAndApprove}
                   onApproveAndRememberRule={handleApproveAndRememberRule}
                 />
+                </>
               )}
 
               {activeTab === 'rules' && (
@@ -1230,6 +1304,7 @@ export default function App() {
                   rules={rules}
                   automationMatrix={automationMatrix}
                   automationMatrixStatus={automationMatrixStatus}
+                  canEdit={canEditRules}
                   onUpdateRuleThreshold={handleUpdateRuleThreshold}
                   onToggleRule={handleToggleRule}
                   onUpdateAutomationMatrix={handleUpdateAutomationMatrix}

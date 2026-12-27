@@ -844,6 +844,17 @@ async function runSuite() {
           dExc.ticket?.status === "AWAITING_OWNER_DECISION",
         "Compensation request triggers owner-authority-guard & creates AWAITING_OWNER_DECISION ticket"
       );
+      const agentInboxRes = await fetch(`${baseUrl}/api/v1/admin/support/inbox`, {
+        headers: { Cookie: agentCookie },
+      });
+      const agentInboxData = await agentInboxRes.json();
+      check(
+        agentInboxRes.status === 200 &&
+          Array.isArray(agentInboxData.ownerDecisions) &&
+          agentInboxData.ownerDecisions.length === 0,
+        "SUPPORT_AGENT with support.manage VIEW cannot read owner-only financial/policy decision records"
+      );
+
 
       // SUPPORT_AGENT cannot approve/reject owner decision -> HTTP 403
       const agentTryDecide = await fetch(`${baseUrl}/api/v1/admin/support/owner-decisions/${decisionId}/decide`, {

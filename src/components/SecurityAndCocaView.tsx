@@ -37,6 +37,7 @@ export const SecurityAndCocaView: React.FC = () => {
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [simulationError, setSimulationError] = useState<string | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
+  const simulationRunIdRef = useRef(0);
   const [activeSubTab, setActiveSubTab] = useState<'ENCRYPTION' | 'COCA_PIECES' | 'EVENT_BUS' | 'LIVE_TEST'>('ENCRYPTION');
 
   const [samplePlaintext, setSamplePlaintext] = useState('دادهٔ آزمایشی فروشگاه؛ کاربر نمونه؛ سفارش ۱۲۳');
@@ -81,16 +82,19 @@ export const SecurityAndCocaView: React.FC = () => {
   };
 
   const runLiveCryptoSimulation = async (text: string) => {
+    const runId = ++simulationRunIdRef.current;
     setSimulationError(null);
     if (!text) {
       setSimulatedCiphertext('');
       setSimulatedBlindIndex('');
+      setIsSimulating(false);
       return;
     }
     if (!window.crypto?.subtle) {
       setSimulatedCiphertext('');
       setSimulatedBlindIndex('');
       setSimulationError('Web Crypto در این مرورگر یا مبدأ امن در دسترس نیست.');
+      setIsSimulating(false);
       return;
     }
 
@@ -112,14 +116,16 @@ export const SecurityAndCocaView: React.FC = () => {
         window.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes),
         window.crypto.subtle.sign('HMAC', hmacKey, plainBytes),
       ]);
+      if (runId !== simulationRunIdRef.current) return;
       setSimulatedCiphertext(`${bytesToHex(iv)}:${bytesToHex(ciphertext)}`);
       setSimulatedBlindIndex(`bidx_${bytesToHex(blindIndex)}`);
     } catch (error) {
+      if (runId !== simulationRunIdRef.current) return;
       setSimulatedCiphertext('');
       setSimulatedBlindIndex('');
       setSimulationError(error instanceof Error ? error.message : 'اجرای نمونه‌سازی رمزنگاری ناموفق بود.');
     } finally {
-      setIsSimulating(false);
+      if (runId === simulationRunIdRef.current) setIsSimulating(false);
     }
   };
 

@@ -18,6 +18,7 @@ interface RuleEngineViewProps {
   rules: BusinessRule[];
   automationMatrix: AutomationMatrix;
   automationMatrixStatus: { state: 'idle' | 'saving' | 'saved' | 'error'; message: string };
+  canEdit: boolean;
   onUpdateRuleThreshold: (ruleId: string, newThreshold: number) => Promise<boolean>;
   onToggleRule: (ruleId: string) => Promise<boolean>;
   onUpdateAutomationMatrix: (module: keyof AutomationMatrix, level: AutomationLevel) => Promise<boolean>;
@@ -29,6 +30,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   rules,
   automationMatrix,
   automationMatrixStatus,
+  canEdit,
   onUpdateRuleThreshold,
   onToggleRule,
   onUpdateAutomationMatrix,
@@ -49,11 +51,13 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   const [newRuleAction, setNewRuleAction] = useState<BusinessRule['action']>('APPROVAL_QUEUE');
 
   const startEdit = (rule: BusinessRule) => {
+    if (!canEdit) return;
     setEditingRuleId(rule.id);
     setTempThreshold(Number(rule.thresholdValue));
   };
 
   const saveEdit = async (ruleId: string) => {
+    if (!canEdit || savingActionKey) return;
     if (!Number.isFinite(tempThreshold)) {
       setActionFeedback({ ok: false, text: 'مقدار آستانه معتبر نیست.' });
       return;
@@ -76,6 +80,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   };
 
   const toggleRule = async (ruleId: string) => {
+    if (!canEdit || savingActionKey) return;
     setSavingActionKey(ruleId);
     setActionFeedback(null);
     try {
@@ -91,6 +96,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   };
 
   const updateAutomation = async (module: keyof AutomationMatrix, level: AutomationLevel) => {
+    if (!canEdit || savingActionKey) return;
     setSavingActionKey(String(module));
     setActionFeedback(null);
     try {
@@ -103,22 +109,25 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     }
   };
 
-  const handleCreateRule = (e: React.FormEvent) => {
+  const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRuleNameFa.trim()) return;
+    if (!canEdit || savingActionKey || !newRuleNameFa.trim()) return;
 
-    void onAddNewRule({
-      name: newRuleNameFa,
-      nameFa: newRuleNameFa,
-      category: newRuleCategory,
-      conditionDescription: newRuleDesc || 'قانون سفارشی تعریف شده توسط ناظر سیستم',
-      thresholdValue: newRuleVal,
-      thresholdUnit: newRuleUnit,
-      action: newRuleAction,
-      actionFa: newRuleAction === 'AUTO_APPLY' ? 'اعمال خودکار' : 'انتقال به صف تأیید',
-      isEnabled: true,
-      isSystemCore: false,
-    }).then((saved) => {
+    setSavingActionKey('create_rule');
+    setActionFeedback(null);
+    try {
+      const saved = await onAddNewRule({
+        name: newRuleNameFa.trim(),
+        nameFa: newRuleNameFa.trim(),
+        category: newRuleCategory,
+        conditionDescription: newRuleDesc || 'قانون سفارشی تعریف شده توسط ناظر سیستم',
+        thresholdValue: newRuleVal,
+        thresholdUnit: newRuleUnit,
+        action: newRuleAction,
+        actionFa: newRuleAction === 'AUTO_APPLY' ? 'اعمال خودکار' : 'انتقال به صف تأیید',
+        isEnabled: true,
+        isSystemCore: false,
+      });
       if (!saved) {
         setActionFeedback({ ok: false, text: 'قانون جدید در سرور ذخیره نشد؛ هیچ قانون محلیِ موقتی ثبت نشد.' });
         return;
@@ -127,9 +136,11 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
       setNewRuleNameFa('');
       setNewRuleDesc('');
       setActionFeedback({ ok: true, text: 'قانون جدید در سرور ذخیره شد.' });
-    }).catch(() => {
+    } catch {
       setActionFeedback({ ok: false, text: 'ثبت قانون جدید ناموفق بود.' });
-    });
+    } finally {
+      setSavingActionKey(null);
+    }
   };
 
   const renderAutomationBadge = (level: AutomationLevel) => {
@@ -173,6 +184,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
         </div>
 
         <button
+          type="button"
+          disabled={!canEdit || savingActionKey !== null}
           onClick={() => setIsAddOpen(true)}
           className="px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-md transition-colors shrink-0 cursor-pointer"
         >
@@ -180,6 +193,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
           افزودن قانون کسب‌وکار جدید
         </button>
       </div>
+
+      {!canEdit && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این بخش فقط‌خواندنی است. تغییر آستانه، وضعیت قوانین و ماتریس اتوماسیون به <code>rules.automation / EDIT</code> نیاز دارد.</div>}
 
       {actionFeedback && (
         <div role={actionFeedback.ok ? 'status' : 'alert'} className={`rounded-xl border p-3 text-xs ${actionFeedback.ok ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200'}`}>
@@ -236,7 +251,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 <div className="grid grid-cols-3 gap-1 bg-[var(--bg-main)] p-1 rounded-lg border border-[var(--border-color)] text-[11px]">
                   <button
                     type="button"
-                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    disabled={!canEdit || savingActionKey !== null || automationMatrixStatus.state === 'saving'}
                     onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'AUTOPILOT')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'AUTOPILOT' ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -246,7 +261,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    disabled={!canEdit || savingActionKey !== null || automationMatrixStatus.state === 'saving'}
                     onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'COPILOT')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'COPILOT' ? 'bg-amber-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -256,7 +271,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    disabled={!canEdit || savingActionKey !== null || automationMatrixStatus.state === 'saving'}
                     onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'MANUAL')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'MANUAL' ? 'bg-rose-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -310,7 +325,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   {/* Enable/Disable Toggle */}
                   <button
                     type="button"
-                    disabled={savingActionKey !== null}
+                    disabled={!canEdit || savingActionKey !== null}
                     onClick={() => void toggleRule(rule.id)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                       rule.isEnabled
@@ -332,6 +347,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         <input
                           type="number"
                           value={tempThreshold}
+                          disabled={!canEdit}
                           onChange={(e) => setTempThreshold(Number(e.target.value))}
                           className="w-24 bg-[var(--bg-main)] border border-[var(--border-active)] rounded-lg px-2 py-1 text-xs text-[var(--text-main)] font-mono focus:outline-none"
                           autoFocus
@@ -339,7 +355,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         <span className="text-xs text-[var(--text-muted)] font-bold">{rule.thresholdUnit}</span>
                         <button
                           type="button"
-                          disabled={savingActionKey !== null}
+                          disabled={!canEdit || savingActionKey !== null}
                           onClick={() => void saveEdit(rule.id)}
                           className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
                         >
@@ -348,6 +364,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                       </div>
                     ) : (
                       <button
+                        disabled={!canEdit}
                         onClick={() => startEdit(rule)}
                         className="group flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-mono font-bold text-[var(--accent-text)] transition-colors cursor-pointer"
                         title="جهت ویرایش آستانه کلیک کنید"
@@ -388,6 +405,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 <input
                   type="text"
                   required
+                  disabled={!canEdit}
                   value={newRuleNameFa}
                   onChange={(e) => setNewRuleNameFa(e.target.value)}
                   placeholder="مثال: سقف تخفیف عیدانه"
@@ -399,7 +417,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 <div>
                   <label className="text-xs font-semibold text-[var(--text-main)] block mb-1">دسته‌بندی:</label>
                   <select
-                    value={newRuleCategory}
+                    disabled={!canEdit}
+                  value={newRuleCategory}
                     onChange={(e) => setNewRuleCategory(e.target.value as any)}
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)]"
                   >
@@ -415,7 +434,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 <div>
                   <label className="text-xs font-semibold text-[var(--text-main)] block mb-1">نوع اقدام:</label>
                   <select
-                    value={newRuleAction}
+                    disabled={!canEdit}
+                  value={newRuleAction}
                     onChange={(e) => setNewRuleAction(e.target.value as any)}
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)]"
                   >
@@ -434,7 +454,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   <input
                     type="number"
                     required
-                    value={newRuleVal}
+                    disabled={!canEdit}
+                  value={newRuleVal}
                     onChange={(e) => setNewRuleVal(Number(e.target.value))}
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm text-[var(--text-main)] font-mono focus:outline-none focus:border-[var(--border-active)]"
                   />
@@ -443,7 +464,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                   <label className="text-xs font-semibold text-[var(--text-main)] block mb-1">واحد:</label>
                   <input
                     type="text"
-                    value={newRuleUnit}
+                    disabled={!canEdit}
+                  value={newRuleUnit}
                     onChange={(e) => setNewRuleUnit(e.target.value)}
                     placeholder="%, تومان, عدد"
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)]"
@@ -454,6 +476,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               <div>
                 <label className="text-xs font-semibold text-[var(--text-main)] block mb-1">شرح شرط و منطق اجرا:</label>
                 <textarea
+                  disabled={!canEdit}
                   value={newRuleDesc}
                   onChange={(e) => setNewRuleDesc(e.target.value)}
                   rows={2}
@@ -473,7 +496,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={savingActionKey !== null}
+                disabled={!canEdit || savingActionKey !== null}
                 className="px-5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer"
               >
                 ثبت و فعال‌سازی قانون
