@@ -1082,8 +1082,28 @@ export class PaymentStateMachine {
           `SELECT COALESCE(SUM(amount), 0) as totalRefunded FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'`
         )
         .get(orderRow.id) as { totalRefunded: number };
+      let walletAlreadyRefunded = 0;
+      let capturedWalletAmount = 0;
+      try {
+        const captured = db.prepare(`
+          SELECT amount FROM customer_wallet_reservations
+          WHERE order_id = ? AND state = 'CAPTURED' LIMIT 1
+        `).get(orderRow.id) as { amount: number } | undefined;
+        capturedWalletAmount = Math.max(0, Number(captured?.amount || 0));
+        const walletRefunded = db.prepare(`
+          SELECT COALESCE(SUM(amount), 0) AS totalRefunded
+          FROM customer_wallet_transactions
+          WHERE reference_type = 'REFUND' AND reference_id = ? AND entry_type = 'CREDIT'
+        `).get(orderRow.id) as { totalRefunded: number };
+        walletAlreadyRefunded = Math.max(0, Number(walletRefunded?.totalRefunded || 0));
+      } catch {
+        // Wallet tables may not exist in isolated legacy tests/databases.
+      }
 
-      const remainingRefundable = Math.max(0, orderTotal - Number(refundedAgg?.totalRefunded || 0));
+      const remainingRefundable = Math.max(
+        0,
+        orderTotal - Number(refundedAgg?.totalRefunded || 0) - walletAlreadyRefunded
+      );
       if (remainingRefundable <= 0) {
         const err = new Error("مانده قابل بازپرداخت این سفارش صفر است (قبلاً مسترد شده است).");
         (err as any).statusCode = 409;
@@ -1118,7 +1138,11 @@ export class PaymentStateMachine {
         throw err;
       }
 
-      const refundSettlementMode = isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
+      const walletRefundAmount = Math.min(requestedAmount, Math.max(0, capturedWalletAmount - walletAlreadyRefunded));
+      const externalRefundAmount = Math.max(0, requestedAmount - walletRefundAmount);
+      const refundSettlementMode = externalRefundAmount === 0
+        ? "WALLET_REFUND"
+        : isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
       const txId = `tx_ref_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
 
       const manualRef = typeof params.providerRef === "string" && params.providerRef.trim() ? params.providerRef.trim() : `ref_${txId}`;
@@ -1132,7 +1156,7 @@ export class PaymentStateMachine {
         orderRow.id,
         params.idempotencyKey,
         refundSettlementMode,
-        params.amount,
+        externalRefundAmount,
         manualRef,
         params.reason || "Customer refund",
         now,
@@ -1156,7 +1180,7 @@ export class PaymentStateMachine {
           SELECT customer_blind_index, amount FROM customer_wallet_reservations
           WHERE order_id = ? AND state = 'CAPTURED' LIMIT 1
         `).get(orderRow.id) as { customer_blind_index: string; amount: number } | undefined;
-        if (walletReservation && Number(walletReservation.amount) > 0) {
+        if (walletReservation && walletRefundAmount > 0) {
           const walletRefundKey = `wallet:refund:${orderRow.id}:${params.idempotencyKey}`;
           db.prepare(`
             INSERT OR IGNORE INTO customer_wallet_transactions
@@ -1166,9 +1190,9 @@ export class PaymentStateMachine {
           `).run(
             `wtx_ref_${crypto.randomUUID()}`,
             walletReservation.customer_blind_index,
-            walletReservation.amount,
-            walletReservation.amount,
-            txId,
+            walletRefundAmount,
+            walletRefundAmount,
+            orderRow.id,
             walletRefundKey,
             "بازگشت سهم پرداخت‌شده از کیف پول بابت مرجوعی/استرداد",
             now
