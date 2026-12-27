@@ -34,6 +34,7 @@ export interface SmsSendResult {
   messageId?: string;
   error?: string;
   attempts: Array<{ provider: SmsProviderKey; status: "SENT" | "FAILED"; messageId?: string; error?: string }>;
+  recipientMasked?: string;
 }
 
 function nowIso(): string { return new Date().toISOString(); }
@@ -143,6 +144,23 @@ export class SmsEventTemplateService {
         updated_at TEXT NOT NULL
       );
     `);
+  }
+
+  public hasEnabledBindings(eventKey: string, recipientType: SmsRecipientType): boolean {
+    const row = this.db.prepare(`
+      SELECT 1 AS found FROM sms_event_template_bindings
+      WHERE event_key = ? AND recipient_type = ? AND enabled = 1 LIMIT 1
+    `).get(String(eventKey || "").toUpperCase(), recipientType);
+    return Boolean(row);
+  }
+
+  public hasAdminRecipients(roles: string[]): boolean {
+    const normalized = roles.map((role) => String(role).toUpperCase());
+    const rows = this.db.prepare("SELECT roles_json FROM admin_sms_recipients WHERE enabled = 1").all() as any[];
+    return rows.some((row) => {
+      const assigned = parseArray(row.roles_json);
+      return normalized.some((role) => assigned.includes(role) || role === "SUPER_ADMIN");
+    });
   }
 
   public listBindings() {
@@ -394,13 +412,14 @@ export class SmsEventTemplateService {
       }
     }
     for (const [blindIndex, phone] of uniquePhones) {
-      result.push(await this.sendEvent({
+      const sendResult = await this.sendEvent({
         eventKey: input.eventKey,
         recipientType: "ADMIN",
         recipient: phone,
         parameters: input.parameters,
         dedupeKey: `${input.dedupeKey}:ADMIN:${blindIndex}`,
-      }));
+      });
+      result.push({ ...sendResult, recipientMasked: maskPhone(phone) });
     }
     return result;
   }
