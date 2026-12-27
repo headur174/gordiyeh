@@ -705,6 +705,113 @@ export class CustomerCommerceService {
     return this.getCouponById(id);
   }
 
+  public updateCoupon(
+    id: string,
+    input: {
+      code?: string;
+      title?: string;
+      description?: string;
+      discountType?: CouponType;
+      discountValue?: number;
+      maxDiscountAmount?: number | null;
+      minimumSubtotal?: number;
+      startsAt?: string | null;
+      endsAt?: string | null;
+      enabled?: boolean;
+      totalUsageLimit?: number | null;
+      perCustomerLimit?: number | null;
+      firstOrderOnly?: boolean;
+      includedProducts?: string[];
+      excludedProducts?: string[];
+      includedCategories?: string[];
+      excludedCategories?: string[];
+      actor: string;
+    }
+  ) {
+    const current = this.db.prepare("SELECT * FROM customer_coupons WHERE id = ? LIMIT 1").get(id) as any;
+    if (!current) throw new CustomerCommerceError("کد تخفیف پیدا نشد.", 404, "COUPON_NOT_FOUND");
+
+    const code = input.code === undefined ? String(current.code) : normalizedCode(input.code);
+    const title = input.title === undefined ? String(current.title) : String(input.title || "").trim().slice(0, 120);
+    const description = input.description === undefined ? String(current.description || "") : String(input.description || "").trim().slice(0, 500);
+    const type = input.discountType === undefined ? current.discount_type as CouponType : input.discountType;
+    const value = input.discountValue === undefined ? Number(current.discount_value) : safeAmount(input.discountValue);
+    if (!/^[A-Z0-9_-]{4,32}$/.test(code) || title.length < 2) {
+      throw new CustomerCommerceError("کد یا عنوان تخفیف معتبر نیست.", 400, "INVALID_COUPON");
+    }
+    if (!["PERCENTAGE", "FIXED", "FREE_SHIPPING"].includes(type)) {
+      throw new CustomerCommerceError("نوع تخفیف معتبر نیست.", 400, "INVALID_COUPON_TYPE");
+    }
+    if (type === "PERCENTAGE" && (value < 1 || value > 100)) {
+      throw new CustomerCommerceError("درصد تخفیف باید بین ۱ تا ۱۰۰ باشد.", 400, "INVALID_COUPON_VALUE");
+    }
+    if (type === "FIXED" && value <= 0) {
+      throw new CustomerCommerceError("مبلغ تخفیف باید بزرگ‌تر از صفر باشد.", 400, "INVALID_COUPON_VALUE");
+    }
+
+    const asDate = (value: string | null | undefined, previous: string | null): string | null => {
+      if (value === undefined) return previous;
+      if (value === null || value === "") return null;
+      const parsed = new Date(value);
+      if (!Number.isFinite(parsed.getTime())) {
+        throw new CustomerCommerceError("تاریخ کمپین معتبر نیست.", 400, "INVALID_COUPON_DATE");
+      }
+      return parsed.toISOString();
+    };
+    const startsAt = asDate(input.startsAt, current.starts_at);
+    const endsAt = asDate(input.endsAt, current.ends_at);
+    if (startsAt && endsAt && endsAt <= startsAt) {
+      throw new CustomerCommerceError("پایان کمپین باید بعد از شروع آن باشد.", 400, "INVALID_COUPON_DATES");
+    }
+
+    const positiveLimit = (value: unknown, previous: number | null) => {
+      if (value === undefined) return previous;
+      if (value === null || value === "") return null;
+      const n = safeAmount(value, 1_000_000);
+      if (n < 1) throw new CustomerCommerceError("محدودیت استفاده باید حداقل یک باشد.", 400, "INVALID_COUPON_LIMIT");
+      return n;
+    };
+    const maxDiscount = input.maxDiscountAmount === undefined
+      ? current.max_discount_amount
+      : input.maxDiscountAmount === null ? null : safeAmount(input.maxDiscountAmount);
+    const minimumSubtotal = input.minimumSubtotal === undefined
+      ? Number(current.minimum_subtotal)
+      : safeAmount(input.minimumSubtotal);
+    const totalUsageLimit = positiveLimit(input.totalUsageLimit, current.total_usage_limit == null ? null : Number(current.total_usage_limit));
+    const perCustomerLimit = positiveLimit(input.perCustomerLimit, current.per_customer_limit == null ? null : Number(current.per_customer_limit));
+    const jsonValue = (value: string[] | undefined, previous: string, max: number) =>
+      value === undefined ? previous : JSON.stringify(value.map((item) => String(item).trim()).filter(Boolean).slice(0, max));
+
+    try {
+      this.db.prepare(`
+        UPDATE customer_coupons SET
+          code = ?, title = ?, description = ?, discount_type = ?, discount_value = ?,
+          max_discount_amount = ?, minimum_subtotal = ?, starts_at = ?, ends_at = ?,
+          enabled = ?, total_usage_limit = ?, per_customer_limit = ?, first_order_only = ?,
+          included_products_json = ?, excluded_products_json = ?,
+          included_categories_json = ?, excluded_categories_json = ?,
+          updated_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        code, title, description, type, value, maxDiscount, minimumSubtotal, startsAt, endsAt,
+        input.enabled === undefined ? Number(current.enabled) : input.enabled ? 1 : 0,
+        totalUsageLimit, perCustomerLimit,
+        input.firstOrderOnly === undefined ? Number(current.first_order_only) : input.firstOrderOnly ? 1 : 0,
+        jsonValue(input.includedProducts, current.included_products_json, 500),
+        jsonValue(input.excludedProducts, current.excluded_products_json, 500),
+        jsonValue(input.includedCategories, current.included_categories_json, 100),
+        jsonValue(input.excludedCategories, current.excluded_categories_json, 100),
+        String(input.actor || "admin").slice(0, 100), nowIso(), id
+      );
+    } catch (error: any) {
+      if (String(error?.code || "").includes("CONSTRAINT")) {
+        throw new CustomerCommerceError("این کد تخفیف قبلاً ثبت شده است.", 409, "COUPON_CODE_CONFLICT");
+      }
+      throw error;
+    }
+    return this.getCouponById(id);
+  }
+
   public getCouponById(id: string) {
     const row = this.db.prepare("SELECT * FROM customer_coupons WHERE id = ? LIMIT 1").get(id) as any;
     return row ? this.mapCoupon(row) : null;
