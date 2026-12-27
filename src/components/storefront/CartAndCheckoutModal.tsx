@@ -1231,7 +1231,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <span>
                   {isSubmittingOrder
                     ? 'در حال ثبت سفارش و اتصال به درگاه...'
-                    : `پرداخت و ثبت نهایی (${formatCurrency(finalPayable, currency)})`}
+                    : `پرداخت و ثبت نهایی (${formatCurrency(amountDueAfterWallet, currency)})`}
                 </span>
               </button>
             </div>
