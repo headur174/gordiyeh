@@ -1808,6 +1808,9 @@ v1Router.post("/orders", async (req, res) => {
         });
         walletSettled = settlement.success;
       }
+      const finalSavedOrder = walletSettled
+        ? (await commerceRepo.orders.lookupOrder(savedOrder.orderNumber)) || savedOrder
+        : savedOrder;
       // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
       if (!reused) {
         try {
@@ -1856,17 +1859,17 @@ v1Router.post("/orders", async (req, res) => {
         }
       }
 
-      const normOrderPhone = normalizeSupportPhone(savedOrder.phone);
+      const normOrderPhone = normalizeSupportPhone(finalSavedOrder.phone);
       const guestToken = normOrderPhone ? signGuestPhoneToken(normOrderPhone) : undefined;
       if (guestToken && !isAdminRequest(req)) {
         setGuestSessionCookie(res, guestToken, req);
       }
-      const paymentVerifyToken = signPaymentVerifyToken(savedOrder.orderNumber, normOrderPhone || savedOrder.phone);
+      const paymentVerifyToken = signPaymentVerifyToken(finalSavedOrder.orderNumber, normOrderPhone || finalSavedOrder.phone);
 
       const responseOrder = isAdminRequest(req)
-        ? savedOrder
+        ? finalSavedOrder
         : (() => {
-            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = savedOrder;
+            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = finalSavedOrder;
             return {
               ...rest,
               items: Array.isArray(rest.items)
