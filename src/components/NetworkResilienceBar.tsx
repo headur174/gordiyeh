@@ -32,7 +32,7 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
   const [showDetails, setShowDetails] = useState<boolean>(false);
   const [isSimulatingLatency, setIsSimulatingLatency] = useState<boolean>(false);
 
-remove fake ping  const getModeInfo = () => {
+const getModeInfo = () => {
     switch (networkMode) {
       case 'GLOBAL':
         return {

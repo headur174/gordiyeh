@@ -695,6 +695,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             {/* WordPress "+ تازه" Dropdown */}
             <div className="relative" ref={newMenuRef}>
               {['cms_posts', 'cms_pages', 'elementor', 'catalog', 'manual_tasks'].some((tab) => canSeeTab(tab)) && (
+              <>
               <button
                 type="button"
                 onClick={() => setShowNewMenu((v) => !v)}
@@ -779,8 +780,9 @@ export const Navigation: React.FC<NavigationProps> = ({
                   </button>
                 </div>
               )}
-            </div>
+              </>
               )}
+            </div>
 
             {onOpenSiteEditor && canSeeTab('cms_appearance') && (
               <button
