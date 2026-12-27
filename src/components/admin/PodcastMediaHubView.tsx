@@ -122,6 +122,48 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
     objectStorageSecretKey: '',
   });
 
+  const hasPermAction = (
+    keys: string[],
+    action: 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE'
+  ): boolean => {
+    if (!actor || !Array.isArray(actorPermissions)) return false;
+    if (actor.role === 'SUPER_ADMIN') return true;
+    if (actorPermissionDetails) {
+      return keys.some((key) => {
+        const grant = actorPermissionDetails[key];
+        return Boolean(grant && grant.level !== 'NONE' &&
+          Array.isArray(grant.actions) && (grant.actions.includes(action) || (action === 'VIEW' && grant.actions.includes('EDIT'))));
+      });
+    }
+    return action === 'VIEW' && keys.some((key) => actorPermissions.includes(key));
+  };
+  const canViewEpisodes = hasPermAction(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'VIEW');
+  const canEditEpisodes = hasPermAction(['podcast.edit', 'podcast.produce', 'podcast.publish'], 'EDIT');
+  const canProduce = hasPermAction(['podcast.produce', 'podcast.publish'], 'EDIT');
+  const canPublish = hasPermAction(['podcast.publish'], 'APPROVE');
+  const canViewSettings = hasPermAction(['podcast.edit', 'podcast.produce', 'podcast.publish', 'settings.system'], 'VIEW');
+  const canEditSettings = hasPermAction(['settings.system'], 'EDIT');
+  const canReadProviderStatus = hasPermAction(['podcast.publish', 'settings.system'], 'VIEW');
+  const canReadBackupAndAudit = hasPermAction(['podcast.publish', 'settings.system'], 'VIEW');
+  const canRestoreBackup = hasPermAction(['settings.system'], 'APPROVE');
+  const requirePodcastPermission = (allowed: boolean, message: string): boolean => {
+    if (allowed) return true;
+    setFeedback({ ok: false, text: message });
+    return false;
+  };
+
+  useEffect(() => {
+    if (loading) return;
+    const availableTabs = [
+      ...(canViewEpisodes ? ['episodes', 'studio'] : []),
+      ...(canViewSettings ? ['modules'] : []),
+      ...(canViewEpisodes || canReadBackupAndAudit ? ['ops'] : []),
+    ];
+    if (availableTabs.length > 0 && !availableTabs.includes(hubTab)) {
+      setHubTab(availableTabs[0] as typeof hubTab);
+    }
+  }, [loading, hubTab, canViewEpisodes, canViewSettings, canReadBackupAndAudit]);
+
   const loadAllData = useCallback(async (preserveEpisodeId?: string) => {
     setLoading(true);
     setAccessError(null);
@@ -233,6 +275,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   }, [loadAllData, selectedEp?.id]);
 
   const handleSyncAllArticles = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای همگام‌سازی مقالات لازم است.')) return;
     setBusyAction('sync_all');
     setFeedback(null);
     try {
@@ -258,6 +301,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleOpenStudio = async (ep: PodcastEpisode) => {
+    if (!canViewEpisodes) { setFeedback({ ok: false, text: 'مجوز مشاهده اپیزودهای پادکست تأیید نشد.' }); return; }
     setSelectedEp(ep);
     setManualPackage(null);
     setResolvedConfig(null);
@@ -283,6 +327,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
     patch: Record<string, any>,
     successMsg = 'تغییرات اپیزود ذخیره شد.'
   ) => {
+    if (!requirePodcastPermission(canEditEpisodes, 'مجوز podcast.edit / EDIT برای تغییر اپیزود لازم است.')) return;
     setBusyAction(`patch_${epId}`);
     setFeedback(null);
     try {
@@ -309,6 +354,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleUploadAudioFile = async (file: File, target: { type: 'episode' } | { type: 'segment'; segId: string }) => {
+    if (!requirePodcastPermission(canEditEpisodes, 'مجوز podcast.edit / EDIT برای اتصال فایل صوتی به اپیزود لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction(`upload_${target.type === 'segment' ? target.segId : 'episode'}`);
     setFeedback(null);
@@ -377,6 +423,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleGenerateAiScript = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای تولید اسکریپت لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('gen_script');
     setFeedback(null);
@@ -401,6 +448,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleGenerateSegmentTts = async (segId: string) => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای تولید صوت لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction(`tts_${segId}`);
     setFeedback(null);
@@ -425,6 +473,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleAssembleAudio = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای سرهم‌بندی صوت لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('assemble');
     setFeedback(null);
@@ -452,6 +501,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleSyncOverride = async (action: 'IGNORED' | 'APPROVED_AS_IS' | 'MARK_STALE') => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای تعیین تکلیف همگام‌سازی لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction(`sync_${action}`);
     try {
@@ -473,6 +523,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleRollbackRevision = async (version: number) => {
+    if (!requirePodcastPermission(canPublish, 'مجوز podcast.publish / APPROVE برای بازگردانی نسخه لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction(`rb_${version}`);
     try {
@@ -496,6 +547,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleSaveSettings = async (nextSettings: PodcastSystemSettings) => {
+    if (!requirePodcastPermission(canEditSettings, 'مجوز settings.system / EDIT برای ذخیره تنظیمات پادکست لازم است.')) return;
     setBusyAction('save_settings');
     setFeedback(null);
     try {
@@ -519,6 +571,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleJobAction = async (jobId: string, op: 'retry' | 'cancel') => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای مدیریت صف کارها لازم است.')) return;
     setBusyAction(`job_${jobId}`);
     try {
       await fetch(`/api/v1/podcast/admin/jobs/${jobId}/${op}`, {
@@ -532,6 +585,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleDownloadBackup = async () => {
+    if (!requirePodcastPermission(canReadBackupAndAudit, 'مشاهدهٔ بکاپ به podcast.publish یا settings.system / VIEW نیاز دارد.')) return;
     const res = await fetch('/api/v1/podcast/admin/backup', { credentials: 'include' });
     const data = await res.json();
     if (res.ok && data.backup) {
@@ -546,6 +600,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleRestoreBackup = async () => {
+    if (!requirePodcastPermission(canRestoreBackup, 'بازیابی بکاپ فقط با settings.system / APPROVE مجاز است.')) return;
     if (!restoreJsonText.trim()) return;
     setBusyAction('restore_backup');
     try {
@@ -572,6 +627,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleQueueJob = async (endpointUrl: string, label: string) => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای افزودن کار به صف لازم است.')) return;
     setBusyAction(`queue_${label}`);
     setFeedback(null);
     try {
@@ -593,6 +649,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleProcessNextJob = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای اجرای کار صف لازم است.')) return;
     setBusyAction('process_next_job');
     setFeedback(null);
     try {
@@ -618,6 +675,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleGenerateCover = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای ساخت کاور لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('gen_cover');
     setFeedback(null);
@@ -640,6 +698,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleDispatchVideoApi = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای ارسال ویدئو لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('video_dispatch');
     setFeedback(null);
@@ -662,6 +721,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handlePollVideoApi = async () => {
+    if (!requirePodcastPermission(canProduce, 'مجوز podcast.produce / EDIT برای استعلام ویدئو لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('video_poll');
     setFeedback(null);
@@ -684,6 +744,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handlePublishRssCom = async () => {
+    if (!requirePodcastPermission(canPublish, 'مجوز podcast.publish / APPROVE برای انتشار RSS.com لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('publish_rss_com');
     setFeedback(null);
@@ -706,6 +767,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handlePublishYouTube = async () => {
+    if (!requirePodcastPermission(canPublish, 'مجوز podcast.publish / APPROVE برای انتشار YouTube لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('publish_youtube');
     setFeedback(null);
@@ -730,6 +792,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleUpdateYouTubePrivacy = async () => {
+    if (!requirePodcastPermission(canPublish, 'مجوز podcast.publish / APPROVE برای تغییر حریم خصوصی YouTube لازم است.')) return;
     if (!selectedEp) return;
     setBusyAction('yt_privacy');
     try {
@@ -751,6 +814,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleSaveProviderCredentials = async (settingsPatch?: Partial<PodcastSystemSettings>) => {
+    if (!requirePodcastPermission(canEditSettings, 'مجوز settings.system / EDIT برای ذخیره کلیدها و اعتبارنامه‌ها لازم است.')) return;
     setBusyAction('save_secrets');
     setFeedback(null);
     try {
@@ -787,6 +851,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleTestProvider = async (provider: string, label: string) => {
+    if (!requirePodcastPermission(canEditSettings, 'مجوز settings.system / EDIT برای تست اتصال سرویس‌ها لازم است.')) return;
     setBusyAction(`test_${provider}`);
     setFeedback(null);
     try {
@@ -805,6 +870,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleConnectYouTubeOAuth = async () => {
+    if (!requirePodcastPermission(canReadProviderStatus, 'مشاهده و آغاز OAuth به podcast.publish یا settings.system / VIEW نیاز دارد.')) return;
     setBusyAction('yt_oauth');
     setFeedback(null);
     try {
@@ -824,6 +890,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   };
 
   const handleDisconnectYouTube = async () => {
+    if (!requirePodcastPermission(canEditSettings, 'مجوز settings.system / EDIT برای قطع اتصال YouTube لازم است.')) return;
     setBusyAction('yt_disconnect');
     try {
       const res = await fetch('/api/v1/podcast/admin/providers/youtube/disconnect', {
@@ -884,7 +951,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               اپراتور: {actor.displayName} ({ROLE_LABELS_FA[actor.role] || actor.role})
             </span>
           )}
-          {onNavigateTab && actor && (actor.role === 'SUPER_ADMIN' || actorPermissions?.includes('finances.governance')) && (
+          {onNavigateTab && actor && hasPermAction(['finances.governance'], 'VIEW') && (
             <button
               type="button"
               onClick={() => onNavigateTab('finances')}
@@ -895,7 +962,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
           )}
           <button
             type="button"
-            disabled={busyAction === 'sync_all'}
+            disabled={!canProduce || busyAction === 'sync_all'}
             onClick={() => void handleSyncAllArticles()}
             className="px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
@@ -908,11 +975,11 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
       {/* Navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-color)] pb-3">
         {[
-          { id: 'episodes', label: 'داشبورد و اپیزودها', icon: Layers },
-          { id: 'studio', label: 'استودیوی اپیزود و انتشار', icon: Mic },
-          { id: 'modules', label: 'ماژول‌ها، سرمقاله و RSS', icon: Rss },
-          { id: 'ops', label: 'صف کارها، ممیزی و سرور', icon: Server },
-        ].map((tab) => {
+          { id: 'episodes', label: 'داشبورد و اپیزودها', icon: Layers, allowed: canViewEpisodes },
+          { id: 'studio', label: 'استودیوی اپیزود و انتشار', icon: Mic, allowed: canViewEpisodes },
+          { id: 'modules', label: 'ماژول‌ها، سرمقاله و RSS', icon: Rss, allowed: canViewSettings },
+          { id: 'ops', label: 'صف کارها، ممیزی و سرور', icon: Server, allowed: canViewEpisodes || canReadBackupAndAudit },
+        ].filter((tab) => tab.allowed).map((tab) => {
           const Icon = tab.icon;
           const active = hubTab === tab.id;
           return (
@@ -1075,6 +1142,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={!canEditEpisodes || Boolean(busyAction)}
                   onClick={() =>
                     void handlePatchEpisode(
                       selectedEp.id,
@@ -1114,7 +1182,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                       scheduledPublishAt: selectedEp.scheduledPublishAt,
                     })
                   }
-                  disabled={Boolean(busyAction)}
+                  disabled={!canEditEpisodes || Boolean(busyAction)}
                   className="px-4 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
@@ -1135,6 +1203,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={!canProduce || Boolean(busyAction)}
                     onClick={() => void handleSyncOverride('APPROVED_AS_IS')}
                     className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
                   >
@@ -1142,6 +1211,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </button>
                   <button
                     type="button"
+                    disabled={!canProduce || Boolean(busyAction)}
                     onClick={() => void handleSyncOverride('IGNORED')}
                     className="px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold cursor-pointer"
                   >
@@ -1149,6 +1219,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </button>
                   <button
                     type="button"
+                    disabled={!canProduce || Boolean(busyAction)}
                     onClick={() => void handleSyncOverride('MARK_STALE')}
                     className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold cursor-pointer"
                   >
@@ -1347,7 +1418,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   <div className="font-bold">کاور رسمی اپیزود (۱۴۰۰×۱۴۰۰ WebP)</div>
                   <button
                     type="button"
-                    disabled={busyAction === 'gen_cover'}
+                    disabled={!canProduce || busyAction === 'gen_cover'}
                     onClick={() => void handleGenerateCover()}
                     className="w-full px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
@@ -1381,7 +1452,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </label>
                   <button
                     type="button"
-                    disabled={busyAction === 'assemble'}
+                    disabled={!canProduce || busyAction === 'assemble'}
                     onClick={() => void handleAssembleAudio()}
                     className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
                   >
@@ -1390,7 +1461,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </button>
                   <button
                     type="button"
-                    disabled={Boolean(busyAction)}
+                    disabled={!canProduce || Boolean(busyAction)}
                     onClick={() => void handleQueueJob(`/api/v1/podcast/admin/episodes/${selectedEp.id}/assemble`, 'سرهم‌بندی صوتی')}
                     className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] font-bold flex items-center gap-1 cursor-pointer"
                   >
@@ -1514,7 +1585,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                           <>
                             <button
                               type="button"
-                              disabled={busyAction === `tts_${seg.id}`}
+                              disabled={!canProduce || busyAction === `tts_${seg.id}`}
                               onClick={() => void handleGenerateSegmentTts(seg.id)}
                               className="px-2.5 py-1 rounded-lg bg-[var(--accent-primary)] text-[#F7F3EA] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                             >
@@ -1523,7 +1594,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                             </button>
                             <button
                               type="button"
-                              disabled={Boolean(busyAction)}
+                              disabled={!canProduce || Boolean(busyAction)}
                               onClick={() =>
                                 void handleQueueJob(
                                   `/api/v1/podcast/admin/episodes/${selectedEp.id}/segments/${seg.id}/tts`,
@@ -1581,17 +1652,6 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                       { k: 'publish', label: 'تأیید نهایی ناشر روی سایت' },
                     ] as const
                   ).map((item) => {
-                    const hasPermAction = (keys: string[], act: string) => {
-                      if (!actor || !Array.isArray(actorPermissions)) return false;
-                      if (actor.role === 'SUPER_ADMIN') return true;
-                      if (actorPermissionDetails) {
-                        return keys.some((k) => {
-                          const d = actorPermissionDetails[k];
-                          return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(act));
-                        });
-                      }
-                      return act === 'VIEW' && keys.some((k) => actorPermissions.includes(k));
-                    };
                     const canApproveProd = hasPermAction(['podcast.produce', 'podcast.publish'], 'APPROVE');
                     const canPublishFinal = hasPermAction(['podcast.publish'], 'APPROVE');
                     const lockPublish = item.k === 'publish' && !canPublishFinal;
@@ -1796,7 +1856,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={busyAction === 'video_dispatch'}
+                    disabled={!canProduce || busyAction === 'video_dispatch'}
                     onClick={() => void handleDispatchVideoApi()}
                     className="px-3 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-active)]"
                   >
@@ -1806,7 +1866,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   {selectedEp.videoAsset.pollUrl && (
                     <button
                       type="button"
-                      disabled={busyAction === 'video_poll'}
+                      disabled={!canProduce || busyAction === 'video_poll'}
                       onClick={() => void handlePollVideoApi()}
                       className="px-3 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold cursor-pointer"
                     >
@@ -1815,7 +1875,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   )}
                   <button
                     type="button"
-                    disabled={busyAction === 'publish_rss_com'}
+                    disabled={!canPublish || busyAction === 'publish_rss_com'}
                     onClick={() => void handlePublishRssCom()}
                     className="px-3 py-1.5 rounded-xl border border-[var(--border-active)] bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold cursor-pointer"
                   >
@@ -1845,7 +1905,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                     </select>
                     <button
                       type="button"
-                      disabled={busyAction === 'publish_youtube'}
+                      disabled={!canPublish || busyAction === 'publish_youtube'}
                       onClick={() => void handlePublishYouTube()}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
                     >
@@ -1854,7 +1914,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                     {selectedEp.publications.youtube.videoId && (
                       <button
                         type="button"
-                        disabled={busyAction === 'yt_privacy'}
+                        disabled={!canPublish || busyAction === 'yt_privacy'}
                         onClick={() => void handleUpdateYouTubePrivacy()}
                         className="px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold cursor-pointer"
                       >
@@ -1917,6 +1977,8 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
       {/* =================================================================== */}
       {hubTab === 'modules' && settings && (
         <div className="space-y-5 text-xs">
+          {!canEditSettings && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این تب فقط‌خواندنی است. تغییر ماژول‌ها و تنظیمات سراسری پادکست به <code>settings.system / EDIT</code> نیاز دارد.</div>}
+          <fieldset disabled={!canEditSettings} className="space-y-5 border-0 p-0 m-0 min-w-0">
           {/* Master Switch & Editorial Config */}
           <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
@@ -1927,6 +1989,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={!canEditSettings}
                   onClick={() => setSettings({ ...settings, enabled: !settings.enabled })}
                   className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer ${
                     settings.enabled ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
@@ -1936,7 +1999,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction === 'save_settings'}
+                  disabled={!canEditSettings || busyAction === 'save_settings'}
                   onClick={() => void handleSaveSettings(settings)}
                   className="px-4 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -2435,6 +2498,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               )}
             </div>
           )}
+          </fieldset>
         </div>
       )}
 
@@ -2443,6 +2507,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
       {/* =================================================================== */}
       {hubTab === 'ops' && (
         <div className="space-y-5 text-xs">
+          {!canProduce && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">صف کارها برای شما فقط‌خواندنی است؛ اجرای فوری، تلاش مجدد و لغو کار به podcast.produce / EDIT نیاز دارد.</div>}
           {/* Runtime Capabilities */}
           {analytics?.runtime && (
             <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3">
@@ -2486,7 +2551,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               </h3>
               <button
                 type="button"
-                disabled={busyAction === 'process_next_job'}
+                disabled={!canProduce || busyAction === 'process_next_job'}
                 onClick={() => void handleProcessNextJob()}
                 className="px-3.5 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
               >
@@ -2518,6 +2583,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                         <td className="py-2 text-left space-x-1 space-x-reverse">
                           <button
                             type="button"
+                            disabled={!canProduce || Boolean(busyAction)}
                             onClick={() => void handleJobAction(job.id, 'retry')}
                             className="px-2 py-1 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-bold cursor-pointer"
                           >
@@ -2525,6 +2591,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                           </button>
                           <button
                             type="button"
+                            disabled={!canProduce || Boolean(busyAction)}
                             onClick={() => void handleJobAction(job.id, 'cancel')}
                             className="px-2 py-1 rounded bg-rose-500/10 text-rose-500 font-bold cursor-pointer"
                           >
@@ -2542,6 +2609,8 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
           {/* Encrypted External Providers Vault & Cloud Object Storage */}
           {settings && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {!canEditSettings && <div role="status" className="lg:col-span-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">اعتبارنامه‌ها و زیرساخت سرویس‌ها برای این نقش فقط‌خواندنی است؛ تغییر آن‌ها به <code>settings.system / EDIT</code> نیاز دارد.</div>}
+              <fieldset disabled={!canEditSettings} className="contents">
               {/* Cloud Object Storage (S3 / Liara / R2) */}
               <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-color)]">
@@ -2844,7 +2913,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={busyAction === 'yt_oauth'}
+                      disabled={!canReadProviderStatus || busyAction === 'yt_oauth'}
                       onClick={() => void handleConnectYouTubeOAuth()}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
                     >
@@ -2872,6 +2941,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </div>
                 </div>
               </div>
+              </fieldset>
             </div>
           )}
 
@@ -2882,6 +2952,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                 <h3 className="text-sm font-bold">پشتیبان‌گیری و بازیابی داده‌های پادکست</h3>
                 <button
                   type="button"
+                  disabled={!canReadBackupAndAudit}
                   onClick={() => void handleDownloadBackup()}
                   className="px-3 py-1.5 rounded-xl bg-[var(--accent-primary)] text-[#F7F3EA] font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -2892,6 +2963,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               <textarea
                 rows={4}
                 value={restoreJsonText}
+                disabled={!canRestoreBackup}
                 onChange={(e) => setRestoreJsonText(e.target.value)}
                 dir="ltr"
                 placeholder='{"settings": ..., "episodes": [...] }'
@@ -2899,7 +2971,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               />
               <button
                 type="button"
-                disabled={busyAction === 'restore_backup' || !restoreJsonText.trim()}
+                disabled={!canRestoreBackup || busyAction === 'restore_backup' || !restoreJsonText.trim()}
                 onClick={() => void handleRestoreBackup()}
                 className="px-4 py-2 rounded-xl border border-[var(--border-active)] bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold cursor-pointer"
               >
@@ -2907,6 +2979,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               </button>
             </div>
 
+            {canReadBackupAndAudit && (
             <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-3">
               <h3 className="text-sm font-bold pb-2 border-b border-[var(--border-color)]">
                 گزارش ممیزی و تغییرات ({toPersianDigits(auditLogs.length)})
@@ -2927,6 +3000,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                   </div>
                 ))}
               </div>
+            )}
             </div>
           </div>
         </div>
