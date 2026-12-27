@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -55,6 +55,7 @@ export const SupportCenterView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('inbox');
   const [inboxSubView, setInboxSubView] = useState<InboxSubView>('tickets');
   const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<{
     username: string;
     role: string;
@@ -123,17 +124,46 @@ export const SupportCenterView: React.FC = () => {
   const [legalEditChangeNote, setLegalEditChangeNote] = useState('');
   const [legalEditBodyJson, setLegalEditBodyJson] = useState('');
 
-  const canConfigure =
-    authInfo?.isSuperAdmin ||
-    authInfo?.role === 'SUPER_ADMIN' ||
-    Boolean(authInfo?.permissions?.includes('support.configure'));
+  const canManageSupport = Boolean(
+    authInfo?.isSuperAdmin || authInfo?.role === 'SUPER_ADMIN' || authInfo?.permissions?.includes('support.manage')
+  );
+  const canConfigure = Boolean(
+    authInfo?.isSuperAdmin || authInfo?.role === 'SUPER_ADMIN' || authInfo?.permissions?.includes('support.configure')
+  );
   const canOwnerApprove =
     authInfo?.isSuperAdmin ||
     authInfo?.role === 'SUPER_ADMIN' ||
     Boolean(authInfo?.permissions?.includes('support.owner_approve'));
 
+  const visibleSubTabs = useMemo(() => {
+    const tabs = [
+      { id: 'inbox' as const, label: 'صندوق یکپارچه پشتیبانی', icon: Inbox, count: tickets.length, allowed: canManageSupport },
+      { id: 'owner_decisions' as const, label: 'تصمیم‌های مالک گوردیه', icon: ShieldAlert, count: ownerDecisions.filter((decision) => decision.status === 'PENDING').length, allowed: canOwnerApprove },
+      { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: reports.filter((report) => report.status === 'NEW' || report.status === 'UNDER_REVIEW').length, allowed: canManageSupport },
+      { id: 'config_kb_legal' as const, label: 'پیکربندی، دانش و اسناد حقوقی', icon: Settings, allowed: canConfigure },
+      { id: 'analytics' as const, label: 'گزارش‌ها و آمار', icon: BarChart3, allowed: canManageSupport },
+    ];
+    return tabs.filter((tab) => tab.allowed);
+  }, [tickets.length, ownerDecisions, reports, canManageSupport, canOwnerApprove, canConfigure]);
+
+  useEffect(() => {
+    if (visibleSubTabs.length > 0 && !visibleSubTabs.some((tab) => tab.id === subTab)) {
+      setSubTab(visibleSubTabs[0].id);
+    }
+  }, [visibleSubTabs, subTab]);
+
+
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setAccessError(null);
+    setAuthInfo(null);
+    setTickets([]);
+    setSessions([]);
+    setReports([]);
+    setOwnerDecisions([]);
+    setSourcingRequests([]);
+    setAnalytics(null);
+    setSelectedSessionDetail(null);
     try {
       const [meRes, inboxRes, analyticsRes, legalRes] = await Promise.all([
         fetch('/api/v1/admin/me', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
@@ -148,7 +178,21 @@ export const SupportCenterView: React.FC = () => {
         ),
       ]);
 
-      if (meRes?.actor) {
+      if (!meRes?.actor || !Array.isArray(meRes.permissions)) {
+        setAuthInfo(null);
+        setTickets([]);
+        setSessions([]);
+        setReports([]);
+        setOwnerDecisions([]);
+        setSourcingRequests([]);
+        setAnalytics(null);
+        setLegalDocs([]);
+        setAvailability({ liveAvailable: false, onlineAgentsCount: 0, agents: [] });
+        setAccessError('هویت یا مجوزهای مرکز پشتیبانی از سرور تأیید نشد. برای جلوگیری از نمایش اطلاعات کهنه، این بخش قفل شده است.');
+        return;
+      }
+
+      {
         const nextMe = {
           username: meRes.actor.username,
           role: meRes.actor.role,
@@ -205,6 +249,16 @@ export const SupportCenterView: React.FC = () => {
         setLegalDocs(legalRes.documents);
       }
     } catch {
+      setAuthInfo(null);
+      setTickets([]);
+      setSessions([]);
+      setReports([]);
+      setOwnerDecisions([]);
+      setSourcingRequests([]);
+      setAnalytics(null);
+      setLegalDocs([]);
+      setAvailability({ liveAvailable: false, onlineAgentsCount: 0, agents: [] });
+      setAccessError('ارتباط با سرور برقرار نشد؛ اطلاعات قبلی مرکز پشتیبانی پاک شد و بخش قفل ماند.');
       setFeedback({ ok: false, text: 'خطا در دریافت اطلاعات مرکز پشتیبانی.' });
     } finally {
       setLoading(false);
@@ -529,6 +583,28 @@ export const SupportCenterView: React.FC = () => {
     (r) => r.status === 'NEW' || r.status === 'UNDER_REVIEW'
   ).length;
 
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="min-h-[40vh] flex items-center justify-center gap-3 text-sm text-[var(--text-muted)]" dir="rtl">
+        <RefreshCw className="w-5 h-5 animate-spin" />
+        در حال تأیید نشست و مجوزهای مرکز پشتیبانی…
+      </div>
+    );
+  }
+  if (!authInfo) {
+    return (
+      <div className="min-h-[40vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <h2 className="text-sm font-black text-[var(--text-main)]">دسترسی مرکز پشتیبانی تأیید نشد</h2>
+          <p role="alert" className="text-xs leading-6 text-[var(--text-muted)]">{accessError || 'تا دریافت هویت معتبر از سرور، اطلاعات صندوق و عملیات پشتیبانی نمایش داده نمی‌شود.'}</p>
+          <button type="button" onClick={() => void loadAll()} className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs inline-flex items-center gap-2">
+            <RefreshCw className="w-4 h-4" /> تلاش مجدد
+          </button>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 font-sans text-right text-[var(--text-main)]" dir="rtl">
       {/* Header & Honest Live Presence Controls */}
@@ -550,7 +626,7 @@ export const SupportCenterView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           <button
             type="button"
-            disabled={busyId === 'presence'}
+            disabled={busyId === 'presence' || loading || !canManageSupport}
             onClick={() => void handleTogglePresence()}
             className={`px-3.5 py-2 rounded-xl font-bold border flex items-center gap-2 cursor-pointer transition-colors ${
               isSelfOnline
@@ -604,28 +680,14 @@ export const SupportCenterView: React.FC = () => {
 
       {/* 5 Sub-Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3 text-xs font-bold">
-        {[
-          { id: 'inbox' as const, label: 'صندوق یکپارچه پشتیبانی', icon: Inbox, count: tickets.length },
-          {
-            id: 'owner_decisions' as const,
-            label: 'تصمیم‌های مالک گوردیه',
-            icon: ShieldAlert,
-            count: pendingDecisionsCount,
-          },
-          { id: 'reports' as const, label: 'گزارش خطاهای گفتگو', icon: Flag, count: openReportsCount },
-          {
-            id: 'config_kb_legal' as const,
-            label: 'پیکربندی، دانش و اسناد حقوقی',
-            icon: Settings,
-          },
-          { id: 'analytics' as const, label: 'گزارش‌ها و آمار', icon: BarChart3 },
-        ].map((tab) => {
+        {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => setSubTab(tab.id)}
               className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
                 active
@@ -636,11 +698,7 @@ export const SupportCenterView: React.FC = () => {
               <Icon className="w-4 h-4" />
               <span>{tab.label}</span>
               {typeof tab.count === 'number' && tab.count > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-md text-[10px] tabular-nums ${
-                    active ? 'bg-white/20 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
+                <span className={`px-1.5 py-0.2 rounded-md text-[10px] tabular-nums ${active ? 'bg-white/20 text-white' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}`}>
                   {toPersianDigits(tab.count)}
                 </span>
               )}

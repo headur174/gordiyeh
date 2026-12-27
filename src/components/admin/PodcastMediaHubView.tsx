@@ -105,6 +105,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
   const [manualPackage, setManualPackage] = useState<any>(null);
 
   const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [restoreJsonText, setRestoreJsonText] = useState('');
@@ -123,6 +124,10 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
 
   const loadAllData = useCallback(async (preserveEpisodeId?: string) => {
     setLoading(true);
+    setAccessError(null);
+    setActor(null);
+    setActorPermissions(null);
+    setActorPermissionDetails(null);
     try {
       const [meRes, epRes, setRes, provRes, jobRes, anaRes, audRes, rssRes] = await Promise.all([
         fetch('/api/v1/admin/me', { credentials: 'include' }),
@@ -146,11 +151,26 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
         rssRes.json().catch(() => null),
       ]);
 
-      if (meRes.ok && meData?.actor) {
-        setActor(meData.actor);
-        setActorPermissions(Array.isArray(meData.permissions) ? meData.permissions : []);
-        setActorPermissionDetails(meData.permissionDetails || null);
+      if (!meRes.ok || !meData?.actor || !Array.isArray(meData.permissions)) {
+        setActor(null);
+        setActorPermissions(null);
+        setActorPermissionDetails(null);
+        setEpisodes([]);
+        setSelectedEp(null);
+        setSettings(null);
+        setProvidersStatus(null);
+        setJobs([]);
+        setAnalytics(null);
+        setAuditLogs([]);
+        setRssValidation(null);
+        setAccessError(meRes.status === 401 || meRes.status === 403
+          ? 'نشست یا مجوز مرکز پادکست تأیید نشد. دوباره وارد پنل شوید.'
+          : 'دریافت هویت و مجوزهای مرکز پادکست ناموفق بود. اطلاعات مدیریتی نمایش داده نمی‌شود.');
+        return;
       }
+      setActor(meData.actor);
+      setActorPermissions(meData.permissions);
+      setActorPermissionDetails(meData.permissionDetails && typeof meData.permissionDetails === 'object' ? meData.permissionDetails : null);
       if (epRes.ok && Array.isArray(epData?.episodes)) {
         setEpisodes(epData.episodes);
         const targetId = preserveEpisodeId || selectedEp?.id;
@@ -168,6 +188,18 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
       if (audRes.ok && Array.isArray(audData?.logs)) setAuditLogs(audData.logs);
       if (rssRes.ok && rssData) setRssValidation(rssData);
     } catch {
+      setActor(null);
+      setActorPermissions(null);
+      setActorPermissionDetails(null);
+      setEpisodes([]);
+      setSelectedEp(null);
+      setSettings(null);
+      setProvidersStatus(null);
+      setJobs([]);
+      setAnalytics(null);
+      setAuditLogs([]);
+      setRssValidation(null);
+      setAccessError('ارتباط با سرور برقرار نشد؛ برای جلوگیری از نمایش اطلاعات کهنه، مرکز پادکست قفل شد.');
       setFeedback({ ok: false, text: 'خطا در بارگذاری اطلاعات مرکز مدیریت پادکست و رسانه.' });
     } finally {
       setLoading(false);
@@ -806,6 +838,28 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
     }
   };
 
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="min-h-[40vh] flex items-center justify-center gap-3 text-sm text-[var(--text-muted)]" dir="rtl">
+        <RefreshCw className="w-5 h-5 animate-spin" />
+        در حال تأیید نشست و مجوزهای مرکز پادکست…
+      </div>
+    );
+  }
+  if (!actor || !Array.isArray(actorPermissions)) {
+    return (
+      <div className="min-h-[40vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <h2 className="text-sm font-black text-[var(--text-main)]">دسترسی مرکز پادکست تأیید نشد</h2>
+          <p role="alert" className="text-xs leading-6 text-[var(--text-muted)]">{accessError || 'تا دریافت هویت معتبر از سرور، داده‌ها و عملیات این بخش نمایش داده نمی‌شوند.'}</p>
+          <button type="button" onClick={() => void loadAllData()} className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs inline-flex items-center gap-2">
+            <RefreshCw className="w-4 h-4" /> تلاش مجدد
+          </button>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 text-right font-sans text-[var(--text-main)]" dir="rtl">
       {/* Top Studio Header */}
@@ -830,7 +884,7 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
               اپراتور: {actor.displayName} ({ROLE_LABELS_FA[actor.role] || actor.role})
             </span>
           )}
-          {onNavigateTab && (!actor || actor.role === 'SUPER_ADMIN' || actorPermissions?.includes('finances.governance')) && (
+          {onNavigateTab && actor && (actor.role === 'SUPER_ADMIN' || actorPermissions?.includes('finances.governance')) && (
             <button
               type="button"
               onClick={() => onNavigateTab('finances')}
@@ -1528,14 +1582,15 @@ export const PodcastMediaHubView: React.FC<PodcastMediaHubViewProps> = ({ onNavi
                     ] as const
                   ).map((item) => {
                     const hasPermAction = (keys: string[], act: string) => {
-                      if (!actor || actor.role === 'SUPER_ADMIN') return true;
+                      if (!actor || !Array.isArray(actorPermissions)) return false;
+                      if (actor.role === 'SUPER_ADMIN') return true;
                       if (actorPermissionDetails) {
                         return keys.some((k) => {
                           const d = actorPermissionDetails[k];
                           return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(act));
                         });
                       }
-                      return keys.some((k) => actorPermissions?.includes(k));
+                      return act === 'VIEW' && keys.some((k) => actorPermissions.includes(k));
                     };
                     const canApproveProd = hasPermAction(['podcast.produce', 'podcast.publish'], 'APPROVE');
                     const canPublishFinal = hasPermAction(['podcast.publish'], 'APPROVE');

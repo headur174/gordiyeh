@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Currency, MarketMode, NetworkResilienceMode } from '../types';
+import { useNetworkDiagnostics } from '../hooks/useNetworkDiagnostics';
 import { GORDIYEH_BRAND } from '../gordiyehKit';
 import {
   AlertCircle,
@@ -65,8 +66,6 @@ interface NavigationProps {
   onToggleCurrency?: () => void;
   marketMode?: MarketMode;
   onToggleMarketMode?: () => void;
-  autopilotActive: boolean;
-  onToggleAutopilot: () => void;
   onOpenThemeModal?: () => void;
   onOpenSiteEditor?: () => void;
   onQuickCreateDocument?: (kind: 'article' | 'page') => void;
@@ -97,8 +96,6 @@ export const Navigation: React.FC<NavigationProps> = ({
   pendingManualTasksCount,
   networkMode,
   onNetworkModeChange,
-  autopilotActive,
-  onToggleAutopilot,
   onOpenThemeModal,
   onOpenSiteEditor,
   onQuickCreateDocument,
@@ -106,8 +103,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   adminPermissions,
   children,
 }) => {
-  const [latency, setLatency] = useState<number>(24);
-  const [packetLoss, setPacketLoss] = useState<number>(0);
+  const { latencyMs, requestFailureRate, sampleCount, lastResult, isChecking, lastCheckedAt } = useNetworkDiagnostics();
   const [showNetworkModal, setShowNetworkModal] = useState<boolean>(false);
   const [showNewMenu, setShowNewMenu] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
@@ -123,6 +119,8 @@ export const Navigation: React.FC<NavigationProps> = ({
   });
   const [activeTheme, setActiveTheme] = useState<GordiyehTheme>(getInitialTheme());
   const newMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -168,34 +166,21 @@ export const Navigation: React.FC<NavigationProps> = ({
     setActiveTheme(next);
   };
 
-  // Ping monitor
   useEffect(() => {
-    const interval = setInterval(() => {
-      const start = performance.now();
-      fetch('/api/health')
-        .then(() => {
-          const roundtrip = Math.round(performance.now() - start);
-          if (networkMode === 'INTRANET') {
-            setLatency(Math.min(18, Math.max(8, roundtrip)));
-            setPacketLoss(0);
-          } else if (networkMode === 'AIRGAP_OFFLINE') {
-            setLatency(0);
-            setPacketLoss(100);
-          } else {
-            setLatency(Math.min(180, Math.max(45, roundtrip + 35)));
-            setPacketLoss(Math.random() > 0.88 ? 12 : 0);
-          }
-        })
-        .catch(() => {
-          if (networkMode !== 'AIRGAP_OFFLINE') {
-            setLatency(999);
-            setPacketLoss(100);
-          }
-        });
-    }, 8000);
-
-    return () => clearInterval(interval);
-  }, [networkMode]);
+    if (!mobileSidebarOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleDrawerKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    document.addEventListener('keydown', handleDrawerKeyDown);
+    mobileDrawerRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleDrawerKeyDown);
+      mobileMenuButtonRef.current?.focus();
+    };
+  }, [mobileSidebarOpen]);
 
   const isOnlineDependentPruned = networkMode !== 'GLOBAL';
 
@@ -215,9 +200,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   };
 
   const canSeeTab = (tabId: string): boolean => {
-    if (tabId === 'settings') return true; // Always allow access to account/RBAC info & logout
+    if (!adminRole || !Array.isArray(adminPermissions)) return false;
+    if (tabId === 'settings') return true; // RBAC and logout stay available to authenticated staff.
     if (adminRole === 'SUPER_ADMIN') return true;
-    if (!Array.isArray(adminPermissions)) return true; // Still loading
     const set = new Set(adminPermissions);
     const hasAny = (...keys: string[]) => keys.some((k) => set.has(k));
 
@@ -226,8 +211,9 @@ export const Navigation: React.FC<NavigationProps> = ({
         return hasAny('dashboard.briefing');
       case 'cms':
       case 'cms_dashboard':
-      case 'site_texts':
         return hasAny('cms.content', 'cms.design');
+      case 'site_texts':
+        return hasAny('cms.content');
       case 'cms_posts':
       case 'cms_pages':
       case 'cms_media':
@@ -269,7 +255,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       case 'security':
         return hasAny('settings.system');
       default:
-        return true;
+        return false;
     }
   };
 
@@ -281,12 +267,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       icon: LayoutDashboard,
       activeIds: ['briefing', 'cms', 'cms_dashboard'],
       subItems: [
-        {
-          id: 'briefing',
-          label: 'خلاصه روزانه ناظر',
-          onClick: () => handleSelectTab('briefing'),
-          activeWhen: ['briefing'],
-        },
         {
           id: 'cms_dashboard',
           label: 'پیشخوان محتوا',
@@ -302,12 +282,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       activeIds: ['cms_posts'],
       subItems: [
         {
-          id: 'cms_posts_all',
-          label: 'همه نوشته‌ها',
-          onClick: () => handleSelectTab('cms_posts'),
-          activeWhen: ['cms_posts'],
-        },
-        {
           id: 'cms_posts_new',
           label: 'افزودن نوشته',
           onClick: () => handleTriggerNewDoc('article'),
@@ -320,12 +294,6 @@ export const Navigation: React.FC<NavigationProps> = ({
       icon: Files,
       activeIds: ['cms_pages'],
       subItems: [
-        {
-          id: 'cms_pages_all',
-          label: 'همه برگه‌ها',
-          onClick: () => handleSelectTab('cms_pages'),
-          activeWhen: ['cms_pages'],
-        },
         {
           id: 'cms_pages_new',
           label: 'افزودن برگه',
@@ -363,18 +331,6 @@ export const Navigation: React.FC<NavigationProps> = ({
           onClick: () => handleSelectTab('elementor'),
           activeWhen: ['elementor'],
         },
-        {
-          id: 'cms_appearance_sliders',
-          label: 'اسلایدرها و مجوزها',
-          onClick: () => handleSelectTab('cms_appearance'),
-          activeWhen: ['cms_appearance'],
-        },
-        {
-          id: 'cms_appearance_texts',
-          label: 'مدیریت متون کل سایت',
-          onClick: () => handleSelectTab('site_texts'),
-          activeWhen: ['site_texts'],
-        },
         ...(onOpenSiteEditor
           ? [
               {
@@ -400,12 +356,6 @@ export const Navigation: React.FC<NavigationProps> = ({
             ]
           : []),
       ],
-    },
-    {
-      id: 'elementor',
-      label: 'المنتور',
-      icon: Layout,
-      activeIds: ['elementor'],
     },
     {
       id: 'plugins',
@@ -542,6 +492,9 @@ export const Navigation: React.FC<NavigationProps> = ({
         <button
           type="button"
           id={`tab-${item.id}`}
+          aria-current={isActive ? 'page' : undefined}
+          aria-expanded={item.subItems?.length ? isActive : undefined}
+          aria-controls={item.subItems?.length ? `submenu-${item.id}` : undefined}
           onClick={() => handleSelectTab(item.id)}
           title={collapsed ? item.label : undefined}
           className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-right text-xs transition-colors cursor-pointer relative ${
@@ -573,13 +526,14 @@ export const Navigation: React.FC<NavigationProps> = ({
 
         {/* WordPress nested submenu visible when parent is active and sidebar is expanded */}
         {!collapsed && isActive && item.subItems && item.subItems.length > 0 && (
-          <div className="bg-[#101D17] py-1 border-y border-white/5">
+          <div id={`submenu-${item.id}`} role="group" aria-label={`زیرمنوی ${item.label}`} className="bg-[#101D17] py-1 border-y border-white/5">
             {item.subItems.map((sub) => {
               const subActive = sub.activeWhen ? sub.activeWhen.includes(activeTab) : false;
               return (
                 <button
                   key={sub.id}
                   type="button"
+                  aria-current={subActive ? 'page' : undefined}
                   onClick={sub.onClick}
                   className={`w-full pr-9 pl-3 py-1.5 text-right text-[11px] block transition-colors cursor-pointer ${
                     subActive
@@ -603,7 +557,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
   const renderSidebarBody = (collapsed: boolean) => (
     <div className="flex flex-col h-full justify-between select-none">
-      <nav className="py-2 space-y-0.5" aria-label="فهرست مدیریت وردپرسی گُردیه">
+      <nav className="py-2 space-y-0.5" aria-label="فهرست اصلی مدیریت">
         {visibleWpContentMenu.map((item) => renderMenuItem(item, collapsed))}
 
         {visibleStoreOperationsMenu.length > 0 && (
@@ -654,17 +608,18 @@ export const Navigation: React.FC<NavigationProps> = ({
 
   return (
     <>
+      <a href="#admin-main-content" className="gordiyeh-skip-link">رفتن به محتوای اصلی پنل مدیریت</a>
       {/* ================================================================
           1. WORDPRESS TOP ADMIN BAR (#wpadminbar)
          ================================================================ */}
       <header className="sticky top-0 z-40 bg-[#182B22] text-[#F2EFE7] border-b border-white/10 font-sans">
         {/* Alert Banner for Packet Loss in Global Mode */}
-        {networkMode === 'GLOBAL' && packetLoss > 0 && (
+        {requestFailureRate !== null && requestFailureRate > 0 && sampleCount >= 3 && (
           <div className="bg-amber-950 border-b border-amber-500/40 px-3 sm:px-4 py-1.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                <strong>هشدار اختلال شبکه بین‌الملل:</strong> پکت‌لاس {packetLoss}٪ تشخیص داده شد.
+                <strong>هشدار اختلال شبکه بین‌الملل:</strong> {requestFailureRate}٪ از {sampleCount} درخواست اخیر سلامت API همین سرور ناموفق بوده است؛ این عدد Packet Loss نیست.
               </span>
             </div>
             <button
@@ -683,7 +638,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             <div className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 text-rose-400 shrink-0" />
               <span>
-                <strong>حالت آفلاین اضطراری (Airgap):</strong> سفارشات به صف کارهای دستی منتقل می‌شوند.
+                <strong>حالت آفلاین اضطراری انتخاب شده است.</strong> انتقال سفارش‌ها به صف دستی فقط در صورت فعال بودن مسیر سمت سرور انجام می‌شود و این برچسب به‌تنهایی آن را اثبات نمی‌کند.
               </span>
             </div>
             <button
@@ -704,14 +659,17 @@ export const Navigation: React.FC<NavigationProps> = ({
               type="button"
               onClick={() => setMobileSidebarOpen((v) => !v)}
               className="md:hidden p-1.5 rounded hover:bg-white/10 text-[#F2EFE7] cursor-pointer shrink-0"
-              aria-label="باز کردن فهرست مدیریت"
+              ref={mobileMenuButtonRef}
+              aria-label={mobileSidebarOpen ? 'بستن فهرست مدیریت' : 'باز کردن فهرست مدیریت'}
+              aria-expanded={mobileSidebarOpen}
+              aria-controls="admin-mobile-drawer"
             >
               {mobileSidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
 
             <button
               type="button"
-              onClick={() => handleSelectTab('briefing')}
+              onClick={() => handleSelectTab(canSeeTab('briefing') ? 'briefing' : 'settings')}
               className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               title="بازگشت به پیشخوان"
             >
@@ -736,6 +694,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
             {/* WordPress "+ تازه" Dropdown */}
             <div className="relative" ref={newMenuRef}>
+              {['cms_posts', 'cms_pages', 'elementor', 'catalog', 'manual_tasks'].some((tab) => canSeeTab(tab)) && (
               <button
                 type="button"
                 onClick={() => setShowNewMenu((v) => !v)}
@@ -821,8 +780,9 @@ export const Navigation: React.FC<NavigationProps> = ({
                 </div>
               )}
             </div>
+              )}
 
-            {onOpenSiteEditor && (
+            {onOpenSiteEditor && canSeeTab('cms_appearance') && (
               <button
                 type="button"
                 onClick={onOpenSiteEditor}
@@ -837,6 +797,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
           {/* RTL End: Network Mode + Autopilot + Theme */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {canSeeTab('security') && (
             <button
               type="button"
               onClick={() => setShowNetworkModal(true)}
@@ -859,25 +820,24 @@ export const Navigation: React.FC<NavigationProps> = ({
                   ? 'شبکه ملی'
                   : 'آفلاین'}
               </span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums hidden md:inline">
-                {networkMode === 'AIRGAP_OFFLINE' ? '0ms' : `${latency}ms`}
+              <span className="font-mono text-[10px] opacity-80 tabular-nums hidden md:inline" aria-live="polite" aria-busy={isChecking} title={`وضعیت درخواست سلامت: ${lastResult}${lastCheckedAt ? ` · آخرین بررسی: ${new Date(lastCheckedAt).toLocaleTimeString('fa-IR')}` : ''}`}>
+                {latencyMs === null ? '—' : `${latencyMs}ms`}
               </span>
             </button>
+            )}
 
-            <button
-              type="button"
-              onClick={onToggleAutopilot}
-              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                autopilotActive
-                  ? 'bg-white/10 text-emerald-300 hover:bg-white/15'
-                  : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-              }`}
-              title="تغییر وضعیت اتوپایلوت سیستم"
-            >
-              <Power className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">اتوپایلوت:</span>
-              <span>{autopilotActive ? 'فعال' : 'متوقف'}</span>
-            </button>
+            {canSeeTab('rules') && (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('rules')}
+                className="px-2 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                title="ماتریس سیاست‌ها ذخیره می‌شود؛ موتور اجرای خودکار در نسخه فعلی متصل نیست."
+              >
+                <Power className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">اتوماسیون:</span>
+                <span>موتور متصل نیست</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -914,11 +874,8 @@ export const Navigation: React.FC<NavigationProps> = ({
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
           <div className="md:hidden fixed inset-0 top-11 z-40 flex">
-            <div
-              className="fixed inset-0 top-11 bg-black/50"
-              onClick={() => setMobileSidebarOpen(false)}
-            />
-            <aside className="relative w-64 max-w-[82vw] h-full bg-[#182B22] border-l border-white/10 overflow-y-auto z-50">
+            <button type="button" className="fixed inset-0 top-11 bg-black/50 cursor-default" aria-label="بستن منوی مدیریت" onClick={() => setMobileSidebarOpen(false)} />
+            <aside id="admin-mobile-drawer" ref={mobileDrawerRef} role="dialog" aria-modal="true" aria-label="فهرست مدیریت گُردیه" className="relative w-64 max-w-[82vw] h-full bg-[#182B22] border-l border-white/10 overflow-y-auto z-50">
               {renderSidebarBody(false)}
             </aside>
           </div>
@@ -964,7 +921,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             </div>
 
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-              با توجه به نوسانات روتینگ و شرایط شبکه ملی، می‌توانید رفتار سیستم را در یک کلیک به حالت بهینه تغییر دهید تا هیچ سفارشی متوقف نشود:
+              این گزینه حالت عملیاتی انتخاب‌شده را تغییر می‌دهد. سنجه‌های پایین فقط درخواست HTTP به API همین سرور را اندازه می‌گیرند و وضعیت مسیر اینترنت بین‌الملل یا Packet Loss شبکه را اندازه‌گیری نمی‌کنند:
             </p>
 
             <div className="space-y-2.5">
@@ -1028,7 +985,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-[var(--text-muted)] mt-0.5">
-                      قطع کامل درخواست‌های خارجی، منابع و فونت‌های ۱۰۰٪ محلی بدون افت سرعت.
+                      انتخاب حالت شبکه داخلی در پنل؛ قطع درخواست‌های خارجی و محلی‌سازی منابع به پیکربندی جداگانه و آزمون سمت سرور نیاز دارد.
                     </div>
                   </div>
                 </div>
@@ -1061,7 +1018,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-[var(--text-muted)] mt-0.5">
-                      ثبت لوکال سفارشات، کش محلی کاتالوگ و هدایت تراکنش‌ها به «صف کارهای دستی».
+                      حالت آفلاین در رابط مدیریت؛ پایداری کش و انتقال سفارش به صف آفلاین باید در مسیرهای backend جداگانه تأیید شود.
                     </div>
                   </div>
                 </div>
@@ -1070,21 +1027,15 @@ export const Navigation: React.FC<NavigationProps> = ({
 
             <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg p-3 grid grid-cols-3 gap-2 text-center text-xs tabular-nums">
               <div>
-                <span className="text-[var(--text-muted)] block">پینگ داخلی</span>
-                <span className="font-mono font-bold text-[var(--text-main)]">
-                  {networkMode === 'AIRGAP_OFFLINE' ? 'آفلاین' : `${latency} ms`}
+                <span className="text-[var(--text-muted)] block">زمان پاسخ API</span>
+                <span className="font-mono font-bold text-[var(--text-main)]" aria-live="polite">
+                  {latencyMs === null ? 'داده‌ای ثبت نشده' : `${latencyMs} ms`}
                 </span>
               </div>
               <div>
-                <span className="text-[var(--text-muted)] block">پکت‌لاس</span>
-                <span
-                  className={`font-mono font-bold ${
-                    packetLoss > 0
-                      ? 'text-amber-600 dark:text-amber-400'
-                      : 'text-emerald-700 dark:text-emerald-400'
-                  }`}
-                >
-                  {packetLoss}%
+                <span className="text-[var(--text-muted)] block">نرخ درخواست ناموفق</span>
+                <span className={`font-mono font-bold ${requestFailureRate === null || requestFailureRate > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                  {requestFailureRate === null ? 'داده کافی نیست' : `${requestFailureRate}% · ${sampleCount} نمونه`}
                 </span>
               </div>
               <div>

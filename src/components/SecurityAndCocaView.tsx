@@ -33,70 +33,94 @@ interface VaultStatus {
 
 export const SecurityAndCocaView: React.FC = () => {
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [simulationError, setSimulationError] = useState<string | null>(null);
+  const [isSimulating, setIsSimulating] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState<'ENCRYPTION' | 'COCA_PIECES' | 'EVENT_BUS' | 'LIVE_TEST'>('ENCRYPTION');
-  
-  // Interactive Live Encryption Test
-  const [samplePlaintext, setSamplePlaintext] = useState('۰۹۱۲۳۴۵۶۷۸۹ - علی رضایی - سفارش ۲ عددی لپ‌تاپ');
+
+  const [samplePlaintext, setSamplePlaintext] = useState('دادهٔ آزمایشی فروشگاه؛ کاربر نمونه؛ سفارش ۱۲۳');
   const [simulatedCiphertext, setSimulatedCiphertext] = useState<string>('');
   const [simulatedBlindIndex, setSimulatedBlindIndex] = useState<string>('');
   const [showDecrypted, setShowDecrypted] = useState(false);
 
-  // Kernel Pieces
   const registeredPieces = Kernel.getAllPieces();
   const registeredEvents = ZeroTrustBus.getRegisteredEvents();
 
   useEffect(() => {
-    fetchVaultStatus();
-    runLiveCryptoSimulation(samplePlaintext);
+    void fetchVaultStatus();
+    void runLiveCryptoSimulation(samplePlaintext);
   }, []);
 
   const fetchVaultStatus = async () => {
     setIsLoading(true);
+    setVaultError(null);
+    setVaultStatus(null);
     try {
-      const res = await fetch('/api/security/vault-status');
-      const data = await res.json();
-      if (data.success) {
-        setVaultStatus(data);
-      }
-    } catch {
-      // Fallback local description
-      setVaultStatus({
-        success: true,
-        encryption: {
-          algorithm: "AES-256-GCM (AEAD Authenticated Encryption)",
-          keyLength: 256,
-          blindIndexing: "HMAC-SHA256 Salted Blind Indices",
-          zeroPlaintextGuaranteed: true,
-          protectedFields: [
-            "orders.customerName",
-            "orders.phone",
-            "orders.data (all address, items, notes)",
-            "customer_memory.data (gift profiles, preferences)",
-            "integrations.config (api keys & tokens)"
-          ]
-        }
+      const res = await fetch('/api/security/vault-status', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
       });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.encryption) {
+        throw new Error(data?.error || `دریافت وضعیت از سرور ناموفق بود (HTTP ${res.status}).`);
+      }
+      setVaultStatus(data);
+    } catch (error) {
+      setVaultStatus(null);
+      setVaultError(error instanceof Error ? error.message : 'وضعیت رمزنگاری از سرور قابل دریافت نیست.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const runLiveCryptoSimulation = (text: string) => {
+  const bytesToHex = (value: ArrayBuffer | Uint8Array): string => {
+    const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  };
+
+  const runLiveCryptoSimulation = async (text: string) => {
+    setSimulationError(null);
     if (!text) {
       setSimulatedCiphertext('');
       setSimulatedBlindIndex('');
       return;
     }
-    // Simulate what CryptoVault outputs: iv:authTag:encryptedHex
-    const fakeIv = Array.from({ length: 12 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-    const fakeTag = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-    const fakeCipher = Array.from({ length: text.length * 2 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-    setSimulatedCiphertext(`${fakeIv}:${fakeTag}:${fakeCipher}`);
+    if (!window.crypto?.subtle) {
+      setSimulatedCiphertext('');
+      setSimulatedBlindIndex('');
+      setSimulationError('Web Crypto در این مرورگر یا مبدأ امن در دسترس نیست.');
+      return;
+    }
 
-    // Blind hash preview
-    const fakeBlind = 'bidx_' + Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-    setSimulatedBlindIndex(fakeBlind);
+    setIsSimulating(true);
+    try {
+      const plainBytes = new TextEncoder().encode(text);
+      const aesKey = await window.crypto.subtle.generateKey(
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt']
+      );
+      const hmacKey = await window.crypto.subtle.generateKey(
+        { name: 'HMAC', hash: 'SHA-256', length: 256 },
+        false,
+        ['sign']
+      );
+      const iv = window.crypto.getRandomValues(new Uint8Array(12));
+      const [ciphertext, blindIndex] = await Promise.all([
+        window.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes),
+        window.crypto.subtle.sign('HMAC', hmacKey, plainBytes),
+      ]);
+      setSimulatedCiphertext(`${bytesToHex(iv)}:${bytesToHex(ciphertext)}`);
+      setSimulatedBlindIndex(`bidx_${bytesToHex(blindIndex)}`);
+    } catch (error) {
+      setSimulatedCiphertext('');
+      setSimulatedBlindIndex('');
+      setSimulationError(error instanceof Error ? error.message : 'اجرای نمونه‌سازی رمزنگاری ناموفق بود.');
+    } finally {
+      setIsSimulating(false);
+    }
   };
 
   return (
@@ -111,13 +135,13 @@ export const SecurityAndCocaView: React.FC = () => {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">مرکز امنیت و معماری تفکیک‌شده (COCA + Zero-Plaintext)</h1>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 flex items-center gap-1">
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border flex items-center gap-1 ${vaultStatus ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/35' : 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/35'}`}>
                   <Lock className="w-3 h-3" />
-                  داده خام روی دیسک ممنوع
+                  {isLoading ? 'در حال دریافت وضعیت' : vaultStatus ? 'پیکربندی سرور دریافت شد' : 'وضعیت تأیید نشد'}
                 </span>
               </div>
               <p className="text-xs text-[var(--text-muted)] mt-1 max-w-2xl leading-relaxed">
-                طبق دستور امنیتی: در صورت سرقت یا نشت فیزیکی پایگاه داده SQLite، هیچ اطلاعات هویتی، تلفن یا سفارشی به صورت متن خام (Plaintext) وجود ندارد و کلیه رکوردها با الگوریتم نظامی AES-256-GCM رمزنگاری شده‌اند. همچنین ماژول‌ها بر اساس پروتکل COCA کاملاً ایزوله هستند.
+                این صفحه اطلاعات پیکربندی رمزنگاری گزارش‌شده از سرور را نشان می‌دهد؛ دریافت موفق این گزارش به‌تنهایی اثبات نمی‌کند تمام ستون‌ها، نسخه‌های پشتیبان، لاگ‌ها و مسیرهای ذخیره‌سازی ممیزی شده‌اند. پوشش واقعی داده و ایزولاسیون باید با آزمون و ممیزی دیتابیس تأیید شود.
               </p>
             </div>
           </div>
@@ -192,23 +216,23 @@ export const SecurityAndCocaView: React.FC = () => {
             <div className="p-4 sm:p-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-4 shadow-sm">
               <h2 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
                 <Database className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <span>گارانتی عدم ذخیره متن خام (Zero-Plaintext at Rest Guarantee)</span>
+                <span>گزارش پیکربندی رمزنگاری (نه ممیزی کامل دیتابیس)</span>
               </h2>
 
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                کلیه اطلاعات حیاتی مشتریان، سفارشات، شماره‌های تلفن، آدرس‌ها، اطلاعات درگاه‌های خارجی و یادداشت‌های خصوصی هوش مصنوعی، قبل از ثبت در فایل SQLite دیسک، توسط کلید متقارن ۲۵۶ بیتی رمزنگاری احراز هویت‌شده (AEAD) می‌شوند.
+                مقادیر زیر از endpoint تنظیمات امنیتی سرور خوانده می‌شوند. این endpoint متادیتای پیکربندی را گزارش می‌کند و خودش اسکن تمام داده‌های ذخیره‌شده یا اثبات نبود متن خام نیست.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                 <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)]">الگوریتم رمزنگاری</div>
-                  <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300 font-mono">AES-256-GCM</div>
+                  <div className="text-xs font-bold text-[var(--accent-text)] font-mono">{vaultStatus?.encryption.algorithm || 'نامشخص / دریافت نشده'}</div>
                   <div className="text-[10px] text-[var(--text-muted)]">حفاظت از محرمانگی + اصالت داده (Auth Tag)</div>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)]">جستجوی بدون افشای داده</div>
-                  <div className="text-xs font-bold text-[var(--accent-text)] font-mono">HMAC-SHA256 Blind Index</div>
+                  <div className="text-xs font-bold text-[var(--accent-text)] font-mono">{vaultStatus?.encryption.blindIndexing || 'نامشخص / دریافت نشده'}</div>
                   <div className="text-[10px] text-[var(--text-muted)]">جستجوی سفارش بر اساس موبایل بدون افشای شماره</div>
                 </div>
 
@@ -220,11 +244,13 @@ export const SecurityAndCocaView: React.FC = () => {
 
                 <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1">
                   <div className="text-[11px] text-[var(--text-muted)]">ایمنی در برابر حملات فیزیکی دیتابیس</div>
-                  <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400">۱۰۰٪ مصون در برابر نشت فایل</div>
-                  <div className="text-[10px] text-[var(--text-muted)]">حتی با داشتن فایل .sqlite داده‌ها غیرقابل خواندن هستند</div>
+                  <div className="text-xs font-bold text-amber-700 dark:text-amber-300">تضمین‌نشده تا پایان ممیزی</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">امنیت به پوشش تمام مسیرهای ذخیره‌سازی، مدیریت کلید و نسخه‌های پشتیبان وابسته است.</div>
                 </div>
               </div>
 
+              {vaultError && <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">وضعیت رمزنگاری قابل تأیید نیست: {vaultError} هیچ fallback موفق یا دادهٔ ساختگی نمایش داده نمی‌شود.</div>}
+              {vaultStatus && <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs leading-6 text-sky-800 dark:text-sky-200">دامنه گزارش: پیکربندی اعلام‌شده از سرور. {vaultStatus.encryption.zeroPlaintextGuaranteed ? 'فلگ تضمین در پیکربندی سرور فعال گزارش شده است؛ این فلگ هنوز جایگزین تست دیتابیس نیست.' : 'سرور تضمین Zero-Plaintext را تأیید نکرده است.'}</div>}
               {/* Protected Columns */}
               <div className="pt-4 border-t border-[var(--border-color)] space-y-2">
                 <div className="text-xs font-bold text-[var(--text-main)]">فیلدهای تحت پوشش رمزنگاری در پایگاه داده:</div>
@@ -243,19 +269,19 @@ export const SecurityAndCocaView: React.FC = () => {
               <h3 className="text-sm font-bold text-[var(--text-main)] flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-2">
                   <KeyRound className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                  <span>پیش‌نمایش زنده: مقایسه متن ارسالی با آنچه روی هارد دیسک نوشته می‌شود</span>
+                  <span>نمونه‌سازی رمزنگاری در مرورگر</span>
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)]">تغییر زنده متن</span>
+                <span className="text-[11px] text-[var(--text-muted)]">کلید موقت و مستقل از سرور</span>
               </h3>
 
               <div className="space-y-2">
-                <label className="text-xs text-[var(--text-muted)]">متن نمونه ورودی مشتری (مثلاً در فرم ثبت سفارش یا چت):</label>
+                <label className="text-xs text-[var(--text-muted)]">متن آزمایشی غیرواقعی؛ این نمونه به دیتابیس ارسال نمی‌شود:</label>
                 <input
                   type="text"
                   value={samplePlaintext}
                   onChange={(e) => {
                     setSamplePlaintext(e.target.value);
-                    runLiveCryptoSimulation(e.target.value);
+                    void runLiveCryptoSimulation(e.target.value);
                   }}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)]"
                 />
@@ -269,10 +295,10 @@ export const SecurityAndCocaView: React.FC = () => {
                     <EyeOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[10px] text-rose-700 dark:text-rose-400 break-all leading-relaxed max-h-24 overflow-y-auto">
-                    {simulatedCiphertext || 'داده‌ای وارد نشده'}
+                    {isSimulating ? 'در حال رمزنگاری نمونه…' : simulatedCiphertext || 'داده‌ای وارد نشده'}
                   </div>
                   <div className="text-[10px] text-[var(--text-muted)]">
-                    فرمت: <code className="text-[var(--text-main)]">IV(12b) : AuthTag(16b) : CipherHex</code>
+                    خروجی AES-GCM مرورگر (IV + ciphertext و authentication tag پیوست‌شده)؛ کلید فقط در حافظه همین صفحه است.
                   </div>
                 </div>
 
@@ -286,10 +312,12 @@ export const SecurityAndCocaView: React.FC = () => {
                     {simulatedBlindIndex || '---'}
                   </div>
                   <div className="text-[10px] text-[var(--text-muted)]">
-                    جستجوی سریع SQL بدون امکان معکوس‌سازی یا فهمیدن شماره تلفن خریدار
+                    امضای HMAC-SHA256 با کلید تصادفی موقت مرورگر؛ این مقدار blind index واقعی دیتابیس گُردیه نیست.
                   </div>
                 </div>
               </div>
+              {simulationError && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{simulationError}</p>}
+              <p className="text-[11px] leading-5 text-[var(--text-muted)]">این نمونه فقط الگوریتم‌های مرورگر را نشان می‌دهد؛ از DB_ENCRYPTION_KEY یا سرویس CryptoVault استفاده نمی‌کند و هیچ اثباتی دربارهٔ داده‌های واقعی SQLite ارائه نمی‌دهد.</p>
             </div>
           </div>
 

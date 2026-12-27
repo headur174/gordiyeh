@@ -31,6 +31,8 @@ import { GordiyehLoader } from './components/GordiyehLoader';
 import type { ThemeConfig } from './components/VisualThemeModal';
 import { SiteConfig, loadSiteConfig, saveSiteConfig, mergeSiteConfig, syncSiteConfigToServer } from './utils/cmsStore';
 
+import { AdminAccessGate } from './components/admin/AdminAccessGate';
+
 const DailyBriefing = React.lazy(() => import('./components/DailyBriefing').then(m => ({ default: m.DailyBriefing })));
 const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
 const SupportCenterView = React.lazy(() => import('./components/admin/SupportCenterView').then(m => ({ default: m.SupportCenterView })));
@@ -104,26 +106,81 @@ export default function App() {
 
   // Supervisor Tab State & RBAC Session Info
   const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+  type AdminAuthStatus = 'idle' | 'loading' | 'authenticated' | 'unauthenticated' | 'error';
   const [adminMe, setAdminMe] = useState<{
     actor: { username: string; displayName: string; role: string };
     isSuperAdmin: boolean;
     permissions: string[];
   } | null>(null);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>(
+    navInit.initialView === 'SUPERVISOR' ? 'loading' : 'idle'
+  );
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+
+  const refreshAdminSession = useCallback(async (): Promise<boolean> => {
+    setAdminAuthStatus('loading');
+    setAdminAuthError(null);
+    setAdminMe(null);
+    try {
+      const response = await fetch('/api/v1/admin/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (response.status === 401 || response.status === 403) {
+        setAdminAuthStatus('unauthenticated');
+        return false;
+      }
+      if (!response.ok) {
+        throw new Error(`وضعیت سرور: ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data?.actor || !Array.isArray(data.permissions)) {
+        throw new Error('پاسخ هویت مدیریتی ناقص یا نامعتبر است.');
+      }
+      setAdminMe({
+        actor: data.actor,
+        isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
+        permissions: data.permissions,
+      });
+      setAdminAuthStatus('authenticated');
+      return true;
+    } catch (error) {
+      setAdminMe(null);
+      setAdminAuthStatus('error');
+      setAdminAuthError(
+        error instanceof Error
+          ? `دریافت هویت مدیر از سرور ناموفق بود: ${error.message}`
+          : 'دریافت هویت مدیر از سرور ناموفق بود.'
+      );
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (currentView === 'SUPERVISOR') {
+      void refreshAdminSession();
+    } else {
+      setAdminMe(null);
+      setAdminAuthError(null);
+      setAdminAuthStatus('idle');
+    }
+  }, [currentView, refreshAdminSession]);
 
   const canAccessAdminTab = useCallback(
     (tabId: string): boolean => {
+      if (adminAuthStatus !== 'authenticated' || !adminMe) return false;
       if (tabId === 'settings') return true;
-      if (!adminMe) return true; // loading
       if (adminMe.isSuperAdmin || adminMe.actor?.role === 'SUPER_ADMIN') return true;
-      const set = new Set(adminMe.permissions || []);
-      const hasAny = (...keys: string[]) => keys.some((k) => set.has(k));
+      const permissions = new Set(adminMe.permissions);
+      const hasAny = (...keys: string[]) => keys.some((key) => permissions.has(key));
       switch (tabId) {
         case 'briefing':
           return hasAny('dashboard.briefing');
         case 'cms':
         case 'cms_dashboard':
-        case 'site_texts':
           return hasAny('cms.content', 'cms.design');
+        case 'site_texts':
         case 'cms_posts':
         case 'cms_pages':
         case 'cms_media':
@@ -165,33 +222,14 @@ export default function App() {
         case 'security':
           return hasAny('settings.system');
         default:
-          return true;
+          return false;
       }
     },
-    [adminMe]
+    [adminAuthStatus, adminMe]
   );
 
   useEffect(() => {
-    if (currentView !== 'SUPERVISOR') return;
-    let cancelled = false;
-    fetch('/api/v1/admin/me', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.actor) return;
-        setAdminMe({
-          actor: data.actor,
-          isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
-          permissions: Array.isArray(data.permissions) ? data.permissions : [],
-        });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [currentView]);
-
-  useEffect(() => {
-    if (!adminMe || adminMe.isSuperAdmin) return;
+    if (adminAuthStatus !== 'authenticated' || !adminMe) return;
     if (activeTab === 'briefing' && !canAccessAdminTab('briefing')) {
       const candidateTabs = [
         'support_center',
@@ -210,7 +248,7 @@ export default function App() {
       const next = candidateTabs.find((t) => canAccessAdminTab(t)) || 'settings';
       setActiveTab(next);
     }
-  }, [adminMe, activeTab, canAccessAdminTab]);
+  }, [adminAuthStatus, adminMe, activeTab, canAccessAdminTab]);
 
   const [cmsCreateTrigger, setCmsCreateTrigger] = useState<{ kind: 'article' | 'page'; seq: number }>({
     kind: 'article',
@@ -243,8 +281,6 @@ export default function App() {
 
   const [currency, setCurrency] = useState<Currency>('TOMAN');
   const [marketMode, setMarketMode] = useState<MarketMode>('IRAN');
-  const [autopilotActive, setAutopilotActive] = useState<boolean>(true);
-
   // Iran Network Resilience Mode: 'GLOBAL' | 'INTRANET' | 'AIRGAP_OFFLINE'
   const [networkMode, setNetworkMode] = useState<NetworkResilienceMode>(() => {
     if (typeof window !== 'undefined') {
@@ -430,6 +466,7 @@ export default function App() {
   const [suppliers, setSuppliers] = useState<Supplier[]>(INITIAL_SUPPLIERS);
   const [rules, setRules] = useState<BusinessRule[]>(INITIAL_RULES);
   const [automationMatrix, setAutomationMatrix] = useState<AutomationMatrix>(INITIAL_AUTOMATION_MATRIX);
+  const [automationMatrixStatus, setAutomationMatrixStatus] = useState<{ state: 'idle' | 'saving' | 'saved' | 'error'; message: string }>({ state: 'idle', message: '' });
   const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
   const [decisionLogs, setDecisionLogs] = useState<DecisionLog[]>(INITIAL_DECISION_LOGS);
   const [events, setEvents] = useState<CalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
@@ -769,64 +806,110 @@ export default function App() {
   };
 
   // Rule Engine Handlers with SQLite Persistence
-  const handleUpdateRuleThreshold = (ruleId: string, newThreshold: number) => {
-    setRules(prev => prev.map(r => r.id === ruleId ? { ...r, thresholdValue: newThreshold } : r));
-    fetch(`/api/rules/${ruleId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ thresholdValue: newThreshold })
-    }).catch(() => {});
-
-    const targetRule = rules.find(r => r.id === ruleId);
-    if (targetRule) {
+  const handleUpdateRuleThreshold = async (ruleId: string, newThreshold: number): Promise<boolean> => {
+    const targetRule = rules.find((rule) => rule.id === ruleId);
+    if (!targetRule || !Number.isFinite(newThreshold)) return false;
+    try {
+      const response = await fetch(`/api/rules/${encodeURIComponent(ruleId)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ thresholdValue: newThreshold }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) return false;
+      setRules((previous) =>
+        previous.map((rule) => rule.id === ruleId ? { ...rule, thresholdValue: newThreshold } : rule)
+      );
       const newLog: DecisionLog = {
         id: `log_${Date.now()}`,
-        timestamp: 'هم‌اکنون',
+        timestamp: new Date().toISOString(),
         eventTrigger: `تغییر آستانه قانون: ${targetRule.nameFa}`,
         decisionTaken: `تغییر آستانه از ${targetRule.thresholdValue} به ${newThreshold}`,
-        reason: 'تعدیل سیاست‌های عملیاتی توسط ناظر سیستم',
-        evidence: ['درخواست مستقیم از پنل Rule Engine'],
+        reason: 'تعدیل پیکربندی عملیاتی توسط ناظر سیستم',
+        evidence: ['درخواست مستقیم از پنل قوانین'],
         ruleMatched: targetRule.nameFa,
         status: 'RULE_CREATED',
-        outcome: `آستانه جدید بلافاصله در کل چرخه اتوپایلوت اعمال شد.`,
+        outcome: 'مقدار جدید در پیکربندی سرور ذخیره شد؛ اجرای خودکار این قانون در نسخه فعلی متصل نیست.',
       };
-      setDecisionLogs(prev => [newLog, ...prev]);
+      setDecisionLogs((previous) => [newLog, ...previous]);
+      return true;
+    } catch {
+      return false;
     }
   };
 
-  const handleToggleRule = (ruleId: string) => {
-    const target = rules.find(r => r.id === ruleId);
-    const newStatus = target ? !target.isEnabled : true;
-    setRules(prev => prev.map(r => r.id === ruleId ? { ...r, isEnabled: newStatus } : r));
-    fetch(`/api/rules/${ruleId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isEnabled: newStatus })
-    }).catch(() => {});
+  const handleToggleRule = async (ruleId: string): Promise<boolean> => {
+    const target = rules.find((rule) => rule.id === ruleId);
+    if (!target) return false;
+    const newStatus = !target.isEnabled;
+    try {
+      const response = await fetch(`/api/rules/${encodeURIComponent(ruleId)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isEnabled: newStatus }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) return false;
+      setRules((previous) =>
+        previous.map((rule) => rule.id === ruleId ? { ...rule, isEnabled: newStatus } : rule)
+      );
+      return true;
+    } catch {
+      return false;
+    }
   };
 
-  const handleUpdateAutomationMatrix = (module: keyof AutomationMatrix, level: AutomationLevel) => {
+  const handleUpdateAutomationMatrix = async (
+    module: keyof AutomationMatrix,
+    level: AutomationLevel
+  ): Promise<boolean> => {
     const updated = { ...automationMatrix, [module]: level };
-    setAutomationMatrix(updated);
-    fetch('/api/automation-matrix', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    }).catch(() => {});
+    setAutomationMatrixStatus({ state: 'saving', message: 'در حال ذخیره سیاست در سرور…' });
+    try {
+      const response = await fetch('/api/automation-matrix', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) {
+        throw new Error(data?.error || 'ذخیره ماتریس سیاست‌ها ناموفق بود.');
+      }
+      setAutomationMatrix(data.matrix || updated);
+      setAutomationMatrixStatus({ state: 'saved', message: 'پیکربندی با موفقیت در سرور ذخیره شد؛ این نسخه موتور اجرایی خودکار متصل ندارد.' });
+      return true;
+    } catch (error) {
+      setAutomationMatrixStatus({
+        state: 'error',
+        message: error instanceof Error ? error.message : 'ذخیره ماتریس ناموفق بود.',
+      });
+      return false;
+    }
   };
 
-  const handleAddNewRule = (newRuleData: Omit<BusinessRule, 'id'>) => {
+  const handleAddNewRule = async (newRuleData: Omit<BusinessRule, 'id'>): Promise<boolean> => {
     const created: BusinessRule = {
       ...newRuleData,
       id: `rule_custom_${Date.now()}`,
     };
     const updated = [created, ...rules];
-    setRules(updated);
-    fetch('/api/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rules: updated })
-    }).catch(() => {});
+    try {
+      const response = await fetch('/api/rules', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules: updated }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) return false;
+      setRules(Array.isArray(data.rules) ? data.rules : updated);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   // Catalog & Supplier Switching Handlers with SQLite Persistence
@@ -1060,6 +1143,7 @@ export default function App() {
 
       {/* Supervisor Navigation Header & WordPress Admin Shell vs Full Storefront */}
       {currentView === 'SUPERVISOR' ? (
+        adminAuthStatus === 'authenticated' && adminMe ? (
         <Navigation
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -1073,8 +1157,6 @@ export default function App() {
           onToggleCurrency={() => setCurrency(prev => prev === 'TOMAN' ? 'USD' : 'TOMAN')}
           marketMode={marketMode}
           onToggleMarketMode={() => setMarketMode(prev => prev === 'IRAN' ? 'GLOBAL' : 'IRAN')}
-          autopilotActive={autopilotActive}
-          onToggleAutopilot={() => setAutopilotActive(prev => !prev)}
           onOpenThemeModal={() => setIsThemeModalOpen(true)}
           onOpenSiteEditor={() => {
             setSiteConfig(loadSiteConfig());
@@ -1084,8 +1166,8 @@ export default function App() {
           adminRole={adminMe?.actor?.role || null}
           adminPermissions={adminMe?.permissions || null}
         >
-          <main className="flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
-            {adminMe && !canAccessAdminTab(activeTab) ? (
+          <main id="admin-main-content" tabIndex={-1} className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
+            {!canAccessAdminTab(activeTab) ? (
               <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">
                 <div className="text-sm font-black text-amber-700 dark:text-amber-300">
                   دسترسی شما به این بخش محدود شده است
@@ -1147,6 +1229,7 @@ export default function App() {
                 <RuleEngineView
                   rules={rules}
                   automationMatrix={automationMatrix}
+                  automationMatrixStatus={automationMatrixStatus}
                   onUpdateRuleThreshold={handleUpdateRuleThreshold}
                   onToggleRule={handleToggleRule}
                   onUpdateAutomationMatrix={handleUpdateAutomationMatrix}
@@ -1283,6 +1366,14 @@ export default function App() {
             )}
           </main>
         </Navigation>
+        ) : (
+          <AdminAccessGate
+            status={adminAuthStatus}
+            message={adminAuthError}
+            onRetry={() => void refreshAdminSession()}
+            onAuthenticated={refreshAdminSession}
+          />
+        )
       ) : (
         <main className="flex-1 w-full p-0 max-w-full">
           <StorefrontView
@@ -1303,7 +1394,7 @@ export default function App() {
       )}
 
       {/* Branded Initial Transition Loader (smoothly fades as soon as bootstrap settles, or stays open in preview mode) */}
-      {(isInitialBootLoading || isLoaderPreview) && (
+      {((isInitialBootLoading && currentView !== 'SUPERVISOR') || isLoaderPreview) && (
         <>
           <GordiyehLoader variant="fullscreen" />
           {isLoaderPreview && (

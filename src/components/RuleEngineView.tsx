@@ -17,16 +17,18 @@ import {
 interface RuleEngineViewProps {
   rules: BusinessRule[];
   automationMatrix: AutomationMatrix;
-  onUpdateRuleThreshold: (ruleId: string, newThreshold: number) => void;
-  onToggleRule: (ruleId: string) => void;
-  onUpdateAutomationMatrix: (module: keyof AutomationMatrix, level: AutomationLevel) => void;
-  onAddNewRule: (newRule: Omit<BusinessRule, 'id'>) => void;
+  automationMatrixStatus: { state: 'idle' | 'saving' | 'saved' | 'error'; message: string };
+  onUpdateRuleThreshold: (ruleId: string, newThreshold: number) => Promise<boolean>;
+  onToggleRule: (ruleId: string) => Promise<boolean>;
+  onUpdateAutomationMatrix: (module: keyof AutomationMatrix, level: AutomationLevel) => Promise<boolean>;
+  onAddNewRule: (newRule: Omit<BusinessRule, 'id'>) => Promise<boolean>;
   onDeleteRule?: (ruleId: string) => void;
 }
 
 export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   rules,
   automationMatrix,
+  automationMatrixStatus,
   onUpdateRuleThreshold,
   onToggleRule,
   onUpdateAutomationMatrix,
@@ -34,6 +36,8 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
 }) => {
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [tempThreshold, setTempThreshold] = useState<number>(0);
+  const [savingActionKey, setSavingActionKey] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Add rule modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -49,16 +53,61 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
     setTempThreshold(Number(rule.thresholdValue));
   };
 
-  const saveEdit = (ruleId: string) => {
-    onUpdateRuleThreshold(ruleId, tempThreshold);
-    setEditingRuleId(null);
+  const saveEdit = async (ruleId: string) => {
+    if (!Number.isFinite(tempThreshold)) {
+      setActionFeedback({ ok: false, text: 'مقدار آستانه معتبر نیست.' });
+      return;
+    }
+    setSavingActionKey(ruleId);
+    setActionFeedback(null);
+    try {
+      const saved = await onUpdateRuleThreshold(ruleId, tempThreshold);
+      if (!saved) {
+        setActionFeedback({ ok: false, text: 'ذخیره آستانه در سرور تأیید نشد؛ مقدار قبلی حفظ شد.' });
+        return;
+      }
+      setEditingRuleId(null);
+      setActionFeedback({ ok: true, text: 'آستانه قانون با موفقیت در سرور ذخیره شد.' });
+    } catch {
+      setActionFeedback({ ok: false, text: 'ذخیره آستانه با خطا روبه‌رو شد؛ مقدار قبلی حفظ شد.' });
+    } finally {
+      setSavingActionKey(null);
+    }
+  };
+
+  const toggleRule = async (ruleId: string) => {
+    setSavingActionKey(ruleId);
+    setActionFeedback(null);
+    try {
+      const saved = await onToggleRule(ruleId);
+      setActionFeedback(saved
+        ? { ok: true, text: 'وضعیت قانون در سرور ذخیره شد.' }
+        : { ok: false, text: 'تغییر وضعیت قانون ذخیره نشد؛ وضعیت قبلی حفظ شد.' });
+    } catch {
+      setActionFeedback({ ok: false, text: 'تغییر وضعیت قانون ناموفق بود.' });
+    } finally {
+      setSavingActionKey(null);
+    }
+  };
+
+  const updateAutomation = async (module: keyof AutomationMatrix, level: AutomationLevel) => {
+    setSavingActionKey(String(module));
+    setActionFeedback(null);
+    try {
+      const saved = await onUpdateAutomationMatrix(module, level);
+      if (!saved) setActionFeedback({ ok: false, text: 'ذخیره سطح سیاست در سرور تأیید نشد.' });
+    } catch {
+      setActionFeedback({ ok: false, text: 'ذخیره ماتریس سیاست‌ها ناموفق بود.' });
+    } finally {
+      setSavingActionKey(null);
+    }
   };
 
   const handleCreateRule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRuleNameFa.trim()) return;
 
-    onAddNewRule({
+    void onAddNewRule({
       name: newRuleNameFa,
       nameFa: newRuleNameFa,
       category: newRuleCategory,
@@ -69,20 +118,27 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
       actionFa: newRuleAction === 'AUTO_APPLY' ? 'اعمال خودکار' : 'انتقال به صف تأیید',
       isEnabled: true,
       isSystemCore: false,
+    }).then((saved) => {
+      if (!saved) {
+        setActionFeedback({ ok: false, text: 'قانون جدید در سرور ذخیره نشد؛ هیچ قانون محلیِ موقتی ثبت نشد.' });
+        return;
+      }
+      setIsAddOpen(false);
+      setNewRuleNameFa('');
+      setNewRuleDesc('');
+      setActionFeedback({ ok: true, text: 'قانون جدید در سرور ذخیره شد.' });
+    }).catch(() => {
+      setActionFeedback({ ok: false, text: 'ثبت قانون جدید ناموفق بود.' });
     });
-
-    setIsAddOpen(false);
-    setNewRuleNameFa('');
-    setNewRuleDesc('');
   };
 
   const renderAutomationBadge = (level: AutomationLevel) => {
     switch (level) {
       case 'AUTOPILOT':
         return (
-          <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 flex items-center gap-1 shrink-0">
+          <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 flex items-center gap-1 shrink-0">
             <Bot className="w-3.5 h-3.5" />
-            🟢 Autopilot
+            Auto · پیکربندی‌شده
           </span>
         );
       case 'COPILOT':
@@ -109,10 +165,10 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-6 h-6 text-[var(--accent-text)] shrink-0" />
-            <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">موتور قوانین و سیاست‌های تجاری (Rule Engine)</h1>
+            <h1 className="text-lg sm:text-xl font-black text-[var(--text-main)]">مدیریت پیکربندی قوانین تجاری</h1>
           </div>
           <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-            قوانین حاکم بر کلیه تصمیمات هوش مصنوعی و اتوپایلوت. هیچ تصمیمی نمی‌تواند این سقف‌ها و شروط را دور بزند.
+            تعریف و ذخیرهٔ قواعد و حدود تجاری. اجرای خودکار هر قانون فقط زمانی تضمین‌شده است که موتور ارزیابی و اجرا به آن متصل باشد.
           </p>
         </div>
 
@@ -125,22 +181,36 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
         </button>
       </div>
 
+      {actionFeedback && (
+        <div role={actionFeedback.ok ? 'status' : 'alert'} className={`rounded-xl border p-3 text-xs ${actionFeedback.ok ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200'}`}>
+          {actionFeedback.text}
+        </div>
+      )}
+
       {/* Tri-Modal Automation Matrix Control (Autopilot / Copilot / Manual) */}
       <div className="p-4 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Settings2 className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
             <h2 className="text-base font-bold text-[var(--text-main)]">
-              ماتریس ۳ حالته سطح اختیارات (Tri-Modal Automation Matrix)
+              ماتریس پیکربندی سطح اختیار (نه موتور اجرا)
             </h2>
           </div>
           <span className="text-xs text-[var(--text-muted)]">تنظیم تفکیکی برای هر زیرسیستم</span>
         </div>
 
         <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-          برای هر ماژول می‌توانید مشخص کنید آیا سیستم مستقلاً عمل کند (Autopilot 🟢)، پس از تأیید شما اجرا شود (Copilot 🟡)، یا فقط با دستور دستی فعال شود (Manual 🔴).
+          این گزینه‌ها فقط سطح سیاست ذخیره‌شده را مشخص می‌کنند. در نسخهٔ فعلی برای این شش ماژول، موتور زمان‌بندی/ارزیابی و اجرای خودکار به این ماتریس متصل نشده است؛ بنابراین انتخاب Auto یا Copilot به‌معنای اجرای واقعی خودکار نیست.
         </p>
 
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">
+          <strong>محدودیت اجرایی:</strong> ذخیره‌شدن این ماتریس فقط ثبت سیاست است و به‌تنهایی قیمت، موجودی، مسیریابی سفارش، تأمین‌کننده، کمپین یا بازپرداخت را اجرا نمی‌کند.
+        </div>
+        {automationMatrixStatus.message && (
+          <div role={automationMatrixStatus.state === 'error' ? 'alert' : 'status'} className={`rounded-xl border p-3 text-xs leading-6 ${automationMatrixStatus.state === 'error' ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300' : 'border-[var(--border-color)] bg-[var(--bg-main)] text-[var(--text-muted)]'}`}>
+            {automationMatrixStatus.message}
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
           {[
             { key: 'pricing', title: 'قیمت‌گذاری و تخفیف‌ها', desc: 'تغییر قیمت بر اساس میانه رقبا و حاشیه سود' },
@@ -165,7 +235,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                 {/* Level selector buttons */}
                 <div className="grid grid-cols-3 gap-1 bg-[var(--bg-main)] p-1 rounded-lg border border-[var(--border-color)] text-[11px]">
                   <button
-                    onClick={() => onUpdateAutomationMatrix(mod.key as keyof AutomationMatrix, 'AUTOPILOT')}
+                    type="button"
+                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'AUTOPILOT')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'AUTOPILOT' ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
@@ -173,7 +245,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     Auto
                   </button>
                   <button
-                    onClick={() => onUpdateAutomationMatrix(mod.key as keyof AutomationMatrix, 'COPILOT')}
+                    type="button"
+                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'COPILOT')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'COPILOT' ? 'bg-amber-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
@@ -181,7 +255,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     Copilot
                   </button>
                   <button
-                    onClick={() => onUpdateAutomationMatrix(mod.key as keyof AutomationMatrix, 'MANUAL')}
+                    type="button"
+                    disabled={savingActionKey !== null || automationMatrixStatus.state === 'saving'}
+                    onClick={() => void updateAutomation(mod.key as keyof AutomationMatrix, 'MANUAL')}
                     className={`py-1 rounded font-semibold transition-colors cursor-pointer ${
                       currentLevel === 'MANUAL' ? 'bg-rose-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
@@ -233,7 +309,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
 
                   {/* Enable/Disable Toggle */}
                   <button
-                    onClick={() => onToggleRule(rule.id)}
+                    type="button"
+                    disabled={savingActionKey !== null}
+                    onClick={() => void toggleRule(rule.id)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                       rule.isEnabled
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40'
@@ -260,7 +338,9 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                         />
                         <span className="text-xs text-[var(--text-muted)] font-bold">{rule.thresholdUnit}</span>
                         <button
-                          onClick={() => saveEdit(rule.id)}
+                          type="button"
+                          disabled={savingActionKey !== null}
+                          onClick={() => void saveEdit(rule.id)}
                           className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -340,7 +420,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
                     className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-[var(--border-active)]"
                   >
                     <option value="APPROVAL_QUEUE">انتقال به صف تأیید ناظر</option>
-                    <option value="AUTO_APPLY">اعمال خودکار اتوپایلوت</option>
+                    <option value="AUTO_APPLY">سیاست Auto (موتور اجرا متصل نیست)</option>
                     <option value="AUTO_UNPUBLISH">توقف انتشار کالا</option>
                     <option value="AUTO_FEATURE">برجسته‌سازی در ویترین</option>
                     <option value="LIMIT_SUPPLIER">محدودسازی تأمین‌کننده</option>
@@ -393,6 +473,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={savingActionKey !== null}
                 className="px-5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer"
               >
                 ثبت و فعال‌سازی قانون

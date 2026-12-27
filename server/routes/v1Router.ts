@@ -479,16 +479,18 @@ v1Router.get("/system/database-integrity", (req, res) => {
 });
 
 // Zero-Plaintext Encryption Verification
-v1Router.get("/security/vault-status", (_req, res) => {
+v1Router.get("/security/vault-status", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     success: true,
+    verificationScope: "CONFIGURATION_METADATA_ONLY",
     encryption: {
       algorithm: "AES-256-GCM (Authenticated Encryption)",
       format: "enc:v2:<kid>:<iv>:<tag>:<ciphertext>",
       keyId: CryptoVault.getActiveKeyId(),
       keyLength: 256,
       blindIndexing: "HMAC-SHA256 Salted Blind Indexing",
-      zeroPlaintextGuaranteed: true,
+      zeroPlaintextGuaranteed: false,
       isolation: "Asynchronous Hexagonal Repository Layer (commerceRepo)",
       protectedFields: [
         "orders.customerName",

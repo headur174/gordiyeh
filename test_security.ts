@@ -73,6 +73,7 @@ async function runSecurityTests() {
     ["PUT", "/api/v1/admin/settings/store-features"],
     ["GET", "/api/system/outbox-status"],
     ["GET", "/api/system/database-integrity"],
+    ["GET", "/api/security/vault-status"],
     ["GET", "/api/admin/documents"],
     ["POST", "/api/admin/documents"],
     ["POST", "/api/admin/media/upload"],
