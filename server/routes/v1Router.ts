@@ -415,7 +415,7 @@ v1Router.get("/admin/customer-commerce/coupons", requirePermission("catalog.mana
   return res.json({ success: true, coupons: customerCommerce.listCoupons() });
 });
 
-v1Router.post("/admin/customer-commerce/coupons", requirePermission("catalog.manage", "CREATE"), (req, res) => {
+v1Router.post("/admin/customer-commerce/coupons", requirePermission("catalog.manage", "EDIT"), (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const coupon = customerCommerce.createCoupon({
@@ -429,7 +429,7 @@ v1Router.post("/admin/customer-commerce/coupons", requirePermission("catalog.man
   }
 });
 
-v1Router.patch("/admin/customer-commerce/coupons/:id/status", requirePermission("catalog.manage", "UPDATE"), (req, res) => {
+v1Router.patch("/admin/customer-commerce/coupons/:id/status", requirePermission("catalog.manage", "EDIT"), (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
     const coupon = customerCommerce.setCouponEnabled(req.params.id, req.body?.enabled === true, actor?.username || "admin");
