@@ -136,6 +136,7 @@ export class SmsEventTemplateService {
         phone_blind_index TEXT NOT NULL UNIQUE,
         phone_encrypted TEXT NOT NULL,
         roles_json TEXT NOT NULL DEFAULT '[]',
+        phone_masked TEXT NOT NULL DEFAULT '•••••••••••',
         enabled INTEGER NOT NULL DEFAULT 1,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -271,24 +272,24 @@ export class SmsEventTemplateService {
     const blindIndex = CryptoVault.blindIndex(phone);
     this.db.prepare(`
       INSERT INTO admin_sms_recipients
-      (id, label, phone_blind_index, phone_encrypted, roles_json, enabled, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+      (id, label, phone_blind_index, phone_encrypted, roles_json, phone_masked, enabled, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
       ON CONFLICT(phone_blind_index) DO UPDATE SET
         label = excluded.label, phone_encrypted = excluded.phone_encrypted,
-        roles_json = excluded.roles_json, enabled = 1, updated_at = excluded.updated_at
+        roles_json = excluded.roles_json, phone_masked = excluded.phone_masked, enabled = 1, updated_at = excluded.updated_at
     `).run(
       id, String(input.label || "مدیر").trim().slice(0, 80) || "مدیر",
-      blindIndex, CryptoVault.encryptJson({ phone }), JSON.stringify(roles),
+      blindIndex, CryptoVault.encryptJson({ phone }), JSON.stringify(roles), maskPhone(phone),
       String(actor || "admin").slice(0, 100), nowIso(), nowIso()
     );
     return this.listAdminRecipients();
   }
 
   public listAdminRecipients() {
-    return (this.db.prepare("SELECT id, label, phone_blind_index, roles_json, enabled, created_by, created_at, updated_at FROM admin_sms_recipients ORDER BY created_at DESC").all() as any[]).map((row) => ({
+    return (this.db.prepare("SELECT id, label, phone_masked, roles_json, enabled, created_by, created_at, updated_at FROM admin_sms_recipients ORDER BY created_at DESC").all() as any[]).map((row) => ({
       id: row.id,
       label: row.label,
-      phoneMasked: this.phoneMaskFromBlindIndex(row.phone_blind_index),
+      phoneMasked: row.phone_masked,
       roles: parseArray(row.roles_json),
       enabled: Number(row.enabled) === 1,
       createdBy: row.created_by,
@@ -296,8 +297,6 @@ export class SmsEventTemplateService {
       updatedAt: row.updated_at,
     }));
   }
-
-  private phoneMaskFromBlindIndex(_value: string): string { return "•••••••••••"; }
 
   public setAdminRecipientEnabled(id: string, enabled: boolean) {
     this.db.prepare("UPDATE admin_sms_recipients SET enabled = ?, updated_at = ? WHERE id = ?")
@@ -381,19 +380,27 @@ export class SmsEventTemplateService {
     dedupeKey: string;
   }): Promise<SmsSendResult[]> {
     const result: SmsSendResult[] = [];
-    for (const role of [...new Set(input.targetRoles.map((item) => String(item).toUpperCase()))]) {
-      const phones = this.getAdminPhonesForRole(role);
-      for (const phone of phones) {
-        const roleDedupe = `${input.dedupeKey}:ADMIN:${role}:${CryptoVault.blindIndex(phone)}`;
-        result.push(await this.sendEvent({
-          eventKey: input.eventKey,
-          recipientType: "ADMIN",
-          recipient: phone,
-          parameters: input.parameters,
-          dedupeKey: roleDedupe,
-          targetRole: role,
-        }));
+    const roles = [...new Set(input.targetRoles.map((item) => String(item).toUpperCase()))];
+    const rows = this.db.prepare("SELECT phone_encrypted, roles_json FROM admin_sms_recipients WHERE enabled = 1").all() as any[];
+    const uniquePhones = new Map<string, string>();
+    for (const row of rows) {
+      const assignedRoles = parseArray(row.roles_json);
+      if (!roles.some((role) => assignedRoles.includes(role) || role === "SUPER_ADMIN")) continue;
+      try {
+        const phone = String((CryptoVault.decryptJson(row.phone_encrypted) as any)?.phone || "");
+        if (phone) uniquePhones.set(CryptoVault.blindIndex(phone), phone);
+      } catch {
+        // A recipient whose encrypted number cannot be decrypted is skipped safely.
       }
+    }
+    for (const [blindIndex, phone] of uniquePhones) {
+      result.push(await this.sendEvent({
+        eventKey: input.eventKey,
+        recipientType: "ADMIN",
+        recipient: phone,
+        parameters: input.parameters,
+        dedupeKey: `${input.dedupeKey}:ADMIN:${blindIndex}`,
+      }));
     }
     return result;
   }
