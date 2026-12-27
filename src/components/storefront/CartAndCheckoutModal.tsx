@@ -330,6 +330,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     }, 0);
 
   const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingFee);
+  const amountDueAfterWallet = Math.max(0, finalPayable - walletAmount);
 
   const handleProceedToPayment = () => {
     if (!customerName.trim() || customerName.trim().length < 2) {
@@ -780,7 +781,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
                       <span className="text-xs font-bold text-[var(--text-main)]">مبلغ قابل پرداخت:</span>
                       <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
-                        {formatCurrency(finalPayable, currency)}
+                        {formatCurrency(amountDueAfterWallet, currency)}
                       </span>
                     </div>
                   </div>
@@ -1101,6 +1102,78 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 </div>
               </div>
               <CheckCircle2 className="w-5 h-5 text-[var(--accent-primary)]" />
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-color)] p-4 space-y-3">
+              <div className="text-sm font-bold text-[var(--text-main)]">کد تخفیف</div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={couponCode}
+                  onChange={(event) => {
+                    setCouponCode(event.target.value);
+                    setAppliedCouponCode("");
+                    setDiscountAmount(0);
+                    setCouponError(null);
+                  }}
+                  placeholder="کد تخفیف را وارد کنید"
+                  aria-label="کد تخفیف"
+                  className="flex-1 min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm"
+                  dir="ltr"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleApplyCoupon()}
+                  disabled={!couponCode.trim()}
+                  className="rounded-xl px-4 py-2.5 text-xs font-bold bg-[var(--accent-primary)] text-white disabled:opacity-50"
+                >
+                  بررسی و اعمال
+                </button>
+              </div>
+              {appliedCouponCode && (
+                <div className="text-xs text-emerald-700 dark:text-emerald-400">
+                  کد {appliedCouponCode} اعمال شد؛ {formatCurrency(discountAmount, currency)} تخفیف.
+                </div>
+              )}
+              {couponError && <div role="alert" className="text-xs text-rose-600">{couponError}</div>}
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-color)] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-[var(--text-main)]">کیف پول گُردیه</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {walletLoading ? "در حال دریافت موجودی..." : "موجودی قابل استفاده: " + formatCurrency(walletBalance, currency)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={walletLoading || walletBalance <= 0}
+                  onClick={() => setWalletAmount((current) => current > 0 ? 0 : Math.min(walletBalance, finalPayable))}
+                  className="rounded-xl px-3 py-2 text-xs font-bold border border-[var(--border-color)] disabled:opacity-50"
+                >
+                  {walletAmount > 0 ? "عدم استفاده" : "استفاده از کیف پول"}
+                </button>
+              </div>
+              {walletAmount > 0 && (
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--text-secondary)]">مبلغ مصرفی از کیف پول (تومان)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.min(walletBalance, finalPayable)}
+                    step={1000}
+                    value={walletAmount}
+                    onChange={(event) => setWalletAmount(Math.max(0, Math.min(Math.trunc(Number(event.target.value) || 0), walletBalance, finalPayable)))}
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm"
+                  />
+                </label>
+              )}
+              {walletError && <div role="status" className="text-xs text-[var(--text-muted)]">{walletError}</div>}
+              {walletAmount > 0 && (
+                <div className="text-xs text-[var(--text-secondary)]">
+                  مانده قابل پرداخت پس از اعتبار کیف پول: {formatCurrency(amountDueAfterWallet, currency)}
+                </div>
+              )}
             </div>
 
             {/* Total payable banner */}
