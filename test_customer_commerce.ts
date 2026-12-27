@@ -73,6 +73,25 @@ wallet = service.getWalletSummary(phone);
 assert.equal(wallet.availableBalance, 70_000);
 assert.equal(wallet.reservedBalance, 0);
 assert.throws(
+  () => db.prepare("UPDATE customer_wallet_transactions SET amount = amount + 1 WHERE idempotency_key = ?").run("wallet:reserve:order-wallet-test-001"),
+  /append-only/
+);
+assert.throws(
+  () => db.prepare("DELETE FROM customer_wallet_transactions WHERE idempotency_key = ?").run("wallet:reserve:order-wallet-test-001"),
+  /append-only/
+);
+assert.throws(
+  () => service.adjustWallet({
+    phone,
+    direction: "INVALID" as any,
+    amount: 1,
+    reason: "نوع نامعتبر",
+    actor: "test-admin",
+    idempotencyKey: "wallet-invalid-direction-001",
+  }),
+  (error: unknown) => error instanceof CustomerCommerceError && error.code === "INVALID_WALLET_DIRECTION"
+);
+assert.throws(
   () => service.adjustWallet({
     phone,
     direction: "DEBIT",
