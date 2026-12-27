@@ -131,6 +131,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [canViewSystem, setCanViewSystem] = useState<boolean>(false);
   const [canManageSystem, setCanManageSystem] = useState<boolean>(false);
   const [canManagePronunciation, setCanManagePronunciation] = useState<boolean>(false);
+  const [canViewSupport, setCanViewSupport] = useState<boolean>(false);
   const [canManageSupport, setCanManageSupport] = useState<boolean>(false);
   const [permissionsLoading, setPermissionsLoading] = useState(true);
   const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
@@ -193,7 +194,11 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
     setCanViewSystem(false);
     setCanManageSystem(false);
     setCanManagePronunciation(false);
+    setCanViewSupport(false);
     setCanManageSupport(false);
+    setSupportTickets([]);
+    setNewsletterSubscribers([]);
+    setInboxNotice(null);
     setAuthRequired(false);
 
     try {
@@ -230,11 +235,20 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       }) || (!meData.permissionDetails && (
         perms.has('podcast.edit') || perms.has('podcast.produce') || perms.has('podcast.publish')
       ));
-      const allowSupport = isSuper || perms.has('support.manage');
+      const supportGrant = meData.permissionDetails?.['support.manage'];
+      const hasSupportGrantDetails = Boolean(supportGrant && typeof supportGrant === 'object');
+      const allowSupportView = isSuper || (hasSupportGrantDetails
+        ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) &&
+          (supportGrant.actions.includes('VIEW') || supportGrant.actions.includes('EDIT'))
+        : perms.has('support.manage'));
+      const allowSupport = isSuper || (hasSupportGrantDetails
+        ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) && supportGrant.actions.includes('EDIT')
+        : (!meData.permissionDetails && perms.has('support.manage')));
 
       setCanViewSystem(allowViewSystem);
       setCanManageSystem(allowSystem);
       setCanManagePronunciation(allowPron);
+      setCanViewSupport(allowSupportView);
       setCanManageSupport(allowSupport);
 
       if (!allowViewSystem && !allowPron) {
@@ -250,8 +264,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         fetch('/api/v1/settings/store-features', { credentials: 'include', cache: 'no-store' }),
         fetch('/api/v1/admin/integrations/sms', { credentials: 'include', cache: 'no-store' }),
         fetch('/api/v1/admin/integrations/payment', { credentials: 'include', cache: 'no-store' }),
-        allowSupport ? fetch('/api/v1/admin/tickets', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
-        allowSupport ? fetch('/api/v1/admin/newsletter', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
+        allowSupportView ? fetch('/api/v1/admin/tickets', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
+        allowSupportView ? fetch('/api/v1/admin/newsletter', { credentials: 'include', cache: 'no-store' }) : Promise.resolve(null),
       ]);
 
       const protectedResponses = [featRes, smsRes, payRes];
@@ -259,7 +273,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         setCanViewSystem(false);
         setCanManageSystem(false);
         setCanManagePronunciation(false);
+        setCanViewSupport(false);
         setCanManageSupport(false);
+        setSupportTickets([]);
+        setNewsletterSubscribers([]);
         setAuthRequired(true);
         setActiveSettingsTab('rbac');
         setPermissionsLoadError('سرور دسترسی به یکی از تنظیمات محافظت‌شده را رد کرد؛ فرم‌های تنظیمات تا تأیید مجدد پنهان شدند.');
@@ -303,20 +320,23 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       if (tktRes?.ok) {
         const tData = await tktRes.json().catch(() => null);
         if (Array.isArray(tData?.tickets)) setSupportTickets(tData.tickets);
-      } else if (allowSupport) {
+      } else if (allowSupportView) {
         setPermissionsLoadError('تنظیمات اصلی بارگذاری شد، اما صندوق تیکت‌ها در دسترس نیست.');
       }
       if (nlRes?.ok) {
         const nData = await nlRes.json().catch(() => null);
         if (Array.isArray(nData?.subscribers)) setNewsletterSubscribers(nData.subscribers);
-      } else if (allowSupport) {
+      } else if (allowSupportView) {
         setPermissionsLoadError('بخشی از داده‌های صندوق پشتیبانی/خبرنامه بارگذاری نشد.');
       }
     } catch (error) {
       setCanViewSystem(false);
       setCanManageSystem(false);
       setCanManagePronunciation(false);
+      setCanViewSupport(false);
       setCanManageSupport(false);
+      setSupportTickets([]);
+      setNewsletterSubscribers([]);
       setActiveSettingsTab('rbac');
       setPermissionsLoadError(
         error instanceof Error ? error.message : 'بارگذاری هویت و تنظیمات ناموفق بود.'
@@ -1256,7 +1276,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       {/* SECTION 5–7: MARKETPLACES (TOROB, EMALLS, DIGIKALA) & SOCIAL AUTO-PUBLISH */}
       <MarketplaceAndSocialSettings onAuthRequired={() => setAuthRequired(true)} />
 
-      {canManageSupport && (
+      {canViewSupport && (
+      <fieldset disabled={!canManageSupport} className="space-y-6 border-0 p-0 m-0 min-w-0">
+      {!canManageSupport && <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">این صندوق فقط‌خواندنی است؛ به‌روزرسانی تیکت و پاسخ به مشتری نیازمند <code>support.manage / EDIT</code> است.</div>}
       {/* SECTION 8: LIVE SUPPORT TICKETS INBOX & NEWSLETTER SUBSCRIBERS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
@@ -1413,6 +1435,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           )}
         </div>
       </div>
+      </fieldset>
       )}
           </fieldset>
         </>
