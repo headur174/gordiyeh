@@ -212,8 +212,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               type="button"
               onClick={() => void handleToggleWishlist()}
               disabled={wishlistBusy}
-              title={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
-              aria-label={isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+              title={wishlistMessage || (isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها')}
+              aria-label={wishlistMessage || (isInWishlist ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها')}
               className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${isInWishlist ? 'bg-rose-500/10 border-rose-500 text-rose-600' : 'bg-[var(--bg-main)] border-[var(--border-color)] text-[var(--text-muted)] hover:text-rose-600'}`}
             >
               <Heart className="w-4 h-4" fill={isInWishlist ? 'currentColor' : 'none'} />
