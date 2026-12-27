@@ -28,6 +28,7 @@ import {
 } from '../../utils/iranianValidators';
 import {
   fetchStoreFeatureSettings,
+  getCustomerAuthHeaders,
   getCachedCustomerAccount,
   getSavedSupportPhone,
   identifyCustomerAccount,
@@ -87,7 +88,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const clearCartLabel = pickSiteText(ck?.clearCartLabel, defCk.clearCartLabel) || 'خالی کردن سبد';
 
   const [step, setStep] = useState<CheckoutStep>('cart');
-  const [discountAmount] = useState(0);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCouponCode, setAppliedCouponCode] = useState("");
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [walletAmount, setWalletAmount] = useState(0);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
   const [featureSettings, setFeatureSettings] = useState<StoreFeatureSettings>(
     DEFAULT_STORE_FEATURE_SETTINGS
   );
@@ -123,8 +131,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       .sort()
       .join('|');
     const cleanPhoneSig = normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim();
-    return `${itemSig}#${discountAmount}#${cleanPhoneSig}`;
-  }, [cart, discountAmount, customerPhone]);
+    return `${itemSig}#${discountAmount}#${appliedCouponCode}#${walletAmount}#${cleanPhoneSig}`;
+  }, [cart, discountAmount, appliedCouponCode, walletAmount, customerPhone]);
 
   const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
     const freshKey = () => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -150,6 +158,73 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       );
     } catch {}
     return next;
+  };
+
+  useEffect(() => {
+    if (!isOpen || step !== "payment" || !customerPhone) return;
+    let cancelled = false;
+    const loadWallet = async () => {
+      setWalletLoading(true);
+      setWalletError(null);
+      try {
+        const response = await fetch("/api/v1/customer/commerce/wallet", {
+          headers: getCustomerAuthHeaders({}, customerPhone),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (response.ok && data?.wallet) {
+          const balance = Math.max(0, Number(data.wallet.availableBalance || 0));
+          setWalletBalance(balance);
+          setWalletError(null);
+        } else if (response.status === 401) {
+          setWalletBalance(0);
+          setWalletAmount(0);
+          setWalletError("برای استفاده از کیف پول، ابتدا با کد یک‌بارمصرف وارد حساب شوید.");
+        } else {
+          setWalletError(data?.error || "دریافت موجودی کیف پول با خطا مواجه شد.");
+        }
+      } catch {
+        if (!cancelled) setWalletError("ارتباط با کیف پول برقرار نشد.");
+      } finally {
+        if (!cancelled) setWalletLoading(false);
+      }
+    };
+    void loadWallet();
+    return () => { cancelled = true; };
+  }, [isOpen, step, customerPhone]);
+
+  const handleApplyCoupon = async () => {
+    const code = couponCode.trim();
+    if (!code) {
+      setCouponError("کد تخفیف را وارد کنید.");
+      return;
+    }
+    const cleanPhone = normalizeIranianPhoneStrict(customerPhone) || customerPhone;
+    try {
+      setCouponError(null);
+      const response = await fetch("/api/v1/customer/commerce/coupon/quote", {
+        method: "POST",
+        headers: getCustomerAuthHeaders({ "Content-Type": "application/json" }, cleanPhone),
+        body: JSON.stringify({
+          code,
+          items: cart.map((item) => ({ id: item.product.id, quantity: item.quantity })),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.quote?.valid) {
+        setAppliedCouponCode("");
+        setDiscountAmount(0);
+        setCouponError(data?.error || data?.quote?.message || "این کد تخفیف قابل استفاده نیست.");
+        return;
+      }
+      setAppliedCouponCode(String(data.quote.code || code).toUpperCase());
+      setDiscountAmount(Math.max(0, Number(data.quote.discountAmount || 0)));
+      setCouponError(null);
+    } catch {
+      setAppliedCouponCode("");
+      setDiscountAmount(0);
+      setCouponError("بررسی کد تخفیف با خطا مواجه شد.");
+    }
   };
 
   useEffect(() => {
