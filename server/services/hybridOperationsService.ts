@@ -1,6 +1,6 @@
 import { CommerceDB } from "../db";
 import { getPaymentGatewayPublicStatus } from "./paymentGatewayService";
-import { getSmsGatewayPublicStatus } from "./smsService";
+import { getSmsGatewayPublicStatus, sendTransactionalSms } from "./smsService";
 import { SmsEventTemplateService } from "./smsEventTemplateService";
 import { eventBus } from "../core/eventBus";
 import { getNotificationEventDefinition, type NotificationEventKey } from "./notificationEventCatalog";
@@ -101,7 +101,7 @@ function buildNotificationTemplateParameters(params: {
     RefundStatus: String(params.refundStatus || eventLabel || "به‌روزرسانی‌شده"),
     ProductName: String(params.productTitle || productTitleFromMessage || eventLabel || "کالای موردنظر"),
     Sku: orderNumber,
-    StockQuantity: String(params.stockQuantity ?? stockQuantityFromMessage || "0"),
+    StockQuantity: String(params.stockQuantity ?? (stockQuantityFromMessage || "0")),
     Status: String(params.refundStatus || eventLabel || "به‌روزرسانی‌شده"),
   };
 }
@@ -176,7 +176,8 @@ export async function dispatchHybridNotification(params: {
         route: params.orderId && params.orderId !== "system" ? "/admin/orders" : "/admin/operations",
         createdBy: "system",
       });
-      if (inboxEntry?.isNew) {
+      if (!inboxEntry) throw new Error("ثبت اعلان مدیریتی انجام نشد.");
+      if (inboxEntry.isNew) {
         adminNotificationService.recordDelivery({
           notificationId: inboxEntry.id,
           channel: "PANEL",
@@ -328,26 +329,36 @@ export async function dispatchHybridNotification(params: {
       params, eventDefinition?.labelFa || params.eventType, productTitleFromMessage, stockQuantityFromMessage
     );
     const retrySuffix = params.forceRetry ? `:manual-retry:${Date.now()}` : "";
-    const smsResult = params.eventType === "MANUAL_MESSAGE"
-      ? null
-      : await smsEventTemplateService.sendEvent({
-          eventKey: params.eventType,
-          recipientType: "CUSTOMER",
-          recipient: cleanPhone,
-          parameters: templateParameters,
-          dedupeKey: `${baseKey}${retrySuffix}`,
-        });
-    const directMessageResult = params.eventType === "MANUAL_MESSAGE"
-      ? null
-      : undefined;
-    const effectiveSmsResult = smsResult || (directMessageResult
-      ? directMessageResult
-      : {
-          success: false,
-          status: "SKIPPED" as const,
-          error: "برای این رخداد، قالب اختصاصی فعال پیامکی تنظیم نشده است.",
-          attempts: [],
-        });
+    let effectiveSmsResult: {
+      success: boolean;
+      status: "SENT" | "FAILED" | "SKIPPED" | "ALREADY_SENT";
+      provider?: string;
+      messageId?: string;
+      error?: string;
+      attempts: Array<{ provider: any; status: "SENT" | "FAILED"; messageId?: string; error?: string }>;
+    };
+
+    if (params.eventType === "MANUAL_MESSAGE") {
+      // Explicit operator-initiated custom message remains on the direct transactional route.
+      const manualResult = await sendTransactionalSms(cleanPhone, messageText);
+      effectiveSmsResult = {
+        success: manualResult.ok,
+        status: manualResult.ok ? "SENT" : manualResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "SKIPPED" : "FAILED",
+        provider: manualResult.provider,
+        messageId: manualResult.messageId,
+        error: manualResult.error,
+        attempts: [],
+      };
+    } else {
+      const result = await smsEventTemplateService.sendEvent({
+        eventKey: params.eventType,
+        recipientType: "CUSTOMER",
+        recipient: cleanPhone,
+        parameters: templateParameters,
+        dedupeKey: `${baseKey}${retrySuffix}`,
+      });
+      effectiveSmsResult = result;
+    }
 
 
     const saved = CommerceDB.upsertOrderNotification({
