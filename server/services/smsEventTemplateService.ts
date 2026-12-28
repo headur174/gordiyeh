@@ -146,6 +146,22 @@ export class SmsEventTemplateService {
       CREATE INDEX IF NOT EXISTS idx_sms_delivery_attempt_event
         ON sms_delivery_attempts(event_key, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS sms_delivery_events (
+        id TEXT PRIMARY KEY,
+        dedupe_key TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        recipient_blind_index TEXT NOT NULL,
+        recipient_masked TEXT NOT NULL,
+        recipient_type TEXT NOT NULL CHECK(recipient_type IN ('CUSTOMER','ADMIN')),
+        status TEXT NOT NULL CHECK(status IN ('SENT','FAILED')),
+        provider_message_id TEXT NOT NULL DEFAULT '',
+        error_message TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sms_delivery_events_recent
+        ON sms_delivery_events(event_key, created_at DESC);
+
       CREATE TABLE IF NOT EXISTS sms_delivery_claims (
         dedupe_key TEXT NOT NULL,
         recipient_blind_index TEXT NOT NULL,
@@ -554,16 +570,63 @@ export class SmsEventTemplateService {
   }) {
     const now = nowIso();
     const masked = maskPhone(input.recipient);
+    const safeError = input.error
+      ? String(input.error)
+          .replace(/09\\d{9}/g, "09*********")
+          .replace(/(api[_-]?key|authorization|password|secret|token)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+          .slice(0, 400)
+      : null;
+
+    // Append-only event history keeps every actual provider attempt, including retries.
     this.db.prepare(`
-      INSERT OR IGNORE INTO sms_delivery_attempts
+      INSERT INTO sms_delivery_events
       (id, dedupe_key, event_key, provider, recipient_blind_index, recipient_masked,
        recipient_type, status, provider_message_id, error_message, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
+      `smsevent_${crypto.randomUUID()}`, input.dedupeKey, input.eventKey, input.provider,
+      input.recipientBlindIndex, masked, input.recipientType, input.status,
+      String(input.messageId || "").slice(0, 150), safeError, now
+    );
+
+    // This table remains a compact latest-state index for diagnostics and compatibility.
+    this.db.prepare(`
+      INSERT INTO sms_delivery_attempts
+      (id, dedupe_key, event_key, provider, recipient_blind_index, recipient_masked,
+       recipient_type, status, provider_message_id, error_message, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(dedupe_key, provider, recipient_blind_index) DO UPDATE SET
+        status = excluded.status,
+        provider_message_id = excluded.provider_message_id,
+        error_message = excluded.error_message,
+        created_at = excluded.created_at
+    `).run(
       `smsatt_${crypto.randomUUID()}`, input.dedupeKey, input.eventKey, input.provider,
       input.recipientBlindIndex, masked, input.recipientType, input.status,
-      String(input.messageId || "").slice(0, 150), input.error || null, now
+      String(input.messageId || "").slice(0, 150), safeError, now
     );
+  }
+
+  public listDeliveryEvents(limit = 100) {
+    const safeLimit = Math.max(1, Math.min(250, Math.trunc(Number(limit) || 100)));
+    return (this.db.prepare(`
+      SELECT id, dedupe_key, event_key, provider, recipient_masked, recipient_type,
+             status, provider_message_id, error_message, created_at
+      FROM sms_delivery_events
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `).all(safeLimit) as any[]).map((row) => ({
+      id: String(row.id),
+      dedupeKey: String(row.dedupe_key),
+      eventKey: String(row.event_key),
+      provider: String(row.provider),
+      recipientMasked: String(row.recipient_masked),
+      recipientType: String(row.recipient_type),
+      status: String(row.status),
+      providerMessageId: String(row.provider_message_id || ""),
+      errorMessage: row.error_message ? String(row.error_message) : null,
+      createdAt: String(row.created_at),
+    }));
   }
 
   private async sendViaProvider(
