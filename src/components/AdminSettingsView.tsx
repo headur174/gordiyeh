@@ -761,7 +761,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         )}
       </div>
 
-      <AdminSmsEventSettings />
+      {canManageSystem && <AdminSmsEventSettings />}
 
       {/* SECTION 2: LEGACY SMS GATEWAY — OTP AND OPERATOR-INITIATED DIRECT MESSAGES */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
