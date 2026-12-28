@@ -1251,7 +1251,9 @@ hybridRouter.post("/admin/notifications/send", requirePermission("orders.notific
     const mode = req.body?.mode === "AUTOMATIC" ? "AUTOMATIC" : "MANUAL";
     const channelRaw = String(req.body?.channel || (mode === "AUTOMATIC" ? "SMS" : "WHATSAPP")).toUpperCase();
     const channel = ["SMS", "WHATSAPP", "EITAA", "BALE", "PHONE", "MANUAL"].includes(channelRaw) ? channelRaw : "MANUAL";
-    const eventType = String(req.body?.eventType || "MANUAL_MESSAGE").trim();
+    // This endpoint is for an operator-authored message, never for a canonical order event.
+    // Canonical business events must pass through dispatchHybridNotification and their provider-specific binding.
+    const eventType = "MANUAL_MESSAGE";
     const dedupeKey = String(req.body?.dedupeKey || `${order.id}:${eventType}:${Date.now()}`).trim();
     const recipientPhone = normalizePhoneStrict(order.phone) || String(order.phone || "").trim();
 
