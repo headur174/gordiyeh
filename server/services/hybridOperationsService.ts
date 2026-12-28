@@ -128,10 +128,8 @@ export async function dispatchHybridNotification(params: {
   const adminSmsKey = `${baseKey}:ADMIN_SMS`;
 
   try {
-    const eventSettings = getSmsGatewayPublicStatus().eventEnabled || {};
-    const smsEventEnabled = eventDefinition
-      ? (eventSettings[eventDefinition.key] ?? eventDefinition.defaultEnabled)
-      : true;
+    // The enabled provider-specific event binding is the single source of truth for
+    // transactional SMS. Missing/disabled bindings are skipped by SmsEventTemplateService.
     const consentPhone = String(params.recipientPhone || "").trim();
     const marketingConsentGranted = !eventDefinition?.marketingConsentRequired ||
       Boolean(consentPhone && CommerceDB.hasMarketingSmsConsent(consentPhone));
@@ -210,16 +208,7 @@ export async function dispatchHybridNotification(params: {
         });
       }
       }
-      if (!smsEventEnabled) {
-        adminNotificationService.recordDelivery({
-          notificationId: inboxEntry.id,
-          channel: "SMS",
-          status: "SKIPPED",
-          provider: "EVENT_DISABLED",
-          attemptCount: 0,
-          errorMessage: "ارسال پیامک این رویداد در تنظیمات غیرفعال است.",
-        });
-      } else {
+      {
         const templateParameters = buildNotificationTemplateParameters(
           params, adminLabel, productTitleFromMessage, stockQuantityFromMessage
         );
@@ -315,13 +304,13 @@ export async function dispatchHybridNotification(params: {
       return { notification: saved, duplicatePrevented: false, adminPanelQueued: isAdminAudience };
     }
 
-    if (!smsEventEnabled || !marketingConsentGranted) {
+    if (!marketingConsentGranted) {
       return {
         notification: customerPrior || null,
         duplicatePrevented: false,
         adminPanelQueued: isAdminAudience,
         skipped: true,
-        reason: !smsEventEnabled ? "EVENT_DISABLED" : "MARKETING_CONSENT_REQUIRED",
+        reason: "MARKETING_CONSENT_REQUIRED",
       };
     }
 
