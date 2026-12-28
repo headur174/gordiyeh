@@ -29,6 +29,7 @@ import { toPersianDigits } from '../utils/supportChatStore';
 import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettings';
 import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
+import { AdminSmsEventSettings } from './admin/AdminSmsEventSettings';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
 import { NOTIFICATION_EVENT_CATALOG, type NotificationEventKey } from '../../server/services/notificationEventCatalog';
 
@@ -533,10 +534,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           </div>
           <div>
             <h2 className="text-base font-black text-[var(--text-main)]">
-              مدیریت اطلاعات کاربری و اتصال درگاه پیامک (SMS.ir)
+              مدیریت اطلاعات کاربری و تنظیمات احراز هویت پیامکی
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              کنترل روشن/خاموش فیلد کد ملی، صحت‌سنجی ایمیل و کد پستی، و تنظیم امن درگاه پیامکی احراز هویت
+              کنترل فیلدهای اطلاعات حساب و تنظیم مسیر OTP؛ قالب‌های رویداد و گیرندگان مدیریتی در بخش مستقل بالاتر مدیریت می‌شوند.
             </p>
           </div>
         </div>
@@ -760,7 +761,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         )}
       </div>
 
-      {/* SECTION 2: SMS GATEWAY INTEGRATION + STEP-BY-STEP SMS.IR GUIDE */}
+      <AdminSmsEventSettings />
+
+      {/* SECTION 2: LEGACY SMS GATEWAY — OTP AND OPERATOR-INITIATED DIRECT MESSAGES */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Form (7 cols) */}
         <form
