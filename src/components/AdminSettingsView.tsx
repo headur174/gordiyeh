@@ -774,7 +774,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             <div className="flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
               <h3 className="text-sm font-bold text-[var(--text-main)]">
-                ۲. تنظیمات اتصال درگاه پیامک (SMS.ir / کاوه‌نگار / ملی‌پیامک)
+                ۲. تنظیم درگاه عمومی برای OTP و ارسال دستی
               </h3>
             </div>
 
@@ -882,71 +882,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                   />
                 </div>
 
-                {provider === 'smsir' && (
-                  <div className="sm:col-span-2 space-y-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3.5">
-                    <div className="space-y-1">
-                      <div className="font-bold text-[var(--text-main)]">الگوهای جداگانه اطلاع‌رسانی سفارش</div>
-                      <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">برای هر رخداد، یک الگوی خدماتی تأییدشده در SMS.ir بساز و شناسه عددی آن را وارد کن. نام متغیرها باید دقیقاً با همین حروف انگلیسی و همین بزرگ/کوچکی ثبت شود.</p>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)]/40 p-3 space-y-2">
-                      <div className="font-bold text-sm text-[var(--text-main)]">رخدادهای اختیاری</div>
-                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">موارد زیر به‌صورت پیش‌فرض خاموش‌اند. فقط رخدادهایی را روشن کن که واقعاً می‌خواهی برای مشتری یا مدیر ارسال شوند. پیام تبلیغاتی همچنان به رضایت صریح جداگانه نیاز دارد.</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {NOTIFICATION_EVENT_CATALOG.filter((event) => event.optional).map((event) => (
-                          <label key={event.key} className="flex items-start gap-2.5 rounded-lg border border-[var(--border-color)] p-2.5 cursor-pointer">
-                            <input type="checkbox" checked={eventEnabled[event.key] ?? event.defaultEnabled} onChange={(e) => setEventEnabled((prev) => ({ ...prev, [event.key]: e.target.checked }))} className="mt-1 h-4 w-4 accent-[var(--accent-primary)]" />
-                            <span className="min-w-0">
-                              <span className="block text-sm font-semibold text-[var(--text-main)]">{event.labelFa}</span>
-                              <span className="block text-xs text-[var(--text-muted)] leading-relaxed">{event.descriptionFa}</span>
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-3">
-                      {eventTemplateRows.map((row) => {
-                        const field = SMS_EVENT_TEMPLATE_FIELDS.find((item) => item.key === row.event)!;
-                        return (
-                          <div key={row.id} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 items-end rounded-xl border border-[var(--border-color)] p-3">
-                            <div className="space-y-1.5">
-                              <label className="font-bold text-[var(--text-main)] block">کاربرد پیامک</label>
-                              <select value={row.event} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, event: e.target.value as SmsTemplateEventKey } : item))} className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-main)]">
-                                {SMS_EVENT_TEMPLATE_FIELDS.map((item) => <option key={item.key} value={item.key} disabled={eventTemplateRows.some((other) => other.id !== row.id && other.event === item.key)}>{item.label}</option>)}
-                              </select>
-                            </div>
-                            <div className="space-y-1.5">
-                              <label className="font-bold text-[var(--text-main)] block">شناسه الگو (Template ID)</label>
-                              <input type="text" inputMode="numeric" dir="ltr" value={row.templateId} onChange={(e) => setEventTemplateRows((prev) => prev.map((item) => item.id === row.id ? { ...item, templateId: e.target.value.replace(/[^0-9]/g, '') } : item))} placeholder="مثلاً 100001" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-[var(--text-main)] outline-none font-mono" />
-                            </div>
-                            <button type="button" onClick={() => setEventTemplateRows((prev) => prev.filter((item) => item.id !== row.id))} className="min-h-10 px-3 py-2.5 rounded-xl border border-red-500/30 text-red-600 hover:bg-red-500/10">حذف</button>
-                            <p className="sm:col-span-3 text-[10px] text-[var(--text-muted)]" dir="ltr">متغیرهای لازم: {field.variables}</p>
-                          </div>
-                        );
-                      })}
-                      <button type="button" onClick={() => {
-                        const used = new Set(eventTemplateRows.map((row) => row.event));
-                        const next = SMS_EVENT_TEMPLATE_FIELDS.find((field) => !used.has(field.key));
-                        if (!next) {
-                          setSmsSaveFeedback({ ok: false, text: 'برای همه رخدادهای پشتیبانی‌شده الگو اضافه شده است.' });
-                          return;
-                        }
-                        setEventTemplateRows((prev) => [...prev, { id: `${next.key}-${Date.now()}`, event: next.key, templateId: '' }]);
-                      }} disabled={eventTemplateRows.length >= SMS_EVENT_TEMPLATE_FIELDS.length} className="inline-flex min-h-10 items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] text-white font-bold disabled:opacity-50 disabled:cursor-not-allowed">
-                        <span aria-hidden="true">＋</span> افزودن الگو
-                      </button>
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">برای هر کاربرد یک الگوی خدماتی تأییدشده در SMS.ir اضافه کن. هر کاربرد فقط یک الگوی فعال دارد؛ برای کاربردهای بدون الگو، در صورت تنظیم خط اختصاصی، ارسال متنی جایگزین می‌شود.</div>
-                  </div>
-                )}
-
-                <div className="space-y-1.5 sm:col-span-2">
-                  <label htmlFor="sms-admin-phone" className="font-bold text-[var(--text-main)] block">شماره موبایل مدیر برای هشدارهای عملیاتی</label>
-                  <input id="sms-admin-phone" type="tel" dir="ltr" value={adminPhone} onChange={(e) => setAdminPhone(e.target.value)} placeholder="09123456789" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] outline-none" />
-                  <p className="text-[10px] text-[var(--text-muted)]">رخدادهای مدیریتی علاوه بر پنل مدیریت، به این شماره پیامک می‌شوند.</p>
-                </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="sms-line-number" className="font-bold text-[var(--text-main)] block">
-                    شماره خط اختصاصی (Fallback — جایگزین الگوهای تنظیم‌نشده)
+                    شماره خط اختصاصی برای ارسال دستی / مسیرهای قدیمی
                   </label>
                   <input
                     id="sms-line-number"
