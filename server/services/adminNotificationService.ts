@@ -154,27 +154,46 @@ export class AdminNotificationService {
     const role = String(input.role || "").trim().toUpperCase();
     if (!actorId || !validRole(role)) throw new Error("هویت یا نقش مدیر معتبر نیست.");
     const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit) || 50)));
+    const cursor = String(input.before || "").trim();
+    const visibleToRole = `(
+      ? = 'SUPER_ADMIN'
+      OR EXISTS (
+        SELECT 1 FROM json_each(
+          CASE WHEN json_valid(n.target_roles_json) THEN n.target_roles_json ELSE '[]' END
+        ) AS role_item
+        WHERE upper(CAST(role_item.value AS TEXT)) = ?
+      )
+    )`;
+
+    const unreadCountRow = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM admin_notification_inbox n
+      LEFT JOIN admin_notification_reads r
+        ON r.notification_id = n.id AND r.actor_id = ?
+      WHERE ${visibleToRole} AND r.read_at IS NULL
+    `).get(actorId, role, role) as any;
+
     const rows = this.db.prepare(`
       SELECT n.*, r.read_at
       FROM admin_notification_inbox n
       LEFT JOIN admin_notification_reads r
         ON r.notification_id = n.id AND r.actor_id = ?
+      WHERE ${visibleToRole}
+        AND (? = '' OR n.created_at < ?)
+        AND (? = 0 OR r.read_at IS NULL)
       ORDER BY n.created_at DESC, n.id DESC
-      LIMIT 2000
-    `).all(actorId) as any[];
-    const eligible = rows
-      .filter((row) => {
-        const roles = safeJsonArray(row.target_roles_json);
-        return roles.length === 0 || roles.includes(role) || role === "SUPER_ADMIN";
-      })
-      .filter((row) => !input.before || String(row.created_at) < input.before);
-    const unreadCount = eligible.filter((row) => !row.read_at).length;
-    const filtered = input.unreadOnly ? eligible.filter((row) => !row.read_at) : eligible;
-    const page = filtered.slice(0, limit);
+      LIMIT ?
+    `).all(
+      actorId, role, role, cursor, cursor, input.unreadOnly ? 1 : 0, limit + 1
+    ) as any[];
+
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
     return {
       items: page.map((row) => this.mapRow(row, row.read_at || null)),
-      unreadCount,
-      hasMore: filtered.length > limit,
+      unreadCount: Number(unreadCountRow?.count || 0),
+      hasMore,
+      nextCursor: hasMore ? String(page[page.length - 1]?.created_at || "") : null,
     };
   }
 
