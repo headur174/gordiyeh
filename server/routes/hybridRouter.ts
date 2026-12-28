@@ -1109,70 +1109,43 @@ hybridRouter.post("/admin/notifications/retry/:id", requirePermission("orders.no
       return res.status(400).json({ error: "اعلان پنل پیامک نیست و نیازی به تلاش مجدد ارسال ندارد." });
     }
     if (existing.dedupeKey.endsWith(":ADMIN_SMS")) {
-      const definition = getNotificationEventDefinition(existing.eventType);
-      const linkedOrder = CommerceDB.getOrderByIdOrNumber(existing.orderId);
-      const productTitleFromMessage = String(existing.messageText || "").match(/کالای «([^»]+)»/)?.[1] || "کالا";
-      const stockQuantityFromMessage = String(existing.messageText || "").match(/به (\d+) عدد رسید/)?.[1] || "";
-      const parameters = existing.eventType === "INVENTORY_LOW"
-        ? [
-            { name: "ProductName", value: productTitleFromMessage },
-            { name: "Sku", value: String(existing.orderNumber || "") },
-            { name: "StockQuantity", value: stockQuantityFromMessage },
-          ]
-        : existing.eventType === "ORDER_CREATED" || existing.eventType === "PAYMENT_CONFIRMED"
-          ? [
-            { name: "OrderNumber", value: String(existing.orderNumber || "") },
-            { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
-            { name: "Amount", value: Number(linkedOrder?.totalAmount || 0).toLocaleString("fa-IR") },
-          ]
-        : existing.eventType === "ORDER_SHIPPED"
-          ? [
-              { name: "OrderNumber", value: String(existing.orderNumber || "") },
-              { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
-              { name: "CarrierName", value: String(linkedOrder?.carrierName || "شرکت حمل‌ونقل") },
-              { name: "TrackingCode", value: String(linkedOrder?.trackingCode || "در انتظار ثبت") },
-            ]
-          : existing.eventType === "ORDER_DELIVERED"
-            ? [
-                { name: "OrderNumber", value: String(existing.orderNumber || "") },
-                { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
-              ]
-            : existing.eventType === "REFUND_UPDATED"
-              ? [
-                  { name: "OrderNumber", value: String(existing.orderNumber || "") },
-                  { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
-                  { name: "RefundStatus", value: "به‌روزرسانی‌شده" },
-                ]
-              : [
-                  { name: "EventLabel", value: definition?.labelFa || existing.eventType },
-                  { name: "OrderNumber", value: String(existing.orderNumber || "") },
-                  { name: "CustomerName", value: String(linkedOrder?.customerName || "مشتری") },
-                  { name: "Amount", value: Number(linkedOrder?.totalAmount || 0).toLocaleString("fa-IR") },
-                  { name: "Status", value: "" },
-                  { name: "TrackingCode", value: String(linkedOrder?.trackingCode || "") },
-                ];
-      const smsResult = await sendTransactionalSms(existing.recipientPhone, existing.messageText, {
-        eventType: definition?.key,
-        parameters,
-      });
-      const updated = CommerceDB.upsertOrderNotification({
-        id: existing.id,
-        dedupeKey: existing.dedupeKey,
+      const order = CommerceDB.getOrderByIdOrNumber(existing.orderId);
+      const baseDedupeKey = existing.dedupeKey.replace(/:ADMIN_SMS$/, "");
+      const retryResult = await dispatchHybridNotification({
         orderId: existing.orderId,
         orderNumber: existing.orderNumber,
         eventType: existing.eventType,
-        channel: "SMS",
-        mode: "AUTOMATIC",
-        recipientPhone: existing.recipientPhone,
-        messageText: existing.messageText,
-        status: smsResult.ok ? "SENT" : smsResult.code === "SMS_PROVIDER_NOT_CONFIGURED" ? "MANUAL_REQUIRED" : "FAILED",
-        provider: smsResult.provider,
-        providerMessageId: smsResult.messageId || "",
-        errorMessage: smsResult.error || null,
-        attemptCount: (existing.attemptCount || 0) + 1,
-        sentAt: smsResult.ok ? new Date().toISOString() : null,
+        recipientPhone: order?.phone || "",
+        customerName: order?.customerName,
+        totalAmount: order?.totalAmount,
+        carrierName: order?.carrierName,
+        trackingCode: order?.trackingCode,
+        customMessage: existing.messageText,
+        dedupeKeyOverride: baseDedupeKey,
+        forceRetry: true,
       });
-      return res.json({ success: smsResult.ok, notification: updated });
+      const deliveries = Array.isArray(retryResult.adminSmsResults) ? retryResult.adminSmsResults : [];
+      const sent = deliveries.filter((item: any) => item.success || item.status === "ALREADY_SENT").length;
+      CommerceDB.recordAdminOperation({
+        operationType: "NOTIFICATION_RETRY",
+        mode: sent > 0 ? "AUTOMATIC" : "FALLBACK",
+        targetType: "NOTIFICATION",
+        targetId: existing.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "تلاش مجدد پیامک مدیریتی با قالب اختصاصی رویداد",
+        details: {
+          orderNumber: existing.orderNumber,
+          recipients: deliveries.length,
+          sent,
+          failed: deliveries.filter((item: any) => item.status === "FAILED").length,
+        },
+      });
+      return res.json({
+        success: sent > 0,
+        adminSmsResults: deliveries,
+        error: retryResult.error,
+      });
     }
     const order = CommerceDB.getOrderByIdOrNumber(existing.orderId);
     const phone = existing.recipientPhone || order?.phone || "";
