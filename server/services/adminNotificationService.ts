@@ -26,8 +26,12 @@ function safeJsonArray(value: unknown): string[] {
   }
 }
 
+const VALID_ADMIN_NOTIFICATION_ROLES = new Set<AdminNotificationRole>([
+  "SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR",
+]);
+
 function validRole(value: string): value is AdminNotificationRole {
-  return /^[A-Z][A-Z0-9_]{1,39}$/.test(value);
+  return VALID_ADMIN_NOTIFICATION_ROLES.has(value as AdminNotificationRole);
 }
 
 export class AdminNotificationService {
@@ -96,8 +100,12 @@ export class AdminNotificationService {
     }
     const now = new Date().toISOString();
     const id = `aninbox_${crypto.randomUUID()}`;
-    const roles = (input.targetRoles || ["SUPER_ADMIN", "ADMIN", "OPERATOR"])
-      .filter((role): role is AdminNotificationRole => validRole(String(role)));
+    const requestedRoles = input.targetRoles ?? ["SUPER_ADMIN", "ADMIN", "OPERATOR"];
+    const normalizedRoles = [...new Set(requestedRoles.map((role) => String(role).trim().toUpperCase()))];
+    if (!normalizedRoles.length || !normalizedRoles.every(validRole)) {
+      throw new Error("نقش‌های گیرنده اعلان مدیریتی معتبر نیستند.");
+    }
+    const roles = normalizedRoles as AdminNotificationRole[];
     const severity = input.severity || "INFO";
     const inserted = this.db.prepare(`
       INSERT OR IGNORE INTO admin_notification_inbox
