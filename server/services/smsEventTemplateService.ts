@@ -49,7 +49,7 @@ function isAmbiguousSmsTransportError(error: unknown): boolean {
   const name = error instanceof Error ? error.name : "";
   const message = String(error instanceof Error ? error.message : error || "").toLowerCase();
   return name === "AbortError" || name === "TimeoutError" ||
-    /timeout|timed out|abort|econnreset|socket hang up|fetch failed|network error|econnrefused|http\\s+(408|5\\d\\d)\\b/.test(message);
+    /timeout|timed out|abort|econnreset|socket hang up|fetch failed|network error|econnrefused|http\s+(408|5\d\d)\b/.test(message);
 }
 
 function nowIso(): string { return new Date().toISOString(); }
@@ -572,8 +572,8 @@ export class SmsEventTemplateService {
     const masked = maskPhone(input.recipient);
     const safeError = input.error
       ? String(input.error)
-          .replace(/09\\d{9}/g, "09*********")
-          .replace(/(api[_-]?key|authorization|password|secret|token)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+          .replace(/09\d{9}/g, "09*********")
+          .replace(/(api[_-]?key|authorization|password|secret|token)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
           .slice(0, 400)
       : null;
 
