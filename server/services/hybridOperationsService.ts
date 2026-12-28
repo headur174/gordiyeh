@@ -139,6 +139,7 @@ export async function dispatchHybridNotification(params: {
     const isCustomerAudience = audience === "CUSTOMER" || audience === "BOTH";
     const adminPanelPrior = isAdminAudience ? CommerceDB.getOrderNotificationByDedupeKey(adminPanelKey) : null;
     const customerPrior = isCustomerAudience ? CommerceDB.getOrderNotificationByDedupeKey(baseKey) : null;
+    let adminSmsResultsForResponse: Array<{ success: boolean; status: string; provider?: string; recipientMasked?: string; error?: string }> = [];
 
     const adminLabel = eventDefinition?.labelFa || "رخداد عملیاتی";
     const safeOrderNumber = String(params.orderNumber || "").slice(0, 40);
@@ -219,6 +220,13 @@ export async function dispatchHybridNotification(params: {
           parameters: templateParameters,
           dedupeKey: `${adminSmsKey}${retrySuffix}`,
         });
+        adminSmsResultsForResponse = adminSmsResults.map((result) => ({
+          success: result.success,
+          status: result.status,
+          provider: result.provider,
+          recipientMasked: result.recipientMasked,
+          error: result.error,
+        }));
 
         if (!adminSmsResults.length) {
           adminNotificationService.recordDelivery({
@@ -268,7 +276,12 @@ export async function dispatchHybridNotification(params: {
     }
 
     if (!isCustomerAudience) {
-      return { notification: null, duplicatePrevented: Boolean(adminPanelPrior), adminPanelQueued: true };
+      return {
+        notification: null,
+        duplicatePrevented: Boolean(adminPanelPrior),
+        adminPanelQueued: true,
+        adminSmsResults: adminSmsResultsForResponse,
+      };
     }
     if (customerPrior && (customerPrior.status === "SENT" || customerPrior.status === "MANUALLY_SENT") && !params.forceRetry) {
       return { notification: customerPrior, duplicatePrevented: true, adminPanelQueued: isAdminAudience };
@@ -301,7 +314,12 @@ export async function dispatchHybridNotification(params: {
         errorMessage: "شماره تماس گیرنده برای ارسال خودکار در دسترس نیست.",
         attemptCount,
       });
-      return { notification: saved, duplicatePrevented: false, adminPanelQueued: isAdminAudience };
+      return {
+      notification: saved,
+      duplicatePrevented: false,
+      adminPanelQueued: isAdminAudience,
+      adminSmsResults: adminSmsResultsForResponse,
+    };
     }
 
     if (!marketingConsentGranted) {
