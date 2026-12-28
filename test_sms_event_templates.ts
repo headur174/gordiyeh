@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { AdminNotificationService } from "./server/services/adminNotificationService";
 import { SmsEventTemplateService } from "./server/services/smsEventTemplateService";
+import { isSmsRecipientAssignedToAnyRole } from "./server/services/smsEventTemplateService";
+
+assert.equal(isSmsRecipientAssignedToAnyRole(["OPERATOR"], ["SUPER_ADMIN", "ADMIN", "OPERATOR"]), true);
+assert.equal(isSmsRecipientAssignedToAnyRole(["SUPPORT"], ["SUPER_ADMIN", "ADMIN", "OPERATOR"]), false);
+assert.equal(isSmsRecipientAssignedToAnyRole(["ADMIN"], ["SUPER_ADMIN"]), false);
+assert.equal(isSmsRecipientAssignedToAnyRole(["SUPER_ADMIN"], ["SUPER_ADMIN"]), true);
 
 const db = new DatabaseSync(":memory:");
 const inbox = new AdminNotificationService(db);
@@ -20,6 +26,20 @@ const created = inbox.create({
 });
 assert.ok(created);
 assert.equal((created as any).isNew, true);
+assert.throws(() => inbox.create({
+  dedupeKey: "test:invalid-role",
+  eventKey: "ORDER_REQUIRES_REVIEW",
+  title: "نباید ثبت شود",
+  message: "نقش ناشناخته نباید ساخته شود.",
+  targetRoles: ["UNRECOGNIZED_ROLE" as any],
+}), /نقش‌های گیرنده/);
+assert.throws(() => inbox.create({
+  dedupeKey: "test:no-role",
+  eventKey: "ORDER_REQUIRES_REVIEW",
+  title: "نباید ثبت شود",
+  message: "فهرست خالی نقش‌ها نباید اعلان عمومی بسازد.",
+  targetRoles: [],
+}), /نقش‌های گیرنده/);
 const repeated = inbox.create({
   dedupeKey: "test:order:1001",
   eventKey: "ORDER_REQUIRES_REVIEW",
