@@ -49,7 +49,7 @@ function isAmbiguousSmsTransportError(error: unknown): boolean {
   const name = error instanceof Error ? error.name : "";
   const message = String(error instanceof Error ? error.message : error || "").toLowerCase();
   return name === "AbortError" || name === "TimeoutError" ||
-    /timeout|timed out|abort|econnreset|socket hang up|fetch failed|network error|econnrefused/.test(message);
+    /timeout|timed out|abort|econnreset|socket hang up|fetch failed|network error|econnrefused|http\\s+(408|5\\d\\d)\\b/.test(message);
 }
 
 function nowIso(): string { return new Date().toISOString(); }
@@ -313,7 +313,7 @@ export class SmsEventTemplateService {
       apiKeyMasked: mask(c.apiKey),
       usernameMasked: mask(c.username),
       sender: c.sender || "",
-      webhookHost: c.webhookUrl ? new URL(c.webhookUrl).host : "",
+      webhookHost: (() => { try { return c.webhookUrl ? new URL(c.webhookUrl).host : ""; } catch { return ""; } })(),
       hasWebhookSecret: Boolean(c.webhookSecret),
       updatedAt: (this.db.prepare("SELECT updated_at FROM sms_provider_credentials WHERE provider = ?").get(provider) as any)?.updated_at || null,
     };
