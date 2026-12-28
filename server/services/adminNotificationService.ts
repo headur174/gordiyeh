@@ -155,6 +155,7 @@ export class AdminNotificationService {
     if (!actorId || !validRole(role)) throw new Error("هویت یا نقش مدیر معتبر نیست.");
     const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit) || 50)));
     const cursor = String(input.before || "").trim();
+    const [cursorCreatedAt = "", cursorId = ""] = cursor.includes("|") ? cursor.split("|", 2) : [cursor, ""];
     const visibleToRole = `(
       ? = 'SUPER_ADMIN'
       OR EXISTS (
@@ -179,12 +180,17 @@ export class AdminNotificationService {
       LEFT JOIN admin_notification_reads r
         ON r.notification_id = n.id AND r.actor_id = ?
       WHERE ${visibleToRole}
-        AND (? = '' OR n.created_at < ?)
+        AND (
+          ? = ''
+          OR n.created_at < ?
+          OR (n.created_at = ? AND n.id < ?)
+        )
         AND (? = 0 OR r.read_at IS NULL)
       ORDER BY n.created_at DESC, n.id DESC
       LIMIT ?
     `).all(
-      actorId, role, role, cursor, cursor, input.unreadOnly ? 1 : 0, limit + 1
+      actorId, role, role, cursorCreatedAt, cursorCreatedAt, cursorCreatedAt, cursorId,
+      input.unreadOnly ? 1 : 0, limit + 1
     ) as any[];
 
     const hasMore = rows.length > limit;
@@ -193,7 +199,9 @@ export class AdminNotificationService {
       items: page.map((row) => this.mapRow(row, row.read_at || null)),
       unreadCount: Number(unreadCountRow?.count || 0),
       hasMore,
-      nextCursor: hasMore ? String(page[page.length - 1]?.created_at || "") : null,
+      nextCursor: hasMore
+        ? `${String(page[page.length - 1]?.created_at || "")}|${String(page[page.length - 1]?.id || "")}`
+        : null,
     };
   }
 
@@ -204,7 +212,8 @@ export class AdminNotificationService {
     const row = this.db.prepare("SELECT target_roles_json FROM admin_notification_inbox WHERE id = ?").get(id) as any;
     if (!row) return false;
     const roles = safeJsonArray(row.target_roles_json);
-    if (roles.length > 0 && !roles.includes(String(role).toUpperCase()) && String(role).toUpperCase() !== "SUPER_ADMIN") return false;
+    const normalizedRole = String(role).toUpperCase();
+    if (normalizedRole !== "SUPER_ADMIN" && !roles.includes(normalizedRole)) return false;
     this.db.prepare(`
       INSERT INTO admin_notification_reads(notification_id, actor_id, read_at)
       VALUES (?, ?, ?)
@@ -228,7 +237,7 @@ export class AdminNotificationService {
       `);
       for (const row of rows) {
         const roles = safeJsonArray(row.target_roles_json);
-        if (roles.length > 0 && !roles.includes(normalizedRole) && normalizedRole !== "SUPER_ADMIN") continue;
+        if (normalizedRole !== "SUPER_ADMIN" && !roles.includes(normalizedRole)) continue;
         changes += Number(insert.run(row.id, actor, now).changes || 0);
       }
       this.db.exec("COMMIT;");
