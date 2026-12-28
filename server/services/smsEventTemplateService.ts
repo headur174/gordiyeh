@@ -37,6 +37,21 @@ export interface SmsSendResult {
   recipientMasked?: string;
 }
 
+
+const VALID_ADMIN_ROLES = new Set(["SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR"]);
+
+export function isSmsRecipientAssignedToAnyRole(assignedRoles: string[], targetRoles: string[]): boolean {
+  const assigned = new Set(assignedRoles.map((role) => String(role).trim().toUpperCase()));
+  return targetRoles.some((role) => assigned.has(String(role).trim().toUpperCase()));
+}
+
+function isAmbiguousSmsTransportError(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : "";
+  const message = String(error instanceof Error ? error.message : error || "").toLowerCase();
+  return name === "AbortError" || name === "TimeoutError" ||
+    /timeout|timed out|abort|econnreset|socket hang up|fetch failed|network error|econnrefused/.test(message);
+}
+
 function nowIso(): string { return new Date().toISOString(); }
 function maskPhone(phone: string): string { return phone.replace(/^(\d{3})\d{5}(\d{2})$/, "$1*****$2"); }
 function normalizePhone(phone: string): string {
@@ -131,6 +146,19 @@ export class SmsEventTemplateService {
       CREATE INDEX IF NOT EXISTS idx_sms_delivery_attempt_event
         ON sms_delivery_attempts(event_key, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS sms_delivery_claims (
+        dedupe_key TEXT NOT NULL,
+        recipient_blind_index TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        recipient_type TEXT NOT NULL CHECK(recipient_type IN ('CUSTOMER','ADMIN')),
+        status TEXT NOT NULL CHECK(status IN ('PROCESSING','SENT','FAILED','UNKNOWN')),
+        lease_until TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        provider_message_id TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(dedupe_key, recipient_blind_index)
+      );
+
       CREATE TABLE IF NOT EXISTS admin_sms_recipients (
         id TEXT PRIMARY KEY,
         label TEXT NOT NULL,
@@ -157,10 +185,7 @@ export class SmsEventTemplateService {
   public hasAdminRecipients(roles: string[]): boolean {
     const normalized = roles.map((role) => String(role).toUpperCase());
     const rows = this.db.prepare("SELECT roles_json FROM admin_sms_recipients WHERE enabled = 1").all() as any[];
-    return rows.some((row) => {
-      const assigned = parseArray(row.roles_json);
-      return normalized.some((role) => assigned.includes(role) || role === "SUPER_ADMIN");
-    });
+    return rows.some((row) => isSmsRecipientAssignedToAnyRole(parseArray(row.roles_json), normalized));
   }
 
   public listBindings() {
@@ -285,8 +310,11 @@ export class SmsEventTemplateService {
   public addAdminRecipient(input: { label: string; phone: string; roles: string[] }, actor: string) {
     const phone = normalizePhone(input.phone);
     const id = `smsadmin_${crypto.randomUUID()}`;
-    const roles = [...new Set((input.roles || []).map((role) => String(role).toUpperCase()).filter((role) => /^[A-Z][A-Z0-9_]{1,39}$/.test(role)))];
-    if (!roles.length) throw new Error("حداقل یک نقش مجاز برای دریافت پیامک مدیر لازم است.");
+    const requestedRoles = [...new Set((input.roles || []).map((role) => String(role).trim().toUpperCase()))];
+    const roles = requestedRoles.filter((role) => VALID_ADMIN_ROLES.has(role));
+    if (!roles.length || roles.length !== requestedRoles.length) {
+      throw new Error("نقش گیرنده پیامک معتبر نیست؛ فقط نقش‌های تعریف‌شده پنل قابل انتخاب‌اند.");
+    }
     const blindIndex = CryptoVault.blindIndex(phone);
     this.db.prepare(`
       INSERT INTO admin_sms_recipients
@@ -327,11 +355,84 @@ export class SmsEventTemplateService {
     const normalized = String(role || "").toUpperCase();
     return rows.filter((row) => {
       const roles = parseArray(row.roles_json);
-      return roles.includes(normalized) || normalized === "SUPER_ADMIN";
+      return isSmsRecipientAssignedToAnyRole(roles, [normalized]);
     }).map((row) => {
       try { return String((CryptoVault.decryptJson(row.phone_encrypted) as any)?.phone || ""); }
       catch { return ""; }
     }).filter(Boolean);
+  }
+
+  private claimDelivery(input: {
+    dedupeKey: string;
+    recipientBlindIndex: string;
+    eventKey: string;
+    recipientType: SmsRecipientType;
+  }): { status: "CLAIMED" | "SENT" | "IN_PROGRESS" | "UNKNOWN"; provider?: string; messageId?: string } {
+    const now = nowIso();
+    const leaseUntil = new Date(Date.now() + 60_000).toISOString();
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const current = this.db.prepare(`
+        SELECT status, lease_until, provider, provider_message_id
+        FROM sms_delivery_claims WHERE dedupe_key = ? AND recipient_blind_index = ? LIMIT 1
+      `).get(input.dedupeKey, input.recipientBlindIndex) as any;
+
+      if (current?.status === "SENT") {
+        this.db.exec("COMMIT;");
+        return { status: "SENT", provider: current.provider, messageId: current.provider_message_id };
+      }
+      if (current?.status === "UNKNOWN") {
+        this.db.exec("COMMIT;");
+        return { status: "UNKNOWN", provider: current.provider, messageId: current.provider_message_id };
+      }
+      if (current?.status === "PROCESSING") {
+        if (String(current.lease_until || "") > now) {
+          this.db.exec("COMMIT;");
+          return { status: "IN_PROGRESS" };
+        }
+        // An expired lease may mean the provider accepted the message but the process died
+        // before persisting the response. Never resend automatically in this ambiguous state.
+        this.db.prepare(`
+          UPDATE sms_delivery_claims SET status = 'UNKNOWN', updated_at = ?
+          WHERE dedupe_key = ? AND recipient_blind_index = ? AND status = 'PROCESSING'
+        `).run(now, input.dedupeKey, input.recipientBlindIndex);
+        this.db.exec("COMMIT;");
+        return { status: "UNKNOWN" };
+      }
+
+      this.db.prepare(`
+        INSERT INTO sms_delivery_claims
+          (dedupe_key, recipient_blind_index, event_key, recipient_type, status, lease_until, updated_at)
+        VALUES (?, ?, ?, ?, 'PROCESSING', ?, ?)
+        ON CONFLICT(dedupe_key, recipient_blind_index) DO UPDATE SET
+          event_key = excluded.event_key,
+          recipient_type = excluded.recipient_type,
+          status = 'PROCESSING',
+          lease_until = excluded.lease_until,
+          provider = '',
+          provider_message_id = '',
+          updated_at = excluded.updated_at
+      `).run(input.dedupeKey, input.recipientBlindIndex, input.eventKey, input.recipientType, leaseUntil, now);
+      this.db.exec("COMMIT;");
+      return { status: "CLAIMED" };
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
+    }
+  }
+
+  private finishClaim(
+    dedupeKey: string,
+    recipientBlindIndex: string,
+    status: "SENT" | "FAILED" | "UNKNOWN",
+    provider = "",
+    messageId = ""
+  ): void {
+    this.db.prepare(`
+      UPDATE sms_delivery_claims
+      SET status = ?, lease_until = '', provider = ?, provider_message_id = ?, updated_at = ?
+      WHERE dedupe_key = ? AND recipient_blind_index = ?
+    `).run(status, provider, messageId, nowIso(), dedupeKey, recipientBlindIndex);
   }
 
   public async sendEvent(input: {
@@ -342,23 +443,34 @@ export class SmsEventTemplateService {
     dedupeKey: string;
     targetRole?: string;
   }): Promise<SmsSendResult> {
-    const eventKey = String(input.eventKey || "").toUpperCase();
+    const eventKey = String(input.eventKey || "").trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_.-]{1,79}$/.test(eventKey)) {
+      throw new Error("کلید رویداد پیامک معتبر نیست.");
+    }
     const recipient = normalizePhone(input.recipient);
     const recipientBlindIndex = CryptoVault.blindIndex(recipient);
     const dedupeKey = String(input.dedupeKey || "").trim().slice(0, 240);
-    const prior = this.db.prepare(`
-      SELECT provider, provider_message_id FROM sms_delivery_attempts
-      WHERE dedupe_key = ? AND recipient_blind_index = ? AND status = 'SENT'
-      ORDER BY created_at DESC LIMIT 1
-    `).get(dedupeKey, recipientBlindIndex) as any;
-    if (prior) return { success: true, status: "ALREADY_SENT", provider: prior.provider, messageId: prior.provider_message_id, attempts: [] };
+    if (!dedupeKey) throw new Error("کلید جلوگیری از ارسال تکراری الزامی است.");
 
     const bindings = this.db.prepare(`
       SELECT * FROM sms_event_template_bindings
       WHERE event_key = ? AND recipient_type = ? AND enabled = 1
       ORDER BY priority ASC, updated_at DESC
     `).all(eventKey, input.recipientType) as any[];
-    if (!bindings.length) return { success: false, status: "SKIPPED", error: "برای این رویداد قالب فعال پیامکی تنظیم نشده است.", attempts: [] };
+    if (!bindings.length) {
+      return { success: false, status: "SKIPPED", error: "برای این رویداد و نوع گیرنده قالب فعال پیامکی تنظیم نشده است.", attempts: [] };
+    }
+
+    const claim = this.claimDelivery({ dedupeKey, recipientBlindIndex, eventKey, recipientType: input.recipientType });
+    if (claim.status === "SENT") {
+      return { success: true, status: "ALREADY_SENT", provider: claim.provider as SmsProviderKey, messageId: claim.messageId, attempts: [] };
+    }
+    if (claim.status === "IN_PROGRESS") {
+      return { success: false, status: "SKIPPED", error: "ارسال همین پیامک در حال انجام است؛ درخواست تکراری اجرا نشد.", attempts: [] };
+    }
+    if (claim.status === "UNKNOWN") {
+      return { success: false, status: "SKIPPED", error: "نتیجه ارسال قبلی مبهم است؛ برای جلوگیری از پیامک تکراری، ارسال خودکار متوقف شد و بررسی دستی لازم است.", attempts: [] };
+    }
 
     const attempts: SmsSendResult["attempts"] = [];
     for (const binding of bindings) {
@@ -377,6 +489,7 @@ export class SmsEventTemplateService {
           dedupeKey, eventKey, provider, recipient, recipientBlindIndex,
           recipientType: input.recipientType, status: "SENT", messageId,
         });
+        this.finishClaim(dedupeKey, recipientBlindIndex, "SENT", provider, messageId);
         attempts.push({ provider, status: "SENT", messageId });
         return { success: true, status: "SENT", provider, messageId, attempts };
       } catch (error: any) {
@@ -386,8 +499,18 @@ export class SmsEventTemplateService {
           recipientType: input.recipientType, status: "FAILED", error: message,
         });
         attempts.push({ provider, status: "FAILED", error: message });
+        if (isAmbiguousSmsTransportError(error)) {
+          this.finishClaim(dedupeKey, recipientBlindIndex, "UNKNOWN", provider);
+          return {
+            success: false,
+            status: "FAILED",
+            error: "نتیجه ارسال از سرویس‌دهنده قطعی نیست؛ برای جلوگیری از ارسال تکراری، تلاش خودکار بعدی مسدود شد.",
+            attempts,
+          };
+        }
       }
     }
+    this.finishClaim(dedupeKey, recipientBlindIndex, "FAILED");
     return { success: false, status: "FAILED", error: "ارسال پیامک از تمام ارائه‌دهندگان فعال ناموفق بود.", attempts };
   }
 
@@ -403,7 +526,7 @@ export class SmsEventTemplateService {
     const uniquePhones = new Map<string, string>();
     for (const row of rows) {
       const assignedRoles = parseArray(row.roles_json);
-      if (!roles.some((role) => assignedRoles.includes(role) || role === "SUPER_ADMIN")) continue;
+      if (!isSmsRecipientAssignedToAnyRole(assignedRoles, roles)) continue;
       try {
         const phone = String((CryptoVault.decryptJson(row.phone_encrypted) as any)?.phone || "");
         if (phone) uniquePhones.set(CryptoVault.blindIndex(phone), phone);
