@@ -61,6 +61,68 @@ assert.equal(inbox.listForActor({ actorId: "operator-b", role: "ADMIN" }).unread
 assert.equal(inbox.markAllRead("operator-b", "ADMIN"), 1);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "ADMIN" }).unreadCount, 0);
 
+// Real provider integration is never contacted by this suite; the injected fetcher is deterministic.
+let providerCalls = 0;
+const capturedRecipients: string[] = [];
+const mockedSms = new SmsEventTemplateService(db, async (input: RequestInfo | URL, init?: RequestInit) => {
+  providerCalls += 1;
+  const url = String(input);
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  capturedRecipients.push(String(body.mobile || body.recipient || ""));
+  assert.match(url, /^https:\\/\\/api\\.sms\\.ir\\//);
+  return new Response(JSON.stringify({ status: 1, data: { messageId: `mock-${providerCalls}` } }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+});
+mockedSms.saveProviderCredentials("SMS_IR", { apiKey: "test-only-api-key", sender: "test-sender" }, "test-admin");
+mockedSms.upsertBinding({
+  eventKey: "PAYMENT_CONFIRMED",
+  provider: "SMS_IR",
+  templateId: "12345",
+  templateType: "VERIFY",
+  parameterNames: ["OrderNumber", "CustomerName", "Amount"],
+  recipientType: "CUSTOMER",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+const sendInput = {
+  eventKey: "PAYMENT_CONFIRMED",
+  recipientType: "CUSTOMER" as const,
+  recipient: "09123456789",
+  parameters: { OrderNumber: "1001", CustomerName: "آزمایش", Amount: "250000" },
+  dedupeKey: "test:payment-confirmed:once",
+};
+const sentOnce = await mockedSms.sendEvent(sendInput);
+assert.equal(sentOnce.status, "SENT");
+const sentAgain = await mockedSms.sendEvent(sendInput);
+assert.equal(sentAgain.status, "ALREADY_SENT");
+assert.equal(providerCalls, 1, "A sent SMS must not be sent twice for the same recipient/dedupe key.");
+assert.equal(mockedSms.listDeliveryEvents(10).length, 1);
+
+// Role-targeted delivery must exclude unrelated recipients, even when SUPER_ADMIN is among target roles.
+mockedSms.upsertBinding({
+  eventKey: "ORDER_REQUIRES_REVIEW",
+  provider: "SMS_IR",
+  templateId: "12346",
+  templateType: "VERIFY",
+  parameterNames: ["EventLabel"],
+  recipientType: "ADMIN",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+mockedSms.addAdminRecipient({ label: "اپراتور آزمون", phone: "09111111111", roles: ["OPERATOR"] }, "test-admin");
+mockedSms.addAdminRecipient({ label: "پشتیبان آزمون", phone: "09222222222", roles: ["SUPPORT"] }, "test-admin");
+const adminSends = await mockedSms.sendToAdminRoles({
+  eventKey: "ORDER_REQUIRES_REVIEW",
+  targetRoles: ["SUPER_ADMIN", "ADMIN", "OPERATOR"],
+  parameters: { EventLabel: "سفارش نیازمند بررسی" },
+  dedupeKey: "test:admin-role-delivery",
+});
+assert.equal(adminSends.length, 1);
+assert.deepEqual(capturedRecipients.slice(1), ["09111111111"]);
+assert.equal(mockedSms.listDeliveryEvents(10).length, 2);
+
 // SMS bindings are provider-specific and keep one configuration per event/provider/recipient.
 const lookup = sms.upsertBinding({
   eventKey: "ORDER_CREATED",
@@ -113,4 +175,4 @@ assert.equal(sms.hasEnabledBindings("ORDER_CREATED", "CUSTOMER"), false);
 assert.equal(sms.listBindings().length, 1);
 
 db.close();
-console.log("✅ Admin inbox per-user read state, dedupe, and provider-specific SMS template tests passed.");
+console.log("✅ Admin inbox role isolation, provider-specific templates, durable SMS claims, and mocked send tests passed.");
