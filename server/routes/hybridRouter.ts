@@ -120,6 +120,15 @@ hybridRouter.get("/admin/sms/config", requirePermission("settings.system", "VIEW
   });
 });
 
+hybridRouter.get("/admin/sms/deliveries", requirePermission("settings.system", "VIEW"), (req, res) => {
+  try {
+    const limit = Number(req.query.limit) || 100;
+    return res.json({ success: true, events: smsEventTemplates.listDeliveryEvents(limit) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "دریافت تاریخچه پیامک ناموفق بود." });
+  }
+});
+
 hybridRouter.put("/admin/sms/templates", requirePermission("settings.system", "EDIT"), (req, res) => {
   const actor = getRequestAuthActor(req);
   if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
@@ -179,7 +188,7 @@ hybridRouter.post("/admin/sms/test", requirePermission("settings.system", "EDIT"
       parameters: req.body?.parameters && typeof req.body.parameters === "object" ? req.body.parameters : {},
       dedupeKey: `manual-sms-test:${crypto.randomUUID()}`,
     });
-    return res.status(result.success ? 200 : 502).json({ success: result.success, result });
+    return res.status(result.success ? 200 : 502).json({ success: result.success, error: result.error, result });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error?.message || "ارسال پیامک آزمایشی ناموفق بود." });
   }
