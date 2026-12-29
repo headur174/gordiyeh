@@ -161,3 +161,12 @@ When rotating from key `k1` to key `k2`:
    - Orders are registered using `BEGIN IMMEDIATE` SQLite transactions.
    - Stock reduction and outbox event creation are committed in the same atomic transaction.
    - If a crash occurs before commit, SQLite rolls back the journal, preserving accurate inventory.
+
+## ۹. مشاهده وضعیت از پنل مدیر
+
+در تنظیمات سیستم، بخش «پشتیبان‌گیری و بازیابی دیتابیس» از APIهای زیر استفاده می‌کند:
+
+- `GET /api/v1/admin/system/backup/status`: وضعیت زمان‌بند، آخرین Manifest و ۲۰ رویداد اخیر؛ فقط با `settings.system:VIEW`.
+- `POST /api/v1/admin/system/backup/run`: اجرای دستی Snapshot؛ فقط با `settings.system:EDIT` و ثبت Audit Operation.
+
+اجرای دستی حتی وقتی زمان‌بند خودکار خاموش است می‌تواند یک Snapshot محلی بسازد؛ روشن‌کردن زمان‌بند همچنان نیازمند `DB_BACKUP_ENABLED=true` است. پنل امکان Restore یا overwrite دیتابیس اصلی را ارائه نمی‌کند.
