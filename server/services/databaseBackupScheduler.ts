@@ -35,7 +35,6 @@ type BackupManifest = {
   sizeBytes: number;
   sha256: string;
   integrity: "ok";
-  sha256: string;
   retentionDays: number;
   storage: "LOCAL_PERSISTENT_DISK";
   offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED";
