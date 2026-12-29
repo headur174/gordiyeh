@@ -69,7 +69,7 @@ const mockedSms = new SmsEventTemplateService(db, async (input: RequestInfo | UR
   const url = String(input);
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
   capturedRecipients.push(String(body.mobile || body.recipient || ""));
-  assert.match(url, /^https:\\/\\/api\\.sms\\.ir\\//);
+  assert.ok(url.startsWith("https://api.sms.ir/"), "Mock must only observe the expected SMS.ir host.");
   return new Response(JSON.stringify({ status: 1, data: { messageId: `mock-${providerCalls}` } }), {
     status: 200,
     headers: { "Content-Type": "application/json" },
