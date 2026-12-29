@@ -63,6 +63,8 @@ type DispatchPreview = {
     sku: string;
     supplierId: string;
     supplierName: string;
+    shippingOriginId: string;
+    shippingOriginLabel: string;
     quantity: number;
     allocatedQuantity: number;
     availableQuantity: number;
@@ -390,6 +392,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-[var(--text-main)]">{item.title}</div>
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">تأمین‌کننده: {item.supplierName || item.supplierId || "منشأ قدیمی/نامشخص"} · SKU: {item.sku || "—"}</div>
+                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">مبدأ ثبت‌شده هنگام خرید: {item.shippingOriginLabel || (item.shippingOriginId ? item.shippingOriginId : "در سفارش قدیمی/بدون نگاشت ثبت نشده")}</div>
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
                   </div>
                   <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>

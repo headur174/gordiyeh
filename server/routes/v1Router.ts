@@ -1421,6 +1421,10 @@ v1Router.post("/orders", async (req, res) => {
       const offerSrc = targetOffer?.verificationSource || "SEED";
       if (offerSrc !== "API") allApiVerified = false;
       if (offerSrc !== "API" && offerSrc !== "MANUAL") allManualOrApiVerified = false;
+      const selectedSupplierId = String(targetOffer?.supplierId || "").trim();
+      const defaultShippingOrigin = selectedSupplierId
+        ? shippingDomainService.getDefaultOriginForSupplier(selectedSupplierId)
+        : shippingDomainService.getDefaultWarehouseOrigin();
 
       totalItemsPrice += unitPrice * qty;
       verifiedItems.push({
@@ -1428,8 +1432,9 @@ v1Router.post("/orders", async (req, res) => {
         title: dbProd.title,
         sku: dbProd.sku,
         offerId: targetOfferId,
-        supplierId: targetOffer?.supplierId || null,
+        supplierId: selectedSupplierId || null,
         supplierName: targetOffer?.supplierName || null,
+        shippingOriginId: defaultShippingOrigin?.id || null,
         quantity: qty,
         unitPrice,
         unitCost: targetOffer?.offerPrice || dbProd.baseCost || Math.round(unitPrice * 0.75),

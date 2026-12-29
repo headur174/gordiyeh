@@ -45,8 +45,8 @@ db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
 db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
   "PAID",
   encryptedOrderFixture([
-    { id: "order-3-item-a", title: "کالای تأمین‌کننده اول", sku: "SKU-3A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", quantity: 3, unitPrice: 500_000 },
-    { id: "order-3-item-b", title: "کالای تأمین‌کننده دوم", sku: "SKU-3B", supplierId: "supplier-2", supplierName: "تأمین‌کننده دوم", quantity: 2, unitPrice: 250_000 },
+    { id: "order-3-item-a", title: "کالای تأمین‌کننده اول", sku: "SKU-3A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", shippingOriginId: "origin-tehran-1", quantity: 3, unitPrice: 500_000 },
+    { id: "order-3-item-b", title: "کالای تأمین‌کننده دوم", sku: "SKU-3B", supplierId: "supplier-2", supplierName: "تأمین‌کننده دوم", shippingOriginId: "origin-shipping-supplier-2", quantity: 2, unitPrice: 250_000 },
   ]),
   "order-shipping-3"
 );
@@ -66,7 +66,21 @@ const origin = service.createOrigin({
 });
 assert.equal(origin.id, "origin-tehran-1");
 assert.equal(origin.address.city, "تهران");
-assert.equal(service.listOrigins(true).length, 1);
+const supplierTwoOrigin = service.createOrigin({
+  id: "origin-shipping-supplier-2",
+  label: "مبدأ تأمین‌کننده دوم",
+  supplierId: "supplier-2",
+  supplierName: "تأمین‌کننده دوم",
+  address: { province: "اصفهان", city: "اصفهان", street: "خیابان دوم", postalCode: "2222222222" },
+  contact: { name: "مسئول دوم", phone: "09333333333" },
+});
+service.attachProviderAccount({ originId: supplierTwoOrigin.id, provider: "MANUAL", enabled: true });
+service.setDefaultOrigin(origin.id);
+service.setDefaultOrigin(supplierTwoOrigin.id);
+assert.equal(service.getDefaultOriginForSupplier("supplier-1")?.id, origin.id);
+assert.equal(service.getDefaultOriginForSupplier("supplier-2")?.id, supplierTwoOrigin.id);
+assert.equal(service.getOrigin(origin.id)?.isDefaultForSupplier, true);
+assert.equal(service.listOrigins(true).length, 2);
 
 const rawOrigin = db.prepare("SELECT address_encrypted, contact_encrypted FROM shipping_origins WHERE id = ?").get(origin.id) as any;
 assert.equal(String(rawOrigin.address_encrypted).includes("خیابان نمونه ۱۲"), false);
@@ -269,6 +283,19 @@ assert.equal(service.getShipmentDetails(shipment1.id)!.items[0].quantity, 2);
 const supplierIsolationDispatchPreview = service.getOrderDispatchPreview("ORD-SHIP-003");
 assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-a")?.supplierId, "supplier-1");
 assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-b")?.supplierId, "supplier-2");
+assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-a")?.shippingOriginId, origin.id);
+assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-b")?.shippingOriginId, supplierTwoOrigin.id);
+const supplierOneReplacement = service.createOrigin({
+  id: "origin-tehran-replacement",
+  label: "انبار جایگزین تأمین‌کننده اول",
+  supplierId: "supplier-1",
+  supplierName: "تأمین‌کننده اول",
+  address: { province: "تهران", city: "تهران", street: "خیابان جایگزین", postalCode: "3333333333" },
+  contact: { name: "مسئول جایگزین", phone: "09111111111" },
+});
+service.setDefaultOrigin(supplierOneReplacement.id);
+assert.equal(service.getDefaultOriginForSupplier("supplier-1")?.id, supplierOneReplacement.id);
+assert.equal(service.getOrderDispatchPreview("ORD-SHIP-003").items.find((item) => item.id === "order-3-item-a")?.shippingOriginId, origin.id);
 const supplierOneShipment = service.createShipmentFromOrder({
   orderIdOrNumber: "ORD-SHIP-003",
   originId: origin.id,
@@ -278,16 +305,26 @@ const supplierOneShipment = service.createShipmentFromOrder({
 });
 assert.equal(supplierOneShipment.status, "MANUAL_REQUIRED");
 assert.equal(supplierOneShipment.items[0].snapshot.supplierId, "supplier-1");
+assert.equal(supplierOneShipment.items[0].snapshot.shippingOriginId, origin.id);
 assert.throws(
   () => service.createShipmentFromOrder({
     orderIdOrNumber: "ORD-SHIP-003",
-    originId: origin.id,
-    idempotencyKey: "manual:order-shipping-3:supplier-2:wrong-origin",
+    originId: supplierOneReplacement.id,
+    idempotencyKey: "manual:order-shipping-3:supplier-1:wrong-snapshot",
     parcel: { weightGrams: 600 },
-    items: [{ orderItemKey: "order-3-item-b", quantity: 1 }],
+    items: [{ orderItemKey: "order-3-item-a", quantity: 1 }],
   }),
-  /با تأمین‌کننده قلم سفارش مطابقت ندارد/
+  /Snapshot زمان خرید/
 );
+const supplierTwoShipment = service.createShipmentFromOrder({
+  orderIdOrNumber: "ORD-SHIP-003",
+  originId: supplierTwoOrigin.id,
+  idempotencyKey: "manual:order-shipping-3:supplier-2:parcel-1",
+  parcel: { weightGrams: 650 },
+  items: [{ orderItemKey: "order-3-item-b", quantity: 1 }],
+});
+assert.equal(supplierTwoShipment.items[0].snapshot.supplierId, "supplier-2");
+assert.equal(supplierTwoShipment.items[0].snapshot.shippingOriginId, supplierTwoOrigin.id);
 
 const booking = service.recordBookingResult({
   shipmentId: shipment1.id,

@@ -184,6 +184,60 @@ async function runHybridSuite() {
     const seededProduct = origProdJson?.product;
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
 
+    const selectedTestOffer = seededProduct?.supplierOffers?.find((offer: any) => offer.id === seededProduct.selectedOfferId)
+      || seededProduct?.supplierOffers?.[0];
+    const testSupplierId = String(selectedTestOffer?.supplierId || "");
+    let shipmentOriginId = "";
+    const shipmentOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        label: "انبار تست رهگیری",
+        supplierId: testSupplierId,
+        supplierName: String(selectedTestOffer?.supplierName || ""),
+        address: {
+          province: "تهران",
+          city: "تهران",
+          street: "تهران، نشانی محرمانه انبار تست",
+          postalCode: "1111111111",
+        },
+        contact: { name: "مسئول تست", phone: "09120000000" },
+        active: true,
+      }),
+    });
+    const shipmentOriginJson = await shipmentOriginRes.json();
+    shipmentOriginId = String(shipmentOriginJson?.origin?.id || "");
+    assert(
+      shipmentOriginRes.status === 201 && Boolean(shipmentOriginId) && Boolean(selectedTestOffer),
+      "HYB-SETUP-ORIGIN-1",
+      "Admin can create an isolated default origin for the selected offer's supplier",
+      JSON.stringify(shipmentOriginJson)
+    );
+    const defaultOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/default`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const defaultOriginJson = await defaultOriginRes.json();
+    assert(
+      defaultOriginRes.status === 200 && (defaultOriginJson?.origin?.isDefaultForSupplier || defaultOriginJson?.origin?.isDefaultWarehouse),
+      "HYB-SETUP-ORIGIN-2",
+      "Admin can explicitly assign the supplier or warehouse default origin",
+      JSON.stringify(defaultOriginJson)
+    );
+    const setupManualAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "MANUAL", enabled: true }),
+    });
+    const setupManualAccountJson = await setupManualAccountRes.json();
+    assert(
+      setupManualAccountRes.status === 200 && setupManualAccountJson?.account?.verificationStatus === "NOT_REQUIRED",
+      "HYB-SETUP-ORIGIN-3",
+      "Default origin has a valid manual shipment route",
+      JSON.stringify(setupManualAccountJson)
+    );
+
     // -----------------------------------------------------------------------
     // SCENARIO 1: Production Payment Gateway Safety (No Fake Gateway URL)
     // -----------------------------------------------------------------------
@@ -746,43 +800,17 @@ async function runHybridSuite() {
       JSON.stringify({ orderItemKey, hasSupplierId: Boolean(orderSupplierId) })
     );
 
-    const shipmentOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
-      method: "POST",
-      headers: adminHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        label: "انبار تست رهگیری",
-        supplierId: orderSupplierId,
-        supplierName: String(orderItem?.supplierName || "تأمین‌کننده تست"),
-        address: {
-          province: "تهران",
-          city: "تهران",
-          street: "تهران، نشانی محرمانه انبار تست",
-          postalCode: "1111111111",
-        },
-        contact: { name: "مسئول تست", phone: "09120000000" },
-        active: true,
-      }),
-    });
-    const shipmentOriginJson = await shipmentOriginRes.json();
-    const shipmentOriginId = String(shipmentOriginJson?.origin?.id || "");
     assert(
-      shipmentOriginRes.status === 201 && Boolean(shipmentOriginId),
+      orderItem?.shippingOriginId === shipmentOriginId,
       "HYB-5.4.1",
-      "Admin can create an isolated shipping origin for the paid order",
-      JSON.stringify(shipmentOriginJson)
+      "Checkout persists the explicit supplier default origin in the order item snapshot",
+      JSON.stringify({ expected: shipmentOriginId, actual: orderItem?.shippingOriginId })
     );
-
-    const manualAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
-      method: "PUT",
-      headers: adminHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ provider: "MANUAL", enabled: true }),
-    });
-    const manualAccountJson = await manualAccountRes.json();
     assert(
-      manualAccountRes.status === 200 && manualAccountJson?.account?.verificationStatus === "NOT_REQUIRED",
+      Boolean(shipmentOriginId),
       "HYB-5.4.2",
-      "Manual shipping account is enabled without fake Tapin credentials",
-      JSON.stringify(manualAccountJson)
+      "The shipment uses the preconfigured supplier/warehouse origin and manual account",
+      JSON.stringify({ shipmentOriginId, orderSupplierId })
     );
 
     const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {

@@ -888,6 +888,42 @@ hybridRouter.put(
   }
 );
 
+hybridRouter.put(
+  "/admin/shipping/origins/:id/default",
+  requirePermission("orders.operations", "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const origin = shippingDomainService.setDefaultOrigin(req.params.id);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORIGIN_SET_AS_DEFAULT",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: origin.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: origin.supplierId
+          ? "تعیین مبدأ پیش‌فرض تأمین‌کننده"
+          : "تعیین انبار اصلی گوردیه",
+        details: {
+          supplierId: origin.supplierId,
+          isDefaultForSupplier: origin.isDefaultForSupplier,
+          isDefaultWarehouse: origin.isDefaultWarehouse,
+        },
+      });
+      return res.json({
+        success: true,
+        origin,
+        message: origin.supplierId
+          ? "مبدأ پیش‌فرض این تأمین‌کننده ثبت شد؛ سفارش‌های جدید از این مبدأ Snapshot می‌گیرند."
+          : "انبار اصلی گوردیه ثبت شد؛ سفارش‌های جدید بدون تأمین‌کننده مشخص از این مبدأ Snapshot می‌گیرند.",
+      });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "تعیین مبدأ پیش‌فرض ناموفق بود." });
+    }
+  }
+);
+
 hybridRouter.get(
   "/admin/shipping/orders/:orderId/dispatch-preview",
   requirePermission("orders.operations", "VIEW"),

@@ -17,6 +17,8 @@ type ShippingOrigin = {
   supplierId: string;
   supplierName: string;
   active: boolean;
+  isDefaultForSupplier: boolean;
+  isDefaultWarehouse: boolean;
   address: {
     province: string;
     city: string;
@@ -169,6 +171,7 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [defaultingId, setDefaultingId] = useState<string | null>(null);
   const [form, setForm] = useState<OriginForm>(emptyForm);
 
   const load = useCallback(async () => {
@@ -261,6 +264,24 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
     }
   };
 
+  const setDefaultOrigin = async (origin: ShippingOrigin) => {
+    setDefaultingId(origin.id);
+    setError("");
+    setNotice("");
+    try {
+      const result = await requestJson<{ message?: string }>(
+        `/api/v1/admin/shipping/origins/${encodeURIComponent(origin.id)}/default`,
+        { method: "PUT", body: JSON.stringify({}) }
+      );
+      setNotice(result.message || "مبدأ پیش‌فرض ثبت شد.");
+      await load();
+    } catch (cause: any) {
+      setError(cause?.message || "تعیین مبدأ پیش‌فرض ناموفق بود.");
+    } finally {
+      setDefaultingId(null);
+    }
+  };
+
   const field = (key: keyof OriginForm, title: string, required = false, direction: "rtl" | "ltr" = "rtl", placeholder = "") => (
     <label key={key}>
       <span className={labelClass}>{title}{required ? " *" : ""}</span>
@@ -277,7 +298,7 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
             <h3 className="text-sm font-black text-[var(--text-main)]">مبدأهای انبار و تأمین‌کنندگان</h3>
           </div>
           <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">
-            نشانی و اطلاعات تماس هر مبدأ به‌صورت رمزنگاری‌شده در دیتابیس گوردیه نگهداری می‌شود. هیچ مبدأ یا Shop ID پیش‌فرضی حدس زده نمی‌شود.
+            نشانی و اطلاعات تماس هر مبدأ به‌صورت رمزنگاری‌شده نگهداری می‌شود. برای هر تأمین‌کننده و برای انبار مرکزی، مبدأ پیش‌فرض را صریحاً تعیین کن؛ این انتخاب فقط روی سفارش‌های جدید اثر می‌گذارد.
           </p>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
@@ -303,6 +324,8 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-black text-[var(--text-main)]">{origin.label}</span>
                     <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${origin.active ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-main)] text-[var(--text-muted)]"}`}>{origin.active ? "فعال" : "غیرفعال"}</span>
+                    {origin.isDefaultForSupplier ? <span className="rounded-full bg-sky-500/10 px-2 py-1 text-[10px] font-bold text-sky-700 dark:text-sky-300">مبدأ پیش‌فرض تأمین‌کننده</span> : null}
+                    {origin.isDefaultWarehouse ? <span className="rounded-full bg-violet-500/10 px-2 py-1 text-[10px] font-bold text-violet-700 dark:text-violet-300">انبار اصلی گُردیه</span> : null}
                   </div>
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">{origin.supplierName || "انبار/مبدأ مستقل"} {origin.supplierId ? `· ${origin.supplierId}` : ""}</p>
                   <p className="mt-2 text-[11px] leading-6 text-[var(--text-main)]">{origin.address.province}، {origin.address.city}، {origin.address.street}</p>
@@ -313,6 +336,11 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
                   {canEdit ? <>
                     <button type="button" onClick={() => beginEdit(origin)} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold"><Edit3 className="h-3 w-3" /> ویرایش</button>
                     <button type="button" onClick={() => void toggleOrigin(origin)} className="min-h-8 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold">{origin.active ? "غیرفعال‌کردن" : "فعال‌کردن"}</button>
+                    {origin.active && !origin.isDefaultForSupplier && !origin.isDefaultWarehouse ? (
+                      <button type="button" onClick={() => void setDefaultOrigin(origin)} disabled={defaultingId !== null} className="min-h-8 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold disabled:opacity-50">
+                        {defaultingId === origin.id ? "در حال ثبت..." : origin.supplierId ? "تعیین مبدأ پیش‌فرض تأمین‌کننده" : "تعیین انبار اصلی گُردیه"}
+                      </button>
+                    ) : null}
                   </> : null}
                 </div>
               </div>
