@@ -3,7 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
-import { uploadFileToS3CompatibleStorage, type S3CompatibleBackupConfig } from "./s3CompatibleBackupStorage";
+import { hashFileSha256, uploadFileToS3CompatibleStorage, type S3CompatibleBackupConfig } from "./s3CompatibleBackupStorage";
 
 export type BackupRunResult =
   | { status: "DISABLED" | "NOT_DUE" | "LOCKED" }
@@ -18,6 +18,7 @@ export interface DatabaseBackupSchedulerOptions {
   lockStaleMs?: number;
   enabled?: boolean;
   onLog?: (event: Record<string, unknown>) => void;
+  s3Fetch?: typeof fetch;
 }
 
 type BackupManifest = {
@@ -26,6 +27,7 @@ type BackupManifest = {
   createdAt: string;
   sizeBytes: number;
   integrity: "ok";
+  sha256: string;
   retentionDays: number;
   storage: "LOCAL_PERSISTENT_DISK";
   offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED";
@@ -263,6 +265,7 @@ export class DatabaseBackupScheduler {
         createdAt: new Date(nowMs).toISOString(),
         sizeBytes: stat.size,
         integrity: "ok",
+        sha256: await hashFileSha256(backupPath),
         retentionDays: this.retentionDays,
         storage: "LOCAL_PERSISTENT_DISK",
         offsiteStatus: offsiteSettings.error ? "FAILED" : "NOT_CONFIGURED",
@@ -276,7 +279,8 @@ export class DatabaseBackupScheduler {
           const uploaded = await uploadFileToS3CompatibleStorage(
             offsiteSettings.config,
             backupPath,
-            objectKey
+            objectKey,
+            this.options.s3Fetch
           );
           manifest.offsiteStatus = "UPLOADED";
           manifest.offsiteKey = uploaded.objectKey;
@@ -285,7 +289,8 @@ export class DatabaseBackupScheduler {
           await uploadFileToS3CompatibleStorage(
             offsiteSettings.config,
             backupPath + ".json",
-            objectKey + ".json"
+            objectKey + ".json",
+            this.options.s3Fetch
           );
         } catch (error: any) {
           manifest.offsiteStatus = "FAILED";
