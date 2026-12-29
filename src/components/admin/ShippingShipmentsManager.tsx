@@ -126,7 +126,7 @@ function formatTime(value: string) {
   return Number.isFinite(time.getTime()) ? time.toLocaleString("fa-IR") : "—";
 }
 
-export const ShippingShipmentsManager: React.FC = () => {
+export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canEdit = false }) => {
   const [shipments, setShipments] = useState<ShipmentRow[]>([]);
   const [origins, setOrigins] = useState<OriginOption[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -366,6 +366,7 @@ export const ShippingShipmentsManager: React.FC = () => {
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-6 text-rose-700 dark:text-rose-300"><AlertCircle className="mt-1 h-4 w-4 shrink-0" />{error}</div>}
       {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-6 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />{notice}</div>}
 
+      {canEdit ? (
       <div className="space-y-3 rounded-xl border border-[var(--border-color)] p-3">
         <div>
           <h4 className="text-xs font-black text-[var(--text-main)]">ساخت مرسوله دستی از سفارش موجود</h4>
@@ -407,6 +408,7 @@ export const ShippingShipmentsManager: React.FC = () => {
           </form>
         ) : null}
       </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
         <label><span className={labelClass}>جست‌وجوی سفارش / رهگیری</span><div className="relative"><Search className="absolute right-3 top-3 h-4 w-4 text-[var(--text-muted)]" /><input className={fieldClass + " pr-9"} value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="شماره سفارش یا کد رهگیری" /></div></label>
@@ -460,7 +462,7 @@ export const ShippingShipmentsManager: React.FC = () => {
                 <div className="mt-2 text-[10px] text-[var(--text-muted)]">اقلام مرسوله: {details.items.map(item => `${String(item.snapshot.title || item.productId || item.orderItemKey)} × ${item.quantity}`).join("، ") || "ثبت نشده"}</div>
               </div>
 
-              {details.provider === "MANUAL" ? (
+              {details.provider === "MANUAL" && canEdit ? (
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <form onSubmit={submitTracking} className="space-y-2 rounded-xl border border-[var(--border-color)] p-3">
                     <h4 className="text-xs font-black text-[var(--text-main)]">ثبت حامل و کد رهگیری دستی</h4>
@@ -478,9 +480,13 @@ export const ShippingShipmentsManager: React.FC = () => {
                     <button type="submit" disabled={busy !== "" || !nextStatus} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">{busy === "status" ? "در حال ثبت..." : "ثبت رخداد"}</button>
                   </form>
                 </div>
-              ) : (
+              ) : details.provider === "TAPIN" ? (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] leading-6 text-amber-700 dark:text-amber-300">
                   عملیات رهگیری خودکار تاپین در این مرحله فعال نیست. اطلاعات ذخیره‌شده و timeline محلی قابل مشاهده‌اند؛ برای تغییر وضعیت، تأیید API/وب‌هوک واقعی لازم است.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3 text-[11px] leading-6 text-[var(--text-muted)]">
+                  دسترسی این حساب فقط مشاهده است؛ برای ثبت یا تغییر مرسوله به مجوز ویرایش عملیات سفارش نیاز است.
                 </div>
               )}
 
