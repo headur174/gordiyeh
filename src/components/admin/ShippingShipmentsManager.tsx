@@ -1,0 +1,349 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, CheckCircle2, Clock3, RefreshCw, Search, Truck } from "lucide-react";
+
+type ShipmentStatus =
+  | "DRAFT" | "QUOTED" | "BOOKING_PENDING" | "BOOKED" | "LABEL_READY"
+  | "PICKUP_PENDING" | "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY"
+  | "DELIVERED" | "DELIVERY_FAILED" | "RETURN_INITIATED" | "RETURN_IN_TRANSIT"
+  | "RETURNED" | "CANCEL_PENDING" | "CANCELLED" | "FAILED"
+  | "MANUAL_REQUIRED" | "UNKNOWN";
+
+type ShipmentRow = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  originId: string;
+  quoteId?: string | null;
+  provider: "TAPIN" | "MANUAL";
+  carrierCode: string;
+  carrierName: string;
+  serviceName: string;
+  status: ShipmentStatus;
+  trackingCode?: string | null;
+  barcode?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+type ShipmentEvent = {
+  id: string;
+  source: "TAPIN" | "MANUAL" | "SYSTEM";
+  rawStatus: string;
+  canonicalStatus: ShipmentStatus;
+  occurredAt: string;
+  receivedAt: string;
+  actor: string;
+  payload: Record<string, unknown>;
+};
+type ShipmentDetails = ShipmentRow & {
+  recipient: Record<string, unknown>;
+  origin: Record<string, unknown>;
+  parcel: Record<string, unknown>;
+  items: Array<{ id: string; orderItemKey: string; productId: string; quantity: number; snapshot: Record<string, unknown> }>;
+  events: ShipmentEvent[];
+  financialEntries: Array<{ id: string; entryType: string; direction: string; amount: number; currency: string; createdAt: string }>;
+};
+type OriginOption = { id: string; label: string; active: boolean };
+
+const STATUS_LABELS: Record<ShipmentStatus, string> = {
+  DRAFT: "پیش‌نویس",
+  QUOTED: "دارای استعلام",
+  BOOKING_PENDING: "در انتظار ثبت در سرویس‌دهنده",
+  BOOKED: "ثبت‌شده",
+  LABEL_READY: "لیبل آماده",
+  PICKUP_PENDING: "در انتظار جمع‌آوری",
+  PICKED_UP: "جمع‌آوری‌شده",
+  IN_TRANSIT: "در حال انتقال",
+  OUT_FOR_DELIVERY: "در مسیر تحویل",
+  DELIVERED: "تحویل‌شده",
+  DELIVERY_FAILED: "تحویل ناموفق",
+  RETURN_INITIATED: "مرجوعی آغازشده",
+  RETURN_IN_TRANSIT: "در مسیر برگشت",
+  RETURNED: "به مبدأ برگشته",
+  CANCEL_PENDING: "در انتظار لغو",
+  CANCELLED: "لغوشده",
+  FAILED: "ناموفق",
+  MANUAL_REQUIRED: "نیازمند عملیات دستی",
+  UNKNOWN: "وضعیت نامشخص",
+};
+
+const MANUAL_TRANSITIONS: Partial<Record<ShipmentStatus, ShipmentStatus[]>> = {
+  MANUAL_REQUIRED: ["BOOKED", "FAILED", "CANCELLED"],
+  BOOKED: ["LABEL_READY", "PICKUP_PENDING", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "CANCEL_PENDING", "RETURN_INITIATED"],
+  LABEL_READY: ["PICKUP_PENDING", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "CANCEL_PENDING", "RETURN_INITIATED"],
+  PICKUP_PENDING: ["PICKED_UP", "IN_TRANSIT", "DELIVERY_FAILED", "CANCEL_PENDING"],
+  PICKED_UP: ["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED"],
+  IN_TRANSIT: ["OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED", "RETURN_IN_TRANSIT"],
+  OUT_FOR_DELIVERY: ["DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED"],
+  DELIVERY_FAILED: ["OUT_FOR_DELIVERY", "RETURN_INITIATED", "RETURN_IN_TRANSIT"],
+  RETURN_INITIATED: ["RETURN_IN_TRANSIT", "RETURNED"],
+  RETURN_IN_TRANSIT: ["RETURNED"],
+  CANCEL_PENDING: ["CANCELLED", "BOOKED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_FAILED"],
+  UNKNOWN: ["BOOKED", "FAILED", "MANUAL_REQUIRED", "PICKED_UP", "IN_TRANSIT"],
+};
+
+const fieldClass = "w-full min-h-10 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-primary)]";
+const labelClass = "mb-1.5 block text-xs font-bold text-[var(--text-main)]";
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    credentials: "include",
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result?.success === false) {
+    throw new Error(result?.error || result?.message || `درخواست ناموفق بود (HTTP ${response.status})`);
+  }
+  return result as T;
+}
+
+function formatTime(value: string) {
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) ? time.toLocaleString("fa-IR") : "—";
+}
+
+export const ShippingShipmentsManager: React.FC = () => {
+  const [shipments, setShipments] = useState<ShipmentRow[]>([]);
+  const [origins, setOrigins] = useState<OriginOption[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [details, setDetails] = useState<ShipmentDetails | null>(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [providerFilter, setProviderFilter] = useState("");
+  const [originFilter, setOriginFilter] = useState("");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [carrierName, setCarrierName] = useState("");
+  const [serviceName, setServiceName] = useState("");
+  const [trackingCode, setTrackingCode] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [trackingNote, setTrackingNote] = useState("");
+  const [nextStatus, setNextStatus] = useState<ShipmentStatus | "">("");
+  const [statusNote, setStatusNote] = useState("");
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ limit: "250" });
+    if (statusFilter) params.set("status", statusFilter);
+    if (providerFilter) params.set("provider", providerFilter);
+    if (originFilter) params.set("originId", originFilter);
+    return params.toString();
+  }, [statusFilter, providerFilter, originFilter]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [shipmentData, originData] = await Promise.all([
+        api<{ shipments: ShipmentRow[] }>(`/api/v1/admin/shipping/shipments?${query}`),
+        api<{ origins: OriginOption[] }>("/api/v1/admin/shipping/origins"),
+      ]);
+      setShipments(Array.isArray(shipmentData.shipments) ? shipmentData.shipments : []);
+      setOrigins(Array.isArray(originData.origins) ? originData.origins : []);
+    } catch (cause: any) {
+      setError(cause?.message || "دریافت مرسوله‌ها ناموفق بود.");
+    } finally {
+      setLoading(false);
+    }
+  }, [query]);
+
+  const loadDetails = useCallback(async (id: string) => {
+    if (!id) {
+      setDetails(null);
+      return;
+    }
+    setDetailsLoading(true);
+    try {
+      const result = await api<{ shipment: ShipmentDetails }>(`/api/v1/admin/shipping/shipments/${encodeURIComponent(id)}`);
+      setDetails(result.shipment);
+      setCarrierName(result.shipment.carrierName || "");
+      setServiceName(result.shipment.serviceName || "");
+      setTrackingCode(result.shipment.trackingCode || "");
+      setBarcode(result.shipment.barcode || "");
+      const options = result.shipment.provider === "MANUAL" ? (MANUAL_TRANSITIONS[result.shipment.status] || []) : [];
+      setNextStatus(options[0] || "");
+    } catch (cause: any) {
+      setError(cause?.message || "دریافت timeline مرسوله ناموفق بود.");
+    } finally {
+      setDetailsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (selectedId) void loadDetails(selectedId); }, [selectedId, loadDetails]);
+
+  const filtered = useMemo(() => {
+    const value = orderSearch.trim().toLocaleLowerCase();
+    if (!value) return shipments;
+    return shipments.filter((shipment) =>
+      shipment.orderNumber.toLocaleLowerCase().includes(value) ||
+      shipment.id.toLocaleLowerCase().includes(value) ||
+      String(shipment.trackingCode || "").toLocaleLowerCase().includes(value)
+    );
+  }, [shipments, orderSearch]);
+
+  const submitTracking = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!details || details.provider !== "MANUAL") return;
+    setBusy("tracking");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ shipment: ShipmentRow }>("/api/v1/admin/shipping/shipments/" + encodeURIComponent(details.id) + "/manual-tracking", {
+        method: "PATCH",
+        body: JSON.stringify({ carrierName, serviceName, trackingCode, barcode, note: trackingNote }),
+      });
+      setNotice("اطلاعات رهگیری دستی ثبت شد؛ تاریخچه محلی به‌روزرسانی شد.");
+      setTrackingNote("");
+      await load();
+      await loadDetails(result.shipment.id);
+    } catch (cause: any) {
+      setError(cause?.message || "ثبت رهگیری دستی ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const submitStatus = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!details || details.provider !== "MANUAL" || !nextStatus) return;
+    setBusy("status");
+    setError("");
+    setNotice("");
+    try {
+      await api("/api/v1/admin/shipping/shipments/" + encodeURIComponent(details.id) + "/events", {
+        method: "POST",
+        body: JSON.stringify({
+          status: nextStatus,
+          dedupeKey: `manual:${details.id}:${nextStatus}:${Date.now()}`,
+          note: statusNote,
+        }),
+      });
+      setNotice("رخداد وضعیت به تاریخچه محلی اضافه شد.");
+      setStatusNote("");
+      await load();
+      await loadDetails(details.id);
+    } catch (cause: any) {
+      setError(cause?.message || "ثبت وضعیت مرسوله ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const originLabel = (id: string) => origins.find((origin) => origin.id === id)?.label || id;
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 sm:p-5 text-right" dir="rtl">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Truck className="h-5 w-5 text-[var(--accent-primary)]" />
+            <h3 className="text-sm font-black text-[var(--text-main)]">عملیات و رهگیری مرسوله‌ها</h3>
+          </div>
+          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">سوابق و timeline از دیتابیس محلی گوردیه خوانده می‌شوند؛ این نما ادعای همگام‌سازی زنده با تاپین ندارد.</p>
+        </div>
+        <button type="button" onClick={() => { void load(); if (selectedId) void loadDetails(selectedId); }} disabled={loading} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+          <RefreshCw className="h-3.5 w-3.5" /> تازه‌سازی
+        </button>
+      </div>
+
+      {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-6 text-rose-700 dark:text-rose-300"><AlertCircle className="mt-1 h-4 w-4 shrink-0" />{error}</div>}
+      {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-6 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />{notice}</div>}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <label><span className={labelClass}>جست‌وجوی سفارش / رهگیری</span><div className="relative"><Search className="absolute right-3 top-3 h-4 w-4 text-[var(--text-muted)]" /><input className={fieldClass + " pr-9"} value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="شماره سفارش یا کد رهگیری" /></div></label>
+        <label><span className={labelClass}>وضعیت</span><select className={fieldClass} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">همه وضعیت‌ها</option>{Object.entries(STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label><span className={labelClass}>سرویس‌دهنده</span><select className={fieldClass} value={providerFilter} onChange={(event) => setProviderFilter(event.target.value)}><option value="">همه سرویس‌دهنده‌ها</option><option value="TAPIN">تاپین</option><option value="MANUAL">دستی</option></select></label>
+        <label><span className={labelClass}>مبدأ</span><select className={fieldClass} value={originFilter} onChange={(event) => setOriginFilter(event.target.value)}><option value="">همه مبدأها</option>{origins.map((origin) => <option key={origin.id} value={origin.id}>{origin.label}</option>)}</select></label>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(300px,.8fr)_minmax(0,1.2fr)]">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between"><h4 className="text-xs font-black text-[var(--text-main)]">فهرست مرسوله‌ها</h4><span className="text-[10px] text-[var(--text-muted)]">{filtered.length} نتیجه</span></div>
+          {loading ? <p className="py-8 text-center text-xs text-[var(--text-muted)]">در حال بارگذاری...</p> : null}
+          {!loading && filtered.length === 0 ? <div className="rounded-xl border border-dashed border-[var(--border-color)] p-5 text-center text-xs leading-6 text-[var(--text-muted)]">مرسوله‌ای با این فیلتر پیدا نشد.</div> : null}
+          <div className="max-h-[620px] space-y-2 overflow-auto">
+            {filtered.map((shipment) => (
+              <button key={shipment.id} type="button" onClick={() => setSelectedId(shipment.id)} className={`w-full rounded-xl border p-3 text-right transition-colors ${selectedId === shipment.id ? "border-[var(--accent-primary)] bg-[var(--badge-bg)]" : "border-[var(--border-color)] bg-[var(--bg-main)]"}`}>
+                <div className="flex items-center justify-between gap-2"><span className="text-xs font-black text-[var(--text-main)]">{shipment.orderNumber}</span><span className="text-[10px] text-[var(--text-muted)]">{shipment.provider === "TAPIN" ? "تاپین" : "دستی"}</span></div>
+                <div className="mt-1 text-[10px] text-[var(--text-muted)]">{originLabel(shipment.originId)} · {shipment.carrierName || "حامل ثبت نشده"}</div>
+                <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-[var(--text-main)]">{STATUS_LABELS[shipment.status] || shipment.status}</span><span className="text-[10px] font-mono text-[var(--text-muted)]" dir="ltr">{shipment.trackingCode || shipment.id.slice(0, 20)}</span></div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="min-w-0 space-y-3">
+          {!selectedId ? <div className="rounded-xl border border-dashed border-[var(--border-color)] p-8 text-center text-xs text-[var(--text-muted)]">برای مشاهده جزئیات، یک مرسوله را انتخاب کن.</div> : null}
+          {detailsLoading ? <div className="py-8 text-center text-xs text-[var(--text-muted)]">در حال دریافت جزئیات...</div> : null}
+          {details && !detailsLoading ? (
+            <>
+              <div className="rounded-xl border border-[var(--border-color)] p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div><h4 className="text-xs font-black text-[var(--text-main)]">{details.orderNumber} · {STATUS_LABELS[details.status]}</h4><p className="mt-1 text-[10px] text-[var(--text-muted)]" dir="ltr">{details.id}</p></div>
+                  <span className="rounded-full bg-[var(--bg-main)] px-2.5 py-1 text-[10px] font-bold">{details.provider === "TAPIN" ? "تاپین" : "مسیر دستی"}</span>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+                  <div><span className="text-[var(--text-muted)]">مبدأ:</span> {originLabel(details.originId)}</div>
+                  <div><span className="text-[var(--text-muted)]">حامل:</span> {details.carrierName || "—"} {details.serviceName || ""}</div>
+                  <div><span className="text-[var(--text-muted)]">کد رهگیری:</span> <span dir="ltr">{details.trackingCode || "—"}</span></div>
+                  <div><span className="text-[var(--text-muted)]">بارکد:</span> <span dir="ltr">{details.barcode || "—"}</span></div>
+                  <div><span className="text-[var(--text-muted)]">زمان ایجاد:</span> {formatTime(details.createdAt)}</div>
+                  <div><span className="text-[var(--text-muted)]">آخرین تغییر:</span> {formatTime(details.updatedAt)}</div>
+                </div>
+                <div className="mt-3 rounded-lg bg-[var(--bg-main)] p-3 text-[11px] leading-6">
+                  **گیرنده:** {String(details.recipient?.name || "—")} · {String(details.recipient?.phone || "—")}
+                  <div>{String(details.recipient?.address || "نشانی در snapshot موجود نیست.")}</div>
+                </div>
+                <div className="mt-2 text-[10px] text-[var(--text-muted)]">اقلام مرسوله: {details.items.map(item => `${String(item.snapshot.title || item.productId || item.orderItemKey)} × ${item.quantity}`).join("، ") || "ثبت نشده"}</div>
+              </div>
+
+              {details.provider === "MANUAL" ? (
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <form onSubmit={submitTracking} className="space-y-2 rounded-xl border border-[var(--border-color)] p-3">
+                    <h4 className="text-xs font-black text-[var(--text-main)]">ثبت حامل و کد رهگیری دستی</h4>
+                    <label><span className={labelClass}>شرکت حمل</span><input className={fieldClass} value={carrierName} onChange={(event) => setCarrierName(event.target.value)} required /></label>
+                    <label><span className={labelClass}>نوع سرویس</span><input className={fieldClass} value={serviceName} onChange={(event) => setServiceName(event.target.value)} /></label>
+                    <label><span className={labelClass}>کد رهگیری</span><input className={fieldClass} dir="ltr" value={trackingCode} onChange={(event) => setTrackingCode(event.target.value)} required /></label>
+                    <label><span className={labelClass}>بارکد (اختیاری)</span><input className={fieldClass} dir="ltr" value={barcode} onChange={(event) => setBarcode(event.target.value)} /></label>
+                    <label><span className={labelClass}>دلیل / توضیح</span><textarea className={fieldClass + " min-h-16"} value={trackingNote} onChange={(event) => setTrackingNote(event.target.value)} required /></label>
+                    <button type="submit" disabled={busy !== ""} className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">{busy === "tracking" ? "در حال ثبت..." : "ثبت رهگیری"}</button>
+                  </form>
+                  <form onSubmit={submitStatus} className="space-y-2 rounded-xl border border-[var(--border-color)] p-3">
+                    <h4 className="text-xs font-black text-[var(--text-main)]">ثبت رخداد وضعیت دستی</h4>
+                    <label><span className={labelClass}>وضعیت بعدی</span><select className={fieldClass} value={nextStatus} onChange={(event) => setNextStatus(event.target.value as ShipmentStatus)} required><option value="">انتخاب وضعیت</option>{(MANUAL_TRANSITIONS[details.status] || []).map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}</select></label>
+                    <label><span className={labelClass}>دلیل / توضیح</span><textarea className={fieldClass + " min-h-16"} value={statusNote} onChange={(event) => setStatusNote(event.target.value)} required /></label>
+                    <button type="submit" disabled={busy !== "" || !nextStatus} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">{busy === "status" ? "در حال ثبت..." : "ثبت رخداد"}</button>
+                  </form>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] leading-6 text-amber-700 dark:text-amber-300">
+                  عملیات رهگیری خودکار تاپین در این مرحله فعال نیست. اطلاعات ذخیره‌شده و timeline محلی قابل مشاهده‌اند؛ برای تغییر وضعیت، تأیید API/وب‌هوک واقعی لازم است.
+                </div>
+              )}
+
+              <div className="rounded-xl border border-[var(--border-color)] p-3">
+                <div className="mb-3 flex items-center gap-2"><Clock3 className="h-4 w-4 text-[var(--accent-primary)]" /><h4 className="text-xs font-black text-[var(--text-main)]">تاریخچه رخدادهای مرسوله</h4></div>
+                {details.events.length === 0 ? <p className="py-4 text-center text-xs text-[var(--text-muted)]">هنوز رخدادی ثبت نشده است.</p> : <div className="space-y-3">{details.events.map((event) => (
+                  <div key={event.id} className="relative border-r-2 border-[var(--border-color)] pr-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-[var(--text-main)]">{STATUS_LABELS[event.canonicalStatus] || event.rawStatus}</span><span className="text-[10px] text-[var(--text-muted)]">{event.source === "TAPIN" ? "تاپین" : event.source === "MANUAL" ? "دستی" : "سیستم"}</span></div>
+                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">{formatTime(event.occurredAt)} · دریافت: {formatTime(event.receivedAt)} · {event.actor || "system"}</p>
+                    {event.payload?.note ? <p className="mt-1 text-[11px] leading-5 text-[var(--text-muted)]">{String(event.payload.note)}</p> : null}
+                  </div>
+                ))}</div>}
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-color)] p-3">
+                <h4 className="mb-2 text-xs font-black text-[var(--text-main)]">دفتر مالی ارسال</h4>
+                {details.financialEntries.length === 0 ? <p className="text-[10px] text-[var(--text-muted)]">هنوز سند مالی برای این مرسوله ثبت نشده است.</p> : details.financialEntries.map((entry) => <div key={entry.id} className="flex justify-between gap-2 border-b border-[var(--border-color)] py-2 text-[11px] last:border-0"><span>{entry.entryType} · {entry.direction}</span><span className="font-bold tabular-nums">{entry.amount.toLocaleString("fa-IR")} {entry.currency}</span></div>)}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+};
