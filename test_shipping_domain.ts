@@ -335,8 +335,12 @@ const supplierOneShipment = service.createShipmentFromOrder({
 assert.equal(supplierOneShipment.status, "MANUAL_REQUIRED");
 assert.equal(supplierOneShipment.items[0].snapshot.supplierId, "supplier-1");
 assert.equal(supplierOneShipment.items[0].snapshot.shippingOriginId, origin.id);
-assert.equal(supplierOneShipment.origin.address.street, "خیابان نمونه ۱۲");
-assert.equal(supplierOneShipment.origin.providers.tapin.shopId, "shop-123");
+const capturedShipmentOrigin = supplierOneShipment.origin as {
+  address?: { street?: string };
+  providers?: { tapin?: { shopId?: string } | null };
+};
+assert.equal(capturedShipmentOrigin.address?.street, "خیابان نمونه ۱۲");
+assert.equal(capturedShipmentOrigin.providers?.tapin?.shopId, "shop-123");
 assert.throws(
   () => service.createShipmentFromOrder({
     orderIdOrNumber: "ORD-SHIP-003",
