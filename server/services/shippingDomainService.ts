@@ -52,6 +52,15 @@ function safeJsonSnapshot(value: unknown, label: string): Record<string, unknown
   return value as Record<string, unknown>;
 }
 
+const FULFILLMENT_ELIGIBLE_ORDER_STATUSES = new Set([
+  "PAID", "PROCESSING", "FULFILLING", "READY_TO_SHIP", "PARTIALLY_SHIPPED", "SHIPPED",
+]);
+
+function getStableOrderItemKey(item: any, index: number): string {
+  const key = String(item?.id || item?.orderItemId || item?.productId || item?.sku || "").trim();
+  return key || `order-line-${index + 1}`;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -616,8 +625,8 @@ export class ShippingDomainService {
       orderNumber: String(row.orderNumber),
       status,
       createdAt: String(order.createdAt || ""),
-      items: orderItems.map((item: any) => {
-        const itemId = requiredText(item.id, "شناسه قلم سفارش", 160);
+      items: orderItems.map((item: any, index: number) => {
+        const itemId = requiredText(getStableOrderItemKey(item, index), "شناسه قلم سفارش", 160);
         const ordered = Number(item.quantity);
         if (!Number.isSafeInteger(ordered) || ordered <= 0) {
           throw new Error(`تعداد قلم سفارش ${itemId} نامعتبر است.`);
@@ -641,11 +650,11 @@ export class ShippingDomainService {
     if (!row?.data) throw new Error("سفارش برای بررسی تخصیص اقلام پیدا نشد.");
     const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
     const status = String(row.status || order.status || "");
-    if (!["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
+    if (!FULFILLMENT_ELIGIBLE_ORDER_STATUSES.has(status)) {
       throw new Error("وضعیت سفارش اجازه ساخت مرسوله جدید نمی‌دهد.");
     }
     const items = Array.isArray(order.items) ? order.items : [];
-    const sourceById = new Map(items.map((item: any) => [String(item.id), item]));
+    const sourceById = new Map(items.map((item: any, index: number) => [getStableOrderItemKey(item, index), item]));
     const allocations = new Map<string, number>();
     for (const item of selectedItems) {
       const key = requiredText(item.orderItemKey, "شناسه قلم سفارش", 160);
@@ -693,7 +702,7 @@ export class ShippingDomainService {
     const orderRow = this.db.prepare("SELECT data FROM orders WHERE id = ? LIMIT 1").get(preview.orderId) as { data: string } | undefined;
     if (!orderRow?.data) throw new Error("اطلاعات سفارش برای ساخت مرسوله پیدا نشد.");
     const order = CryptoVault.decryptJson<Record<string, any>>(orderRow.data, {});
-    const sourceItems = new Map((Array.isArray(order.items) ? order.items : []).map((item: any) => [String(item.id), item]));
+    const sourceItems = new Map((Array.isArray(order.items) ? order.items : []).map((item: any, index: number) => [getStableOrderItemKey(item, index), item]));
     const selected = input.items.map((selectedItem) => {
       const key = requiredText(selectedItem.orderItemKey, "شناسه قلم سفارش", 160);
       const sourceItem = sourceItems.get(key) as any;
@@ -707,19 +716,22 @@ export class ShippingDomainService {
         snapshot: {
           title: String(sourceItem.title || "کالای سفارش"),
           sku: String(sourceItem.sku || ""),
-          unitPrice: Number(sourceItem.unitPrice || 0),
+          unitPrice: Number(sourceItem.unitPrice ?? sourceItem.price ?? 0),
         },
       };
     });
     const origin = this.getOrigin(input.originId);
     if (!origin || !origin.active) throw new Error("مبدأ ارسال انتخاب‌شده وجود ندارد یا غیرفعال است.");
+    const shippingAddress = order.shippingAddress && typeof order.shippingAddress === "object"
+      ? order.shippingAddress
+      : {};
     const recipient = {
-      name: String(order.customerName || order.fullName || "").trim(),
-      phone: String(order.customerPhone || order.phone || "").trim(),
-      province: String(order.province || "").trim(),
-      city: String(order.city || "").trim(),
-      address: String(order.address || "").trim(),
-      postalCode: String(order.postalCode || "").trim(),
+      name: String(order.customerName || order.fullName || order.recipientName || "").trim(),
+      phone: String(order.customerPhone || order.phone || order.mobile || "").trim(),
+      province: String(order.shippingProvince || order.province || shippingAddress.province || "").trim(),
+      city: String(order.shippingCity || order.city || shippingAddress.city || "").trim(),
+      address: String(order.shippingAddressText || order.address || shippingAddress.address || shippingAddress.street || "").trim(),
+      postalCode: String(order.shippingPostalCode || order.postalCode || shippingAddress.postalCode || "").trim(),
     };
     requiredText(recipient.name, "نام گیرنده");
     requiredText(recipient.phone, "شماره تماس گیرنده", 40);
