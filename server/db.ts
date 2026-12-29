@@ -1427,7 +1427,10 @@ export const CommerceDB = {
    * ALL COMMIT ATOMICALLY TOGETHER.
    * On ANY failure, full ROLLBACK is executed.
    */
-  createOrderIdempotent(order: any): { order: any; reused: boolean } {
+  createOrderIdempotent(
+    order: any,
+    beforeCommit?: (persistedOrder: any) => void
+  ): { order: any; reused: boolean } {
     const createdIso = order.createdAtIso || new Date().toISOString();
     order.createdAtIso = createdIso;
     const cleanIdempotencyKey =
@@ -1665,6 +1668,8 @@ export const CommerceDB = {
         );
       }
 
+      // Let domain services add encrypted order-bound snapshots inside this same transaction.
+      beforeCommit?.(order);
       db.exec("COMMIT;");
       return { order, reused: false };
     } catch (err: any) {

@@ -800,11 +800,16 @@ async function runHybridSuite() {
       JSON.stringify({ orderItemKey, hasSupplierId: Boolean(orderSupplierId) })
     );
 
+    const dispatchPreviewRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/dispatch-preview`, {
+      headers: adminHeaders(),
+    });
+    const dispatchPreviewJson = await dispatchPreviewRes.json();
+    const dispatchItem = dispatchPreviewJson?.preview?.items?.find((item: any) => item.id === orderItemKey);
     assert(
-      orderItem?.shippingOriginId === shipmentOriginId,
+      dispatchPreviewRes.status === 200 && dispatchItem?.shippingOriginId === shipmentOriginId,
       "HYB-5.4.1",
-      "Checkout persists the explicit supplier default origin in the order item snapshot",
-      JSON.stringify({ expected: shipmentOriginId, actual: orderItem?.shippingOriginId })
+      "Checkout persists the explicit supplier default origin in the protected dispatch snapshot",
+      JSON.stringify({ expected: shipmentOriginId, actual: dispatchItem?.shippingOriginId })
     );
     assert(
       Boolean(shipmentOriginId),

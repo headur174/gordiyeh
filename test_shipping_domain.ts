@@ -81,6 +81,13 @@ assert.equal(service.getDefaultOriginForSupplier("supplier-1")?.id, origin.id);
 assert.equal(service.getDefaultOriginForSupplier("supplier-2")?.id, supplierTwoOrigin.id);
 assert.equal(service.getOrigin(origin.id)?.isDefaultForSupplier, true);
 assert.equal(service.listOrigins(true).length, 2);
+service.saveOrderOriginSnapshots("order-shipping-3", [
+  { id: "order-3-item-a", supplierId: "supplier-1", shippingOriginId: origin.id },
+  { id: "order-3-item-b", supplierId: "supplier-2", shippingOriginId: supplierTwoOrigin.id },
+]);
+const originalOrderOriginSnapshot = service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a");
+assert.equal(originalOrderOriginSnapshot?.address?.street, "خیابان نمونه ۱۲");
+assert.equal(originalOrderOriginSnapshot?.providers?.tapin?.shopId, "shop-123");
 
 const rawOrigin = db.prepare("SELECT address_encrypted, contact_encrypted FROM shipping_origins WHERE id = ?").get(origin.id) as any;
 assert.equal(String(rawOrigin.address_encrypted).includes("خیابان نمونه ۱۲"), false);
@@ -285,6 +292,13 @@ assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "
 assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-b")?.supplierId, "supplier-2");
 assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-a")?.shippingOriginId, origin.id);
 assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-b")?.shippingOriginId, supplierTwoOrigin.id);
+service.updateOrigin({
+  id: origin.id,
+  address: { province: "تهران", city: "تهران", street: "نشانی تازه انبار", postalCode: "1111111111" },
+});
+service.attachProviderAccount({ originId: origin.id, provider: "TAPIN", externalShopId: "shop-456" });
+assert.equal(service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a")?.address?.street, "خیابان نمونه ۱۲");
+assert.equal(service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a")?.providers?.tapin?.shopId, "shop-123");
 const supplierOneReplacement = service.createOrigin({
   id: "origin-tehran-replacement",
   label: "انبار جایگزین تأمین‌کننده اول",
@@ -306,6 +320,8 @@ const supplierOneShipment = service.createShipmentFromOrder({
 assert.equal(supplierOneShipment.status, "MANUAL_REQUIRED");
 assert.equal(supplierOneShipment.items[0].snapshot.supplierId, "supplier-1");
 assert.equal(supplierOneShipment.items[0].snapshot.shippingOriginId, origin.id);
+assert.equal(supplierOneShipment.origin.address.street, "خیابان نمونه ۱۲");
+assert.equal(supplierOneShipment.origin.providers.tapin.shopId, "shop-123");
 assert.throws(
   () => service.createShipmentFromOrder({
     orderIdOrNumber: "ORD-SHIP-003",
@@ -325,6 +341,22 @@ const supplierTwoShipment = service.createShipmentFromOrder({
 });
 assert.equal(supplierTwoShipment.items[0].snapshot.supplierId, "supplier-2");
 assert.equal(supplierTwoShipment.items[0].snapshot.shippingOriginId, supplierTwoOrigin.id);
+
+// New orders that had no default at checkout may not silently inherit today's default.
+service.saveOrderOriginSnapshots("order-shipping-2", [
+  { id: "order-2-item-a", supplierId: "", shippingOriginId: null },
+  { id: "order-2-item-b", supplierId: "", shippingOriginId: null },
+]);
+assert.throws(
+  () => service.createShipmentFromOrder({
+    orderIdOrNumber: "ORD-SHIP-002",
+    originId: origin.id,
+    idempotencyKey: "manual:order-shipping-2:late-default-must-not-be-used",
+    parcel: { weightGrams: 500 },
+    items: [{ orderItemKey: "order-2-item-a", quantity: 1 }],
+  }),
+  /در زمان خرید برای این قلم مبدأ ارسال پیش‌فرض معتبری ثبت نشده است/
+);
 
 const booking = service.recordBookingResult({
   shipmentId: shipment1.id,
@@ -605,7 +637,7 @@ assert.equal(service.listShipmentsFiltered({ provider: "MANUAL", orderId: "order
 assert.equal(service.listShipmentsFiltered({
   createdFrom: new Date(Date.now() - 60_000).toISOString(),
   createdTo: new Date(Date.now() + 60_000).toISOString(),
-}).length, 5);
+}).length, 6);
 assert.throws(
   () => service.listShipmentsFiltered({ createdFrom: "not-a-date" }),
   /تاریخ شروع/

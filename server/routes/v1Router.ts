@@ -1540,7 +1540,9 @@ v1Router.post("/orders", async (req, res) => {
     };
 
       // 1. ATOMIC PERSISTENT TRANSACTION WITH IDEMPOTENCY:
-      const { order: savedOrder, reused } = CommerceDB.createOrderIdempotent(orderData);
+      const { order: savedOrder, reused } = CommerceDB.createOrderIdempotent(orderData, (persistedOrder) => {
+        shippingDomainService.saveOrderOriginSnapshots(persistedOrder.id, Array.isArray(persistedOrder.items) ? persistedOrder.items : []);
+      });
 
       // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
       if (!reused) {
@@ -1604,7 +1606,7 @@ v1Router.post("/orders", async (req, res) => {
             return {
               ...rest,
               items: Array.isArray(rest.items)
-                ? rest.items.map(({ unitCost: _uc, ...safeItem }: any) => safeItem)
+                ? rest.items.map(({ unitCost: _uc, shippingOriginId: _originId, ...safeItem }: any) => safeItem)
                 : [],
             };
           })();

@@ -153,6 +153,17 @@ export function ensureShippingSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS shipping_order_origin_snapshots (
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      order_item_key TEXT NOT NULL,
+      origin_id TEXT REFERENCES shipping_origins(id) ON DELETE RESTRICT,
+      snapshot_encrypted TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(order_id, order_item_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_order_origin_snapshots_origin
+      ON shipping_order_origin_snapshots(origin_id, created_at);
+
     CREATE TABLE IF NOT EXISTS shipping_origin_accounts (
       id TEXT PRIMARY KEY,
       origin_id TEXT NOT NULL REFERENCES shipping_origins(id) ON DELETE RESTRICT,
@@ -439,6 +450,95 @@ export class ShippingDomainService {
     return this.getOrigin(origin.id)!;
   }
 
+  /**
+   * Capture the source location and provider mapping at checkout in a separate encrypted table.
+   * This avoids exposing pickup addresses or Shop IDs through customer-facing order JSON.
+   * Call inside CommerceDB.createOrderIdempotent's transaction so order and snapshots commit together.
+   */
+  saveOrderOriginSnapshots(orderId: string, items: Array<Record<string, any>>) {
+    const id = requiredText(orderId, "شناسه سفارش", 120);
+    const insert = this.db.prepare(`
+      INSERT INTO shipping_order_origin_snapshots
+        (order_id, order_item_key, origin_id, snapshot_encrypted, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    const capturedAt = nowIso();
+    for (const [index, item] of (Array.isArray(items) ? items : []).entries()) {
+      const itemKey = requiredText(getStableOrderItemKey(item, index), "شناسه قلم سفارش", 160);
+      const originId = String(item.shippingOriginId || "").trim();
+      const supplierId = String(item.supplierId || "").trim();
+      if (!originId) {
+        insert.run(
+          id,
+          itemKey,
+          null,
+          CryptoVault.encryptJson({
+            configured: false,
+            originId: null,
+            supplierId,
+            capturedAt,
+            reason: "NO_DEFAULT_ORIGIN_AT_CHECKOUT",
+          }),
+          capturedAt
+        );
+        continue;
+      }
+      const origin = this.getOrigin(originId);
+      if (!origin || !origin.active) {
+        throw new Error("مبدأ پیش‌فرض ثبت‌شده برای سفارش در زمان Checkout دیگر فعال یا قابل دسترسی نیست؛ سفارش بدون Snapshot مبدأ ذخیره نشد.");
+      }
+      if (supplierId && supplierId !== origin.supplierId) {
+        throw new Error("مبدأ پیش‌فرض سفارش با تأمین‌کننده Offer منتخب مطابقت ندارد؛ ثبت سفارش متوقف شد.");
+      }
+      const tapinAccount = this.db.prepare(`
+        SELECT external_shop_id, enabled, verification_status, verified_at
+        FROM shipping_origin_accounts
+        WHERE origin_id = ? AND provider = 'TAPIN'
+        LIMIT 1
+      `).get(originId) as { external_shop_id: string; enabled: number; verification_status: string; verified_at: string | null } | undefined;
+      const manualAccount = this.db.prepare(`
+        SELECT enabled, verification_status
+        FROM shipping_origin_accounts
+        WHERE origin_id = ? AND provider = 'MANUAL'
+        LIMIT 1
+      `).get(originId) as { enabled: number; verification_status: string } | undefined;
+      const snapshot = {
+        configured: true,
+        originId: origin.id,
+        label: origin.label,
+        supplierId: origin.supplierId,
+        supplierName: origin.supplierName,
+        address: origin.address,
+        contact: origin.contact,
+        providers: {
+          tapin: tapinAccount ? {
+            shopId: String(tapinAccount.external_shop_id || ""),
+            enabled: Number(tapinAccount.enabled) === 1,
+            verificationStatus: String(tapinAccount.verification_status || "UNVERIFIED"),
+            verifiedAt: tapinAccount.verified_at ? String(tapinAccount.verified_at) : null,
+          } : null,
+          manual: manualAccount ? {
+            enabled: Number(manualAccount.enabled) === 1,
+            verificationStatus: String(manualAccount.verification_status || "UNVERIFIED"),
+          } : null,
+        },
+        capturedAt,
+      };
+      insert.run(id, itemKey, originId, CryptoVault.encryptJson(snapshot), capturedAt);
+    }
+  }
+
+  getOrderOriginSnapshot(orderId: string, orderItemKey: string) {
+    const row = this.db.prepare(`
+      SELECT snapshot_encrypted
+      FROM shipping_order_origin_snapshots
+      WHERE order_id = ? AND order_item_key = ?
+      LIMIT 1
+    `).get(orderId, orderItemKey) as { snapshot_encrypted: string } | undefined;
+    if (!row) return null;
+    return CryptoVault.decryptJson<Record<string, any>>(row.snapshot_encrypted, {});
+  }
+
   getOrigin(id: string) {
     const row = this.db.prepare("SELECT * FROM shipping_origins WHERE id = ? LIMIT 1").get(id) as any;
     if (!row) return null;
@@ -696,7 +796,7 @@ export class ShippingDomainService {
           supplierId: String(item.supplierId || ""),
           supplierName: String(item.supplierName || ""),
           shippingOriginId: String(item.shippingOriginId || ""),
-          shippingOriginLabel: item.shippingOriginId ? String(this.getOrigin(String(item.shippingOriginId))?.label || "") : "",
+          shippingOriginLabel: String(this.getOrderOriginSnapshot(String(row.id), itemId)?.label || ""),
           quantity: ordered,
           allocatedQuantity: alreadyAllocated,
           availableQuantity: Math.max(0, ordered - alreadyAllocated),
@@ -764,10 +864,24 @@ export class ShippingDomainService {
     if (!orderRow?.data) throw new Error("اطلاعات سفارش برای ساخت مرسوله پیدا نشد.");
     const order = CryptoVault.decryptJson<Record<string, any>>(orderRow.data, {});
     const sourceItems = new Map((Array.isArray(order.items) ? order.items : []).map((item: any, index: number) => [getStableOrderItemKey(item, index), item]));
+    const sourceOriginSnapshots = new Map<string, Record<string, any>>();
     const selected = input.items.map((selectedItem) => {
       const key = requiredText(selectedItem.orderItemKey, "شناسه قلم سفارش", 160);
       const sourceItem = sourceItems.get(key) as any;
       if (!sourceItem) throw new Error("قلم انتخاب‌شده متعلق به سفارش نیست.");
+      const savedOriginSnapshot = this.getOrderOriginSnapshot(preview.orderId, key);
+      const hasOriginCapture = Boolean(savedOriginSnapshot);
+      if (hasOriginCapture) {
+        if (!savedOriginSnapshot?.configured || !savedOriginSnapshot.originId) {
+          throw new Error("در زمان خرید برای این قلم مبدأ ارسال پیش‌فرض معتبری ثبت نشده است؛ برای جلوگیری از ارسال از مبدأ حدسی، ابتدا مبدأ این سفارش را به‌صورت صریح و حسابرسی‌شده تعیین کنید.");
+        }
+        if (String(sourceItem.shippingOriginId || "") !== String(savedOriginSnapshot.originId)) {
+          throw new Error("شناسه مبدأ سفارش با Snapshot رمزنگاری‌شده زمان خرید مطابقت ندارد.");
+        }
+        sourceOriginSnapshots.set(key, savedOriginSnapshot);
+      } else if (Object.prototype.hasOwnProperty.call(sourceItem, "shippingOriginId")) {
+        throw new Error("Snapshot رمزنگاری‌شده مبدأ این سفارش پیدا نشد؛ برای جلوگیری از تغییر نشانی یا Shop ID سفارش قدیمی، ارسال متوقف شد.");
+      }
       const quantity = Number(selectedItem.quantity);
       if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("تعداد قلم مرسوله معتبر نیست.");
       return {
@@ -780,6 +894,7 @@ export class ShippingDomainService {
           supplierId: String(sourceItem.supplierId || ""),
           supplierName: String(sourceItem.supplierName || ""),
           shippingOriginId: String(sourceItem.shippingOriginId || ""),
+          shippingOriginSnapshot: savedOriginSnapshot || null,
           unitPrice: Number(sourceItem.unitPrice ?? sourceItem.price ?? 0),
         },
       };
@@ -791,6 +906,10 @@ export class ShippingDomainService {
       const itemSupplierId = String(item.snapshot.supplierId || "").trim();
       const itemOriginId = String(item.snapshot.shippingOriginId || "").trim();
       if (itemOriginId && itemOriginId !== origin.id) {
+        throw new Error("مبدأ انتخاب‌شده با Snapshot زمان خرید این قلم مطابقت ندارد؛ تغییر مبدأ سفارش‌های قبلی نیازمند اصلاح صریح و حسابرسی‌شده است.");
+      }
+      const capturedOrigin = sourceOriginSnapshots.get(item.orderItemKey);
+      if (capturedOrigin && String(capturedOrigin.originId) !== origin.id) {
         throw new Error("مبدأ انتخاب‌شده با Snapshot زمان خرید این قلم مطابقت ندارد؛ تغییر مبدأ سفارش‌های قبلی نیازمند اصلاح صریح و حسابرسی‌شده است.");
       }
       if (itemSupplierId && itemSupplierId !== originSupplierId) {
@@ -834,13 +953,26 @@ export class ShippingDomainService {
       carrierName: String(input.carrierName || "").slice(0, 160),
       serviceName: String(input.serviceName || "").slice(0, 160),
       recipient,
-      originSnapshot: {
-        label: origin.label,
-        supplierId: origin.supplierId,
-        supplierName: origin.supplierName,
-        address: origin.address,
-        contact: origin.contact,
-      },
+      originSnapshot: (() => {
+        const captured = sourceOriginSnapshots.get(selected[0].orderItemKey);
+        return captured
+          ? {
+              label: captured.label,
+              supplierId: captured.supplierId,
+              supplierName: captured.supplierName,
+              address: captured.address,
+              contact: captured.contact,
+              providers: captured.providers,
+              capturedAt: captured.capturedAt,
+            }
+          : {
+              label: origin.label,
+              supplierId: origin.supplierId,
+              supplierName: origin.supplierName,
+              address: origin.address,
+              contact: origin.contact,
+            };
+      })(),
       parcel,
       items: selected,
       validateOrderItems: true,
