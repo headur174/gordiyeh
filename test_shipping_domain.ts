@@ -16,21 +16,29 @@ db.exec(`
     ('order-shipping-1', 'ORD-SHIP-001'),
     ('order-shipping-2', 'ORD-SHIP-002');
 `);
+const encryptedOrderFixture = (items: Array<Record<string, unknown>>) => CryptoVault.encryptJson({
+  customerName: "مشتری ارسال",
+  phone: "09111222333",
+  province: "اصفهان",
+  city: "اصفهان",
+  address: "اصفهان، خیابان نمونه ۱",
+  postalCode: "1234567890",
+  createdAt: new Date().toISOString(),
+  items,
+});
+db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
+  "PENDING_PAYMENT",
+  encryptedOrderFixture([
+    { id: "order-item-1", title: "کالای سفارش اول", sku: "SKU-LEGACY", quantity: 2, unitPrice: 500_000 },
+  ]),
+  "order-shipping-1"
+);
 db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
   "PAID",
-  CryptoVault.encryptJson({
-    customerName: "مشتری ارسال",
-    phone: "09111222333",
-    province: "اصفهان",
-    city: "اصفهان",
-    address: "اصفهان، خیابان نمونه ۱",
-    postalCode: "1234567890",
-    createdAt: new Date().toISOString(),
-    items: [
-      { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 500_000 },
-      { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", quantity: 2, unitPrice: 250_000 },
-    ],
-  }),
+  encryptedOrderFixture([
+    { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 500_000 },
+    { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", quantity: 2, unitPrice: 250_000 },
+  ]),
   "order-shipping-2"
 );
 
