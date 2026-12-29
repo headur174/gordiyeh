@@ -9,7 +9,7 @@ import {
   verifyDatabaseIntegrity,
 } from "./server/dbConfig";
 import { DatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
-import { uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
+import { downloadFileFromS3CompatibleStorage, uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
 const sourcePath = path.join(testDir, "commerce-source.db");
@@ -151,6 +151,86 @@ try {
   assert.equal((await disabledScheduler.runIfDue()).status, "DISABLED");
   assert.equal(fs.existsSync(path.join(testDir, "disabled-backups")), false);
 
+  // Scheduler must persist a checksum manifest, upload both DB and sidecar, and only then prune old snapshots.
+  const envBackupKeys = [
+    "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID",
+    "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_S3_REGION", "BACKUP_S3_PREFIX",
+    "BACKUP_S3_SERVER_SIDE_ENCRYPTION",
+  ] as const;
+  const previousBackupEnv = Object.fromEntries(envBackupKeys.map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries({
+    BACKUP_S3_ENDPOINT: "https://s3.example.test",
+    BACKUP_S3_BUCKET: "gordiyeh-backups-test",
+    BACKUP_S3_ACCESS_KEY_ID: "mock-access-key",
+    BACKUP_S3_SECRET_ACCESS_KEY: "mock-secret-key-not-real",
+    BACKUP_S3_REGION: "us-east-1",
+    BACKUP_S3_PREFIX: "gordiyeh/database-backups",
+    BACKUP_S3_SERVER_SIDE_ENCRYPTION: "true",
+  })) process.env[key] = value;
+
+  const offsiteBackupDir = path.join(testDir, "scheduler-offsite");
+  fs.mkdirSync(offsiteBackupDir, { recursive: true });
+  const retainedCandidate = path.join(offsiteBackupDir, "commerce-20200101T000000Z-deadbeef.db");
+  fs.writeFileSync(retainedCandidate, "old recovery point", { mode: 0o600 });
+  const oldTime = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  fs.utimesSync(retainedCandidate, oldTime, oldTime);
+  const uploadedKeys: string[] = [];
+  const mockSchedulerS3Fetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    uploadedKeys.push(String(input));
+    const body = init?.body as any;
+    if (body && typeof body[Symbol.asyncIterator] === "function") {
+      for await (const _chunk of body) { /* drain the mocked streaming upload */ }
+    }
+    return new Response("", {
+      status: 200,
+      headers: { ETag: '"mock-scheduler-etag"', "x-amz-version-id": "mock-scheduler-version" },
+    });
+  };
+  const offsiteScheduler = new DatabaseBackupScheduler({
+    dbPath: sourcePath,
+    backupDir: offsiteBackupDir,
+    intervalMs: 60 * 60 * 1000,
+    retentionDays: 1,
+    enabled: true,
+    s3Fetch: mockSchedulerS3Fetch,
+  });
+  const offsiteRun = await offsiteScheduler.runIfDue(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  assert.equal(offsiteRun.status, "SUCCESS");
+  assert.equal(offsiteRun.offsiteStatus, "UPLOADED");
+  assert.equal(uploadedKeys.length, 2, "Both the database snapshot and its checksum manifest must be uploaded.");
+  assert.equal(fs.existsSync(retainedCandidate), false, "Retention can prune stale local backups after verified offsite success.");
+  const offsiteManifest = JSON.parse(fs.readFileSync(path.join(offsiteBackupDir, "latest.json"), "utf8"));
+  assert.equal(offsiteManifest.offsiteStatus, "UPLOADED");
+  assert.match(offsiteManifest.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(offsiteManifest.offsiteKey);
+
+  // Failed offsite upload must be visible and must preserve older local recovery points.
+  const failedOffsiteDir = path.join(testDir, "scheduler-offsite-failed");
+  fs.mkdirSync(failedOffsiteDir, { recursive: true });
+  const preservedCandidate = path.join(failedOffsiteDir, "commerce-20200101T000000Z-cafebeef.db");
+  fs.writeFileSync(preservedCandidate, "preserve after remote failure", { mode: 0o600 });
+  fs.utimesSync(preservedCandidate, oldTime, oldTime);
+  const failedScheduler = new DatabaseBackupScheduler({
+    dbPath: sourcePath,
+    backupDir: failedOffsiteDir,
+    intervalMs: 60 * 60 * 1000,
+    retentionDays: 1,
+    enabled: true,
+    s3Fetch: async () => new Response("mock-secret-key-not-real rejected", { status: 403 }),
+  });
+  const failedOffsiteRun = await failedScheduler.runIfDue(Date.now() + 5 * 24 * 60 * 60 * 1000);
+  assert.equal(failedOffsiteRun.status, "SUCCESS", "A verified local snapshot remains usable when offsite upload fails.");
+  assert.equal(failedOffsiteRun.offsiteStatus, "FAILED");
+  assert.equal(fs.existsSync(preservedCandidate), true, "Remote failure must not prune older local recovery points.");
+  const failedManifest = JSON.parse(fs.readFileSync(path.join(failedOffsiteDir, "latest.json"), "utf8"));
+  assert.equal(failedManifest.offsiteStatus, "FAILED");
+  assert.equal(String(failedManifest.offsiteError).includes("mock-secret-key-not-real"), false);
+
+  for (const key of envBackupKeys) {
+    if (previousBackupEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = previousBackupEnv[key]!;
+  }
+
   // S3-compatible SigV4 upload contract is tested with a mock; no real bucket or credentials are used.
   let s3RequestUrl = "";
   let s3RequestInit: RequestInit | undefined;
@@ -179,6 +259,37 @@ try {
   assert.equal(upload.etag, '"mock-etag"');
   assert.equal(upload.versionId, "mock-version-1");
 
+  // Download uses the exact manifest key, verifies Content-Length, and creates a restrictive atomic staging file.
+  const offsiteDownloadPath = path.join(testDir, "offsite-download", "commerce-downloaded.db");
+  let getRequestUrl = "";
+  let getRequestInit: RequestInit | undefined;
+  const downloaded = await downloadFileFromS3CompatibleStorage({
+    endpoint: "https://s3.example.test",
+    bucket: "gordiyeh-backups-test",
+    accessKeyId: "mock-access-key",
+    secretAccessKey: "mock-secret-key-not-real",
+    region: "us-east-1",
+  }, upload.objectKey, offsiteDownloadPath, async (input: RequestInfo | URL, init?: RequestInit) => {
+    getRequestUrl = String(input);
+    getRequestInit = init;
+    const bytes = fs.readFileSync(backupPath);
+    return new Response(bytes, {
+      status: 200,
+      headers: { "Content-Length": String(bytes.length) },
+    });
+  });
+  assert.equal(getRequestInit?.method, "GET");
+  assert.match(getRequestUrl, /gordiyeh-backups-test\/gordiyeh\/database-backups\/2026\/12\/commerce-test\.db$/);
+  assert.match(new Headers(getRequestInit?.headers).get("authorization") || "", /^AWS4-HMAC-SHA256 Credential=mock-access-key\//);
+  assert.equal(downloaded.objectKey, upload.objectKey);
+  assert.equal(downloaded.sizeBytes, upload.sizeBytes);
+  assert.equal(downloaded.sha256, upload.sha256);
+  assert.equal(fs.readFileSync(offsiteDownloadPath).equals(fs.readFileSync(backupPath)), true);
+  assert.equal(fs.statSync(offsiteDownloadPath).mode & 0o077, 0);
+  const remoteRestorePath = path.join(testDir, "remote-restore", "commerce-restored.db");
+  assert.equal(restoreDatabaseFromBackup(offsiteDownloadPath, remoteRestorePath).ok, true);
+  assert.equal(verifyDatabaseIntegrity(remoteRestorePath, true).ok, true);
+
   await assert.rejects(
     () => uploadFileToS3CompatibleStorage({
       endpoint: "http://s3.example.test",
@@ -202,7 +313,7 @@ try {
     }
   );
 
-  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, safe staging restore, corrupt-source rejection, opt-in scheduler, due interval, manifests, concurrency lock and mocked SigV4 S3 upload.");
+  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, local and S3 staging restore, verified checksums, offsite success/failure, retention safety, opt-in scheduler, manifests, concurrency lock and mocked SigV4 S3 upload.");
 } finally {
   try { source?.close(); } catch {}
   fs.rmSync(testDir, { recursive: true, force: true });
