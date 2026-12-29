@@ -157,7 +157,7 @@ smsIrRejected.saveProviderCredentials("SMS_IR", { apiKey: "test-smsir-key", send
 smsIrRejected.upsertBinding({
   eventKey: "PAYMENT_FAILED",
   provider: "SMS_IR",
-  templateId: "bad-template",
+  templateId: "999999",
   templateType: "VERIFY",
   parameterNames: ["OrderNumber"],
   recipientType: "CUSTOMER",
