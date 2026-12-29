@@ -8,12 +8,31 @@ db.exec("PRAGMA foreign_keys = ON;");
 db.exec(`
   CREATE TABLE orders (
     id TEXT PRIMARY KEY,
-    orderNumber TEXT UNIQUE NOT NULL
+    orderNumber TEXT UNIQUE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT',
+    data TEXT NOT NULL DEFAULT ''
   );
   INSERT INTO orders (id, orderNumber) VALUES
     ('order-shipping-1', 'ORD-SHIP-001'),
     ('order-shipping-2', 'ORD-SHIP-002');
 `);
+db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
+  "PAID",
+  CryptoVault.encryptJson({
+    customerName: "مشتری ارسال",
+    phone: "09111222333",
+    province: "اصفهان",
+    city: "اصفهان",
+    address: "اصفهان، خیابان نمونه ۱",
+    postalCode: "1234567890",
+    createdAt: new Date().toISOString(),
+    items: [
+      { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 500_000 },
+      { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", quantity: 2, unitPrice: 250_000 },
+    ],
+  }),
+  "order-shipping-2"
+);
 
 // Migration is additive and idempotent on an existing order database.
 ensureShippingSchema(db);
@@ -378,6 +397,80 @@ const manualAccount = service.attachProviderAccount({
   enabled: true,
 });
 assert.equal(manualAccount.enabled, true);
+assert.equal(manualAccount.verificationStatus, "NOT_REQUIRED");
+
+// Paid-order dispatch preview and manual parcel creation allocate only unshipped quantities.
+const orderPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
+assert.equal(orderPreview.items[0].availableQuantity, 3);
+assert.equal(orderPreview.items[1].availableQuantity, 2);
+assert.throws(
+  () => service.getOrderDispatchPreview("ORD-SHIP-001"),
+  /فقط سفارش پرداخت‌شده/
+);
+const orderParcelInput = {
+  orderIdOrNumber: "ORD-SHIP-002",
+  originId: secondOrigin.id,
+  idempotencyKey: "manual:order-shipping-2:parcel-1",
+  parcel: { weightGrams: 650, lengthCm: 20, widthCm: 15, heightCm: 10 },
+  items: [{ orderItemKey: "order-2-item-a", quantity: 2 }],
+  carrierName: "پست",
+  serviceName: "پیشتاز",
+};
+assert.throws(
+  () => service.createShipmentFromOrder({
+    ...orderParcelInput,
+    idempotencyKey: "manual:order-shipping-2:over-allocation",
+    items: [{ orderItemKey: "order-2-item-a", quantity: 4 }],
+  }),
+  /مقدار قابل ارسال/
+);
+assert.throws(
+  () => service.createShipmentFromOrder({
+    ...orderParcelInput,
+    idempotencyKey: "manual:order-shipping-2:foreign-item",
+    items: [{ orderItemKey: "order-from-another-order", quantity: 1 }],
+  }),
+  /متعلق به سفارش/
+);
+const orderShipment1 = service.createShipmentFromOrder(orderParcelInput);
+assert.equal(orderShipment1.orderId, "order-shipping-2");
+assert.equal(orderShipment1.status, "MANUAL_REQUIRED");
+assert.equal(orderShipment1.recipient.phone, "09111222333");
+assert.equal(service.getShipmentDetails(orderShipment1.id)!.items[0].quantity, 2);
+const replayedOrderShipment = service.createShipmentFromOrder(orderParcelInput);
+assert.equal(replayedOrderShipment.id, orderShipment1.id, "An identical idempotency key must return the original order shipment.");
+const partialPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
+assert.equal(partialPreview.items[0].allocatedQuantity, 2);
+assert.equal(partialPreview.items[0].availableQuantity, 1);
+assert.throws(
+  () => service.createShipmentFromOrder({
+    ...orderParcelInput,
+    idempotencyKey: "manual:order-shipping-2:over-allocation-after-first",
+    items: [{ orderItemKey: "order-2-item-a", quantity: 2 }],
+  }),
+  /مقدار قابل ارسال/
+);
+const orderShipment2 = service.createShipmentFromOrder({
+  ...orderParcelInput,
+  idempotencyKey: "manual:order-shipping-2:parcel-2",
+  items: [
+    { orderItemKey: "order-2-item-a", quantity: 1 },
+    { orderItemKey: "order-2-item-b", quantity: 1 },
+  ],
+  parcel: { weightGrams: 800, lengthCm: 25, widthCm: 20, heightCm: 12 },
+});
+assert.notEqual(orderShipment2.id, orderShipment1.id);
+const finalPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
+assert.equal(finalPreview.items[0].availableQuantity, 0);
+assert.equal(finalPreview.items[1].availableQuantity, 1);
+db.prepare("UPDATE orders SET status = 'DELIVERED' WHERE id = ?").run("order-shipping-2");
+const replayAfterDelivery = service.createShipmentFromOrder(orderParcelInput);
+assert.equal(replayAfterDelivery.id, orderShipment1.id, "A retry after order delivery must resolve to the original shipment.");
+assert.throws(
+  () => service.getOrderDispatchPreview("ORD-SHIP-002"),
+  /فقط سفارش پرداخت‌شده/
+);
+
 assert.equal(manualAccount.verificationStatus, "NOT_REQUIRED");
 const shipment2 = service.createShipment({
   orderId: "order-shipping-1",
