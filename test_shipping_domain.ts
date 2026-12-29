@@ -35,7 +35,7 @@ assert.equal(service.listOrigins(true).length, 1);
 const rawOrigin = db.prepare("SELECT address_encrypted, contact_encrypted FROM shipping_origins WHERE id = ?").get(origin.id) as any;
 assert.equal(String(rawOrigin.address_encrypted).includes("خیابان نمونه ۱۲"), false);
 assert.equal(String(rawOrigin.contact_encrypted).includes("09123456789"), false);
-assert.deepEqual(CryptoVault.decryptJson(rawOrigin.address_encrypted), origin.address);
+assert.deepEqual(CryptoVault.decryptJson<Record<string, unknown>>(rawOrigin.address_encrypted, {}), origin.address);
 
 const account = service.attachProviderAccount({
   originId: origin.id,
