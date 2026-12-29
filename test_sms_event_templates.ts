@@ -147,6 +147,65 @@ assert.equal(sentAgain.status, "ALREADY_SENT");
 assert.equal(providerCalls, 1, "A sent SMS must not be sent twice for the same recipient/dedupe key.");
 assert.equal(mockedSms.listDeliveryEvents(10).length, 1);
 
+// SMS.ir must validate the provider body, not only HTTP 200.
+const smsIrRejected = new SmsEventTemplateService(db, async () =>
+  new Response(JSON.stringify({ status: 0, message: "شناسه الگو نامعتبر است", data: null }), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  })
+);
+smsIrRejected.saveProviderCredentials("SMS_IR", { apiKey: "test-smsir-key", sender: "test" }, "test-admin");
+smsIrRejected.upsertBinding({
+  eventKey: "PAYMENT_FAILED",
+  provider: "SMS_IR",
+  templateId: "bad-template",
+  templateType: "VERIFY",
+  parameterNames: ["OrderNumber"],
+  recipientType: "CUSTOMER",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+const smsIrRejectedResult = await smsIrRejected.sendEvent({
+  eventKey: "PAYMENT_FAILED",
+  recipientType: "CUSTOMER",
+  recipient: "09123456789",
+  parameters: { OrderNumber: "1003" },
+  dedupeKey: "test:smsir:rejected",
+});
+assert.equal(smsIrRejectedResult.status, "FAILED");
+assert.match(smsIrRejectedResult.error || "", /شناسه الگو نامعتبر است/);
+
+// Kavenegar Lookup success response may return entries as a single object, not an array.
+let kavenegarUrl = "";
+const kavenegarSms = new SmsEventTemplateService(db, async (input: RequestInfo | URL) => {
+  kavenegarUrl = String(input);
+  return new Response(JSON.stringify({
+    return: { status: 200, message: "تایید شد" },
+    entries: { messageid: 554433, status: 5, statustext: "ارسال به مخابرات" },
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+});
+kavenegarSms.saveProviderCredentials("KAVENEGAR", { apiKey: "test-kavenegar-key" }, "test-admin");
+kavenegarSms.upsertBinding({
+  eventKey: "CUSTOMER_ACCOUNT_CREATED",
+  provider: "KAVENEGAR",
+  templateId: "registerverify",
+  templateType: "LOOKUP",
+  parameterNames: ["OrderNumber"],
+  recipientType: "CUSTOMER",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+const kavenegarResult = await kavenegarSms.sendEvent({
+  eventKey: "CUSTOMER_ACCOUNT_CREATED",
+  recipientType: "CUSTOMER",
+  recipient: "09123456789",
+  parameters: { OrderNumber: "1004" },
+  dedupeKey: "test:kavenegar:lookup",
+});
+assert.equal(kavenegarResult.status, "SENT");
+assert.equal(kavenegarResult.messageId, "554433");
+assert.match(kavenegarUrl, /verify\/lookup\.json/);
+assert.match(kavenegarUrl, /token=1004/);
+
 // Role-targeted delivery must exclude unrelated recipients, even when SUPER_ADMIN is among target roles.
 mockedSms.upsertBinding({
   eventKey: "ORDER_REQUIRES_REVIEW",
