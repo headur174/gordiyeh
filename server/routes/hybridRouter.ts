@@ -950,6 +950,12 @@ hybridRouter.post(
         provider: "TAPIN",
         validationReference: `tapin-v2-shop-detail:${account.externalShopId}:${shopPostalCode}:${shopProvinceCode}:${shopCityCode}`,
         verifiedBy: actor.username,
+        settings: {
+          provinceCode: Number(shopProvinceCode),
+          cityCode: Number(shopCityCode),
+          statusDisplay: String(shop.status_display || ""),
+          shopTitle: String(shop.title || "").slice(0, 180),
+        },
       });
       CommerceDB.recordAdminOperation({
         operationType: "SHIPPING_TAPIN_SHOP_ID_VERIFIED",

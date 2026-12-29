@@ -516,6 +516,8 @@ export class ShippingDomainService {
             enabled: Number(tapinAccount.enabled) === 1,
             verificationStatus: String(tapinAccount.verification_status || "UNVERIFIED"),
             verifiedAt: tapinAccount.verified_at ? String(tapinAccount.verified_at) : null,
+            provinceCode: Number((this.listProviderAccounts(originId).find((account) => account.provider === "TAPIN")?.settings || {}).provinceCode || 0) || null,
+            cityCode: Number((this.listProviderAccounts(originId).find((account) => account.provider === "TAPIN")?.settings || {}).cityCode || 0) || null,
           } : null,
           manual: manualAccount ? {
             enabled: Number(manualAccount.enabled) === 1,
@@ -785,17 +787,28 @@ export class ShippingDomainService {
     provider: "TAPIN";
     validationReference: string;
     verifiedBy: string;
+    settings?: Record<string, unknown>;
   }) {
     const validationReference = requiredText(input.validationReference, "مرجع پاسخ اعتبارسنجی", 180);
     const validationReferenceHash = CryptoVault.blindIndex(validationReference);
     const verifiedBy = requiredText(input.verifiedBy, "کاربر اعتبارسنج", 120);
+    const incomingSettings = input.settings ? safeJsonSnapshot(input.settings, "جزئیات تأیید تاپین") : {};
+    if (containsSecretKey(incomingSettings)) {
+      throw new Error("جزئیات اعتبارسنجی تاپین نباید حاوی Token یا Secret باشد.");
+    }
+    const existingAccount = this.db.prepare(
+      "SELECT settings_encrypted FROM shipping_origin_accounts WHERE origin_id = ? AND provider = 'TAPIN' LIMIT 1"
+    ).get(input.originId) as { settings_encrypted: string } | undefined;
+    if (!existingAccount) throw new Error("اتصال تاپین برای این مبدأ وجود ندارد.");
+    const existingSettings = CryptoVault.decryptJson<Record<string, unknown>>(existingAccount.settings_encrypted, {});
+    const mergedSettings = { ...existingSettings, ...incomingSettings };
     const now = nowIso();
     const result = this.db.prepare(`
       UPDATE shipping_origin_accounts
       SET verification_status = 'VERIFIED', enabled = 1, verified_at = ?, verified_by = ?,
-          verification_reference = ?, updated_at = ?
+          verification_reference = ?, settings_encrypted = ?, updated_at = ?
       WHERE origin_id = ? AND provider = 'TAPIN' AND external_shop_id <> ''
-    `).run(now, verifiedBy, validationReferenceHash, now, input.originId);
+    `).run(now, verifiedBy, validationReferenceHash, CryptoVault.encryptJson(mergedSettings), now, input.originId);
     if (Number(result.changes) !== 1) {
       throw new Error("اتصال تاپین برای این مبدأ وجود ندارد یا Shop ID ثبت نشده است.");
     }
