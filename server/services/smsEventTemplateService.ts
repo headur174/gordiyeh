@@ -57,8 +57,8 @@ export function isSmsRecipientAssignedToAnyRole(assignedRoles: string[], targetR
 
 function sanitizeSmsError(value: unknown): string {
   return String(value instanceof Error ? value.message : value || "خطای نامشخص سرویس پیامک")
-    .replace(/09\\d{9}/g, "09*********")
-    .replace(/(api[_-]?key|authorization|password|secret|token)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+    .replace(/09\d{9}/g, "09*********")
+    .replace(/(api[_-]?key|authorization|password|secret|token)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[REDACTED]")
     .slice(0, 400);
 }
 
@@ -249,7 +249,7 @@ export class SmsEventTemplateService {
     if (!["SMS_IR", "KAVENEGAR", "MELIPAYAMAK", "IPPANEL", "CUSTOM"].includes(provider)) throw new Error("ارائه‌دهنده پیامک معتبر نیست.");
     if (input.templateType !== expectedType) throw new Error("نوع قالب با ارائه‌دهنده انتخاب‌شده سازگار نیست.");
     if (provider !== "CUSTOM" && !templateId) throw new Error("شناسه قالب الزامی است.");
-    if ((provider === "SMS_IR" || provider === "MELIPAYAMAK") && !/^[1-9]\\d{0,14}$/.test(templateId)) {
+    if ((provider === "SMS_IR" || provider === "MELIPAYAMAK") && !/^[1-9]\d{0,14}$/.test(templateId)) {
       throw new Error("شناسه قالب SMS.ir و Body ID ملی‌پیامک باید عدد صحیح مثبت باشد.");
     }
     if (names.length > 10 || names.some((name) => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name))) {
