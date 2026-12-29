@@ -82,6 +82,20 @@
 - وضعیت اولیه برای Provider دستی `MANUAL_REQUIRED` است. این کار هیچ Quote یا Booking ساختگی ایجاد نمی‌کند.
 - Shipment PII و جزییات فقط با `orders.operations` قابل مشاهده‌اند. نقش دارای صرفاً `suppliers.manage` فقط بخش Originهای مجاز را می‌بیند.
 
+### ساخت Shipment از سفارش
+
+در پنل `ShippingShipmentsManager` مدیر دارای مجوز `orders.operations:EDIT` می‌تواند سفارش موجود را جست‌وجو کند و پیش‌نمایش اقلام/مقدار قابل ارسال را ببیند.
+
+- endpoint پیش‌نمایش: `GET /api/v1/admin/shipping/orders/:orderId/dispatch-preview`
+- endpoint ساخت: `POST /api/v1/admin/shipping/shipments/from-order`
+- اطلاعات گیرنده و اقلام از `orders.data` رمزگشایی می‌شوند؛ UI حق ارسال PII یا قیمت دلخواه ندارد.
+- وضعیت سفارش باید در مجموعه وضعیت‌های مجاز Fulfillment باشد. سفارش پرداخت‌نشده، لغوشده یا Refundشده پذیرفته نمی‌شود.
+- کلید قلم بر اساس شناسه پایدار Order Item و در صورت نبود آن Product ID/SKU انتخاب می‌شود.
+- مجموع تعداد قبلاً تخصیص‌یافته از تمام Shipmentهای غیرلغوشده محاسبه می‌شود؛ بررسی و درج Shipment در یک تراکنش `BEGIN IMMEDIATE` انجام می‌شود.
+- ساخت فقط Provider نوع `MANUAL` را می‌سازد و Shipment در وضعیت `MANUAL_REQUIRED` می‌ماند تا اطلاعات حامل/رهگیری توسط اپراتور ثبت شود.
+- Retry همان درخواست با Idempotency Key و fingerprint یکسان همان Shipment را برمی‌گرداند؛ استفاده دوباره از همان Key با payload متفاوت رد می‌شود.
+- Booking یا Quote تاپین از این endpoint انجام نمی‌شود.
+
 ### کنترل‌های رهگیری دستی
 ثبت حامل، نوع سرویس، رهگیری و رخداد وضعیت باید همراه actor و دلیل انجام شود. عملیات دستی در جدول Admin Operation Log با before/after وضعیت ثبت می‌شوند. داده‌های Booking و رخداد در تراکنش اتمیک ثبت می‌شوند؛ کلید dedupe از تکرار همان کد رهگیری جلوگیری می‌کند و شروط SQL جلوی overwrite هم‌زمان کد رهگیری، بارکد یا شرکت حمل را می‌گیرند.
 
