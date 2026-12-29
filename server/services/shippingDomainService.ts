@@ -531,8 +531,8 @@ export class ShippingDomainService {
       throw new Error("کد رهگیری مرسوله پس از ثبت قابل تغییر نیست.");
     }
     const now = nowIso();
-    const nextStatus: ShipmentStatus = (shipment.status === "BOOKED" || shipment.status === "LABEL_READY")
-      ? shipment.status
+    const nextStatus: ShipmentStatus = shipment.status === "LABEL_READY"
+      ? "LABEL_READY"
       : (nextBarcode || nextLabelReference ? "LABEL_READY" : "BOOKED");
     const updated = this.db.prepare(`
       UPDATE shipping_shipments
