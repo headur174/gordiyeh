@@ -587,7 +587,7 @@ export class ShippingDomainService {
     return mapQuote(row);
   }
 
-  getOrderDispatchPreview(orderIdOrNumber: string) {
+  getOrderDispatchPreview(orderIdOrNumber: string, allowExistingShipmentReplay = false) {
     const key = requiredText(orderIdOrNumber, "شماره یا شناسه سفارش", 120);
     const row = this.db.prepare(`
       SELECT id, orderNumber, status, data
@@ -598,7 +598,7 @@ export class ShippingDomainService {
     if (!row?.data) throw new Error("سفارش پیدا نشد یا داده آن قابل خواندن نیست.");
     const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
     const status = String(row.status || order.status || "");
-    if (!["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
+    if (!allowExistingShipmentReplay && !["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
       throw new Error("فقط سفارش پرداخت‌شده و در حال آماده‌سازی/ارسال می‌تواند مرسوله جدید داشته باشد.");
     }
     const orderItems = Array.isArray(order.items) ? order.items : [];
@@ -682,7 +682,11 @@ export class ShippingDomainService {
     carrierName?: string;
     serviceName?: string;
   }) {
-    const preview = this.getOrderDispatchPreview(input.orderIdOrNumber);
+    const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای ساخت مرسوله", 240);
+    const previousAttempt = this.db.prepare(
+      "SELECT id FROM shipping_shipments WHERE idempotency_key = ? LIMIT 1"
+    ).get(idempotencyKey);
+    const preview = this.getOrderDispatchPreview(input.orderIdOrNumber, Boolean(previousAttempt));
     if (!Array.isArray(input.items) || input.items.length === 0) {
       throw new Error("برای ساخت مرسوله حداقل یک قلم سفارش انتخاب کن.");
     }
@@ -736,7 +740,7 @@ export class ShippingDomainService {
       orderNumber: preview.orderNumber,
       originId: input.originId,
       provider: "MANUAL",
-      idempotencyKey: requiredText(input.idempotencyKey, "کلید یکتای ساخت مرسوله", 240),
+      idempotencyKey,
       carrierName: String(input.carrierName || "").slice(0, 160),
       serviceName: String(input.serviceName || "").slice(0, 160),
       recipient,
