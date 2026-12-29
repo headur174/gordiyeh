@@ -349,7 +349,9 @@ async function runHybridSuite() {
       "Authenticated Shop Detail request uses the configured v2 header and stored Shop ID",
       JSON.stringify({ called: Boolean(verifyCall), method: verifyCall?.method, shopId: verifyCall?.body?.shop_id })
     );
-    const treeRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/province-tree`);
+    const treeRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/province-tree`, {
+      headers: adminHeaders(),
+    });
     const treeJson = await treeRes.json();
     assert(
       treeRes.status === 200 &&
