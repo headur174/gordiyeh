@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export type AdminNotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
-export type AdminNotificationRole = "SUPER_ADMIN" | "ADMIN" | "OPERATOR" | "FINANCE" | "SUPPORT" | "AUTHOR";
+export type AdminNotificationRole = string;
 
 export interface CreateAdminNotificationInput {
   dedupeKey: string;
@@ -26,12 +26,10 @@ function safeJsonArray(value: unknown): string[] {
   }
 }
 
-const VALID_ADMIN_NOTIFICATION_ROLES = new Set<AdminNotificationRole>([
-  "SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR",
-]);
-
 function validRole(value: string): value is AdminNotificationRole {
-  return VALID_ADMIN_NOTIFICATION_ROLES.has(value as AdminNotificationRole);
+  // Accept built-in and custom RBAC role IDs. Visibility is still exact-match only;
+  // SUPER_ADMIN's elevated visibility is handled explicitly in list/read queries.
+  return /^[A-Z][A-Z0-9_]{2,31}$/.test(value);
 }
 
 export class AdminNotificationService {
