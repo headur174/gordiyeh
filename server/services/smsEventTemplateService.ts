@@ -38,7 +38,9 @@ export interface SmsSendResult {
 }
 
 
-const VALID_ADMIN_ROLES = new Set(["SUPER_ADMIN", "ADMIN", "OPERATOR", "FINANCE", "SUPPORT", "AUTHOR"]);
+function isValidAdminRoleId(value: string): boolean {
+  return /^[A-Z][A-Z0-9_]{2,31}$/.test(value);
+}
 
 export function isSmsRecipientAssignedToAnyRole(assignedRoles: string[], targetRoles: string[]): boolean {
   const assigned = new Set(assignedRoles.map((role) => String(role).trim().toUpperCase()));
@@ -328,9 +330,9 @@ export class SmsEventTemplateService {
     const phone = normalizePhone(input.phone);
     const id = `smsadmin_${crypto.randomUUID()}`;
     const requestedRoles = [...new Set((input.roles || []).map((role) => String(role).trim().toUpperCase()))];
-    const roles = requestedRoles.filter((role) => VALID_ADMIN_ROLES.has(role));
+    const roles = requestedRoles.filter(isValidAdminRoleId);
     if (!roles.length || roles.length !== requestedRoles.length) {
-      throw new Error("نقش گیرنده پیامک معتبر نیست؛ فقط نقش‌های تعریف‌شده پنل قابل انتخاب‌اند.");
+      throw new Error("شناسه نقش گیرنده پیامک معتبر نیست.");
     }
     const blindIndex = CryptoVault.blindIndex(phone);
     this.db.prepare(`
