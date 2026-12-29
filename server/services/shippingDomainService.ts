@@ -747,7 +747,7 @@ export class ShippingDomainService {
         if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`اندازه ${dimension} باید عدد صحیح مثبت باشد.`);
       }
     }
-    return this.createShipment({
+    const created = this.createShipment({
       orderId: preview.orderId,
       orderNumber: preview.orderNumber,
       originId: input.originId,
@@ -767,6 +767,7 @@ export class ShippingDomainService {
       items: selected,
       validateOrderItems: true,
     });
+    return this.getShipmentDetails(created.id)!;
   }
 
   createShipment(input: {
