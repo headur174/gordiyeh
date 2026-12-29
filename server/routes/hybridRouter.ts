@@ -26,6 +26,7 @@ import {
 } from "../services/paymentGatewayService";
 import { getSiteUrl } from "../seoEngine";
 import { ShippingDomainService } from "../services/shippingDomainService";
+import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 import {
   dispatchHybridNotification,
   getHybridCapabilitiesStatus,
@@ -694,7 +695,48 @@ hybridRouter.post(
 );
 
 // ============================================================================
- // SHIPPING ORIGIN MANAGEMENT — local-only until Tapin Shop ID verification
+ // DATABASE BACKUP STATUS AND MANUAL RUN
+// ============================================================================
+hybridRouter.get(
+  "/admin/system/backup/status",
+  requirePermission("settings.system", "VIEW"),
+  (_req, res) => {
+    const scheduler = getDatabaseBackupScheduler();
+    if (!scheduler) return res.status(503).json({ success: false, error: "سرویس پشتیبان‌گیری راه‌اندازی نشده است." });
+    return res.json({ success: true, backup: scheduler.getOperationalStatus() });
+  }
+);
+
+hybridRouter.post(
+  "/admin/system/backup/run",
+  requirePermission("settings.system", "EDIT"),
+  async (req, res) => {
+    const scheduler = getDatabaseBackupScheduler();
+    if (!scheduler) return res.status(503).json({ success: false, error: "سرویس پشتیبان‌گیری راه‌اندازی نشده است." });
+    const actor = getRequestAuthActor(req);
+    const result = await scheduler.runNow();
+    CommerceDB.recordAdminOperation({
+      operationType: "DATABASE_BACKUP_MANUAL_RUN",
+      mode: "MANUAL",
+      targetType: "DATABASE_BACKUP",
+      targetId: result.status === "SUCCESS" ? result.backupPath.split(/[\\/]/).pop() || "snapshot" : "manual-run",
+      actor: actor.username,
+      actorRole: actor.role,
+      reason: result.status === "SUCCESS"
+        ? "اجرای دستی پشتیبان‌گیری دیتابیس"
+        : result.status === "FAILED" ? result.error : `Backup status: ${result.status}`,
+      details: result.status === "SUCCESS"
+        ? { sizeBytes: result.sizeBytes, offsiteStatus: result.offsiteStatus }
+        : { status: result.status },
+    });
+    if (result.status === "FAILED") return res.status(502).json({ success: false, error: result.error, result });
+    if (result.status === "LOCKED") return res.status(409).json({ success: false, error: "پشتیبان‌گیری دیگری در حال اجراست.", result });
+    if (result.status === "DISABLED") return res.status(503).json({ success: false, error: "پشتیبان‌گیری دستی در دسترس نیست.", result });
+    return res.json({ success: true, result, backup: scheduler.getOperationalStatus() });
+  }
+);
+
+// SHIPPING ORIGIN MANAGEMENT — local-only until Tapin Shop ID verification
  // ============================================================================
 hybridRouter.get(
   "/admin/shipping/origins",
