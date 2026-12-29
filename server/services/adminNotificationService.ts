@@ -89,8 +89,10 @@ export class AdminNotificationService {
       );
       CREATE INDEX IF NOT EXISTS idx_admin_notification_deliveries_notification
         ON admin_notification_deliveries(notification_id, created_at DESC);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_notification_sms_delivery_attempt
-        ON admin_notification_deliveries(notification_id, channel, recipient_masked, attempt_count);
+      -- Retry events are append-only; do not make a delivery recipient/attempt tuple unique.
+      DROP INDEX IF EXISTS idx_admin_notification_sms_delivery_attempt;
+      CREATE INDEX IF NOT EXISTS idx_admin_notification_sms_delivery_attempt
+        ON admin_notification_deliveries(notification_id, channel, created_at DESC);
     `);
   }
 
