@@ -49,6 +49,7 @@ export const HybridOperationsView: React.FC = () => {
     permissions?: string[];
     permissionDetails?: Record<string, { level: string; actions: string[] }>;
   } | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
   const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
@@ -113,26 +114,40 @@ export const HybridOperationsView: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [statusRes, ordersRes, notifRes, refundRes] = await Promise.all([
+      const [statusRes, meRes, ordersRes, notifRes, refundRes] = await Promise.all([
         fetch('/api/v1/admin/hybrid-operations/status', { credentials: 'include' }),
+        fetch('/api/v1/admin/me', { credentials: 'include' }),
         fetch('/api/v1/orders', { credentials: 'include' }),
         fetch('/api/v1/admin/notifications', { credentials: 'include' }),
         fetch('/api/v1/admin/refund-requests', { credentials: 'include' }),
       ]);
 
-      const [statusJson, ordersJson, notifJson, refundJson] = await Promise.all([
+      const [statusJson, meJson, ordersJson, notifJson, refundJson] = await Promise.all([
         statusRes.json().catch(() => ({})),
+        meRes.json().catch(() => ({})),
         ordersRes.json().catch(() => ({})),
         notifRes.json().catch(() => ({})),
         refundRes.json().catch(() => ({})),
       ]);
+
+      if (meRes.ok && meJson?.success === true && meJson?.actor) {
+        setCurrentActor({
+          username: String(meJson.actor.username || ''),
+          displayName: meJson.actor.displayName,
+          role: String(meJson.actor.role || ''),
+          permissions: Array.isArray(meJson.permissions) ? meJson.permissions : [],
+          permissionDetails: meJson.permissionDetails || {},
+        });
+      } else {
+        setCurrentActor(null);
+      }
+      setAuthResolved(true);
 
       if (statusJson?.success) {
         setCapabilities(statusJson.capabilities || []);
         setGatewayReadiness(statusJson.gatewayReadiness || null);
         setCounts(statusJson.counts || {});
         setRecentOps(statusJson.recentOperations || []);
-        setCurrentActor(statusJson.currentActor || null);
       }
       if (ordersJson?.success && Array.isArray(ordersJson.orders)) {
         setOrders(ordersJson.orders);
@@ -147,6 +162,7 @@ export const HybridOperationsView: React.FC = () => {
         setRefunds(refundJson.refundRequests);
       }
     } finally {
+      setAuthResolved(true);
       setLoading(false);
     }
   }, [selectedOrderKey]);
@@ -206,7 +222,7 @@ export const HybridOperationsView: React.FC = () => {
 
   const canDo = useCallback(
     (keys: string | string[], action: 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE' = 'VIEW'): boolean => {
-      if (!currentActor) return true; // loading
+      if (!authResolved || !currentActor) return false;
       if (currentActor.role === 'SUPER_ADMIN') return true;
       const list = Array.isArray(keys) ? keys : [keys];
       const details = currentActor.permissionDetails;
@@ -219,7 +235,7 @@ export const HybridOperationsView: React.FC = () => {
       const perms = currentActor.permissions || [];
       return list.some((k) => perms.includes(k));
     },
-    [currentActor]
+    [authResolved, currentActor]
   );
 
   const visibleSubTabs = useMemo(() => {
@@ -230,16 +246,19 @@ export const HybridOperationsView: React.FC = () => {
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
       { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
     ];
-    if (!currentActor || currentActor.role === 'SUPER_ADMIN') return allTabs;
+    if (!authResolved || !currentActor) return [];
+    if (currentActor.role === 'SUPER_ADMIN') return allTabs;
     return allTabs.filter((t) => {
       if (t.id === 'orders') {
         return canDo(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve'], 'VIEW');
       }
+      if (t.id === 'shipping') return canDo('orders.operations', 'VIEW');
       if (t.id === 'notifications') return canDo('orders.notifications', 'VIEW');
       if (t.id === 'refunds') return canDo('orders.payments_refunds', 'VIEW');
-      return true;
+      if (t.id === 'audit') return canDo('orders.operations', 'VIEW');
+      return false;
     });
-  }, [currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
+  }, [authResolved, currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
@@ -281,6 +300,13 @@ export const HybridOperationsView: React.FC = () => {
       setBusyKey(null);
     }
   };
+
+  if (!authResolved) {
+    return <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-muted)]" dir="rtl">در حال بررسی هویت و مجوزهای دسترسی...</div>;
+  }
+  if (!currentActor || visibleSubTabs.length === 0) {
+    return <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-muted)]" dir="rtl">برای مشاهده مرکز عملیات، مجوز لازم در دسترس نیست.</div>;
+  }
 
   return (
     <div className="space-y-6 text-[var(--text-main)] font-sans text-right">
@@ -1387,7 +1413,7 @@ export const HybridOperationsView: React.FC = () => {
       {/* TAB: SHIPPING ORIGINS AND PROVIDER MAPPINGS */}
       {subTab === 'shipping' && (
         <div className="space-y-5">
-          {canDo(["orders.operations", "suppliers.manage"], "VIEW") && <ShippingOriginsManager />}
+          {canDo("orders.operations", "VIEW") && <ShippingOriginsManager />}
           {canDo("orders.operations", "VIEW") && <ShippingShipmentsManager />}
         </div>
       )}
