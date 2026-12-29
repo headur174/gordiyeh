@@ -1091,6 +1091,11 @@ export class PaymentStateMachine {
         .get(orderRow.id) as { totalRefunded: number };
       let walletAlreadyRefunded = 0;
       let capturedWalletAmount = 0;
+      let declaredWalletAmount = 0;
+      if (orderRow.data) {
+        const parsedOrder = CryptoVault.decryptJson<any>(orderRow.data, null);
+        declaredWalletAmount = Math.max(0, Math.round(Number(parsedOrder?.walletAppliedAmount || 0)));
+      }
       try {
         const captured = db.prepare(`
           SELECT amount FROM customer_wallet_reservations
@@ -1104,7 +1109,13 @@ export class PaymentStateMachine {
         `).get(orderRow.id) as { totalRefunded: number };
         walletAlreadyRefunded = Math.max(0, Number(walletRefunded?.totalRefunded || 0));
       } catch {
-        // Wallet tables may not exist in isolated legacy tests/databases.
+        // Legacy orders without wallet funding may not have the customer-commerce schema.
+      }
+      if (declaredWalletAmount > capturedWalletAmount + walletAlreadyRefunded) {
+        const err = new Error("مبلغ مصرف‌شده از کیف پول با رزرو ثبت‌شده و سوابق بازپرداخت تطابق ندارد.");
+        (err as any).statusCode = 409;
+        (err as any).code = "WALLET_REFUND_LEDGER_MISMATCH";
+        throw err;
       }
 
       // Only real external collections and captured customer-wallet credit are refundable.
@@ -1194,31 +1205,38 @@ export class PaymentStateMachine {
       db.prepare(`UPDATE orders SET status = 'REFUNDED', data = ? WHERE id = ?`).run(nextDataEnc, orderRow.id);
 
       // Restore only the wallet-funded portion as wallet credit; external refund remains separately recorded.
-      try {
+      // Any failure is fatal to the enclosing refund transaction: never mark an order refunded
+      // while silently dropping the customer's wallet credit.
+      if (walletRefundAmount > 0) {
         const walletReservation = db.prepare(`
           SELECT customer_blind_index, amount FROM customer_wallet_reservations
           WHERE order_id = ? AND state = 'CAPTURED' LIMIT 1
         `).get(orderRow.id) as { customer_blind_index: string; amount: number } | undefined;
-        if (walletReservation && walletRefundAmount > 0) {
-          const walletRefundKey = `wallet:refund:${orderRow.id}:${params.idempotencyKey}`;
-          db.prepare(`
-            INSERT OR IGNORE INTO customer_wallet_transactions
-            (id, customer_blind_index, entry_type, amount, available_delta, reserved_delta,
-             reference_type, reference_id, idempotency_key, description, actor, created_at)
-            VALUES (?, ?, 'CREDIT', ?, ?, 0, 'REFUND', ?, ?, ?, 'system', ?)
-          `).run(
-            `wtx_ref_${crypto.randomUUID()}`,
-            walletReservation.customer_blind_index,
-            walletRefundAmount,
-            walletRefundAmount,
-            orderRow.id,
-            walletRefundKey,
-            "بازگشت سهم پرداخت‌شده از کیف پول بابت مرجوعی/استرداد",
-            now
-          );
+        if (!walletReservation || Number(walletReservation.amount) < walletRefundAmount) {
+          const err = new Error("رزرو مصرف‌شده کیف پول برای ثبت اعتبار بازگشتی پیدا نشد یا مبلغ آن کافی نیست.");
+          (err as any).statusCode = 409;
+          (err as any).code = "WALLET_REFUND_RESERVATION_MISSING";
+          throw err;
         }
-      } catch {
-        // Older isolated databases may not yet have the customer wallet schema.
+        const walletRefundKey = `wallet:refund:${orderRow.id}:${params.idempotencyKey}`;
+        const walletCredit = db.prepare(`
+          INSERT INTO customer_wallet_transactions
+          (id, customer_blind_index, entry_type, amount, available_delta, reserved_delta,
+           reference_type, reference_id, idempotency_key, description, actor, created_at)
+          VALUES (?, ?, 'CREDIT', ?, ?, 0, 'REFUND', ?, ?, ?, 'system', ?)
+        `).run(
+          `wtx_ref_${crypto.randomUUID()}`,
+          walletReservation.customer_blind_index,
+          walletRefundAmount,
+          walletRefundAmount,
+          orderRow.id,
+          walletRefundKey,
+          "بازگشت سهم پرداخت‌شده از کیف پول بابت مرجوعی/استرداد",
+          now
+        );
+        if (Number(walletCredit.changes) !== 1) {
+          throw new Error("ثبت اعتبار بازگشتی در دفتر کل کیف پول انجام نشد.");
+        }
       }
 
       if (Number(orderRow.stock_released || 0) === 0) {
