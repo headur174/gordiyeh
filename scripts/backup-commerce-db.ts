@@ -91,7 +91,7 @@ async function main() {
 
   if (offsiteSettings.config) {
     try {
-      const keyPrefix = `database-backups/${new Date().toISOString().slice(0, 7)}`;
+      const keyPrefix = new Date().toISOString().slice(0, 7);
       const objectKey = `${keyPrefix}/${backupFile}`;
       const uploaded = await uploadFileToS3CompatibleStorage(
         offsiteSettings.config,
