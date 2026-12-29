@@ -61,6 +61,8 @@ type DispatchPreview = {
     id: string;
     title: string;
     sku: string;
+    supplierId: string;
+    supplierName: string;
     quantity: number;
     allocatedQuantity: number;
     availableQuantity: number;
@@ -387,7 +389,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                 <div key={item.id} className="grid grid-cols-1 items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-2 sm:grid-cols-[minmax(0,1fr)_100px]">
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-[var(--text-main)]">{item.title}</div>
-                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">SKU: {item.sku || "—"} · سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
+                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">تأمین‌کننده: {item.supplierName || item.supplierId || "منشأ قدیمی/نامشخص"} · SKU: {item.sku || "—"}</div>
+                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
                   </div>
                   <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
                 </div>
@@ -404,7 +407,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : "ساخت مرسوله دستی"}</button>
               <button type="button" onClick={() => setDispatchPreview(null)} disabled={busy !== ""} className="min-h-10 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold">بستن پیش‌نمایش</button>
             </div>
-            <p className="text-[10px] leading-5 text-[var(--text-muted)]">این کار فقط مرسوله محلی با وضعیت «نیازمند عملیات دستی» می‌سازد؛ هیچ نرخ، Booking یا کد رهگیری تاپین جعل یا فراخوانی نمی‌شود.</p>
+            <p className="text-[10px] leading-5 text-[var(--text-muted)]">هر مرسوله فقط می‌تواند اقلام یک تأمین‌کننده را از مبدأ متناظر همان تأمین‌کننده داشته باشد؛ سرور این تطبیق را کنترل می‌کند. اقلام چندتأمین‌کننده را در مرسوله‌های جدا ثبت کن. این کار فقط مرسوله محلی می‌سازد و هیچ نرخ یا Booking تاپین جعل یا فراخوانی نمی‌شود.</p>
           </form>
         ) : null}
       </div>

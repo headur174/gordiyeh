@@ -36,8 +36,8 @@ db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
 db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
   "PAID",
   encryptedOrderFixture([
-    { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 500_000 },
-    { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", quantity: 2, unitPrice: 250_000 },
+    { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", quantity: 3, unitPrice: 500_000 },
+    { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", supplierId: "supplier-2", supplierName: "تأمین‌کننده دوم", quantity: 2, unitPrice: 250_000 },
   ]),
   "order-shipping-2"
 );
@@ -73,6 +73,13 @@ const account = service.attachProviderAccount({
 assert.equal(account.externalShopId, "shop-123");
 assert.equal(account.enabled, false);
 assert.equal(account.verificationStatus, "UNVERIFIED");
+const manualAccount = service.attachProviderAccount({
+  originId: origin.id,
+  provider: "MANUAL",
+  enabled: true,
+});
+assert.equal(manualAccount.enabled, true);
+assert.equal(manualAccount.verificationStatus, "NOT_REQUIRED");
 assert.throws(
   () => service.attachProviderAccount({ originId: origin.id, provider: "TAPIN", externalShopId: "" }),
   /Shop ID واقعی/
@@ -248,6 +255,30 @@ assert.throws(
   /کلید یکتای ثبت مرسوله/
 );
 assert.equal(service.getShipmentDetails(shipment1.id)!.items[0].quantity, 2);
+
+// Supplier identity from the chosen offer is snapshotted at checkout and enforced at dispatch.
+const dispatchPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
+assert.equal(dispatchPreview.items.find((item) => item.id === "order-2-item-a")?.supplierId, "supplier-1");
+assert.equal(dispatchPreview.items.find((item) => item.id === "order-2-item-b")?.supplierId, "supplier-2");
+const supplierOneShipment = service.createShipmentFromOrder({
+  orderIdOrNumber: "ORD-SHIP-002",
+  originId: origin.id,
+  idempotencyKey: "manual:order-shipping-2:supplier-1:parcel-1",
+  parcel: { weightGrams: 800, lengthCm: 20, widthCm: 15, heightCm: 10 },
+  items: [{ orderItemKey: "order-2-item-a", quantity: 1 }],
+});
+assert.equal(supplierOneShipment.status, "MANUAL_REQUIRED");
+assert.equal(supplierOneShipment.items[0].snapshot.supplierId, "supplier-1");
+assert.throws(
+  () => service.createShipmentFromOrder({
+    orderIdOrNumber: "ORD-SHIP-002",
+    originId: origin.id,
+    idempotencyKey: "manual:order-shipping-2:supplier-2:wrong-origin",
+    parcel: { weightGrams: 600 },
+    items: [{ orderItemKey: "order-2-item-b", quantity: 1 }],
+  }),
+  /با تأمین‌کننده قلم سفارش مطابقت ندارد/
+);
 
 const booking = service.recordBookingResult({
   shipmentId: shipment1.id,

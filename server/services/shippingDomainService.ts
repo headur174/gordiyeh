@@ -636,6 +636,8 @@ export class ShippingDomainService {
           id: itemId,
           title: String(item.title || "کالای سفارش"),
           sku: String(item.sku || ""),
+          supplierId: String(item.supplierId || ""),
+          supplierName: String(item.supplierName || ""),
           quantity: ordered,
           allocatedQuantity: alreadyAllocated,
           availableQuantity: Math.max(0, ordered - alreadyAllocated),
@@ -716,12 +718,24 @@ export class ShippingDomainService {
         snapshot: {
           title: String(sourceItem.title || "کالای سفارش"),
           sku: String(sourceItem.sku || ""),
+          supplierId: String(sourceItem.supplierId || ""),
+          supplierName: String(sourceItem.supplierName || ""),
           unitPrice: Number(sourceItem.unitPrice ?? sourceItem.price ?? 0),
         },
       };
     });
     const origin = this.getOrigin(input.originId);
     if (!origin || !origin.active) throw new Error("مبدأ ارسال انتخاب‌شده وجود ندارد یا غیرفعال است.");
+    const originSupplierId = String(origin.supplierId || "").trim();
+    for (const item of selected) {
+      const itemSupplierId = String(item.snapshot.supplierId || "").trim();
+      if (itemSupplierId && itemSupplierId !== originSupplierId) {
+        throw new Error("مبدأ انتخاب‌شده با تأمین‌کننده قلم سفارش مطابقت ندارد؛ برای هر تأمین‌کننده باید مرسوله و مبدأ مستقل انتخاب شود.");
+      }
+      if (!itemSupplierId && originSupplierId) {
+        throw new Error("مبدأ تأمین‌کننده برای قلم قدیمیِ فاقد snapshot تأمین‌کننده قابل استفاده نیست؛ ابتدا منشأ کالا را به‌صورت معتبر مشخص کنید.");
+      }
+    }
     const shippingAddress = order.shippingAddress && typeof order.shippingAddress === "object"
       ? order.shippingAddress
       : {};
