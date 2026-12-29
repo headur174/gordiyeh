@@ -10,7 +10,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
 import { INITIAL_SITE_CONFIG, mergeSiteConfig } from "../../src/utils/cmsStore";
-import { hybridRouter } from "./hybridRouter";
+import { hybridRouter, shippingDomainService } from "./hybridRouter";
 import {
   MAX_SUPPORT_IMAGE_BYTES,
   REPORT_CATEGORIES,
@@ -6409,6 +6409,63 @@ v1Router.get("/customer/orders", async (req, res) => {
     return res.json({ success: true, orders: matching });
   } catch {
     return res.status(500).json({ error: "خطا در دریافت لیست سفارش‌ها" });
+  }
+});
+
+/**
+ * Customer-only shipment tracking projection.
+ * Ownership is verified against the signed customer/guest token before any shipment data is read.
+ */
+v1Router.get("/customer/orders/:orderNumber/shipments", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  try {
+    const isAdmin = isAdminRequest(req);
+    const rawPhone = String(req.query.phone || "").trim();
+    const phone = normalizeSupportPhone(rawPhone);
+
+    if (isAdmin) {
+      const actor = getRequestAuthActor(req);
+      if (!actorHasPermission(actor, "orders.operations", "VIEW")) {
+        return res.status(403).json({ success: false, error: "برای مشاهده رهگیری مرسوله مجوز عملیات سفارش لازم است." });
+      }
+    } else {
+      if (!phone) {
+        return res.status(400).json({ success: false, error: "شماره موبایل سفارش الزامی است." });
+      }
+      const access = checkPhoneAccess(req, phone);
+      if (!access.allowed) {
+        return res.status(401).json({
+          success: false,
+          error: "برای مشاهده مرسوله‌های این سفارش، با حساب یا نشست مهمان همان شماره وارد شوید.",
+          code: "CUSTOMER_AUTH_REQUIRED",
+        });
+      }
+    }
+
+    const orderNumber = String(req.params.orderNumber || "").trim().slice(0, 100);
+    if (!orderNumber) return res.status(400).json({ success: false, error: "شماره سفارش معتبر نیست." });
+    const order = await commerceRepo.orders.lookupOrder(orderNumber, { allowSubstring: false });
+    if (!order) return res.status(404).json({ success: false, error: "سفارش یا مرسوله‌ای با این مشخصات یافت نشد." });
+
+    const orderPhone = normalizeSupportPhone(String(order.phone || ""));
+    if (!orderPhone || (!isAdmin && orderPhone !== phone) || (isAdmin && phone && orderPhone !== phone)) {
+      return res.status(404).json({ success: false, error: "سفارش یا مرسوله‌ای با این مشخصات یافت نشد." });
+    }
+
+    const shipments = shippingDomainService.getCustomerTrackingForOrder(String(order.id));
+    const deliveredCount = shipments.filter((shipment: any) => shipment?.status === "DELIVERED").length;
+    return res.json({
+      success: true,
+      orderNumber: String(order.orderNumber || orderNumber),
+      summary: {
+        shipmentCount: shipments.length,
+        deliveredShipmentCount: deliveredCount,
+        allDelivered: shipments.length > 0 && deliveredCount === shipments.length,
+      },
+      shipments,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "دریافت رهگیری مرسوله ناموفق بود." });
   }
 });
 
