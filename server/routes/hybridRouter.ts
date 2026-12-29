@@ -846,6 +846,114 @@ hybridRouter.put(
 );
 
 hybridRouter.get(
+  "/admin/shipping/shipments",
+  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  (req, res) => {
+    try {
+      const providerValue = typeof req.query.provider === "string" ? req.query.provider.toUpperCase() : undefined;
+      const provider = providerValue === "TAPIN" || providerValue === "MANUAL" ? providerValue : undefined;
+      if (providerValue && !provider) return res.status(400).json({ success: false, error: "Provider فیلتر ارسال معتبر نیست." });
+      const shipments = shippingDomainService.listShipmentsFiltered({
+        orderId: typeof req.query.orderId === "string" ? req.query.orderId : undefined,
+        originId: typeof req.query.originId === "string" ? req.query.originId : undefined,
+        provider,
+        status: typeof req.query.status === "string" ? req.query.status as any : undefined,
+        limit: Number(req.query.limit) || 100,
+      });
+      return res.json({ success: true, shipments });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "دریافت مرسوله‌ها ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.get(
+  "/admin/shipping/shipments/:id",
+  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  (req, res) => {
+    try {
+      const shipment = shippingDomainService.getShipmentDetails(req.params.id);
+      if (!shipment) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      return res.json({ success: true, shipment });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: error?.message || "دریافت جزئیات مرسوله ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.patch(
+  "/admin/shipping/shipments/:id/manual-tracking",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const result = shippingDomainService.recordManualShipmentTracking({
+        shipmentId: req.params.id,
+        carrierName: req.body?.carrierName,
+        serviceName: req.body?.serviceName,
+        trackingCode: req.body?.trackingCode,
+        barcode: req.body?.barcode,
+        note: req.body?.note,
+        actor: actor.username,
+      });
+      if (result.event.inserted) {
+        const trackingCode = String(req.body?.trackingCode || "");
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_MANUAL_TRACKING_RECORDED",
+          mode: "MANUAL",
+          targetType: "SHIPMENT",
+          targetId: req.params.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: String(req.body?.note || "").slice(0, 500),
+          details: {
+            carrierName: String(req.body?.carrierName || "").slice(0, 160),
+            trackingCodeMasked: trackingCode.length > 6 ? trackingCode.slice(0, 3) + "***" + trackingCode.slice(-3) : "***",
+            status: result.shipment.status,
+          },
+        });
+      }
+      return res.json({ success: true, shipment: result.shipment, eventInserted: result.event.inserted });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "ثبت رهگیری دستی ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/:id/events",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const result = shippingDomainService.setManualShipmentStatus({
+        shipmentId: req.params.id,
+        status: String(req.body?.status || "").toUpperCase() as any,
+        dedupeKey: req.body?.dedupeKey,
+        note: req.body?.note,
+        occurredAt: req.body?.occurredAt,
+        actor: actor.username,
+      });
+      if (result.inserted) {
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_MANUAL_STATUS_CHANGED",
+          mode: "MANUAL",
+          targetType: "SHIPMENT",
+          targetId: req.params.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: String(req.body?.note || "").slice(0, 500),
+          details: { status: result.shipment?.status, eventId: req.body?.dedupeKey },
+        });
+      }
+      return res.json({ success: true, shipment: result.shipment, eventInserted: result.inserted });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "ثبت رویداد دستی مرسوله ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.get(
   "/admin/supplier-confirmations",
   requirePermission(["orders.operations", "orders.manager_approve", "suppliers.manage"], "VIEW"),
   (req, res) => {
