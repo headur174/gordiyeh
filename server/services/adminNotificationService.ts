@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { BUILTIN_ROLE_IDS } from "../security/permissionsCatalog";
 
 export type AdminNotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
 export type AdminNotificationRole = string;
@@ -26,10 +27,15 @@ function safeJsonArray(value: unknown): string[] {
   }
 }
 
-function validRole(value: string): value is AdminNotificationRole {
-  // Accept built-in and custom RBAC role IDs. Visibility is still exact-match only;
-  // SUPER_ADMIN's elevated visibility is handled explicitly in list/read queries.
-  return /^[A-Z][A-Z0-9_]{2,31}$/.test(value);
+function validRole(db: DatabaseSync, value: string): value is AdminNotificationRole {
+  const role = String(value || "").trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{2,31}$/.test(role)) return false;
+  if (BUILTIN_ROLE_IDS.has(role)) return true;
+  try {
+    return Boolean(db.prepare("SELECT 1 AS found FROM rbac_roles WHERE id = ? LIMIT 1").get(role));
+  } catch {
+    return false;
+  }
 }
 
 export class AdminNotificationService {
@@ -100,7 +106,7 @@ export class AdminNotificationService {
     const id = `aninbox_${crypto.randomUUID()}`;
     const requestedRoles = input.targetRoles ?? ["SUPER_ADMIN", "ADMIN", "OPERATOR"];
     const normalizedRoles = [...new Set(requestedRoles.map((role) => String(role).trim().toUpperCase()))];
-    if (!normalizedRoles.length || !normalizedRoles.every(validRole)) {
+    if (!normalizedRoles.length || !normalizedRoles.every((role) => validRole(this.db, role))) {
       throw new Error("نقش‌های گیرنده اعلان مدیریتی معتبر نیستند.");
     }
     const roles = normalizedRoles as AdminNotificationRole[];
@@ -150,7 +156,7 @@ export class AdminNotificationService {
   }) {
     const actorId = String(input.actorId || "").trim().slice(0, 120);
     const role = String(input.role || "").trim().toUpperCase();
-    if (!actorId || !validRole(role)) throw new Error("هویت یا نقش مدیر معتبر نیست.");
+    if (!actorId || !validRole(this.db, role)) throw new Error("هویت یا نقش مدیر معتبر نیست.");
     const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit) || 50)));
     const cursor = String(input.before || "").trim();
     const [cursorCreatedAt = "", cursorId = ""] = cursor.includes("|") ? cursor.split("|", 2) : [cursor, ""];
@@ -206,7 +212,7 @@ export class AdminNotificationService {
   public markRead(notificationId: string, actorId: string, role: string): boolean {
     const id = String(notificationId || "").trim();
     const actor = String(actorId || "").trim();
-    if (!id || !actor || !validRole(String(role || "").toUpperCase())) return false;
+    if (!id || !actor || !validRole(this.db, String(role || "").toUpperCase())) return false;
     const row = this.db.prepare("SELECT target_roles_json FROM admin_notification_inbox WHERE id = ?").get(id) as any;
     if (!row) return false;
     const roles = safeJsonArray(row.target_roles_json);
@@ -223,7 +229,7 @@ export class AdminNotificationService {
   public markAllRead(actorId: string, role: string): number {
     const actor = String(actorId || "").trim();
     const normalizedRole = String(role || "").toUpperCase();
-    if (!actor || !validRole(normalizedRole)) return 0;
+    if (!actor || !validRole(this.db, normalizedRole)) return 0;
     const rows = this.db.prepare("SELECT id, target_roles_json FROM admin_notification_inbox").all() as any[];
     const now = new Date().toISOString();
     let changes = 0;
