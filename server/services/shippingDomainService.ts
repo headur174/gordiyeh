@@ -79,8 +79,8 @@ function mapQuote(row: any) {
     amount: Number(row.amount),
     currency: String(row.currency),
     expiresAt: String(row.expires_at),
-    request: CryptoVault.decryptJson(row.request_encrypted, {}),
-    response: CryptoVault.decryptJson(row.response_encrypted, {}),
+    request: CryptoVault.decryptJson<Record<string, unknown>>(row.request_encrypted, {}),
+    response: CryptoVault.decryptJson<Record<string, unknown>>(row.response_encrypted, {}),
     createdAt: String(row.created_at),
   } : null;
 }
@@ -102,9 +102,9 @@ function mapShipment(row: any) {
     barcode: row.barcode ? String(row.barcode) : null,
     trackingCode: row.tracking_code ? String(row.tracking_code) : null,
     labelReference: row.label_reference ? String(row.label_reference) : null,
-    recipient: CryptoVault.decryptJson(row.recipient_snapshot_encrypted, {}),
-    origin: CryptoVault.decryptJson(row.origin_snapshot_encrypted, {}),
-    parcel: CryptoVault.decryptJson(row.parcel_snapshot_encrypted, {}),
+    recipient: CryptoVault.decryptJson<Record<string, unknown>>(row.recipient_snapshot_encrypted, {}),
+    origin: CryptoVault.decryptJson<Record<string, unknown>>(row.origin_snapshot_encrypted, {}),
+    parcel: CryptoVault.decryptJson<Record<string, unknown>>(row.parcel_snapshot_encrypted, {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   } : null;
@@ -290,7 +290,7 @@ export class ShippingDomainService {
       now,
       now
     );
-    return this.getOrigin(id);
+    return this.getOrigin(id)!;
   }
 
   getOrigin(id: string) {
@@ -302,8 +302,8 @@ export class ShippingDomainService {
       supplierId: String(row.supplier_id || ""),
       supplierName: String(row.supplier_name || ""),
       active: Number(row.active) === 1,
-      address: CryptoVault.decryptJson(row.address_encrypted, {}),
-      contact: CryptoVault.decryptJson(row.contact_encrypted, {}),
+      address: CryptoVault.decryptJson<Record<string, unknown>>(row.address_encrypted, {}),
+      contact: CryptoVault.decryptJson<Record<string, unknown>>(row.contact_encrypted, {}),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -357,7 +357,7 @@ export class ShippingDomainService {
       provider: String(row.provider) as ShippingProvider,
       externalShopId: String(row.external_shop_id || ""),
       enabled: Number(row.enabled) === 1,
-      settings: CryptoVault.decryptJson(row.settings_encrypted, {}),
+      settings: CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {}),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -406,7 +406,7 @@ export class ShippingDomainService {
       CryptoVault.encryptJson(safeJsonSnapshot(input.response, "پاسخ استعلام")),
       nowIso()
     );
-    return this.getQuote(id);
+    return this.getQuote(id)!;
   }
 
   getQuote(id: string) {
@@ -498,7 +498,7 @@ export class ShippingDomainService {
         );
       }
       this.db.exec("COMMIT;");
-      return this.getShipment(id);
+      return this.getShipment(id)!;
     } catch (error) {
       try { this.db.exec("ROLLBACK;"); } catch {}
       throw error;
@@ -565,7 +565,7 @@ export class ShippingDomainService {
         actor: "system",
       });
     }
-    return this.getShipment(input.shipmentId);
+    return this.getShipment(input.shipmentId)!;
   }
 
   appendShipmentEvent(input: {
@@ -612,7 +612,7 @@ export class ShippingDomainService {
       );
       if (Number(inserted.changes) === 0) {
         this.db.exec("COMMIT;");
-        return { inserted: false, shipment: this.getShipment(input.shipmentId) };
+        return { inserted: false, shipment: this.getShipment(input.shipmentId)! };
       }
 
       const latestEvent = this.db.prepare(`
@@ -636,7 +636,7 @@ export class ShippingDomainService {
       try { this.db.exec("ROLLBACK;"); } catch {}
       throw error;
     }
-    return { inserted: true, shipment: this.getShipment(input.shipmentId) };
+    return { inserted: true, shipment: this.getShipment(input.shipmentId)! };
   }
 
   addShipmentFinancialEntry(input: {
