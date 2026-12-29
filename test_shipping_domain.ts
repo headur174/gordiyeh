@@ -95,6 +95,9 @@ const verifiedAccount = service.recordProviderAccountVerification({
 });
 assert.equal(verifiedAccount.enabled, true);
 assert.equal(verifiedAccount.verificationStatus, "VERIFIED");
+assert.equal(verifiedAccount.hasVerificationReference, true);
+const storedVerificationReference = (db.prepare("SELECT verification_reference FROM shipping_origin_accounts WHERE origin_id = ? AND provider = 'TAPIN'").get(origin.id) as any).verification_reference;
+assert.notEqual(storedVerificationReference, "mock-validation-reference-001");
 
 const quote1 = service.createQuote({
   id: "quote-shipping-1",
