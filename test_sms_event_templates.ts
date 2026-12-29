@@ -85,6 +85,29 @@ assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unrea
 assert.equal(inbox.markAllRead("operator-b", "EDITOR"), 1);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 0);
 
+// Delivery attempts are append-only, including identical retry attempt numbers.
+inbox.recordDelivery({
+  notificationId: created!.id,
+  channel: "SMS",
+  recipientMasked: "091*****89",
+  provider: "SMS_IR",
+  status: "FAILED",
+  attemptCount: 1,
+  errorMessage: "mock failure",
+});
+inbox.recordDelivery({
+  notificationId: created!.id,
+  channel: "SMS",
+  recipientMasked: "091*****89",
+  provider: "SMS_IR",
+  status: "SENT",
+  attemptCount: 1,
+});
+assert.equal(
+  db.prepare("SELECT COUNT(*) AS count FROM admin_notification_deliveries WHERE notification_id = ? AND channel = 'SMS'").get(created!.id)?.count,
+  2,
+);
+
 // Real provider integration is never contacted by this suite; the injected fetcher is deterministic.
 let providerCalls = 0;
 const capturedRecipients: string[] = [];
