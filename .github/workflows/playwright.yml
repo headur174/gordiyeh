@@ -38,6 +38,9 @@ jobs:
       - name: Test independent shipment domain
         run: npm run test:shipping
 
+      - name: Test SQLite backup and staging recovery
+        run: npm run test:backup
+
       # Keep the test runner out of package.json/package-lock.json.
       - name: Install pinned Playwright test runner
         run: npm install --no-save --package-lock=false @playwright/test@1.66.1
