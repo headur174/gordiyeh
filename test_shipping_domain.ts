@@ -390,6 +390,24 @@ const shipment2 = service.createShipment({
   parcel: { weightGrams: 300 },
 });
 assert.equal(service.listShipments("order-shipping-1").length, 2);
+assert.equal(service.listShipmentsFiltered({ supplierId: "supplier-1" }).length, 1);
+assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 1);
+assert.equal(service.listShipmentsFiltered({
+  createdFrom: new Date(Date.now() - 60_000).toISOString(),
+  createdTo: new Date(Date.now() + 60_000).toISOString(),
+}).length, 2);
+assert.throws(
+  () => service.listShipmentsFiltered({ createdFrom: "not-a-date" }),
+  /تاریخ شروع/
+);
+assert.throws(
+  () => service.listShipmentsFiltered({
+    createdFrom: new Date(Date.now() + 60_000).toISOString(),
+    createdTo: new Date(Date.now() - 60_000).toISOString(),
+  }),
+  /بازه زمانی/
+);
+assert.equal(service.getShipmentDetails(shipment1.id)!.quote?.amount, 125_000);
 assert.equal(shipment2.status, "MANUAL_REQUIRED");
 assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 1);
 const manualBooking = service.recordManualShipmentTracking({
