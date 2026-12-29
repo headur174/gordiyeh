@@ -81,14 +81,6 @@ assert.equal(service.getDefaultOriginForSupplier("supplier-1")?.id, origin.id);
 assert.equal(service.getDefaultOriginForSupplier("supplier-2")?.id, supplierTwoOrigin.id);
 assert.equal(service.getOrigin(origin.id)?.isDefaultForSupplier, true);
 assert.equal(service.listOrigins(true).length, 2);
-service.saveOrderOriginSnapshots("order-shipping-3", [
-  { id: "order-3-item-a", supplierId: "supplier-1", shippingOriginId: origin.id },
-  { id: "order-3-item-b", supplierId: "supplier-2", shippingOriginId: supplierTwoOrigin.id },
-]);
-const originalOrderOriginSnapshot = service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a");
-assert.equal(originalOrderOriginSnapshot?.address?.street, "خیابان نمونه ۱۲");
-assert.equal(originalOrderOriginSnapshot?.providers?.tapin?.shopId, "shop-123");
-
 const rawOrigin = db.prepare("SELECT address_encrypted, contact_encrypted FROM shipping_origins WHERE id = ?").get(origin.id) as any;
 assert.equal(String(rawOrigin.address_encrypted).includes("خیابان نمونه ۱۲"), false);
 assert.equal(String(rawOrigin.contact_encrypted).includes("09123456789"), false);
@@ -110,6 +102,14 @@ const supplierIsolationManualAccount = service.attachProviderAccount({
 });
 assert.equal(supplierIsolationManualAccount.enabled, true);
 assert.equal(supplierIsolationManualAccount.verificationStatus, "NOT_REQUIRED");
+service.saveOrderOriginSnapshots("order-shipping-3", [
+  { id: "order-3-item-a", supplierId: "supplier-1", shippingOriginId: origin.id },
+  { id: "order-3-item-b", supplierId: "supplier-2", shippingOriginId: supplierTwoOrigin.id },
+]);
+const originalOrderOriginSnapshot = service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a");
+assert.equal(originalOrderOriginSnapshot?.address?.street, "خیابان نمونه ۱۲");
+assert.equal(originalOrderOriginSnapshot?.providers?.tapin?.shopId, "shop-123");
+
 assert.throws(
   () => service.attachProviderAccount({ originId: origin.id, provider: "TAPIN", externalShopId: "" }),
   /Shop ID واقعی/

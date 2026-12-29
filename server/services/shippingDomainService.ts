@@ -487,7 +487,7 @@ export class ShippingDomainService {
       if (!origin || !origin.active) {
         throw new Error("مبدأ پیش‌فرض ثبت‌شده برای سفارش در زمان Checkout دیگر فعال یا قابل دسترسی نیست؛ سفارش بدون Snapshot مبدأ ذخیره نشد.");
       }
-      if (supplierId && supplierId !== origin.supplierId) {
+      if (supplierId !== String(origin.supplierId || "").trim()) {
         throw new Error("مبدأ پیش‌فرض سفارش با تأمین‌کننده Offer منتخب مطابقت ندارد؛ ثبت سفارش متوقف شد.");
       }
       const tapinAccount = this.db.prepare(`
