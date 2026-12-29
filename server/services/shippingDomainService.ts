@@ -397,6 +397,30 @@ export class ShippingDomainService {
     }));
   }
 
+  recordProviderAccountVerification(input: {
+    originId: string;
+    provider: "TAPIN";
+    validationReference: string;
+    verifiedBy: string;
+  }) {
+    const validationReference = requiredText(input.validationReference, "مرجع پاسخ اعتبارسنجی", 180);
+    const verifiedBy = requiredText(input.verifiedBy, "کاربر اعتبارسنج", 120);
+    const now = nowIso();
+    const result = this.db.prepare(`
+      UPDATE shipping_origin_accounts
+      SET verification_status = 'VERIFIED', enabled = 1, verified_at = ?, verified_by = ?,
+          updated_at = ?
+      WHERE origin_id = ? AND provider = 'TAPIN' AND external_shop_id <> ''
+    `).run(now, verifiedBy, now, input.originId);
+    if (Number(result.changes) !== 1) {
+      throw new Error("اتصال تاپین برای این مبدأ وجود ندارد یا Shop ID ثبت نشده است.");
+    }
+    return {
+      ...this.listProviderAccounts(input.originId).find((account) => account.provider === "TAPIN")!,
+      validationReference,
+    };
+  }
+
   attachProviderAccount(input: {
     originId: string;
     provider: ShippingProvider;
@@ -524,6 +548,23 @@ export class ShippingDomainService {
         }
         this.db.exec("COMMIT;");
         return mapShipment(existing);
+      }
+
+      if (input.provider === "TAPIN") {
+        const account = this.db.prepare(`
+          SELECT enabled, verification_status, external_shop_id
+          FROM shipping_origin_accounts
+          WHERE origin_id = ? AND provider = 'TAPIN'
+          LIMIT 1
+        `).get(input.originId) as { enabled: number; verification_status: string; external_shop_id: string } | undefined;
+        if (
+          !account ||
+          Number(account.enabled) !== 1 ||
+          String(account.verification_status) !== "VERIFIED" ||
+          !String(account.external_shop_id || "").trim()
+        ) {
+          throw new Error("ثبت مرسوله تاپین برای این مبدأ متوقف است: Shop ID هنوز از سمت سرور تأیید نشده یا اتصال غیرفعال است.");
+        }
       }
 
       if (input.quoteId) {
