@@ -1,0 +1,699 @@
+import crypto from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { CryptoVault } from "../cryptoVault";
+
+export type ShippingProvider = "TAPIN" | "MANUAL";
+export type ShipmentStatus =
+  | "DRAFT" | "QUOTED" | "BOOKING_PENDING" | "BOOKED" | "LABEL_READY"
+  | "PICKUP_PENDING" | "PICKED_UP" | "IN_TRANSIT" | "OUT_FOR_DELIVERY"
+  | "DELIVERED" | "DELIVERY_FAILED" | "RETURN_INITIATED" | "RETURN_IN_TRANSIT"
+  | "RETURNED" | "CANCEL_PENDING" | "CANCELLED" | "FAILED"
+  | "MANUAL_REQUIRED" | "UNKNOWN";
+
+const SHIPMENT_STATUSES = new Set<ShipmentStatus>([
+  "DRAFT", "QUOTED", "BOOKING_PENDING", "BOOKED", "LABEL_READY",
+  "PICKUP_PENDING", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY",
+  "DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED", "RETURN_IN_TRANSIT",
+  "RETURNED", "CANCEL_PENDING", "CANCELLED", "FAILED", "MANUAL_REQUIRED", "UNKNOWN",
+]);
+
+const ALLOWED_TRANSITIONS: Record<ShipmentStatus, ReadonlySet<ShipmentStatus>> = {
+  DRAFT: new Set(["QUOTED", "BOOKING_PENDING", "CANCELLED", "FAILED"]),
+  QUOTED: new Set(["BOOKING_PENDING", "CANCELLED", "FAILED"]),
+  BOOKING_PENDING: new Set(["BOOKED", "FAILED", "MANUAL_REQUIRED", "UNKNOWN", "CANCEL_PENDING"]),
+  BOOKED: new Set(["LABEL_READY", "PICKUP_PENDING", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "CANCEL_PENDING", "RETURN_INITIATED"]),
+  LABEL_READY: new Set(["PICKUP_PENDING", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "CANCEL_PENDING", "RETURN_INITIATED"]),
+  PICKUP_PENDING: new Set(["PICKED_UP", "IN_TRANSIT", "DELIVERY_FAILED", "CANCEL_PENDING"]),
+  PICKED_UP: new Set(["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED"]),
+  IN_TRANSIT: new Set(["OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED", "RETURN_IN_TRANSIT"]),
+  OUT_FOR_DELIVERY: new Set(["DELIVERED", "DELIVERY_FAILED", "RETURN_INITIATED"]),
+  DELIVERY_FAILED: new Set(["OUT_FOR_DELIVERY", "RETURN_INITIATED", "RETURN_IN_TRANSIT"]),
+  RETURN_INITIATED: new Set(["RETURN_IN_TRANSIT", "RETURNED"]),
+  RETURN_IN_TRANSIT: new Set(["RETURNED"]),
+  CANCEL_PENDING: new Set(["CANCELLED", "BOOKED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_FAILED"]),
+  UNKNOWN: new Set(["BOOKED", "FAILED", "MANUAL_REQUIRED", "PICKED_UP", "IN_TRANSIT"]),
+  MANUAL_REQUIRED: new Set(["BOOKED", "FAILED", "PICKED_UP", "IN_TRANSIT"]),
+  FAILED: new Set(),
+  CANCELLED: new Set(),
+  DELIVERED: new Set(),
+  RETURNED: new Set(),
+};
+
+function requiredText(value: unknown, label: string, max = 180): string {
+  const result = String(value ?? "").trim();
+  if (!result || result.length > max) throw new Error(`${label} معتبر نیست.`);
+  return result;
+}
+
+function safeJsonSnapshot(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${label} باید یک شیء معتبر باشد.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function mapQuote(row: any) {
+  return row ? {
+    id: String(row.id),
+    orderId: row.order_id ? String(row.order_id) : null,
+    originId: String(row.origin_id),
+    provider: String(row.provider) as ShippingProvider,
+    carrierCode: String(row.carrier_code || ""),
+    carrierName: String(row.carrier_name || ""),
+    serviceCode: String(row.service_code || ""),
+    serviceName: String(row.service_name || ""),
+    amount: Number(row.amount),
+    currency: String(row.currency),
+    expiresAt: String(row.expires_at),
+    request: CryptoVault.decryptJson(row.request_encrypted, {}),
+    response: CryptoVault.decryptJson(row.response_encrypted, {}),
+    createdAt: String(row.created_at),
+  } : null;
+}
+
+function mapShipment(row: any) {
+  return row ? {
+    id: String(row.id),
+    orderId: String(row.order_id),
+    orderNumber: String(row.order_number),
+    originId: String(row.origin_id),
+    quoteId: row.quote_id ? String(row.quote_id) : null,
+    provider: String(row.provider) as ShippingProvider,
+    providerShipmentId: row.provider_shipment_id ? String(row.provider_shipment_id) : null,
+    carrierCode: String(row.carrier_code || ""),
+    carrierName: String(row.carrier_name || ""),
+    serviceCode: String(row.service_code || ""),
+    serviceName: String(row.service_name || ""),
+    status: String(row.status) as ShipmentStatus,
+    barcode: row.barcode ? String(row.barcode) : null,
+    trackingCode: row.tracking_code ? String(row.tracking_code) : null,
+    labelReference: row.label_reference ? String(row.label_reference) : null,
+    recipient: CryptoVault.decryptJson(row.recipient_snapshot_encrypted, {}),
+    origin: CryptoVault.decryptJson(row.origin_snapshot_encrypted, {}),
+    parcel: CryptoVault.decryptJson(row.parcel_snapshot_encrypted, {}),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  } : null;
+}
+
+/**
+ * Additive, idempotent local shipping schema. It deliberately contains no provider token
+ * column: Tapin credentials belong in the runtime secret store, never in SQLite.
+ */
+export function ensureShippingSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shipping_origins (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      supplier_id TEXT NOT NULL DEFAULT '',
+      supplier_name TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+      address_encrypted TEXT NOT NULL,
+      contact_encrypted TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_origins_active
+      ON shipping_origins(active, label);
+
+    CREATE TABLE IF NOT EXISTS shipping_origin_accounts (
+      id TEXT PRIMARY KEY,
+      origin_id TEXT NOT NULL REFERENCES shipping_origins(id) ON DELETE RESTRICT,
+      provider TEXT NOT NULL CHECK(provider IN ('TAPIN', 'MANUAL')),
+      external_shop_id TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+      settings_encrypted TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(origin_id, provider)
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_origin_accounts_provider
+      ON shipping_origin_accounts(provider, enabled);
+
+    CREATE TABLE IF NOT EXISTS shipping_quotes (
+      id TEXT PRIMARY KEY,
+      order_id TEXT REFERENCES orders(id) ON DELETE RESTRICT,
+      origin_id TEXT NOT NULL REFERENCES shipping_origins(id) ON DELETE RESTRICT,
+      provider TEXT NOT NULL CHECK(provider IN ('TAPIN', 'MANUAL')),
+      carrier_code TEXT NOT NULL DEFAULT '',
+      carrier_name TEXT NOT NULL DEFAULT '',
+      service_code TEXT NOT NULL DEFAULT '',
+      service_name TEXT NOT NULL DEFAULT '',
+      amount INTEGER NOT NULL CHECK(amount >= 0),
+      currency TEXT NOT NULL DEFAULT 'IRT' CHECK(currency = 'IRT'),
+      expires_at TEXT NOT NULL,
+      request_encrypted TEXT NOT NULL,
+      response_encrypted TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_quotes_order
+      ON shipping_quotes(order_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_shipping_quotes_route
+      ON shipping_quotes(origin_id, provider, expires_at);
+
+    CREATE TABLE IF NOT EXISTS shipping_shipments (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+      order_number TEXT NOT NULL,
+      origin_id TEXT NOT NULL REFERENCES shipping_origins(id) ON DELETE RESTRICT,
+      quote_id TEXT REFERENCES shipping_quotes(id) ON DELETE RESTRICT,
+      provider TEXT NOT NULL CHECK(provider IN ('TAPIN', 'MANUAL')),
+      provider_shipment_id TEXT,
+      carrier_code TEXT NOT NULL DEFAULT '',
+      carrier_name TEXT NOT NULL DEFAULT '',
+      service_code TEXT NOT NULL DEFAULT '',
+      service_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL CHECK(status IN (
+        'DRAFT','QUOTED','BOOKING_PENDING','BOOKED','LABEL_READY','PICKUP_PENDING',
+        'PICKED_UP','IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED','DELIVERY_FAILED',
+        'RETURN_INITIATED','RETURN_IN_TRANSIT','RETURNED','CANCEL_PENDING',
+        'CANCELLED','FAILED','MANUAL_REQUIRED','UNKNOWN'
+      )),
+      idempotency_key TEXT NOT NULL UNIQUE,
+      barcode TEXT,
+      tracking_code TEXT,
+      label_reference TEXT,
+      recipient_snapshot_encrypted TEXT NOT NULL,
+      origin_snapshot_encrypted TEXT NOT NULL,
+      parcel_snapshot_encrypted TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_shipments_order
+      ON shipping_shipments(order_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_shipping_shipments_status
+      ON shipping_shipments(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_shipping_shipments_tracking
+      ON shipping_shipments(tracking_code);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_shipping_shipments_provider_ref
+      ON shipping_shipments(provider, provider_shipment_id)
+      WHERE provider_shipment_id IS NOT NULL AND provider_shipment_id <> '';
+
+    CREATE TABLE IF NOT EXISTS shipping_shipment_items (
+      id TEXT PRIMARY KEY,
+      shipment_id TEXT NOT NULL REFERENCES shipping_shipments(id) ON DELETE RESTRICT,
+      order_item_key TEXT NOT NULL,
+      product_id TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL CHECK(quantity > 0),
+      item_snapshot_encrypted TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(shipment_id, order_item_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_shipment_items_shipment
+      ON shipping_shipment_items(shipment_id);
+
+    CREATE TABLE IF NOT EXISTS shipping_shipment_events (
+      id TEXT PRIMARY KEY,
+      shipment_id TEXT NOT NULL REFERENCES shipping_shipments(id) ON DELETE RESTRICT,
+      source TEXT NOT NULL CHECK(source IN ('TAPIN', 'MANUAL', 'SYSTEM')),
+      dedupe_key TEXT NOT NULL,
+      provider_event_id TEXT NOT NULL DEFAULT '',
+      raw_status TEXT NOT NULL DEFAULT '',
+      canonical_status TEXT NOT NULL DEFAULT '',
+      payload_encrypted TEXT NOT NULL DEFAULT '',
+      occurred_at TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT '',
+      UNIQUE(shipment_id, dedupe_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_shipment_events_timeline
+      ON shipping_shipment_events(shipment_id, occurred_at, received_at);
+
+    CREATE TABLE IF NOT EXISTS shipping_financial_entries (
+      id TEXT PRIMARY KEY,
+      shipment_id TEXT NOT NULL REFERENCES shipping_shipments(id) ON DELETE RESTRICT,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+      entry_type TEXT NOT NULL CHECK(entry_type IN (
+        'QUOTE', 'CUSTOMER_CHARGE', 'PROVIDER_DEBIT', 'PROVIDER_CREDIT',
+        'ADJUSTMENT', 'REFUND', 'RECONCILIATION_DIFFERENCE'
+      )),
+      direction TEXT NOT NULL CHECK(direction IN ('DEBIT', 'CREDIT')),
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      currency TEXT NOT NULL DEFAULT 'IRT' CHECK(currency = 'IRT'),
+      external_reference TEXT NOT NULL DEFAULT '',
+      idempotency_key TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      actor TEXT NOT NULL DEFAULT 'system',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_shipping_financial_order
+      ON shipping_financial_entries(order_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_shipping_financial_shipment
+      ON shipping_financial_entries(shipment_id, created_at DESC);
+  `);
+}
+
+export class ShippingDomainService {
+  constructor(private readonly db: DatabaseSync) {
+    ensureShippingSchema(db);
+  }
+
+  createOrigin(input: {
+    id?: string;
+    label: string;
+    supplierId?: string;
+    supplierName?: string;
+    address: Record<string, unknown>;
+    contact?: Record<string, unknown>;
+    active?: boolean;
+  }) {
+    const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : `origin_${crypto.randomUUID()}`;
+    const now = nowIso();
+    const address = safeJsonSnapshot(input.address, "نشانی مبدأ");
+    const contact = input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : {};
+    this.db.prepare(`
+      INSERT INTO shipping_origins
+        (id, label, supplier_id, supplier_name, active, address_encrypted, contact_encrypted, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      requiredText(input.label, "عنوان مبدأ"),
+      String(input.supplierId || "").slice(0, 100),
+      String(input.supplierName || "").slice(0, 180),
+      input.active === false ? 0 : 1,
+      CryptoVault.encryptJson(address),
+      CryptoVault.encryptJson(contact),
+      now,
+      now
+    );
+    return this.getOrigin(id);
+  }
+
+  getOrigin(id: string) {
+    const row = this.db.prepare("SELECT * FROM shipping_origins WHERE id = ? LIMIT 1").get(id) as any;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      label: String(row.label),
+      supplierId: String(row.supplier_id || ""),
+      supplierName: String(row.supplier_name || ""),
+      active: Number(row.active) === 1,
+      address: CryptoVault.decryptJson(row.address_encrypted, {}),
+      contact: CryptoVault.decryptJson(row.contact_encrypted, {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  listOrigins(activeOnly = false) {
+    const rows = this.db.prepare(
+      activeOnly
+        ? "SELECT id FROM shipping_origins WHERE active = 1 ORDER BY label"
+        : "SELECT id FROM shipping_origins ORDER BY label"
+    ).all() as Array<{ id: string }>;
+    return rows.map((row) => this.getOrigin(String(row.id))).filter(Boolean);
+  }
+
+  attachProviderAccount(input: {
+    originId: string;
+    provider: ShippingProvider;
+    externalShopId?: string;
+    settings?: Record<string, unknown>;
+    enabled?: boolean;
+  }) {
+    const settings = input.settings ? safeJsonSnapshot(input.settings, "تنظیمات اتصال") : {};
+    const forbidden = Object.keys(settings).find((key) => /token|secret|password|authorization|api.?key/i.test(key));
+    if (forbidden) throw new Error("ذخیره Token و Secret سرویس حمل در دیتابیس مجاز نیست؛ از Secret محیط اجرا استفاده کنید.");
+    const id = `shipacct_${crypto.randomUUID()}`;
+    const now = nowIso();
+    this.db.prepare(`
+      INSERT INTO shipping_origin_accounts
+        (id, origin_id, provider, external_shop_id, enabled, settings_encrypted, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(origin_id, provider) DO UPDATE SET
+        external_shop_id = excluded.external_shop_id,
+        enabled = excluded.enabled,
+        settings_encrypted = excluded.settings_encrypted,
+        updated_at = excluded.updated_at
+    `).run(
+      id,
+      requiredText(input.originId, "مبدأ"),
+      input.provider,
+      String(input.externalShopId || "").slice(0, 120),
+      input.enabled === false ? 0 : 1,
+      CryptoVault.encryptJson(settings),
+      now,
+      now
+    );
+    const row = this.db.prepare("SELECT * FROM shipping_origin_accounts WHERE origin_id = ? AND provider = ?").get(input.originId, input.provider) as any;
+    return {
+      id: String(row.id),
+      originId: String(row.origin_id),
+      provider: String(row.provider) as ShippingProvider,
+      externalShopId: String(row.external_shop_id || ""),
+      enabled: Number(row.enabled) === 1,
+      settings: CryptoVault.decryptJson(row.settings_encrypted, {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  createQuote(input: {
+    id?: string;
+    orderId?: string | null;
+    originId: string;
+    provider: ShippingProvider;
+    carrierCode?: string;
+    carrierName?: string;
+    serviceCode?: string;
+    serviceName?: string;
+    amount: number;
+    currency?: "IRT";
+    expiresAt: string;
+    request: Record<string, unknown>;
+    response: Record<string, unknown>;
+  }) {
+    const amount = Number(input.amount);
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("مبلغ استعلام حمل معتبر نیست.");
+    if (input.currency && input.currency !== "IRT") throw new Error("واحد پول استعلام حمل باید ریال داخلی (IRT) باشد.");
+    const expiresAt = new Date(input.expiresAt);
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+      throw new Error("زمان اعتبار نرخ حمل باید در آینده باشد.");
+    }
+    const id = input.id ? requiredText(input.id, "شناسه استعلام", 120) : `quote_${crypto.randomUUID()}`;
+    this.db.prepare(`
+      INSERT INTO shipping_quotes
+        (id, order_id, origin_id, provider, carrier_code, carrier_name, service_code, service_name,
+         amount, currency, expires_at, request_encrypted, response_encrypted, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'IRT', ?, ?, ?, ?)
+    `).run(
+      id,
+      input.orderId || null,
+      requiredText(input.originId, "مبدأ"),
+      input.provider,
+      String(input.carrierCode || "").slice(0, 100),
+      String(input.carrierName || "").slice(0, 160),
+      String(input.serviceCode || "").slice(0, 100),
+      String(input.serviceName || "").slice(0, 160),
+      amount,
+      expiresAt.toISOString(),
+      CryptoVault.encryptJson(safeJsonSnapshot(input.request, "درخواست استعلام")),
+      CryptoVault.encryptJson(safeJsonSnapshot(input.response, "پاسخ استعلام")),
+      nowIso()
+    );
+    return this.getQuote(id);
+  }
+
+  getQuote(id: string) {
+    const row = this.db.prepare("SELECT * FROM shipping_quotes WHERE id = ? LIMIT 1").get(id) as any;
+    return mapQuote(row);
+  }
+
+  createShipment(input: {
+    id?: string;
+    orderId: string;
+    orderNumber: string;
+    originId: string;
+    quoteId?: string | null;
+    provider: ShippingProvider;
+    idempotencyKey: string;
+    carrierCode?: string;
+    carrierName?: string;
+    serviceCode?: string;
+    serviceName?: string;
+    recipient: Record<string, unknown>;
+    originSnapshot: Record<string, unknown>;
+    parcel: Record<string, unknown>;
+    items?: Array<{ orderItemKey: string; productId?: string; quantity: number; snapshot: Record<string, unknown> }>;
+  }) {
+    const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای ثبت مرسوله", 240);
+    const existing = this.db.prepare("SELECT * FROM shipping_shipments WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
+    if (existing) {
+      if (String(existing.order_id) !== input.orderId || String(existing.origin_id) !== input.originId) {
+        throw new Error("کلید یکتای ثبت مرسوله قبلاً برای سفارش یا مبدأ دیگری استفاده شده است.");
+      }
+      return mapShipment(existing);
+    }
+
+    if (input.quoteId) {
+      const quote = this.getQuote(input.quoteId);
+      if (!quote) throw new Error("استعلام حمل موردنظر پیدا نشد.");
+      if (quote.orderId && quote.orderId !== input.orderId) throw new Error("استعلام حمل متعلق به سفارش دیگری است.");
+      if (quote.originId !== input.originId || quote.provider !== input.provider) {
+        throw new Error("استعلام حمل با مبدأ یا سرویس‌دهنده مرسوله مطابقت ندارد.");
+      }
+      if (new Date(quote.expiresAt).getTime() <= Date.now()) throw new Error("اعتبار استعلام حمل منقضی شده است؛ استعلام جدید لازم است.");
+    }
+
+    const id = input.id ? requiredText(input.id, "شناسه مرسوله", 120) : `shipment_${crypto.randomUUID()}`;
+    const now = nowIso();
+    const insertShipment = this.db.prepare(`
+      INSERT INTO shipping_shipments
+        (id, order_id, order_number, origin_id, quote_id, provider, carrier_code, carrier_name,
+         service_code, service_name, status, idempotency_key, recipient_snapshot_encrypted,
+         origin_snapshot_encrypted, parcel_snapshot_encrypted, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BOOKING_PENDING', ?, ?, ?, ?, ?, ?)
+    `);
+    const insertItem = this.db.prepare(`
+      INSERT INTO shipping_shipment_items
+        (id, shipment_id, order_item_key, product_id, quantity, item_snapshot_encrypted, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      insertShipment.run(
+        id,
+        requiredText(input.orderId, "سفارش", 120),
+        requiredText(input.orderNumber, "شماره سفارش", 80),
+        requiredText(input.originId, "مبدأ", 120),
+        input.quoteId || null,
+        input.provider,
+        String(input.carrierCode || "").slice(0, 100),
+        String(input.carrierName || "").slice(0, 160),
+        String(input.serviceCode || "").slice(0, 100),
+        String(input.serviceName || "").slice(0, 160),
+        idempotencyKey,
+        CryptoVault.encryptJson(safeJsonSnapshot(input.recipient, "اطلاعات گیرنده")),
+        CryptoVault.encryptJson(safeJsonSnapshot(input.originSnapshot, "تصویر مبدأ")),
+        CryptoVault.encryptJson(safeJsonSnapshot(input.parcel, "مشخصات بسته")),
+        now,
+        now
+      );
+      for (const item of input.items || []) {
+        const quantity = Number(item.quantity);
+        if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("تعداد کالای مرسوله معتبر نیست.");
+        insertItem.run(
+          `shipitem_${crypto.randomUUID()}`,
+          id,
+          requiredText(item.orderItemKey, "شناسه قلم سفارش", 160),
+          String(item.productId || "").slice(0, 120),
+          quantity,
+          CryptoVault.encryptJson(safeJsonSnapshot(item.snapshot, "تصویر قلم کالا")),
+          now
+        );
+      }
+      this.db.exec("COMMIT;");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
+    }
+    return this.getShipment(id);
+  }
+
+  recordBookingResult(input: {
+    shipmentId: string;
+    providerShipmentId?: string;
+    barcode?: string;
+    trackingCode?: string;
+    labelReference?: string;
+  }) {
+    const shipment = this.getShipment(input.shipmentId);
+    if (!shipment) throw new Error("مرسوله پیدا نشد.");
+    const nextExternalId = String(input.providerShipmentId || "").trim();
+    if (shipment.providerShipmentId && nextExternalId && shipment.providerShipmentId !== nextExternalId) {
+      throw new Error("شناسه خارجی مرسوله پس از ثبت قابل تغییر نیست.");
+    }
+    const nextBarcode = String(input.barcode || "").trim();
+    if (shipment.barcode && nextBarcode && shipment.barcode !== nextBarcode) {
+      throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
+    }
+    const now = nowIso();
+    this.db.prepare(`
+      UPDATE shipping_shipments
+      SET provider_shipment_id = COALESCE(NULLIF(provider_shipment_id, ''), NULLIF(?, '')),
+          barcode = COALESCE(NULLIF(barcode, ''), NULLIF(?, '')),
+          tracking_code = COALESCE(NULLIF(tracking_code, ''), NULLIF(?, '')),
+          label_reference = COALESCE(NULLIF(label_reference, ''), NULLIF(?, '')),
+          status = CASE WHEN ? <> '' THEN 'LABEL_READY' ELSE 'BOOKED' END,
+          updated_at = ?
+      WHERE id = ? AND status IN ('BOOKING_PENDING','UNKNOWN','MANUAL_REQUIRED','BOOKED','LABEL_READY')
+    `).run(nextExternalId, nextBarcode, String(input.trackingCode || "").trim(), String(input.labelReference || "").trim(), nextBarcode, now, input.shipmentId);
+    return this.getShipment(input.shipmentId);
+  }
+
+  appendShipmentEvent(input: {
+    id?: string;
+    shipmentId: string;
+    source: "TAPIN" | "MANUAL" | "SYSTEM";
+    dedupeKey: string;
+    providerEventId?: string;
+    rawStatus: string;
+    canonicalStatus: ShipmentStatus;
+    payload?: Record<string, unknown>;
+    occurredAt?: string;
+    actor?: string;
+  }) {
+    const canonicalStatus = input.canonicalStatus;
+    if (!SHIPMENT_STATUSES.has(canonicalStatus)) throw new Error("وضعیت مرسوله نامعتبر است.");
+    const dedupeKey = requiredText(input.dedupeKey, "کلید یکتای رویداد", 240);
+    const shipment = this.getShipment(input.shipmentId);
+    if (!shipment) throw new Error("مرسوله پیدا نشد.");
+    const occurred = input.occurredAt ? new Date(input.occurredAt) : new Date();
+    if (!Number.isFinite(occurred.getTime())) throw new Error("زمان رخداد مرسوله معتبر نیست.");
+    const now = nowIso();
+    const id = input.id ? requiredText(input.id, "شناسه رخداد", 120) : `shipevent_${crypto.randomUUID()}`;
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const inserted = this.db.prepare(`
+        INSERT INTO shipping_shipment_events
+          (id, shipment_id, source, dedupe_key, provider_event_id, raw_status, canonical_status,
+           payload_encrypted, occurred_at, received_at, actor)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(shipment_id, dedupe_key) DO NOTHING
+      `).run(
+        id,
+        input.shipmentId,
+        input.source,
+        dedupeKey,
+        String(input.providerEventId || "").slice(0, 180),
+        String(input.rawStatus || "").slice(0, 180),
+        canonicalStatus,
+        CryptoVault.encryptJson(input.payload || {}),
+        occurred.toISOString(),
+        now,
+        String(input.actor || "system").slice(0, 120)
+      );
+      if (Number(inserted.changes) === 0) {
+        this.db.exec("COMMIT;");
+        return { inserted: false, shipment: this.getShipment(input.shipmentId) };
+      }
+      const currentStatus = shipment.status;
+      if (currentStatus !== canonicalStatus && ALLOWED_TRANSITIONS[currentStatus].has(canonicalStatus)) {
+        this.db.prepare("UPDATE shipping_shipments SET status = ?, updated_at = ? WHERE id = ?")
+          .run(canonicalStatus, now, input.shipmentId);
+      }
+      this.db.exec("COMMIT;");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
+    }
+    return { inserted: true, shipment: this.getShipment(input.shipmentId) };
+  }
+
+  addShipmentFinancialEntry(input: {
+    id?: string;
+    shipmentId: string;
+    orderId: string;
+    entryType: "QUOTE" | "CUSTOMER_CHARGE" | "PROVIDER_DEBIT" | "PROVIDER_CREDIT" | "ADJUSTMENT" | "REFUND" | "RECONCILIATION_DIFFERENCE";
+    direction: "DEBIT" | "CREDIT";
+    amount: number;
+    currency?: "IRT";
+    externalReference?: string;
+    idempotencyKey: string;
+    note?: string;
+    actor?: string;
+  }) {
+    const amount = Number(input.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("مبلغ سند مالی حمل باید عدد صحیح مثبت باشد.");
+    if (input.currency && input.currency !== "IRT") throw new Error("واحد پول سند مالی حمل باید IRT باشد.");
+    const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای سند مالی", 240);
+    const existing = this.db.prepare("SELECT * FROM shipping_financial_entries WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
+    if (existing) {
+      if (
+        String(existing.shipment_id) !== input.shipmentId ||
+        String(existing.order_id) !== input.orderId ||
+        Number(existing.amount) !== amount ||
+        String(existing.direction) !== input.direction ||
+        String(existing.entry_type) !== input.entryType
+      ) throw new Error("کلید یکتای مالی قبلاً برای سند متفاوتی مصرف شده است.");
+      return this.mapFinancialEntry(existing);
+    }
+    const id = input.id ? requiredText(input.id, "شناسه سند مالی", 120) : `shipfin_${crypto.randomUUID()}`;
+    const now = nowIso();
+    this.db.prepare(`
+      INSERT INTO shipping_financial_entries
+        (id, shipment_id, order_id, entry_type, direction, amount, currency, external_reference,
+         idempotency_key, note, actor, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'IRT', ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      requiredText(input.shipmentId, "مرسوله", 120),
+      requiredText(input.orderId, "سفارش", 120),
+      input.entryType,
+      input.direction,
+      amount,
+      String(input.externalReference || "").slice(0, 180),
+      idempotencyKey,
+      String(input.note || "").slice(0, 500),
+      String(input.actor || "system").slice(0, 120),
+      now
+    );
+    return this.mapFinancialEntry(
+      this.db.prepare("SELECT * FROM shipping_financial_entries WHERE id = ?").get(id)
+    );
+  }
+
+  private mapFinancialEntry(row: any) {
+    return {
+      id: String(row.id),
+      shipmentId: String(row.shipment_id),
+      orderId: String(row.order_id),
+      entryType: String(row.entry_type),
+      direction: String(row.direction),
+      amount: Number(row.amount),
+      currency: String(row.currency),
+      externalReference: String(row.external_reference || ""),
+      idempotencyKey: String(row.idempotency_key),
+      note: String(row.note || ""),
+      actor: String(row.actor || ""),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  getShipment(id: string) {
+    const row = this.db.prepare("SELECT * FROM shipping_shipments WHERE id = ? LIMIT 1").get(id) as any;
+    return mapShipment(row);
+  }
+
+  getShipmentDetails(id: string) {
+    const shipment = this.getShipment(id);
+    if (!shipment) return null;
+    const items = this.db.prepare("SELECT * FROM shipping_shipment_items WHERE shipment_id = ? ORDER BY created_at, id").all(id) as any[];
+    const events = this.db.prepare("SELECT * FROM shipping_shipment_events WHERE shipment_id = ? ORDER BY occurred_at, received_at, id").all(id) as any[];
+    const finances = this.db.prepare("SELECT * FROM shipping_financial_entries WHERE shipment_id = ? ORDER BY created_at, id").all(id) as any[];
+    return {
+      ...shipment,
+      items: items.map((item) => ({
+        id: String(item.id),
+        orderItemKey: String(item.order_item_key),
+        productId: String(item.product_id || ""),
+        quantity: Number(item.quantity),
+        snapshot: CryptoVault.decryptJson(item.item_snapshot_encrypted, {}),
+      })),
+      events: events.map((event) => ({
+        id: String(event.id),
+        source: String(event.source),
+        dedupeKey: String(event.dedupe_key),
+        providerEventId: String(event.provider_event_id || ""),
+        rawStatus: String(event.raw_status || ""),
+        canonicalStatus: String(event.canonical_status || ""),
+        payload: CryptoVault.decryptJson(event.payload_encrypted, {}),
+        occurredAt: String(event.occurred_at),
+        receivedAt: String(event.received_at),
+        actor: String(event.actor || ""),
+      })),
+      financialEntries: finances.map((entry) => this.mapFinancialEntry(entry)),
+    };
+  }
+
+  listShipments(orderId?: string) {
+    const rows = orderId
+      ? this.db.prepare("SELECT * FROM shipping_shipments WHERE order_id = ? ORDER BY created_at, id").all(orderId)
+      : this.db.prepare("SELECT * FROM shipping_shipments ORDER BY created_at DESC LIMIT 500").all();
+    return (rows as any[]).map((row) => mapShipment(row));
+  }
+}
