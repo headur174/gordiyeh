@@ -56,6 +56,16 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function containsSecretKey(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(containsSecretKey);
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    if (/token|secret|password|authorization|api.?key/i.test(key)) return true;
+    if (containsSecretKey(nested)) return true;
+  }
+  return false;
+}
+
 function mapQuote(row: any) {
   return row ? {
     id: String(row.id),
@@ -316,8 +326,9 @@ export class ShippingDomainService {
     enabled?: boolean;
   }) {
     const settings = input.settings ? safeJsonSnapshot(input.settings, "تنظیمات اتصال") : {};
-    const forbidden = Object.keys(settings).find((key) => /token|secret|password|authorization|api.?key/i.test(key));
-    if (forbidden) throw new Error("ذخیره Token و Secret سرویس حمل در دیتابیس مجاز نیست؛ از Secret محیط اجرا استفاده کنید.");
+    if (containsSecretKey(settings)) {
+      throw new Error("ذخیره Token و Secret سرویس حمل در دیتابیس مجاز نیست؛ از Secret محیط اجرا استفاده کنید.");
+    }
     const id = `shipacct_${crypto.randomUUID()}`;
     const now = nowIso();
     this.db.prepare(`
@@ -421,41 +432,36 @@ export class ShippingDomainService {
     items?: Array<{ orderItemKey: string; productId?: string; quantity: number; snapshot: Record<string, unknown> }>;
   }) {
     const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای ثبت مرسوله", 240);
-    const existing = this.db.prepare("SELECT * FROM shipping_shipments WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
-    if (existing) {
-      if (String(existing.order_id) !== input.orderId || String(existing.origin_id) !== input.originId) {
-        throw new Error("کلید یکتای ثبت مرسوله قبلاً برای سفارش یا مبدأ دیگری استفاده شده است.");
-      }
-      return mapShipment(existing);
-    }
-
-    if (input.quoteId) {
-      const quote = this.getQuote(input.quoteId);
-      if (!quote) throw new Error("استعلام حمل موردنظر پیدا نشد.");
-      if (quote.orderId && quote.orderId !== input.orderId) throw new Error("استعلام حمل متعلق به سفارش دیگری است.");
-      if (quote.originId !== input.originId || quote.provider !== input.provider) {
-        throw new Error("استعلام حمل با مبدأ یا سرویس‌دهنده مرسوله مطابقت ندارد.");
-      }
-      if (new Date(quote.expiresAt).getTime() <= Date.now()) throw new Error("اعتبار استعلام حمل منقضی شده است؛ استعلام جدید لازم است.");
-    }
-
-    const id = input.id ? requiredText(input.id, "شناسه مرسوله", 120) : `shipment_${crypto.randomUUID()}`;
-    const now = nowIso();
-    const insertShipment = this.db.prepare(`
-      INSERT INTO shipping_shipments
-        (id, order_id, order_number, origin_id, quote_id, provider, carrier_code, carrier_name,
-         service_code, service_name, status, idempotency_key, recipient_snapshot_encrypted,
-         origin_snapshot_encrypted, parcel_snapshot_encrypted, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BOOKING_PENDING', ?, ?, ?, ?, ?, ?)
-    `);
-    const insertItem = this.db.prepare(`
-      INSERT INTO shipping_shipment_items
-        (id, shipment_id, order_item_key, product_id, quantity, item_snapshot_encrypted, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
     this.db.exec("BEGIN IMMEDIATE;");
     try {
-      insertShipment.run(
+      const existing = this.db.prepare("SELECT * FROM shipping_shipments WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
+      if (existing) {
+        if (String(existing.order_id) !== input.orderId || String(existing.origin_id) !== input.originId) {
+          throw new Error("کلید یکتای ثبت مرسوله قبلاً برای سفارش یا مبدأ دیگری استفاده شده است.");
+        }
+        this.db.exec("COMMIT;");
+        return mapShipment(existing);
+      }
+
+      if (input.quoteId) {
+        const quote = this.getQuote(input.quoteId);
+        if (!quote) throw new Error("استعلام حمل موردنظر پیدا نشد.");
+        if (quote.orderId && quote.orderId !== input.orderId) throw new Error("استعلام حمل متعلق به سفارش دیگری است.");
+        if (quote.originId !== input.originId || quote.provider !== input.provider) {
+          throw new Error("استعلام حمل با مبدأ یا سرویس‌دهنده مرسوله مطابقت ندارد.");
+        }
+        if (new Date(quote.expiresAt).getTime() <= Date.now()) throw new Error("اعتبار استعلام حمل منقضی شده است؛ استعلام جدید لازم است.");
+      }
+
+      const id = input.id ? requiredText(input.id, "شناسه مرسوله", 120) : `shipment_${crypto.randomUUID()}`;
+      const now = nowIso();
+      this.db.prepare(`
+        INSERT INTO shipping_shipments
+          (id, order_id, order_number, origin_id, quote_id, provider, carrier_code, carrier_name,
+           service_code, service_name, status, idempotency_key, recipient_snapshot_encrypted,
+           origin_snapshot_encrypted, parcel_snapshot_encrypted, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BOOKING_PENDING', ?, ?, ?, ?, ?, ?)
+      `).run(
         id,
         requiredText(input.orderId, "سفارش", 120),
         requiredText(input.orderNumber, "شماره سفارش", 80),
@@ -473,6 +479,11 @@ export class ShippingDomainService {
         now,
         now
       );
+      const insertItem = this.db.prepare(`
+        INSERT INTO shipping_shipment_items
+          (id, shipment_id, order_item_key, product_id, quantity, item_snapshot_encrypted, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
       for (const item of input.items || []) {
         const quantity = Number(item.quantity);
         if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("تعداد کالای مرسوله معتبر نیست.");
@@ -487,11 +498,11 @@ export class ShippingDomainService {
         );
       }
       this.db.exec("COMMIT;");
+      return this.getShipment(id);
     } catch (error) {
       try { this.db.exec("ROLLBACK;"); } catch {}
       throw error;
     }
-    return this.getShipment(id);
   }
 
   recordBookingResult(input: {
@@ -504,24 +515,56 @@ export class ShippingDomainService {
     const shipment = this.getShipment(input.shipmentId);
     if (!shipment) throw new Error("مرسوله پیدا نشد.");
     const nextExternalId = String(input.providerShipmentId || "").trim();
+    const nextBarcode = String(input.barcode || "").trim();
+    const nextTrackingCode = String(input.trackingCode || "").trim();
+    const nextLabelReference = String(input.labelReference || "").trim();
+    if (!nextExternalId && !nextBarcode && !nextTrackingCode) {
+      throw new Error("پاسخ ثبت مرسوله باید حداقل شناسه خارجی، بارکد یا کد رهگیری داشته باشد.");
+    }
     if (shipment.providerShipmentId && nextExternalId && shipment.providerShipmentId !== nextExternalId) {
       throw new Error("شناسه خارجی مرسوله پس از ثبت قابل تغییر نیست.");
     }
-    const nextBarcode = String(input.barcode || "").trim();
     if (shipment.barcode && nextBarcode && shipment.barcode !== nextBarcode) {
       throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
     }
+    if (shipment.trackingCode && nextTrackingCode && shipment.trackingCode !== nextTrackingCode) {
+      throw new Error("کد رهگیری مرسوله پس از ثبت قابل تغییر نیست.");
+    }
     const now = nowIso();
-    this.db.prepare(`
+    const nextStatus: ShipmentStatus = (shipment.status === "BOOKED" || shipment.status === "LABEL_READY")
+      ? shipment.status
+      : (nextBarcode || nextLabelReference ? "LABEL_READY" : "BOOKED");
+    const updated = this.db.prepare(`
       UPDATE shipping_shipments
       SET provider_shipment_id = COALESCE(NULLIF(provider_shipment_id, ''), NULLIF(?, '')),
           barcode = COALESCE(NULLIF(barcode, ''), NULLIF(?, '')),
           tracking_code = COALESCE(NULLIF(tracking_code, ''), NULLIF(?, '')),
           label_reference = COALESCE(NULLIF(label_reference, ''), NULLIF(?, '')),
-          status = CASE WHEN ? <> '' THEN 'LABEL_READY' ELSE 'BOOKED' END,
+          status = ?,
           updated_at = ?
       WHERE id = ? AND status IN ('BOOKING_PENDING','UNKNOWN','MANUAL_REQUIRED','BOOKED','LABEL_READY')
-    `).run(nextExternalId, nextBarcode, String(input.trackingCode || "").trim(), String(input.labelReference || "").trim(), nextBarcode, now, input.shipmentId);
+    `).run(nextExternalId, nextBarcode, nextTrackingCode, nextLabelReference, nextStatus, now, input.shipmentId);
+    if (Number(updated.changes) === 0 && !["BOOKED", "LABEL_READY"].includes(shipment.status)) {
+      throw new Error("وضعیت فعلی مرسوله اجازه ثبت نتیجه Booking را نمی‌دهد.");
+    }
+    const current = this.getShipment(input.shipmentId);
+    if (current && (current.status === "BOOKED" || current.status === "LABEL_READY")) {
+      this.appendShipmentEvent({
+        shipmentId: input.shipmentId,
+        source: "SYSTEM",
+        dedupeKey: `booking-confirmed:${current.providerShipmentId || current.trackingCode || current.barcode}`,
+        rawStatus: "BOOKING_CONFIRMED",
+        canonicalStatus: current.status,
+        payload: {
+          providerShipmentId: current.providerShipmentId,
+          barcode: current.barcode,
+          trackingCode: current.trackingCode,
+          labelReference: current.labelReference,
+        },
+        occurredAt: now,
+        actor: "system",
+      });
+    }
     return this.getShipment(input.shipmentId);
   }
 
@@ -540,14 +583,14 @@ export class ShippingDomainService {
     const canonicalStatus = input.canonicalStatus;
     if (!SHIPMENT_STATUSES.has(canonicalStatus)) throw new Error("وضعیت مرسوله نامعتبر است.");
     const dedupeKey = requiredText(input.dedupeKey, "کلید یکتای رویداد", 240);
-    const shipment = this.getShipment(input.shipmentId);
-    if (!shipment) throw new Error("مرسوله پیدا نشد.");
     const occurred = input.occurredAt ? new Date(input.occurredAt) : new Date();
     if (!Number.isFinite(occurred.getTime())) throw new Error("زمان رخداد مرسوله معتبر نیست.");
     const now = nowIso();
     const id = input.id ? requiredText(input.id, "شناسه رخداد", 120) : `shipevent_${crypto.randomUUID()}`;
     this.db.exec("BEGIN IMMEDIATE;");
     try {
+      const shipmentRow = this.db.prepare("SELECT status FROM shipping_shipments WHERE id = ? LIMIT 1").get(input.shipmentId) as { status: ShipmentStatus } | undefined;
+      if (!shipmentRow) throw new Error("مرسوله پیدا نشد.");
       const inserted = this.db.prepare(`
         INSERT INTO shipping_shipment_events
           (id, shipment_id, source, dedupe_key, provider_event_id, raw_status, canonical_status,
@@ -571,8 +614,20 @@ export class ShippingDomainService {
         this.db.exec("COMMIT;");
         return { inserted: false, shipment: this.getShipment(input.shipmentId) };
       }
-      const currentStatus = shipment.status;
-      if (currentStatus !== canonicalStatus && ALLOWED_TRANSITIONS[currentStatus].has(canonicalStatus)) {
+
+      const latestEvent = this.db.prepare(`
+        SELECT occurred_at FROM shipping_shipment_events
+        WHERE shipment_id = ? AND id <> ?
+        ORDER BY occurred_at DESC, received_at DESC, id DESC
+        LIMIT 1
+      `).get(input.shipmentId, id) as { occurred_at: string } | undefined;
+      const isChronologicallyCurrent = !latestEvent || occurred.getTime() >= new Date(latestEvent.occurred_at).getTime();
+      const currentStatus = shipmentRow.status;
+      if (
+        isChronologicallyCurrent &&
+        currentStatus !== canonicalStatus &&
+        ALLOWED_TRANSITIONS[currentStatus]?.has(canonicalStatus)
+      ) {
         this.db.prepare("UPDATE shipping_shipments SET status = ?, updated_at = ? WHERE id = ?")
           .run(canonicalStatus, now, input.shipmentId);
       }
@@ -601,40 +656,47 @@ export class ShippingDomainService {
     if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("مبلغ سند مالی حمل باید عدد صحیح مثبت باشد.");
     if (input.currency && input.currency !== "IRT") throw new Error("واحد پول سند مالی حمل باید IRT باشد.");
     const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای سند مالی", 240);
-    const existing = this.db.prepare("SELECT * FROM shipping_financial_entries WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
-    if (existing) {
-      if (
-        String(existing.shipment_id) !== input.shipmentId ||
-        String(existing.order_id) !== input.orderId ||
-        Number(existing.amount) !== amount ||
-        String(existing.direction) !== input.direction ||
-        String(existing.entry_type) !== input.entryType
-      ) throw new Error("کلید یکتای مالی قبلاً برای سند متفاوتی مصرف شده است.");
-      return this.mapFinancialEntry(existing);
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const existing = this.db.prepare("SELECT * FROM shipping_financial_entries WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
+      if (existing) {
+        if (
+          String(existing.shipment_id) !== input.shipmentId ||
+          String(existing.order_id) !== input.orderId ||
+          Number(existing.amount) !== amount ||
+          String(existing.direction) !== input.direction ||
+          String(existing.entry_type) !== input.entryType
+        ) throw new Error("کلید یکتای مالی قبلاً برای سند متفاوتی مصرف شده است.");
+        this.db.exec("COMMIT;");
+        return this.mapFinancialEntry(existing);
+      }
+      const id = input.id ? requiredText(input.id, "شناسه سند مالی", 120) : `shipfin_${crypto.randomUUID()}`;
+      const now = nowIso();
+      this.db.prepare(`
+        INSERT INTO shipping_financial_entries
+          (id, shipment_id, order_id, entry_type, direction, amount, currency, external_reference,
+           idempotency_key, note, actor, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'IRT', ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        requiredText(input.shipmentId, "مرسوله", 120),
+        requiredText(input.orderId, "سفارش", 120),
+        input.entryType,
+        input.direction,
+        amount,
+        String(input.externalReference || "").slice(0, 180),
+        idempotencyKey,
+        String(input.note || "").slice(0, 500),
+        String(input.actor || "system").slice(0, 120),
+        now
+      );
+      const inserted = this.db.prepare("SELECT * FROM shipping_financial_entries WHERE id = ?").get(id);
+      this.db.exec("COMMIT;");
+      return this.mapFinancialEntry(inserted);
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
     }
-    const id = input.id ? requiredText(input.id, "شناسه سند مالی", 120) : `shipfin_${crypto.randomUUID()}`;
-    const now = nowIso();
-    this.db.prepare(`
-      INSERT INTO shipping_financial_entries
-        (id, shipment_id, order_id, entry_type, direction, amount, currency, external_reference,
-         idempotency_key, note, actor, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'IRT', ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      requiredText(input.shipmentId, "مرسوله", 120),
-      requiredText(input.orderId, "سفارش", 120),
-      input.entryType,
-      input.direction,
-      amount,
-      String(input.externalReference || "").slice(0, 180),
-      idempotencyKey,
-      String(input.note || "").slice(0, 500),
-      String(input.actor || "system").slice(0, 120),
-      now
-    );
-    return this.mapFinancialEntry(
-      this.db.prepare("SELECT * FROM shipping_financial_entries WHERE id = ?").get(id)
-    );
   }
 
   private mapFinancialEntry(row: any) {
