@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { CryptoVault } from "../cryptoVault";
+import { BUILTIN_ROLE_IDS } from "../security/permissionsCatalog";
 
 export type SmsProviderKey = "SMS_IR" | "KAVENEGAR" | "MELIPAYAMAK" | "IPPANEL" | "CUSTOM";
 export type SmsRecipientType = "CUSTOMER" | "ADMIN";
@@ -38,8 +39,15 @@ export interface SmsSendResult {
 }
 
 
-function isValidAdminRoleId(value: string): boolean {
-  return /^[A-Z][A-Z0-9_]{2,31}$/.test(value);
+function isValidAdminRoleId(db: DatabaseSync, value: string): boolean {
+  const role = String(value || "").trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{2,31}$/.test(role)) return false;
+  if (BUILTIN_ROLE_IDS.has(role)) return true;
+  try {
+    return Boolean(db.prepare("SELECT 1 AS found FROM rbac_roles WHERE id = ? LIMIT 1").get(role));
+  } catch {
+    return false;
+  }
 }
 
 export function isSmsRecipientAssignedToAnyRole(assignedRoles: string[], targetRoles: string[]): boolean {
@@ -330,7 +338,7 @@ export class SmsEventTemplateService {
     const phone = normalizePhone(input.phone);
     const id = `smsadmin_${crypto.randomUUID()}`;
     const requestedRoles = [...new Set((input.roles || []).map((role) => String(role).trim().toUpperCase()))];
-    const roles = requestedRoles.filter(isValidAdminRoleId);
+    const roles = requestedRoles.filter((role) => isValidAdminRoleId(this.db, role));
     if (!roles.length || roles.length !== requestedRoles.length) {
       throw new Error("شناسه نقش گیرنده پیامک معتبر نیست.");
     }
