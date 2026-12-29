@@ -45,7 +45,7 @@ function sanitizeProviderMessage(message: string, secrets: string[]) {
   return safe.replace(/\s+/g, " ").slice(0, 400);
 }
 
-async function hashFile(filePath: string): Promise<string> {
+export async function hashFileSha256(filePath: string): Promise<string> {
   const hash = crypto.createHash("sha256");
   for await (const chunk of createReadStream(filePath)) {
     hash.update(chunk as Buffer);
@@ -95,7 +95,7 @@ export async function uploadFileToS3CompatibleStorage(
   }
 
   const stat = fs.statSync(filePath);
-  const payloadHash = await hashFile(filePath);
+  const payloadHash = await hashFileSha256(filePath);
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
@@ -302,7 +302,7 @@ export async function downloadFileFromS3CompatibleStorage(
     if (contentLength && Number(contentLength) !== stat.size) {
       throw new Error("Offsite backup download size does not match Content-Length.");
     }
-    const sha256 = await hashFile(temporary);
+    const sha256 = await hashFileSha256(temporary);
     fs.linkSync(temporary, destination);
     fs.unlinkSync(temporary);
     return { objectKey: key, sizeBytes: stat.size, sha256 };
