@@ -309,9 +309,8 @@ export class ShippingDomainService {
   private validateOriginContact(contact: Record<string, unknown>) {
     const name = requiredText(contact.name, "نام مسئول ارسال", 120);
     const phone = requiredText(contact.phone, "شماره تماس مسئول ارسال", 40);
-    const normalizedPhone = phone.replace(/[^\d+]/g, "");
-    const digits = normalizedPhone.replace(/\D/g, "");
-    if (digits.length < 8 || digits.length > 15) throw new Error("شماره تماس مسئول ارسال معتبر نیست.");
+    const normalizedPhone = phone.trim().replace(/[\s\-\(\)]/g, "");
+    if (!/^\+?\d{8,15}$/.test(normalizedPhone)) throw new Error("شماره تماس مسئول ارسال معتبر نیست.");
     return { ...contact, name, phone: normalizedPhone };
   }
 
@@ -449,7 +448,7 @@ export class ShippingDomainService {
       verificationStatus: String(row.verification_status || "UNVERIFIED"),
       verifiedAt: row.verified_at ? String(row.verified_at) : null,
       verifiedBy: row.verified_by ? String(row.verified_by) : null,
-      verificationReference: row.verification_reference ? String(row.verification_reference) : null,
+      hasVerificationReference: Boolean(row.verification_reference),
       settings: CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {}),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -463,6 +462,7 @@ export class ShippingDomainService {
     verifiedBy: string;
   }) {
     const validationReference = requiredText(input.validationReference, "مرجع پاسخ اعتبارسنجی", 180);
+    const validationReferenceHash = CryptoVault.blindIndex(validationReference);
     const verifiedBy = requiredText(input.verifiedBy, "کاربر اعتبارسنج", 120);
     const now = nowIso();
     const result = this.db.prepare(`
@@ -470,7 +470,7 @@ export class ShippingDomainService {
       SET verification_status = 'VERIFIED', enabled = 1, verified_at = ?, verified_by = ?,
           verification_reference = ?, updated_at = ?
       WHERE origin_id = ? AND provider = 'TAPIN' AND external_shop_id <> ''
-    `).run(now, verifiedBy, validationReference, now, input.originId);
+    `).run(now, verifiedBy, validationReferenceHash, now, input.originId);
     if (Number(result.changes) !== 1) {
       throw new Error("اتصال تاپین برای این مبدأ وجود ندارد یا Shop ID ثبت نشده است.");
     }
@@ -493,7 +493,9 @@ export class ShippingDomainService {
     if (containsSecretKey(settings)) {
       throw new Error("ذخیره Token و Secret سرویس حمل در دیتابیس مجاز نیست؛ از Secret محیط اجرا استفاده کنید.");
     }
-    const externalShopId = String(input.externalShopId || "").trim().slice(0, 120);
+    const rawShopId = String(input.externalShopId || "").trim();
+    if (rawShopId.length > 120) throw new Error("Shop ID بیش از طول مجاز است.");
+    const externalShopId = rawShopId;
     if (input.provider === "TAPIN" && !externalShopId) {
       throw new Error("Shop ID واقعی تاپین برای این مبدأ الزامی است؛ مبدأ پیش‌فرض یا حدسی پذیرفته نیست.");
     }
