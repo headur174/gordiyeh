@@ -25,6 +25,7 @@ import {
   supportsGatewayRefund,
 } from "../services/paymentGatewayService";
 import { getSiteUrl } from "../seoEngine";
+import { ShippingDomainService } from "../services/shippingDomainService";
 import {
   dispatchHybridNotification,
   getHybridCapabilitiesStatus,
@@ -33,6 +34,7 @@ import { sendTransactionalSms } from "../services/smsService";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
 
 export const hybridRouter = express.Router();
+const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -689,6 +691,133 @@ hybridRouter.post(
   "/admin/orders/:id/manager-approve",
   requirePermission("orders.manager_approve", "APPROVE"),
   (req, res) => handleOrderVerifyOrManagerApprove(req, res, "MANAGER_APPROVED")
+);
+
+// ============================================================================
+ // SHIPPING ORIGIN MANAGEMENT — local-only until Tapin Shop ID verification
+ // ============================================================================
+hybridRouter.get(
+  "/admin/shipping/origins",
+  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  (_req, res) => {
+    try {
+      const origins = shippingDomainService.listOrigins().map((origin) => ({
+        ...origin,
+        providerAccounts: shippingDomainService.listProviderAccounts(origin!.id),
+      }));
+      return res.json({ success: true, origins });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: error?.message || "دریافت مبدأهای ارسال ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/origins",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const origin = shippingDomainService.createOrigin({
+        label: req.body?.label,
+        supplierId: req.body?.supplierId,
+        supplierName: req.body?.supplierName,
+        address: req.body?.address,
+        contact: req.body?.contact,
+        active: req.body?.active !== false,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORIGIN_CREATED",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: origin.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "ایجاد مبدأ ارسال در گوردیه",
+        details: { supplierId: origin.supplierId, city: origin.address.city, province: origin.address.province },
+      });
+      return res.status(201).json({ success: true, origin, providerAccounts: [] });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "ایجاد مبدأ ارسال ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.patch(
+  "/admin/shipping/origins/:id",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const origin = shippingDomainService.updateOrigin({
+        id: req.params.id,
+        label: req.body?.label,
+        supplierId: req.body?.supplierId,
+        supplierName: req.body?.supplierName,
+        address: req.body?.address,
+        contact: req.body?.contact,
+        active: typeof req.body?.active === "boolean" ? req.body.active : undefined,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORIGIN_UPDATED",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: origin.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "به‌روزرسانی مبدأ ارسال",
+        details: { active: origin.active, supplierId: origin.supplierId, city: origin.address.city },
+      });
+      return res.json({ success: true, origin, providerAccounts: shippingDomainService.listProviderAccounts(origin.id) });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "به‌روزرسانی مبدأ ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.put(
+  "/admin/shipping/origins/:id/provider-account",
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const provider = String(req.body?.provider || "").trim().toUpperCase();
+      if (provider !== "TAPIN" && provider !== "MANUAL") {
+        return res.status(400).json({ success: false, error: "سرویس‌دهنده ارسال معتبر نیست." });
+      }
+      const account = shippingDomainService.attachProviderAccount({
+        originId: req.params.id,
+        provider,
+        externalShopId: req.body?.externalShopId,
+        settings: req.body?.settings || {},
+        enabled: provider === "MANUAL" ? req.body?.enabled !== false : false,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORIGIN_PROVIDER_MAPPED",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: req.params.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: provider === "TAPIN" ? "ثبت Shop ID تاپین در وضعیت تأییدنشده" : "فعال‌سازی مسیر ارسال دستی",
+        details: {
+          provider,
+          externalShopId: account.externalShopId,
+          enabled: account.enabled,
+          verificationStatus: account.verificationStatus,
+        },
+      });
+      return res.json({
+        success: true,
+        account,
+        message: provider === "TAPIN"
+          ? "Shop ID ذخیره شد اما تا زمان اعتبارسنجی سمت سرور غیرفعال می‌ماند؛ هیچ درخواست تاپین ارسال نشده است."
+          : "مسیر دستی ارسال برای این مبدأ ذخیره شد.",
+      });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "ثبت اتصال مبدأ ناموفق بود." });
+    }
+  }
 );
 
 hybridRouter.get(
