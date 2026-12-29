@@ -62,7 +62,7 @@ async function main() {
     integrity: integrity.result,
     retentionDays,
     removedOldBackups: removed,
-    offsiteConfigured: Boolean(process.env.BACKUP_S3_ENDPOINT && process.env.BACKUP_S3_BUCKET),
+    offsiteBackup: "NOT_IMPLEMENTED",
   }));
 }
 
