@@ -588,11 +588,6 @@ export class ShippingDomainService {
         return mapShipment(existing);
       }
 
-      const origin = this.getOrigin(input.originId);
-      if (!origin || !origin.active) {
-        throw new Error("مبدأ ارسال وجود ندارد یا غیرفعال است؛ هیچ مبدأ جایگزینی به‌صورت خودکار انتخاب نمی‌شود.");
-      }
-
       this.assertProviderReady(input.originId, input.provider);
       const initialStatus: ShipmentStatus = input.provider === "MANUAL" ? "MANUAL_REQUIRED" : "BOOKING_PENDING";
 
