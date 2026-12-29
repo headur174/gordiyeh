@@ -468,6 +468,38 @@ const orderShipment2 = service.createShipmentFromOrder({
   parcel: { weightGrams: 800, lengthCm: 25, widthCm: 20, heightCm: 12 },
 });
 assert.notEqual(orderShipment2.id, orderShipment1.id);
+const customerTrackingBooking = service.recordManualShipmentTracking({
+  shipmentId: orderShipment1.id,
+  carrierName: "پست",
+  serviceName: "پیشتاز",
+  trackingCode: "CUSTOMER-TRACK-ORDER-2",
+  note: "ثبت کد رهگیری برای تست خروجی مشتری",
+  actor: "warehouse-admin",
+});
+assert.equal(customerTrackingBooking.shipment.status, "BOOKED");
+service.appendShipmentEvent({
+  shipmentId: orderShipment1.id,
+  source: "MANUAL",
+  dedupeKey: "customer-tracking-in-transit",
+  rawStatus: "IN_TRANSIT",
+  canonicalStatus: "IN_TRANSIT",
+  occurredAt: new Date(Date.now() + 3_000).toISOString(),
+});
+const customerTracking = service.getCustomerTrackingForOrder("order-shipping-2");
+assert.equal(customerTracking.length, 2);
+const customerVisibleShipment = customerTracking.find((shipment: any) => shipment?.shipmentId === orderShipment1.id) as any;
+assert.equal(customerVisibleShipment.status, "IN_TRANSIT");
+assert.equal(customerVisibleShipment.trackingCode, "CUSTOMER-TRACK-ORDER-2");
+assert.equal(customerVisibleShipment.items[0].title, "کالای الف");
+assert.equal(customerVisibleShipment.items[0].quantity, 2);
+assert.equal(customerVisibleShipment.events.some((event: any) => event.status === "IN_TRANSIT"), true);
+for (const forbidden of ["recipient", "origin", "parcel", "financialEntries", "quote", "providerShipmentId", "labelReference"]) {
+  assert.equal(Object.prototype.hasOwnProperty.call(customerVisibleShipment, forbidden), false, `Public customer tracking must not expose ${forbidden}.`);
+}
+assert.equal(JSON.stringify(customerTracking).includes("09111222333"), false);
+assert.equal(JSON.stringify(customerTracking).includes("1234567890"), false);
+assert.equal(JSON.stringify(customerTracking).includes("اصفهان، خیابان نمونه ۱"), false);
+
 const finalPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
 assert.equal(finalPreview.items[0].availableQuantity, 0);
 assert.equal(finalPreview.items[1].availableQuantity, 1);
