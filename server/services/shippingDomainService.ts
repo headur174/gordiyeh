@@ -1351,6 +1351,40 @@ export class ShippingDomainService {
     };
   }
 
+  /**
+   * Public tracking projection for an order owner. Never returns recipient/origin snapshots,
+   * raw provider payloads, internal IDs, quote costs or the shipment finance ledger.
+   */
+  getCustomerTrackingForOrder(orderId: string) {
+    const rows = this.db.prepare(
+      "SELECT id FROM shipping_shipments WHERE order_id = ? ORDER BY created_at, id"
+    ).all(requiredText(orderId, "شناسه سفارش", 120)) as Array<{ id: string }>;
+    return rows.map(({ id }) => {
+      const details = this.getShipmentDetails(String(id));
+      if (!details) return null;
+      return {
+        shipmentId: details.id,
+        orderNumber: details.orderNumber,
+        provider: details.provider,
+        carrierName: details.carrierName,
+        serviceName: details.serviceName,
+        status: details.status,
+        trackingCode: details.trackingCode,
+        createdAt: details.createdAt,
+        updatedAt: details.updatedAt,
+        items: details.items.map((item) => ({
+          title: String(item.snapshot?.title || "کالای سفارش"),
+          quantity: Number(item.quantity),
+        })),
+        events: details.events.map((event) => ({
+          source: event.source,
+          status: event.canonicalStatus,
+          occurredAt: event.occurredAt,
+        })),
+      };
+    }).filter(Boolean);
+  }
+
   listShipments(orderId?: string) {
     const rows = orderId
       ? this.db.prepare("SELECT * FROM shipping_shipments WHERE order_id = ? ORDER BY created_at, id").all(orderId)
