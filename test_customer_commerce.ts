@@ -6,11 +6,46 @@ import {
   getReservedWalletAmount,
   settleWalletReservationInTransaction,
 } from "./server/services/customerCommerceService";
+import { PaymentStateMachine } from "./server/core/paymentService";
+import { CryptoVault } from "./server/cryptoVault";
 
 const db = new DatabaseSync(":memory:");
 db.exec(`
-  CREATE TABLE products (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-  CREATE TABLE orders (id TEXT PRIMARY KEY, phone_blind_index TEXT, data TEXT);
+  CREATE TABLE products (id TEXT PRIMARY KEY, data TEXT NOT NULL, stock INTEGER DEFAULT 0);
+  CREATE TABLE orders (
+    id TEXT PRIMARY KEY,
+    orderNumber TEXT UNIQUE,
+    phone_blind_index TEXT,
+    totalAmount INTEGER,
+    status TEXT,
+    stock_released INTEGER NOT NULL DEFAULT 0,
+    financial_settled INTEGER NOT NULL DEFAULT 0,
+    created_at_iso TEXT,
+    data TEXT
+  );
+  CREATE TABLE payment_transactions (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    provider TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'IRT',
+    status TEXT NOT NULL,
+    provider_ref TEXT,
+    error_message TEXT,
+    expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE outbox_events (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    next_retry_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
   INSERT INTO products(id, data) VALUES
     ('p-1', '{"id":"p-1","status":"ACTIVE"}'),
     ('p-2', '{"id":"p-2","status":"UNPUBLISHED"}');
@@ -185,6 +220,71 @@ assert.equal(service.quoteCoupon({
   shippingAmount: 45_000,
   items: lines,
 }).valid, false);
+
+// Refund must atomically restore captured wallet funding and preserve idempotency.
+const paymentStateMachine = new PaymentStateMachine(() => db);
+const walletRefundOrderId = "order-wallet-test-001";
+db.prepare(`
+  INSERT INTO orders (id, orderNumber, phone_blind_index, totalAmount, status, stock_released, financial_settled, data)
+  VALUES (?, ?, ?, ?, 'PAID', 1, 0, ?)
+`).run(
+  walletRefundOrderId,
+  "ORD-WALLET-REFUND-001",
+  CryptoVault.blindIndex(phone),
+  30_000,
+  CryptoVault.encryptJson({ walletAppliedAmount: 30_000, items: [] })
+);
+db.prepare(`
+  INSERT INTO payment_transactions
+  (id, order_id, idempotency_key, provider, amount, currency, status, provider_ref, created_at, updated_at)
+  VALUES (?, ?, ?, 'INTERNAL_WALLET', 0, 'IRT', 'SUCCESS', ?, ?, ?)
+`).run("tx-wallet-refund-source", walletRefundOrderId, "source-wallet-order-001", "internal:wallet", new Date().toISOString(), new Date().toISOString());
+
+const walletRefund = paymentStateMachine.processRefund({
+  orderId: walletRefundOrderId,
+  idempotencyKey: "wallet-refund-idem-001",
+  amount: 30_000,
+  reason: "بازپرداخت آزمایشی کیف پول",
+});
+assert.equal(walletRefund.success, true);
+assert.equal(service.getWalletSummary(phone).availableBalance, 100_000);
+assert.equal((db.prepare("SELECT status FROM orders WHERE id = ?").get(walletRefundOrderId) as any)?.status, "REFUNDED");
+const repeatedWalletRefund = paymentStateMachine.processRefund({
+  orderId: walletRefundOrderId,
+  idempotencyKey: "wallet-refund-idem-001",
+  amount: 30_000,
+  reason: "تکرار امن بازپرداخت",
+});
+assert.equal(repeatedWalletRefund.alreadyProcessed, true);
+assert.equal(service.getWalletSummary(phone).availableBalance, 100_000);
+
+// Inconsistent order metadata must not be refunded if the captured wallet ledger is missing.
+const missingWalletReservationOrderId = "order-wallet-ledger-missing";
+db.prepare(`
+  INSERT INTO orders (id, orderNumber, phone_blind_index, totalAmount, status, stock_released, financial_settled, data)
+  VALUES (?, ?, ?, ?, 'PAID', 1, 0, ?)
+`).run(
+  missingWalletReservationOrderId,
+  "ORD-WALLET-MISSING-001",
+  CryptoVault.blindIndex(phone),
+  15_000,
+  CryptoVault.encryptJson({ walletAppliedAmount: 15_000, items: [] })
+);
+db.prepare(`
+  INSERT INTO payment_transactions
+  (id, order_id, idempotency_key, provider, amount, currency, status, provider_ref, created_at, updated_at)
+  VALUES (?, ?, ?, 'INTERNAL_WALLET', 0, 'IRT', 'SUCCESS', ?, ?, ?)
+`).run("tx-wallet-missing-source", missingWalletReservationOrderId, "source-wallet-missing-001", "internal:wallet:missing", new Date().toISOString(), new Date().toISOString());
+assert.throws(
+  () => paymentStateMachine.processRefund({
+    orderId: missingWalletReservationOrderId,
+    idempotencyKey: "wallet-refund-missing-ledger-001",
+    amount: 15_000,
+  }),
+  (error: any) => error?.code === "WALLET_REFUND_LEDGER_MISMATCH"
+);
+assert.equal((db.prepare("SELECT status FROM orders WHERE id = ?").get(missingWalletReservationOrderId) as any)?.status, "PAID");
+assert.equal((db.prepare("SELECT COUNT(*) AS count FROM payment_transactions WHERE idempotency_key = ?").get("wallet-refund-missing-ledger-001") as any)?.count, 0);
 
 db.close();
 
