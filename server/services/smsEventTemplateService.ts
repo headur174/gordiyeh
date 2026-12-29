@@ -675,7 +675,7 @@ export class SmsEventTemplateService {
     } else if (provider === "IPPANEL") {
       if (!credentials.apiKey || !credentials.sender) throw new Error("کلید API یا خط ارسال IPPanel ثبت نشده است.");
       const fromNumber = String(credentials.sender).trim();
-      if (!/^\\+98\\d{5,13}$/.test(fromNumber)) {
+      if (!/^\+98\d{5,13}$/.test(fromNumber)) {
         throw new Error("خط ارسال IPPanel باید با فرمت E.164 و با +98 ثبت شود.");
       }
       const recipientE164 = `+98${input.recipient.slice(1)}`;
