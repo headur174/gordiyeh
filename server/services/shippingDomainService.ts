@@ -302,8 +302,17 @@ export class ShippingDomainService {
     const city = requiredText(address.city, "شهر مبدأ", 100);
     const street = requiredText(address.street, "نشانی مبدأ", 500);
     const postalCode = String(address.postalCode || "").replace(/\D/g, "");
-    if (postalCode && !/^\d{10}$/.test(postalCode)) throw new Error("کدپستی مبدأ باید ۱۰ رقم باشد.");
+    if (!/^\d{10}$/.test(postalCode)) throw new Error("کدپستی مبدأ باید دقیقاً ۱۰ رقم باشد.");
     return { ...address, province, city, street, postalCode };
+  }
+
+  private validateOriginContact(contact: Record<string, unknown>) {
+    const name = requiredText(contact.name, "نام مسئول ارسال", 120);
+    const phone = requiredText(contact.phone, "شماره تماس مسئول ارسال", 40);
+    const normalizedPhone = phone.replace(/[^\d+]/g, "");
+    const digits = normalizedPhone.replace(/\D/g, "");
+    if (digits.length < 8 || digits.length > 15) throw new Error("شماره تماس مسئول ارسال معتبر نیست.");
+    return { ...contact, name, phone: normalizedPhone };
   }
 
   createOrigin(input: {
@@ -318,7 +327,7 @@ export class ShippingDomainService {
     const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : \`origin_\${crypto.randomUUID()}\`;
     const now = nowIso();
     const address = this.validateOriginAddress(safeJsonSnapshot(input.address, "نشانی مبدأ"));
-    const contact = input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : {};
+    const contact = this.validateOriginContact(input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : {});
     this.db.prepare(\`
       INSERT INTO shipping_origins
         (id, label, supplier_id, supplier_name, active, address_encrypted, contact_encrypted, created_at, updated_at)
@@ -351,7 +360,7 @@ export class ShippingDomainService {
     const address = this.validateOriginAddress(
       input.address ? safeJsonSnapshot(input.address, "نشانی مبدأ") : current.address
     );
-    const contact = input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : current.contact;
+    const contact = this.validateOriginContact(input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : current.contact);
     const updatedAt = nowIso();
     this.db.prepare(\`
       UPDATE shipping_origins
@@ -401,18 +410,21 @@ export class ShippingDomainService {
     if (!origin || !origin.active) {
       throw new Error("مبدأ ارسال وجود ندارد یا غیرفعال است؛ هیچ مبدأ جایگزینی به‌صورت خودکار انتخاب نمی‌شود.");
     }
+    this.validateOriginAddress(origin.address);
+    this.validateOriginContact(origin.contact);
     const account = this.db.prepare(`
-      SELECT enabled, verification_status, external_shop_id
+      SELECT enabled, verification_status, external_shop_id, verification_reference
       FROM shipping_origin_accounts
       WHERE origin_id = ? AND provider = ?
       LIMIT 1
-    `).get(originId, provider) as { enabled: number; verification_status: string; external_shop_id: string } | undefined;
+    `).get(originId, provider) as { enabled: number; verification_status: string; external_shop_id: string; verification_reference: string } | undefined;
     if (provider === "TAPIN") {
       if (
         !account ||
         Number(account.enabled) !== 1 ||
         String(account.verification_status) !== "VERIFIED" ||
-        !String(account.external_shop_id || "").trim()
+        !String(account.external_shop_id || "").trim() ||
+        !String(account.verification_reference || "").trim()
       ) {
         throw new Error("اتصال تاپین برای این مبدأ آماده نیست: Shop ID هنوز از سمت سرور تأیید نشده یا اتصال غیرفعال است.");
       }
