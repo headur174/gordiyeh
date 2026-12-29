@@ -69,13 +69,14 @@ function parseArray(value: unknown): string[] {
   } catch { return []; }
 }
 function providerTemplateType(provider: SmsProviderKey): SmsTemplateType {
-  return {
+  const templateTypes: Record<SmsProviderKey, SmsTemplateType> = {
     SMS_IR: "VERIFY",
     KAVENEGAR: "LOOKUP",
     MELIPAYAMAK: "BODY_ID",
     IPPANEL: "PATTERN",
     CUSTOM: "WEBHOOK",
-  }[provider];
+  };
+  return templateTypes[provider];
 }
 function assertSafeCustomUrl(value: string, allowedHosts: string[]): URL {
   const url = new URL(value);
