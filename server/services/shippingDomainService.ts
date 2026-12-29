@@ -136,6 +136,9 @@ export function ensureShippingSchema(db: DatabaseSync): void {
       provider TEXT NOT NULL CHECK(provider IN ('TAPIN', 'MANUAL')),
       external_shop_id TEXT NOT NULL DEFAULT '',
       enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+      verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK(verification_status IN ('UNVERIFIED','VERIFIED','REJECTED','NOT_REQUIRED')),
+      verified_at TEXT,
+      verified_by TEXT,
       settings_encrypted TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -255,11 +258,34 @@ export function ensureShippingSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_shipping_financial_shipment
       ON shipping_financial_entries(shipment_id, created_at DESC);
   `);
+
+  // Forward-compatible additions for databases created by an earlier draft of this schema.
+  const accountColumns = new Set(
+    (db.prepare("PRAGMA table_info(shipping_origin_accounts)").all() as Array<{ name: string }>).map((column) => column.name)
+  );
+  if (!accountColumns.has("verification_status")) {
+    db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED'");
+  }
+  if (!accountColumns.has("verified_at")) {
+    db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verified_at TEXT");
+  }
+  if (!accountColumns.has("verified_by")) {
+    db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verified_by TEXT");
+  }
 }
 
 export class ShippingDomainService {
   constructor(private readonly db: DatabaseSync) {
     ensureShippingSchema(db);
+  }
+
+  private validateOriginAddress(address: Record<string, unknown>) {
+    const province = requiredText(address.province, "استان مبدأ", 100);
+    const city = requiredText(address.city, "شهر مبدأ", 100);
+    const street = requiredText(address.street, "نشانی مبدأ", 500);
+    const postalCode = String(address.postalCode || "").replace(/\D/g, "");
+    if (postalCode && !/^\d{10}$/.test(postalCode)) throw new Error("کدپستی مبدأ باید ۱۰ رقم باشد.");
+    return { ...address, province, city, street, postalCode };
   }
 
   createOrigin(input: {
@@ -271,15 +297,15 @@ export class ShippingDomainService {
     contact?: Record<string, unknown>;
     active?: boolean;
   }) {
-    const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : `origin_${crypto.randomUUID()}`;
+    const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : \`origin_\${crypto.randomUUID()}\`;
     const now = nowIso();
-    const address = safeJsonSnapshot(input.address, "نشانی مبدأ");
+    const address = this.validateOriginAddress(safeJsonSnapshot(input.address, "نشانی مبدأ"));
     const contact = input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : {};
-    this.db.prepare(`
+    this.db.prepare(\`
       INSERT INTO shipping_origins
         (id, label, supplier_id, supplier_name, active, address_encrypted, contact_encrypted, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    \`).run(
       id,
       requiredText(input.label, "عنوان مبدأ"),
       String(input.supplierId || "").slice(0, 100),
@@ -291,6 +317,40 @@ export class ShippingDomainService {
       now
     );
     return this.getOrigin(id)!;
+  }
+
+  updateOrigin(input: {
+    id: string;
+    label?: string;
+    supplierId?: string;
+    supplierName?: string;
+    address?: Record<string, unknown>;
+    contact?: Record<string, unknown>;
+    active?: boolean;
+  }) {
+    const current = this.getOrigin(requiredText(input.id, "شناسه مبدأ", 100));
+    if (!current) throw new Error("مبدأ ارسال پیدا نشد.");
+    const address = this.validateOriginAddress(
+      input.address ? safeJsonSnapshot(input.address, "نشانی مبدأ") : current.address
+    );
+    const contact = input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : current.contact;
+    const updatedAt = nowIso();
+    this.db.prepare(\`
+      UPDATE shipping_origins
+      SET label = ?, supplier_id = ?, supplier_name = ?, active = ?,
+          address_encrypted = ?, contact_encrypted = ?, updated_at = ?
+      WHERE id = ?
+    \`).run(
+      input.label === undefined ? current.label : requiredText(input.label, "عنوان مبدأ"),
+      input.supplierId === undefined ? current.supplierId : String(input.supplierId).slice(0, 100),
+      input.supplierName === undefined ? current.supplierName : String(input.supplierName).slice(0, 180),
+      input.active === undefined ? (current.active ? 1 : 0) : (input.active ? 1 : 0),
+      CryptoVault.encryptJson(address),
+      CryptoVault.encryptJson(contact),
+      updatedAt,
+      input.id
+    );
+    return this.getOrigin(input.id)!;
   }
 
   getOrigin(id: string) {
@@ -318,6 +378,25 @@ export class ShippingDomainService {
     return rows.map((row) => this.getOrigin(String(row.id))).filter(Boolean);
   }
 
+  listProviderAccounts(originId?: string) {
+    const rows = originId
+      ? this.db.prepare("SELECT * FROM shipping_origin_accounts WHERE origin_id = ? ORDER BY provider").all(originId)
+      : this.db.prepare("SELECT * FROM shipping_origin_accounts ORDER BY origin_id, provider").all();
+    return (rows as any[]).map((row) => ({
+      id: String(row.id),
+      originId: String(row.origin_id),
+      provider: String(row.provider) as ShippingProvider,
+      externalShopId: String(row.external_shop_id || ""),
+      enabled: Number(row.enabled) === 1,
+      verificationStatus: String(row.verification_status || "UNVERIFIED"),
+      verifiedAt: row.verified_at ? String(row.verified_at) : null,
+      verifiedBy: row.verified_by ? String(row.verified_by) : null,
+      settings: CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
   attachProviderAccount(input: {
     originId: string;
     provider: ShippingProvider;
@@ -325,42 +404,46 @@ export class ShippingDomainService {
     settings?: Record<string, unknown>;
     enabled?: boolean;
   }) {
+    const origin = this.getOrigin(requiredText(input.originId, "مبدأ", 120));
+    if (!origin) throw new Error("مبدأ انتخاب‌شده وجود ندارد.");
     const settings = input.settings ? safeJsonSnapshot(input.settings, "تنظیمات اتصال") : {};
     if (containsSecretKey(settings)) {
       throw new Error("ذخیره Token و Secret سرویس حمل در دیتابیس مجاز نیست؛ از Secret محیط اجرا استفاده کنید.");
     }
-    const id = `shipacct_${crypto.randomUUID()}`;
+    const externalShopId = String(input.externalShopId || "").trim().slice(0, 120);
+    if (input.provider === "TAPIN" && !externalShopId) {
+      throw new Error("Shop ID واقعی تاپین برای این مبدأ الزامی است؛ مبدأ پیش‌فرض یا حدسی پذیرفته نیست.");
+    }
+    const id = \`shipacct_\${crypto.randomUUID()}\`;
     const now = nowIso();
-    this.db.prepare(`
+    const verificationStatus = input.provider === "MANUAL" ? "NOT_REQUIRED" : "UNVERIFIED";
+    // Tapin accounts remain disabled until a future server-side validation step confirms the Shop ID.
+    const enabled = input.provider === "TAPIN" ? false : input.enabled !== false;
+    this.db.prepare(\`
       INSERT INTO shipping_origin_accounts
-        (id, origin_id, provider, external_shop_id, enabled, settings_encrypted, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (id, origin_id, provider, external_shop_id, enabled, verification_status,
+         verified_at, verified_by, settings_encrypted, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
       ON CONFLICT(origin_id, provider) DO UPDATE SET
         external_shop_id = excluded.external_shop_id,
         enabled = excluded.enabled,
+        verification_status = excluded.verification_status,
+        verified_at = NULL,
+        verified_by = NULL,
         settings_encrypted = excluded.settings_encrypted,
         updated_at = excluded.updated_at
-    `).run(
+    \`).run(
       id,
-      requiredText(input.originId, "مبدأ"),
+      input.originId,
       input.provider,
-      String(input.externalShopId || "").slice(0, 120),
-      input.enabled === false ? 0 : 1,
+      externalShopId,
+      enabled ? 1 : 0,
+      verificationStatus,
       CryptoVault.encryptJson(settings),
       now,
       now
     );
-    const row = this.db.prepare("SELECT * FROM shipping_origin_accounts WHERE origin_id = ? AND provider = ?").get(input.originId, input.provider) as any;
-    return {
-      id: String(row.id),
-      originId: String(row.origin_id),
-      provider: String(row.provider) as ShippingProvider,
-      externalShopId: String(row.external_shop_id || ""),
-      enabled: Number(row.enabled) === 1,
-      settings: CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {}),
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-    };
+    return this.listProviderAccounts(input.originId).find((account) => account.provider === input.provider)!;
   }
 
   createQuote(input: {
