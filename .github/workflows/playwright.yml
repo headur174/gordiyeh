@@ -41,6 +41,9 @@ jobs:
       - name: Test SQLite backup and staging recovery
         run: npm run test:backup
 
+      - name: Test hybrid operations, supplier workflow and RBAC
+        run: npm run test:hybrid
+
       # Keep the test runner out of package.json/package-lock.json.
       - name: Install pinned Playwright test runner
         run: npm install --no-save --package-lock=false @playwright/test@1.66.1
