@@ -593,10 +593,8 @@ export class ShippingDomainService {
         throw new Error("مبدأ ارسال وجود ندارد یا غیرفعال است؛ هیچ مبدأ جایگزینی به‌صورت خودکار انتخاب نمی‌شود.");
       }
 
-      let initialStatus: ShipmentStatus = "BOOKING_PENDING";
-      const origin = this.getOrigin(input.originId);
       this.assertProviderReady(input.originId, input.provider);
-      let initialStatus: ShipmentStatus = input.provider === "MANUAL" ? "MANUAL_REQUIRED" : "BOOKING_PENDING";
+      const initialStatus: ShipmentStatus = input.provider === "MANUAL" ? "MANUAL_REQUIRED" : "BOOKING_PENDING";
 
       if (input.quoteId) {
         const quote = this.getQuote(input.quoteId);
