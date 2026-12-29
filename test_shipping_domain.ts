@@ -710,5 +710,39 @@ assert.throws(
   /فقط سفارش پرداخت‌شده/
 );
 
+// Alternate order shape: Processing status, productId-only item key and nested shipping address.
+const alternateOrderId = "order-shipping-alt-001";
+db.prepare("INSERT INTO orders (id, orderNumber, status, data) VALUES (?, ?, ?, ?)").run(
+  alternateOrderId,
+  "ORD-SHIP-ALT-001",
+  "PROCESSING",
+  CryptoVault.encryptJson({
+    recipientName: "گیرنده جایگزین",
+    mobile: "09115556677",
+    shippingAddress: {
+      province: "البرز",
+      city: "کرج",
+      street: "کرج، بلوار نمونه",
+      postalCode: "3333333333",
+    },
+    items: [{ productId: "product-without-line-id", title: "کالای بدون شناسه ردیف", sku: "ALT-SKU", quantity: 1, price: 99_000 }],
+  })
+);
+const alternatePreview = service.getOrderDispatchPreview(alternateOrderId);
+assert.equal(alternatePreview.status, "PROCESSING");
+assert.equal(alternatePreview.items[0].id, "product-without-line-id");
+const alternateShipment = service.createShipmentFromOrder({
+  orderIdOrNumber: alternateOrderId,
+  originId: secondOrigin.id,
+  idempotencyKey: "manual:order-shipping-alt-001:parcel-1",
+  parcel: { weightGrams: 250 },
+  items: [{ orderItemKey: "product-without-line-id", quantity: 1 }],
+});
+assert.equal(alternateShipment.recipient.name, "گیرنده جایگزین");
+assert.equal(alternateShipment.recipient.phone, "09115556677");
+assert.equal(alternateShipment.recipient.city, "کرج");
+assert.equal(alternateShipment.recipient.address, "کرج، بلوار نمونه");
+assert.equal(alternateShipment.items[0].snapshot.unitPrice, 99_000);
+
 console.log("✅ Shipping origin RBAC prerequisites, verified-Shop gate, manual fallback, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
 db.close();
