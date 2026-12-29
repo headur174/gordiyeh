@@ -53,6 +53,20 @@ type ShipmentDetails = ShipmentRow & {
   } | null;
 };
 type OriginOption = { id: string; label: string; active: boolean; supplierId?: string; supplierName?: string };
+type DispatchPreview = {
+  orderId: string;
+  orderNumber: string;
+  status: string;
+  items: Array<{
+    id: string;
+    title: string;
+    sku: string;
+    quantity: number;
+    allocatedQuantity: number;
+    availableQuantity: number;
+    unitPrice: number;
+  }>;
+};
 
 const STATUS_LABELS: Record<ShipmentStatus, string> = {
   DRAFT: "پیش‌نویس",
@@ -138,6 +152,16 @@ export const ShippingShipmentsManager: React.FC = () => {
   const [nextStatus, setNextStatus] = useState<ShipmentStatus | "">("");
   const [statusNote, setStatusNote] = useState("");
 
+  const [dispatchLookup, setDispatchLookup] = useState("");
+  const [dispatchPreview, setDispatchPreview] = useState<DispatchPreview | null>(null);
+  const [dispatchQuantities, setDispatchQuantities] = useState<Record<string, string>>({});
+  const [dispatchOriginId, setDispatchOriginId] = useState("");
+  const [dispatchWeight, setDispatchWeight] = useState("");
+  const [dispatchLength, setDispatchLength] = useState("");
+  const [dispatchWidth, setDispatchWidth] = useState("");
+  const [dispatchHeight, setDispatchHeight] = useState("");
+  const [dispatchKey, setDispatchKey] = useState(() => crypto.randomUUID());
+
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: "250" });
     if (statusFilter) params.set("status", statusFilter);
@@ -200,6 +224,78 @@ export const ShippingShipmentsManager: React.FC = () => {
       String(shipment.trackingCode || "").toLocaleLowerCase().includes(value)
     );
   }, [shipments, orderSearch]);
+
+  const loadDispatchPreview = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!dispatchLookup.trim()) return;
+    setBusy("dispatch-preview");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ preview: DispatchPreview }>(
+        `/api/v1/admin/shipping/orders/${encodeURIComponent(dispatchLookup.trim())}/dispatch-preview`
+      );
+      setDispatchPreview(result.preview);
+      setDispatchQuantities(Object.fromEntries(result.preview.items.map((item) => [item.id, "0"])));
+      const activeOrigins = origins.filter((origin) => origin.active);
+      if (!activeOrigins.some((origin) => origin.id === dispatchOriginId)) {
+        setDispatchOriginId(activeOrigins[0]?.id || "");
+      }
+    } catch (cause: any) {
+      setDispatchPreview(null);
+      setError(cause?.message || "دریافت سفارش برای ساخت مرسوله ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const createManualShipmentFromOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!dispatchPreview || !dispatchOriginId) return;
+    const items = dispatchPreview.items
+      .map((item) => ({ orderItemKey: item.id, quantity: Number(dispatchQuantities[item.id] || 0) }))
+      .filter((item) => item.quantity > 0);
+    if (!items.length) {
+      setError("حداقل یک قلم با تعداد قابل ارسال انتخاب کن.");
+      return;
+    }
+    setBusy("dispatch-create");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ shipment: ShipmentRow }>("/api/v1/admin/shipping/shipments/from-order", {
+        method: "POST",
+        body: JSON.stringify({
+          orderIdOrNumber: dispatchPreview.orderId,
+          originId: dispatchOriginId,
+          idempotencyKey: dispatchKey,
+          items,
+          parcel: {
+            weightGrams: Number(dispatchWeight),
+            ...(dispatchLength ? { lengthCm: Number(dispatchLength) } : {}),
+            ...(dispatchWidth ? { widthCm: Number(dispatchWidth) } : {}),
+            ...(dispatchHeight ? { heightCm: Number(dispatchHeight) } : {}),
+          },
+        }),
+      });
+      setNotice("مرسوله دستی از سفارش ساخته شد؛ گیرنده و اقلام از اطلاعات معتبر همان سفارش گرفته شدند.");
+      setSelectedId(result.shipment.id);
+      setDispatchPreview(null);
+      setDispatchLookup("");
+      setDispatchQuantities({});
+      setDispatchWeight("");
+      setDispatchLength("");
+      setDispatchWidth("");
+      setDispatchHeight("");
+      setDispatchKey(crypto.randomUUID());
+      await load();
+      await loadDetails(result.shipment.id);
+    } catch (cause: any) {
+      setError(cause?.message || "ساخت مرسوله از سفارش ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
 
   const submitTracking = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -268,6 +364,48 @@ export const ShippingShipmentsManager: React.FC = () => {
 
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-6 text-rose-700 dark:text-rose-300"><AlertCircle className="mt-1 h-4 w-4 shrink-0" />{error}</div>}
       {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-6 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />{notice}</div>}
+
+      <div className="space-y-3 rounded-xl border border-[var(--border-color)] p-3">
+        <div>
+          <h4 className="text-xs font-black text-[var(--text-main)]">ساخت مرسوله دستی از سفارش موجود</h4>
+          <p className="mt-1 text-[10px] leading-5 text-[var(--text-muted)]">فقط سفارش پرداخت‌شده/در حال آماده‌سازی/ارسال پذیرفته می‌شود. نام، تلفن، نشانی و مشخصات کالا از خود سفارش خوانده می‌شوند؛ مقدار تخصیص‌یافته به مرسوله‌های قبلی دوباره قابل انتخاب نیست.</p>
+        </div>
+        <form onSubmit={loadDispatchPreview} className="flex flex-wrap items-end gap-2">
+          <label className="min-w-[220px] flex-1"><span className={labelClass}>شماره یا شناسه سفارش</span><input className={fieldClass} value={dispatchLookup} onChange={(event) => setDispatchLookup(event.target.value)} placeholder="شماره سفارش" required /></label>
+          <button type="submit" disabled={busy !== "" || !dispatchLookup.trim()} className="min-h-10 rounded-xl border border-[var(--border-color)] px-4 text-xs font-bold disabled:opacity-50">{busy === "dispatch-preview" ? "در حال بررسی..." : "بررسی سفارش"}</button>
+        </form>
+        {dispatchPreview ? (
+          <form onSubmit={createManualShipmentFromOrder} className="space-y-3 rounded-xl bg-[var(--bg-main)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-black text-[var(--text-main)]">{dispatchPreview.orderNumber} · {dispatchPreview.status}</div>
+              <span className="text-[10px] text-[var(--text-muted)]">{dispatchPreview.items.length} قلم در سفارش</span>
+            </div>
+            <div className="space-y-2">
+              {dispatchPreview.items.map((item) => (
+                <div key={item.id} className="grid grid-cols-1 items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-2 sm:grid-cols-[minmax(0,1fr)_100px]">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-[var(--text-main)]">{item.title}</div>
+                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">SKU: {item.sku || "—"} · سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
+                  </div>
+                  <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <label><span className={labelClass}>مبدأ فعال</span><select className={fieldClass} value={dispatchOriginId} onChange={(event) => setDispatchOriginId(event.target.value)} required><option value="">انتخاب مبدأ</option>{origins.filter((origin) => origin.active).map((origin) => <option key={origin.id} value={origin.id}>{origin.label}</option>)}</select></label>
+              <label><span className={labelClass}>وزن بسته (گرم) *</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWeight} onChange={(event) => setDispatchWeight(event.target.value)} required /></label>
+              <label><span className={labelClass}>طول (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchLength} onChange={(event) => setDispatchLength(event.target.value)} /></label>
+              <label><span className={labelClass}>عرض (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWidth} onChange={(event) => setDispatchWidth(event.target.value)} /></label>
+              <label><span className={labelClass}>ارتفاع (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchHeight} onChange={(event) => setDispatchHeight(event.target.value)} /></label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : "ساخت مرسوله دستی"}</button>
+              <button type="button" onClick={() => setDispatchPreview(null)} disabled={busy !== ""} className="min-h-10 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold">بستن پیش‌نمایش</button>
+            </div>
+            <p className="text-[10px] leading-5 text-[var(--text-muted)]">این کار فقط مرسوله محلی با وضعیت «نیازمند عملیات دستی» می‌سازد؛ هیچ نرخ، Booking یا کد رهگیری تاپین جعل یا فراخوانی نمی‌شود.</p>
+          </form>
+        ) : null}
+      </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
         <label><span className={labelClass}>جست‌وجوی سفارش / رهگیری</span><div className="relative"><Search className="absolute right-3 top-3 h-4 w-4 text-[var(--text-muted)]" /><input className={fieldClass + " pr-9"} value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="شماره سفارش یا کد رهگیری" /></div></label>
