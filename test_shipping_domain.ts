@@ -201,9 +201,10 @@ const delivered = service.appendShipmentEvent({
   dedupeKey: "tapin-event-delivered",
   rawStatus: "DELIVERED",
   canonicalStatus: "DELIVERED",
+  occurredAt: new Date(Date.now() + 2_000).toISOString(),
 });
 assert.equal(delivered.shipment.status, "DELIVERED");
-assert.equal(service.getShipmentDetails(shipment1.id).events.length, 3);
+assert.equal(service.getShipmentDetails(shipment1.id).events.length, 4);
 
 const finance = service.addShipmentFinancialEntry({
   shipmentId: shipment1.id,
