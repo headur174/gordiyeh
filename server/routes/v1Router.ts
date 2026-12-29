@@ -4155,6 +4155,19 @@ v1Router.post("/support/sessions/:id/messages", (req, res) => {
       updatedAt: nowIso
     });
 
+    if (String(message.sender || "").toLowerCase() === "user") {
+      void dispatchHybridNotification({
+        orderId: sessionId,
+        orderNumber: sessionId,
+        eventType: "SUPPORT_CUSTOMER_MESSAGE",
+        recipientPhone: resolved.phone || undefined,
+        customerName: saved.customerName || "مشتری",
+        customMessage: "گُردیه | پیام جدید مشتری در گفتگوی پشتیبانی دریافت شد.",
+        dedupeKeyOverride: sessionId + ":SUPPORT_CUSTOMER_MESSAGE:" +
+          String(message.id || CryptoVault.blindIndex(String(message.text)).slice(0, 24)),
+      }).catch(() => {});
+    }
+
     return res.json({ success: true, session: saved });
   } catch (err: any) {
     return res.status(500).json({ error: "خطا در ثبت پیام گفتگو" });
@@ -5073,6 +5086,18 @@ v1Router.post("/admin/support/sessions/:id/reply", requirePermission("support.ma
       actorRole: actor?.role || "SUPPORT_AGENT",
       reason: "پاسخ کارشناس پشتیبانی به گفتگوی مشتری",
     });
+
+    if (sess.phone) {
+      void dispatchHybridNotification({
+        orderId: sessionId,
+        orderNumber: sessionId,
+        eventType: "SUPPORT_ADMIN_REPLY",
+        recipientPhone: sess.phone,
+        customerName: sess.customerName || "مشتری",
+        customMessage: "گُردیه | پاسخ جدیدی برای گفتگوی پشتیبانی شما ثبت شد.",
+        dedupeKeyOverride: sessionId + ":SUPPORT_ADMIN_REPLY:" + msgId,
+      }).catch(() => {});
+    }
 
     return res.json({ success: true, session: saved, messageItem: humanMessage });
   } catch {
