@@ -11,6 +11,10 @@ export type OutboxNotificationHook = (params: {
   recipientPhone?: string;
   customerName?: string;
   totalAmount?: number;
+  refundStatus?: string;
+  dedupeKeyOverride?: string;
+  carrierName?: string;
+  trackingCode?: string;
 }) => Promise<unknown>;
 
 export interface OutboxRecord {
