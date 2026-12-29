@@ -1846,6 +1846,14 @@ async function runHybridSuite() {
     const supplierShipmentDetailsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/sensitive-shipment-id`, {
       headers: { Cookie: supplierCookie },
     });
+    const supplierDispatchPreviewDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/ORD-TEST-001/dispatch-preview`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierCreateShipmentDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: supplierCookie },
+      body: JSON.stringify({ orderIdOrNumber: "ORD-TEST-001" }),
+    });
     const supplierConfirmationsAllowed = await fetch(`${baseUrl}/api/v1/admin/supplier-confirmations`, {
       headers: { Cookie: supplierCookie },
     });
@@ -1868,11 +1876,13 @@ async function runHybridSuite() {
         supplierOriginsDenied.status === 403 &&
         supplierShipmentsDenied.status === 403 &&
         supplierShipmentDetailsDenied.status === 403 &&
+        supplierDispatchPreviewDenied.status === 403 &&
+        supplierCreateShipmentDenied.status === 403 &&
         supplierConfirmationsAllowed.status === 200 &&
         supplierCheckAllowed.status === 200,
       "HYB-14.7",
       "Supplier-only role can manage supplier confirmations but cannot read shipping origins or shipment/recipient details",
-      `role=${supplierRoleRes.status} staff=${supplierStaffRes.status} login=${supplierLoginRes.status} origins=${supplierOriginsDenied.status} shipments=${supplierShipmentsDenied.status} shipmentDetails=${supplierShipmentDetailsDenied.status} confirmations=${supplierConfirmationsAllowed.status} supplierCheck=${supplierCheckAllowed.status}`
+      `role=${supplierRoleRes.status} staff=${supplierStaffRes.status} login=${supplierLoginRes.status} origins=${supplierOriginsDenied.status} shipments=${supplierShipmentsDenied.status} shipmentDetails=${supplierShipmentDetailsDenied.status} dispatchPreview=${supplierDispatchPreviewDenied.status} createShipment=${supplierCreateShipmentDenied.status} confirmations=${supplierConfirmationsAllowed.status} supplierCheck=${supplierCheckAllowed.status}`
     );
 
     const deleteSupplierRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/SUPPLIER_MANAGER`, {
