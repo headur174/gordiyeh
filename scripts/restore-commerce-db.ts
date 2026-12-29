@@ -1,6 +1,90 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getDatabaseConfig, restoreDatabaseFromBackup, verifyDatabaseIntegrity } from "../server/dbConfig";
+import { downloadFileFromS3CompatibleStorage, hashFileSha256, type S3CompatibleBackupConfig } from "../server/services/s3CompatibleBackupStorage";
+
+function getS3Config(): S3CompatibleBackupConfig {
+  const config = {
+    endpoint: String(process.env.BACKUP_S3_ENDPOINT || "").trim(),
+    bucket: String(process.env.BACKUP_S3_BUCKET || "").trim(),
+    accessKeyId: String(process.env.BACKUP_S3_ACCESS_KEY_ID || "").trim(),
+    secretAccessKey: String(process.env.BACKUP_S3_SECRET_ACCESS_KEY || ""),
+    region: String(process.env.BACKUP_S3_REGION || "us-east-1").trim(),
+    prefix: String(process.env.BACKUP_S3_PREFIX || "gordiyeh/database-backups").trim(),
+    serverSideEncryption: process.env.BACKUP_S3_SERVER_SIDE_ENCRYPTION === "true",
+  };
+  if (!config.endpoint || !config.bucket || !config.accessKeyId || !config.secretAccessKey) {
+    throw new Error("Offsite restore requires BACKUP_S3_ENDPOINT, BUCKET, ACCESS_KEY_ID and SECRET_ACCESS_KEY in the secure runtime environment.");
+  }
+  return config;
+}
+
+async function resolveBackupSource(
+  sourceArg: string,
+  destinationPath: string
+): Promise<{ backupPath: string; sourceType: "LOCAL" | "S3"; cleanup: string[] }> {
+  if (!sourceArg.startsWith("s3://")) {
+    const localPath = path.resolve(sourceArg);
+    const sidecarPath = localPath + ".json";
+    if (fs.existsSync(sidecarPath)) {
+      const manifest = JSON.parse(fs.readFileSync(sidecarPath, "utf8"));
+      if (manifest.sha256) {
+        const actualHash = await hashFileSha256(localPath);
+        const actualSize = fs.statSync(localPath).size;
+        if (actualHash !== manifest.sha256 || actualSize !== Number(manifest.sizeBytes)) {
+          throw new Error("Local backup does not match its sidecar SHA-256/size manifest.");
+        }
+      }
+    }
+    return { backupPath: localPath, sourceType: "LOCAL", cleanup: [] };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(sourceArg);
+  } catch {
+    throw new Error("Offsite source must use s3://bucket/exact-object-key.");
+  }
+  if (parsed.protocol !== "s3:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Offsite source must use s3://bucket/exact-object-key without credentials, query or fragment.");
+  }
+  const bucket = parsed.hostname;
+  const objectKey = decodeURIComponent(parsed.pathname.replace(/^\\/+/, ""));
+  if (!objectKey || objectKey.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new Error("Offsite object key is invalid.");
+  }
+
+  const s3 = getS3Config();
+  if (bucket !== s3.bucket) throw new Error("Requested S3 bucket does not match the configured private backup bucket.");
+  const directory = path.dirname(path.resolve(destinationPath));
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const temporary = path.join(directory, `.${path.basename(destinationPath)}.${crypto.randomUUID()}.offsite.db`);
+  const manifestTemporary = temporary + ".json";
+  const cleanup = [temporary, manifestTemporary];
+  try {
+    const downloaded = await downloadFileFromS3CompatibleStorage(s3, objectKey, temporary);
+    await downloadFileFromS3CompatibleStorage(s3, objectKey + ".json", manifestTemporary);
+    const manifest = JSON.parse(fs.readFileSync(manifestTemporary, "utf8")) as Record<string, unknown>;
+    if (
+      manifest.status !== "SUCCESS" ||
+      manifest.offsiteStatus !== "UPLOADED" ||
+      manifest.offsiteKey !== objectKey ||
+      manifest.sha256 !== downloaded.sha256 ||
+      Number(manifest.sizeBytes) !== downloaded.sizeBytes ||
+      manifest.backupFile !== path.basename(objectKey)
+    ) {
+      throw new Error("Offsite backup manifest, object key, size or SHA-256 verification failed.");
+    }
+    return { backupPath: temporary, sourceType: "S3", cleanup };
+  } catch (error) {
+    for (const file of cleanup) {
+      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+    }
+    throw error;
+  }
+}
 
 async function main() {
   if (process.env.NODE_ENV === "production") {
@@ -13,39 +97,47 @@ async function main() {
   const backupPathArg = process.argv[2];
   const destinationPathArg = process.argv[3];
   if (!backupPathArg || !destinationPathArg) {
-    throw new Error("Usage: RESTORE_CONFIRM=YES npm run restore:staging -- <backup.db> <new-staging.db>");
+    throw new Error("Usage: RESTORE_CONFIRM=YES npm run restore:staging -- <backup.db|s3://bucket/key> <new-staging.db>");
   }
 
   const config = getDatabaseConfig();
-  const backupPath = path.resolve(backupPathArg);
   const destinationPath = path.resolve(destinationPathArg);
   if (destinationPath === path.resolve(config.dbPath)) {
     throw new Error("Refusing to restore over COMMERCE_DB_PATH. Use a new staging filename and follow the offline replacement runbook.");
   }
 
-  const result = restoreDatabaseFromBackup(backupPath, destinationPath);
-  if (!result.ok) throw new Error(result.error || "Restore failed.");
-
-  const integrity = verifyDatabaseIntegrity(destinationPath, true);
-  if (!integrity.ok) throw new Error(`Restored staging DB failed integrity_check: ${integrity.result}`);
-  const restored = new DatabaseSync(destinationPath);
+  let source: { backupPath: string; sourceType: "LOCAL" | "S3"; cleanup: string[] } | null = null;
   try {
-    const foreignKeyProblems = restored.prepare("PRAGMA foreign_key_check").all() as unknown[];
-    if (foreignKeyProblems.length) {
-      throw new Error(`Restored staging DB has ${foreignKeyProblems.length} foreign-key violations.`);
-    }
-  } finally {
-    restored.close();
-  }
+    source = await resolveBackupSource(backupPathArg, destinationPath);
+    const result = restoreDatabaseFromBackup(source.backupPath, destinationPath);
+    if (!result.ok) throw new Error(result.error || "Restore failed.");
 
-  console.log(JSON.stringify({
-    ok: true,
-    backupPath,
-    stagingPath: destinationPath,
-    integrity: integrity.result,
-    foreignKeyViolations: 0,
-    productionDatabaseTouched: false,
-  }));
+    const integrity = verifyDatabaseIntegrity(destinationPath, true);
+    if (!integrity.ok) throw new Error(`Restored staging DB failed integrity_check: ${integrity.result}`);
+    const restored = new DatabaseSync(destinationPath);
+    try {
+      const foreignKeyProblems = restored.prepare("PRAGMA foreign_key_check").all() as unknown[];
+      if (foreignKeyProblems.length) {
+        throw new Error(`Restored staging DB has ${foreignKeyProblems.length} foreign-key violations.`);
+      }
+    } finally {
+      restored.close();
+    }
+
+    console.log(JSON.stringify({
+      ok: true,
+      sourceType: source.sourceType,
+      backupPath: source.sourceType === "S3" ? backupPathArg : source.backupPath,
+      stagingPath: destinationPath,
+      integrity: integrity.result,
+      foreignKeyViolations: 0,
+      productionDatabaseTouched: false,
+    }));
+  } finally {
+    for (const file of source?.cleanup || []) {
+      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+    }
+  }
 }
 
 main().catch((error) => {
