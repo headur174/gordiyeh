@@ -1054,7 +1054,7 @@ hybridRouter.post(
       if (![fromProvince, fromCity].every((value) => Number.isSafeInteger(value) && value > 0)) {
         return res.status(409).json({ success: false, error: "کد استان و شهر مبدأ از Shop Detail تأییدشده در دسترس نیست؛ اعتبارسنجی حساب را دوباره انجام بده." });
       }
-      if (!Array.isSafeInteger(boxId) || boxId <= 0 ||
+      if (!Number.isSafeInteger(boxId) || boxId <= 0 ||
           !Number.isSafeInteger(weight) || weight <= 0 ||
           !Number.isSafeInteger(goodsValue) || goodsValue < 0 ||
           !Number.isSafeInteger(toProvince) || toProvince <= 0 ||
