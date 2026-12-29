@@ -151,9 +151,9 @@ try {
   const historyLines = fs.readFileSync(localHistoryPath, "utf8").trim().split("\n").filter(Boolean);
   assert.ok(historyLines.length >= 2, "Backup execution history must use real newline-delimited JSON records.");
   assert.equal(historyLines.map((line) => JSON.parse(line).status).filter((status) => status === "SUCCESS").length, 2);
-  const operationalStatus = await scheduler.getOperationalStatus();
-  assert.equal(operationalStatus.latest?.integrity, "ok");
-  assert.equal(operationalStatus.recentHistory.filter((event) => event.status === "SUCCESS").length, 2);
+  const finalOperationalStatus = await scheduler.getOperationalStatus();
+  assert.equal(finalOperationalStatus.latest?.integrity, "ok");
+  assert.equal(finalOperationalStatus.recentHistory.filter((event) => event.status === "SUCCESS").length, 2);
 
   const disabledScheduler = new DatabaseBackupScheduler({
     dbPath: sourcePath,
