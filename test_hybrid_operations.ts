@@ -735,13 +735,24 @@ async function runHybridSuite() {
     // -----------------------------------------------------------------------
     console.log("\n--- SCENARIO 5.4: CUSTOMER SHIPMENT TRACKING OWNERSHIP & PII REDACTION ---");
 
+    const orderItem = Array.isArray(firstOrder.items) ? firstOrder.items[0] : null;
+    const orderItemKey = String(orderItem?.id || orderItem?.productId || orderItem?.sku || "");
+    const orderItemQuantity = Number(orderItem?.quantity || 0);
+    const orderSupplierId = String(orderItem?.supplierId || "");
+    assert(
+      Boolean(orderSupplierId),
+      "HYB-5.4.0",
+      "Checkout snapshots the selected offer's supplier identity for dispatch routing",
+      JSON.stringify({ orderItemKey, hasSupplierId: Boolean(orderSupplierId) })
+    );
+
     const shipmentOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         label: "انبار تست رهگیری",
-        supplierId: "supplier-test",
-        supplierName: "تأمین‌کننده تست",
+        supplierId: orderSupplierId,
+        supplierName: String(orderItem?.supplierName || "تأمین‌کننده تست"),
         address: {
           province: "تهران",
           city: "تهران",
@@ -774,9 +785,6 @@ async function runHybridSuite() {
       JSON.stringify(manualAccountJson)
     );
 
-    const orderItem = Array.isArray(firstOrder.items) ? firstOrder.items[0] : null;
-    const orderItemKey = String(orderItem?.id || orderItem?.productId || orderItem?.sku || "");
-    const orderItemQuantity = Number(orderItem?.quantity || 0);
     const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
