@@ -20,6 +20,12 @@ export const TAPIN_V2_ENDPOINTS = {
   shopDetail: "/api/v2/public/shop/detail/",
 } as const;
 
+export const TAPIN_PUBLIC_V1_BASE_URL = "https://public.api.tapin.ir";
+export const TAPIN_PUBLIC_V1_ENDPOINTS = {
+  provinceTree: "/api/v1/public/state/tree/",
+  checkPrice: "/api/v1/public/check-price/",
+} as const;
+
 export type TapinApiOptions = {
   baseUrl?: string;
   token?: string;
@@ -254,6 +260,178 @@ export class TapinApiClient {
   getShopDetail(shopId: string) {
     requireNonEmptyString(shopId, "Shop ID", 100);
     return this.post<Record<string, unknown>>(TAPIN_V2_ENDPOINTS.shopDetail, { shop_id: shopId });
+  }
+}
+
+export type TapinPublicProvince = {
+  code: number;
+  title: string;
+  cities: Array<{ code: number; title: string }>;
+};
+
+export type TapinPublicQuote = {
+  send_price: number;
+  just_send_price?: number;
+  tax?: number;
+  total: number;
+};
+
+/**
+ * Public v1 endpoints intentionally do not use the shop token.
+ * The public price quote is an estimate only: the API docs do not state a currency
+ * unit for the response, so callers must not convert it or add it to payable order
+ * totals until Tapin confirms the unit for the merchant contract.
+ */
+export class TapinPublicApiClient {
+  private readonly baseUrl: URL;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: { baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {}) {
+    const rawBaseUrl = options.baseUrl || TAPIN_PUBLIC_V1_BASE_URL;
+    let baseUrl: URL;
+    try {
+      baseUrl = new URL(rawBaseUrl);
+    } catch {
+      throw new Error("TAPIN_PUBLIC_API_BASE_URL باید یک URL معتبر باشد.");
+    }
+    if (
+      baseUrl.protocol !== "https:" ||
+      baseUrl.username ||
+      baseUrl.password ||
+      baseUrl.search ||
+      baseUrl.hash ||
+      baseUrl.pathname !== "/"
+    ) {
+      throw new Error("آدرس پایه API عمومی تاپین باید یک origin ساده و امن HTTPS باشد.");
+    }
+    this.baseUrl = baseUrl;
+    this.timeoutMs = Number(options.timeoutMs ?? 12000);
+    this.fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1000 || this.timeoutMs > 60000) {
+      throw new Error("مهلت API عمومی تاپین باید بین ۱۰۰۰ تا ۶۰۰۰۰ میلی‌ثانیه باشد.");
+    }
+  }
+
+  private async request<T>(path: string, method: "GET" | "POST", payload?: Record<string, unknown>): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(new URL(path, this.baseUrl), {
+        method,
+        headers: {
+          Accept: "application/json",
+          ...(payload ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new TapinApiError("ارتباط با سرویس عمومی تاپین برقرار نشد یا مهلت پاسخ به پایان رسید.", {
+        retryable: false,
+      });
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = asRecord(JSON.parse(await response.text()));
+    } catch (error) {
+      if (error instanceof TapinApiError) throw error;
+      throw new TapinApiError("پاسخ سرویس عمومی تاپین JSON معتبر نیست.", { httpStatus: response.status });
+    }
+    const returns = parsed.returns && typeof parsed.returns === "object"
+      ? parsed.returns as Record<string, unknown>
+      : {};
+    const status = Number(returns.status);
+    const message = cleanMessage(returns.message);
+    if (!response.ok || ![0, 200, 201].includes(status)) {
+      throw new TapinApiError(message || `سرویس عمومی تاپین با HTTP ${response.status} یا کد ${status} ناموفق بود.`, {
+        httpStatus: response.status,
+        providerStatus: Number.isFinite(status) ? status : null,
+      });
+    }
+    return parsed.entries as T;
+  }
+
+  async getProvinceTree(): Promise<TapinPublicProvince[]> {
+    const entries = await this.request<unknown>(TAPIN_PUBLIC_V1_ENDPOINTS.provinceTree, "GET");
+    if (!Array.isArray(entries) || entries.length > 100) {
+      throw new TapinApiError("ساختار فهرست استان‌ها و شهرهای تاپین معتبر نیست.");
+    }
+    return entries.map((entry) => {
+      const row = asRecord(entry);
+      const code = Number(row.code);
+      const title = requireNonEmptyString(row.title, "نام استان", 100);
+      if (!Number.isSafeInteger(code) || code <= 0 || !Array.isArray(row.cities) || row.cities.length > 2000) {
+        throw new TapinApiError("ساختار یکی از استان‌های تاپین معتبر نیست.");
+      }
+      const cities = row.cities.map((city) => {
+        const item = asRecord(city);
+        const cityCode = Number(item.code);
+        if (!Number.isSafeInteger(cityCode) || cityCode <= 0) {
+          throw new TapinApiError("کد یکی از شهرهای تاپین معتبر نیست.");
+        }
+        return { code: cityCode, title: requireNonEmptyString(item.title, "نام شهر", 120) };
+      });
+      return { code, title, cities };
+    });
+  }
+
+  checkPrice(input: {
+    price: number;
+    weight: number;
+    orderType: 0 | 1 | 3;
+    payType: 0 | 1 | 2 | 3;
+    toProvince: number;
+    fromProvince: number;
+    toCity: number;
+    fromCity: number;
+    boxId: number;
+  }): Promise<TapinPublicQuote> {
+    const numeric = [
+      ["قیمت کالا", input.price],
+      ["وزن بسته", input.weight],
+      ["استان مقصد", input.toProvince],
+      ["استان مبدأ", input.fromProvince],
+      ["شهر مقصد", input.toCity],
+      ["شهر مبدأ", input.fromCity],
+      ["شناسه بسته", input.boxId],
+    ] as const;
+    for (const [label, value] of numeric) {
+      if (!Number.isSafeInteger(value) || value < (label === "قیمت کالا" ? 0 : 1)) {
+        throw new TapinApiError(`${label} در استعلام تاپین معتبر نیست.`);
+      }
+    }
+    if (![0, 1, 3].includes(input.orderType) || ![0, 1, 2, 3].includes(input.payType)) {
+      throw new TapinApiError("نوع سفارش یا نوع پرداخت در استعلام تاپین معتبر نیست.");
+    }
+    return this.request<TapinPublicQuote>(TAPIN_PUBLIC_V1_ENDPOINTS.checkPrice, "POST", {
+      rate_type: "tapin",
+      price: String(input.price),
+      weight: String(input.weight),
+      order_type: String(input.orderType),
+      pay_type: String(input.payType),
+      to_province: String(input.toProvince),
+      from_province: String(input.fromProvince),
+      to_city: String(input.toCity),
+      from_city: String(input.fromCity),
+      box_id: String(input.boxId),
+    }).then((quote) => {
+      const sendPrice = Number(quote?.send_price);
+      const total = Number(quote?.total);
+      const tax = Number(quote?.tax);
+      const justSendPrice = quote?.just_send_price === undefined ? undefined : Number(quote.just_send_price);
+      if (!Number.isSafeInteger(sendPrice) || sendPrice < 0 ||
+          !Number.isSafeInteger(total) || total < 0 ||
+          (quote.tax !== undefined && (!Number.isSafeInteger(tax) || tax < 0)) ||
+          (justSendPrice !== undefined && (!Number.isSafeInteger(justSendPrice) || justSendPrice < 0))) {
+        throw new TapinApiError("مبالغ بازگشتی استعلام تاپین معتبر نیستند.");
+      }
+      return {
+        send_price: sendPrice,
+        total,
+        ...(justSendPrice !== undefined ? { just_send_price: justSendPrice } : {}),
+        ...(quote.tax !== undefined ? { tax } : {}),
+      };
+    });
   }
 }
 

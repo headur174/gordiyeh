@@ -3,6 +3,8 @@ import {
   TapinApiClient,
   TapinApiError,
   TAPIN_V2_ENDPOINTS,
+  TAPIN_PUBLIC_V1_ENDPOINTS,
+  TapinPublicApiClient,
   isTapinShopDetailActive,
 } from "./server/services/tapinApiClient";
 
@@ -184,5 +186,68 @@ await assert.rejects(
   }
 );
 assert.equal(registrationAttempts, 1);
+
+// Public v1 endpoints are separate from the shop-authenticated v2 API.
+const publicCalls: Array<{ url: string; init: RequestInit }> = [];
+const publicClient = new TapinPublicApiClient({
+  fetchImpl: async (input, init = {}) => {
+    publicCalls.push({ url: String(input), init });
+    const url = new URL(String(input));
+    if (url.pathname === TAPIN_PUBLIC_V1_ENDPOINTS.provinceTree) {
+      return jsonResponse(200, {
+        returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+        entries: [
+          { code: 1, title: "تهران", cities: [{ code: 1, title: "تهران" }, { code: 331, title: "اسلام شهر" }] },
+        ],
+      });
+    }
+    if (url.pathname === TAPIN_PUBLIC_V1_ENDPOINTS.checkPrice) {
+      return jsonResponse(200, {
+        returns: { status: 200, message: "success." },
+        entries: { send_price: 135700, just_send_price: 135700, tax: 12213, total: 147913 },
+      });
+    }
+    return jsonResponse(404, { returns: { status: 404 }, entries: {} });
+  },
+});
+const provinceTree = await publicClient.getProvinceTree();
+assert.deepEqual(provinceTree, [{ code: 1, title: "تهران", cities: [{ code: 1, title: "تهران" }, { code: 331, title: "اسلام شهر" }] }]);
+assert.equal(publicCalls[0].url, `https://public.api.tapin.ir${TAPIN_PUBLIC_V1_ENDPOINTS.provinceTree}`);
+assert.equal(publicCalls[0].init.method, "GET");
+assert.equal(publicCalls[0].init.headers && new Headers(publicCalls[0].init.headers).get("Authorization"), null);
+
+const publicQuote = await publicClient.checkPrice({
+  price: 500000,
+  weight: 10000,
+  orderType: 0,
+  payType: 1,
+  toProvince: 1,
+  fromProvince: 1,
+  toCity: 331,
+  fromCity: 1,
+  boxId: 10,
+});
+assert.equal(publicQuote.send_price, 135700);
+assert.equal(publicQuote.total, 147913);
+assert.equal(publicCalls[1].url, `https://public.api.tapin.ir${TAPIN_PUBLIC_V1_ENDPOINTS.checkPrice}`);
+assert.deepEqual(JSON.parse(String(publicCalls[1].init.body)), {
+  rate_type: "tapin",
+  price: "500000",
+  weight: "10000",
+  order_type: "0",
+  pay_type: "1",
+  to_province: "1",
+  from_province: "1",
+  to_city: "331",
+  from_city: "1",
+  box_id: "10",
+});
+await assert.rejects(() => publicClient.checkPrice({
+  price: -1, weight: 10000, orderType: 0, payType: 1,
+  toProvince: 1, fromProvince: 1, toCity: 1, fromCity: 1, boxId: 10,
+}), TapinApiError);
+
+// Currency is intentionally not inferred from the public quote response.
+assert.equal("currency" in publicQuote, false);
 
 console.log("TAPIN API CLIENT TESTS PASSED");
