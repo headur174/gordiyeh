@@ -1,5 +1,6 @@
-import fs from "node:fs";
+import fs, { createReadStream } from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
@@ -21,11 +22,18 @@ export interface DatabaseBackupSchedulerOptions {
   s3Fetch?: typeof fetch;
 }
 
+async function calculateBackupSha256(filePath: string): Promise<string> {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
 type BackupManifest = {
   status: "SUCCESS";
   backupFile: string;
   createdAt: string;
   sizeBytes: number;
+  sha256: string;
   integrity: "ok";
   sha256: string;
   retentionDays: number;
