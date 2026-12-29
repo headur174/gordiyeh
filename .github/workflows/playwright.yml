@@ -42,6 +42,9 @@ jobs:
       - name: Type-check project
         run: npm run lint
 
+      - name: Run full isolated project test suite
+        run: npm run test:all
+
       - name: Build storefront and server
         run: npm run build
 
