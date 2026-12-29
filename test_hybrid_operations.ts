@@ -730,6 +730,139 @@ async function runHybridSuite() {
       "Manual reconciliation marks order PAID and persists actor, timestamp, reason, and reference"
     );
 
+    // -----------------------------------------------------------------------
+    // SCENARIO 5.4: CUSTOMER SHIPMENT TRACKING OWNERSHIP & PII REDACTION
+    // -----------------------------------------------------------------------
+    console.log("\n--- SCENARIO 5.4: CUSTOMER SHIPMENT TRACKING OWNERSHIP & PII REDACTION ---");
+
+    const shipmentOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        label: "انبار تست رهگیری",
+        supplierId: "supplier-test",
+        supplierName: "تأمین‌کننده تست",
+        address: {
+          province: "تهران",
+          city: "تهران",
+          street: "تهران، نشانی محرمانه انبار تست",
+          postalCode: "1111111111",
+        },
+        contact: { name: "مسئول تست", phone: "09120000000" },
+        active: true,
+      }),
+    });
+    const shipmentOriginJson = await shipmentOriginRes.json();
+    const shipmentOriginId = String(shipmentOriginJson?.origin?.id || "");
+    assert(
+      shipmentOriginRes.status === 201 && Boolean(shipmentOriginId),
+      "HYB-5.4.1",
+      "Admin can create an isolated shipping origin for the paid order",
+      JSON.stringify(shipmentOriginJson)
+    );
+
+    const manualAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "MANUAL", enabled: true }),
+    });
+    const manualAccountJson = await manualAccountRes.json();
+    assert(
+      manualAccountRes.status === 200 && manualAccountJson?.account?.verificationStatus === "NOT_REQUIRED",
+      "HYB-5.4.2",
+      "Manual shipping account is enabled without fake Tapin credentials",
+      JSON.stringify(manualAccountJson)
+    );
+
+    const orderItem = Array.isArray(firstOrder.items) ? firstOrder.items[0] : null;
+    const orderItemKey = String(orderItem?.id || orderItem?.productId || orderItem?.sku || "");
+    const orderItemQuantity = Number(orderItem?.quantity || 0);
+    const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderIdOrNumber: firstOrder.orderNumber,
+        originId: shipmentOriginId,
+        idempotencyKey: `hybrid-customer-tracking:${firstOrder.orderNumber}:parcel-1`,
+        parcel: { weightGrams: 350, lengthCm: 18, widthCm: 12, heightCm: 8 },
+        items: [{ orderItemKey, quantity: orderItemQuantity }],
+      }),
+    });
+    const shipmentCreateJson = await shipmentCreateRes.json();
+    const manualShipmentId = String(shipmentCreateJson?.shipment?.id || "");
+    assert(
+      shipmentCreateRes.status === 201 &&
+        Boolean(manualShipmentId) &&
+        shipmentCreateJson?.shipment?.status === "MANUAL_REQUIRED",
+      "HYB-5.4.3",
+      "A shipment is created only from the already-paid order and its actual item snapshot",
+      JSON.stringify(shipmentCreateJson)
+    );
+
+    const customerTrackingCode = `HYB-TRACK-${firstOrder.orderNumber}`;
+    const manualTrackingRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(manualShipmentId)}/manual-tracking`, {
+      method: "PATCH",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        carrierName: "پست",
+        serviceName: "پیشتاز",
+        trackingCode: customerTrackingCode,
+        note: "ثبت کد رهگیری برای تست مالکیت مشتری",
+      }),
+    });
+    const manualTrackingJson = await manualTrackingRes.json();
+    assert(
+      manualTrackingRes.status === 200 &&
+        manualTrackingJson?.shipment?.status === "BOOKED" &&
+        manualTrackingJson?.shipment?.trackingCode === customerTrackingCode,
+      "HYB-5.4.4",
+      "Admin records a manual carrier tracking code",
+      JSON.stringify(manualTrackingJson)
+    );
+
+    const guestToken = String(ordJson1?.guestToken || "");
+    assert(Boolean(guestToken), "HYB-5.4.5", "Checkout returns a signed guest token for the order owner");
+    const ownerTrackingRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09123456789")}`,
+      { headers: { "x-guest-token": guestToken } }
+    );
+    const ownerTrackingJson = await ownerTrackingRes.json();
+    const ownerShipment = ownerTrackingJson?.shipments?.[0];
+    const publicTrackingText = JSON.stringify(ownerTrackingJson);
+    assert(
+      ownerTrackingRes.status === 200 &&
+        ownerTrackingJson?.success === true &&
+        ownerTrackingJson?.summary?.shipmentCount === 1 &&
+        ownerShipment?.trackingCode === customerTrackingCode &&
+        ownerShipment?.status === "BOOKED" &&
+        ownerShipment?.items?.[0]?.quantity === orderItemQuantity,
+      "HYB-5.4.6",
+      "The signed order owner can see shipment-level carrier tracking, item allocation and status",
+      JSON.stringify(ownerTrackingJson)
+    );
+    assert(
+      !["recipient", "origin", "parcel", "financialEntries", "quote", "providerShipmentId", "labelReference"]
+        .some((key) => Object.prototype.hasOwnProperty.call(ownerShipment || {}, key)) &&
+        !publicTrackingText.includes("09123456789") &&
+        !publicTrackingText.includes("1415512345") &&
+        !publicTrackingText.includes("خیابان ولیعصر، کوچه شقایق، پلاک ۱۴"),
+      "HYB-5.4.7",
+      "Customer tracking response excludes recipient/origin PII, provider payload and financial records"
+    );
+
+    const mismatchedOwnerRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09111111111")}`,
+      { headers: { "x-guest-token": guestToken } }
+    );
+    const anonymousTrackingRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09123456789")}`
+    );
+    assert(
+      mismatchedOwnerRes.status === 401 && anonymousTrackingRes.status === 401,
+      "HYB-5.4.8",
+      "A guest token cannot access another phone number, and an anonymous caller cannot read shipment tracking"
+    );
+
     const dupRefRes = await fetch(`${baseUrl}/api/v1/admin/orders/${idemJson1.order.id}/payment/reconcile`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
