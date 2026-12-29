@@ -703,7 +703,18 @@ hybridRouter.get(
     try {
       const origins = shippingDomainService.listOrigins().map((origin) => ({
         ...origin,
-        providerAccounts: shippingDomainService.listProviderAccounts(origin!.id),
+        providerAccounts: shippingDomainService.listProviderAccounts(origin!.id).map((account) => ({
+          id: account.id,
+          originId: account.originId,
+          provider: account.provider,
+          externalShopId: account.externalShopId,
+          enabled: account.enabled,
+          verificationStatus: account.verificationStatus,
+          verifiedAt: account.verifiedAt,
+          verifiedBy: account.verifiedBy,
+          createdAt: account.createdAt,
+          updatedAt: account.updatedAt,
+        })),
       }));
       return res.json({ success: true, origins });
     } catch (error: any) {
@@ -768,7 +779,11 @@ hybridRouter.patch(
         reason: "به‌روزرسانی مبدأ ارسال",
         details: { active: origin.active, supplierId: origin.supplierId, city: origin.address.city },
       });
-      return res.json({ success: true, origin, providerAccounts: shippingDomainService.listProviderAccounts(origin.id) });
+      return res.json({ success: true, origin, providerAccounts: shippingDomainService.listProviderAccounts(origin.id).map((account) => ({
+        id: account.id, provider: account.provider, externalShopId: account.externalShopId,
+        enabled: account.enabled, verificationStatus: account.verificationStatus,
+        verifiedAt: account.verifiedAt, verifiedBy: account.verifiedBy,
+      })) });
     } catch (error: any) {
       return res.status(400).json({ success: false, error: error?.message || "به‌روزرسانی مبدأ ناموفق بود." });
     }
@@ -807,9 +822,19 @@ hybridRouter.put(
           verificationStatus: account.verificationStatus,
         },
       });
+      const safeAccount = {
+        id: account.id,
+        originId: account.originId,
+        provider: account.provider,
+        externalShopId: account.externalShopId,
+        enabled: account.enabled,
+        verificationStatus: account.verificationStatus,
+        verifiedAt: account.verifiedAt,
+        verifiedBy: account.verifiedBy,
+      };
       return res.json({
         success: true,
-        account,
+        account: safeAccount,
         message: provider === "TAPIN"
           ? "Shop ID ذخیره شد اما تا زمان اعتبارسنجی سمت سرور غیرفعال می‌ماند؛ هیچ درخواست تاپین ارسال نشده است."
           : "مسیر دستی ارسال برای این مبدأ ذخیره شد.",
