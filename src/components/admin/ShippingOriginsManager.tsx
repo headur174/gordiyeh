@@ -162,7 +162,7 @@ const ProviderAccountForm: React.FC<{
   );
 };
 
-export const ShippingOriginsManager: React.FC = () => {
+export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdit = false }) => {
   const [origins, setOrigins] = useState<ShippingOrigin[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -310,8 +310,10 @@ export const ShippingOriginsManager: React.FC = () => {
                   {origin.contact?.phone ? <p className="text-[10px] text-[var(--text-muted)]">تماس: <span dir="ltr">{origin.contact.phone}</span></p> : null}
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
-                  <button type="button" onClick={() => beginEdit(origin)} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold"><Edit3 className="h-3 w-3" /> ویرایش</button>
-                  <button type="button" onClick={() => void toggleOrigin(origin)} className="min-h-8 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold">{origin.active ? "غیرفعال‌کردن" : "فعال‌کردن"}</button>
+                  {canEdit ? <>
+                    <button type="button" onClick={() => beginEdit(origin)} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold"><Edit3 className="h-3 w-3" /> ویرایش</button>
+                    <button type="button" onClick={() => void toggleOrigin(origin)} className="min-h-8 rounded-lg border border-[var(--border-color)] px-2.5 text-[10px] font-bold">{origin.active ? "غیرفعال‌کردن" : "فعال‌کردن"}</button>
+                  </> : null}
                 </div>
               </div>
 
@@ -329,11 +331,12 @@ export const ShippingOriginsManager: React.FC = () => {
                   );
                 })}
               </div>
-              <ProviderAccountForm origin={origin} onSaved={() => { setNotice("نگاشت سرویس‌دهنده ذخیره شد."); void load(); }} onError={setError} />
+              {canEdit ? <ProviderAccountForm origin={origin} onSaved={() => { setNotice("نگاشت سرویس‌دهنده ذخیره شد."); void load(); }} onError={setError} /> : null}
             </article>
           ))}
         </div>
 
+        {canEdit ? (
         <form onSubmit={saveOrigin} className="h-fit space-y-3 rounded-xl border border-[var(--border-color)] p-4">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-black text-[var(--text-main)]">{editingId ? "ویرایش مبدأ" : "ثبت مبدأ جدید"}</h4>
@@ -359,6 +362,11 @@ export const ShippingOriginsManager: React.FC = () => {
           </div>
           <p className="text-[10px] leading-5 text-[var(--text-muted)]">اطلاعات این فرم برای مشتریان عمومی قابل مشاهده نیست؛ فقط کاربران مجاز عملیات/تأمین‌کنندگان از API مدیریتی به آن دسترسی دارند.</p>
         </form>
+        ) : (
+          <div className="h-fit rounded-xl border border-[var(--border-color)] p-4 text-xs leading-6 text-[var(--text-muted)]">
+            این حساب فقط مجوز مشاهده مبدأها را دارد؛ برای ایجاد، ویرایش و اتصال Provider به مجوز ویرایش عملیات سفارش یا تأمین‌کننده نیاز است.
+          </div>
+        )}
       </div>
     </section>
   );
