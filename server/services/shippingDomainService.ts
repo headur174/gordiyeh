@@ -835,6 +835,131 @@ export class ShippingDomainService {
     return { inserted: true, shipment: this.getShipment(input.shipmentId)! };
   }
 
+  listShipmentsFiltered(input: {
+    orderId?: string;
+    originId?: string;
+    provider?: ShippingProvider;
+    status?: ShipmentStatus;
+    limit?: number;
+  } = {}) {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (input.orderId) {
+      where.push("order_id = ?");
+      params.push(String(input.orderId).slice(0, 120));
+    }
+    if (input.originId) {
+      where.push("origin_id = ?");
+      params.push(String(input.originId).slice(0, 120));
+    }
+    if (input.provider) {
+      if (input.provider !== "TAPIN" && input.provider !== "MANUAL") throw new Error("Provider فیلتر ارسال معتبر نیست.");
+      where.push("provider = ?");
+      params.push(input.provider);
+    }
+    if (input.status) {
+      if (!SHIPMENT_STATUSES.has(input.status)) throw new Error("وضعیت فیلتر ارسال معتبر نیست.");
+      where.push("status = ?");
+      params.push(input.status);
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(Number(input.limit) || 100)));
+    const query = \`
+      SELECT * FROM shipping_shipments
+      \${where.length ? \`WHERE \${where.join(" AND ")}\` : ""}
+      ORDER BY updated_at DESC, created_at DESC, id DESC
+      LIMIT ?
+    \`;
+    params.push(limit);
+    return (this.db.prepare(query).all(...params) as any[]).map((row) => mapShipment(row));
+  }
+
+  recordManualShipmentTracking(input: {
+    shipmentId: string;
+    carrierName: string;
+    serviceName?: string;
+    trackingCode: string;
+    barcode?: string;
+    note: string;
+    actor: string;
+  }) {
+    const shipment = this.getShipment(requiredText(input.shipmentId, "شناسه مرسوله", 120));
+    if (!shipment) throw new Error("مرسوله پیدا نشد.");
+    if (shipment.provider !== "MANUAL") throw new Error("ثبت دستی رهگیری فقط برای Shipmentهای مسیر MANUAL مجاز است.");
+    const carrierName = requiredText(input.carrierName, "نام شرکت حمل", 160);
+    const trackingCode = requiredText(input.trackingCode, "کد رهگیری", 160);
+    const note = requiredText(input.note, "دلیل ثبت دستی", 500);
+    const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
+    const barcode = String(input.barcode || "").trim();
+    if (shipment.trackingCode && shipment.trackingCode !== trackingCode) {
+      throw new Error("کد رهگیری این مرسوله قبلاً ثبت شده و برای تغییر آن باید رویداد اصلاحی مجاز تعریف شود.");
+    }
+    if (shipment.carrierName && shipment.carrierName !== carrierName) {
+      throw new Error("شرکت حمل این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
+    }
+    if (shipment.barcode && barcode && shipment.barcode !== barcode) {
+      throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
+    }
+    const nextStatus: ShipmentStatus = shipment.status === "MANUAL_REQUIRED" ? "BOOKED" : shipment.status;
+    const updated = this.db.prepare(\`
+      UPDATE shipping_shipments
+      SET carrier_name = COALESCE(NULLIF(carrier_name, ''), ?),
+          service_name = COALESCE(NULLIF(service_name, ''), NULLIF(?, '')),
+          tracking_code = COALESCE(NULLIF(tracking_code, ''), ?),
+          barcode = COALESCE(NULLIF(barcode, ''), NULLIF(?, '')),
+          status = ?,
+          updated_at = ?
+      WHERE id = ? AND provider = 'MANUAL'
+    \`).run(
+      carrierName,
+      String(input.serviceName || "").slice(0, 160),
+      trackingCode,
+      barcode,
+      nextStatus,
+      nowIso(),
+      shipment.id
+    );
+    if (Number(updated.changes) !== 1) throw new Error("ثبت اطلاعات دستی مرسوله انجام نشد.");
+    const event = this.appendShipmentEvent({
+      shipmentId: shipment.id,
+      source: "MANUAL",
+      dedupeKey: \`manual-booking:\${trackingCode}\`,
+      rawStatus: "MANUAL_TRACKING_RECORDED",
+      canonicalStatus: nextStatus,
+      payload: { carrierName, serviceName: input.serviceName || "", trackingCode, barcode, note },
+      actor,
+    });
+    return { shipment: this.getShipment(shipment.id)!, event };
+  }
+
+  setManualShipmentStatus(input: {
+    shipmentId: string;
+    status: ShipmentStatus;
+    dedupeKey: string;
+    note: string;
+    occurredAt?: string;
+    actor: string;
+  }) {
+    const shipment = this.getShipment(requiredText(input.shipmentId, "شناسه مرسوله", 120));
+    if (!shipment) throw new Error("مرسوله پیدا نشد.");
+    if (!SHIPMENT_STATUSES.has(input.status)) throw new Error("وضعیت مرسوله نامعتبر است.");
+    const note = requiredText(input.note, "دلیل تغییر وضعیت", 500);
+    const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
+    const dedupeKey = requiredText(input.dedupeKey, "کلید یکتای رویداد دستی", 240);
+    if (shipment.status !== input.status && !ALLOWED_TRANSITIONS[shipment.status]?.has(input.status)) {
+      throw new Error(\`انتقال وضعیت از \${shipment.status} به \${input.status} مجاز نیست.\`);
+    }
+    return this.appendShipmentEvent({
+      shipmentId: shipment.id,
+      source: "MANUAL",
+      dedupeKey,
+      rawStatus: input.status,
+      canonicalStatus: input.status,
+      payload: { note, manuallyChanged: true },
+      occurredAt: input.occurredAt,
+      actor,
+    });
+  }
+
   addShipmentFinancialEntry(input: {
     id?: string;
     shipmentId: string;
