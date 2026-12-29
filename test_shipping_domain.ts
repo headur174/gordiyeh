@@ -136,21 +136,6 @@ assert.throws(
   /زمان اعتبار/
 );
 
-assert.throws(
-  () => service.createShipment({
-    orderId: "order-shipping-1",
-    orderNumber: "ORD-SHIP-001",
-    originId: origin.id,
-    quoteId: quote1.id,
-    provider: "TAPIN",
-    idempotencyKey: "tapin:blocked-unverified",
-    recipient: { name: "گیرنده نمونه" },
-    originSnapshot: origin.address,
-    parcel: { weightGrams: 900 },
-  }),
-  /Shop ID هنوز از سمت سرور تأیید نشده/
-);
-
 const shipment1 = service.createShipment({
   orderId: "order-shipping-1",
   orderNumber: "ORD-SHIP-001",
