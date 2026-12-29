@@ -1804,6 +1804,80 @@ async function runHybridSuite() {
       "Expired temporary permission override immediately fails closed with 403"
     );
 
+    // 14.6: Supplier-only staff retain supplier operations but cannot read shipping origins/recipient PII.
+    const supplierRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        id: "SUPPLIER_MANAGER",
+        label: "مدیر تأمین‌کنندگان",
+        desc: "فقط بررسی و تأیید اطلاعات تأمین‌کننده؛ بدون دسترسی به سفارش و اطلاعات گیرنده",
+        grants: [
+          { permissionKey: "suppliers.manage", level: "WRITE", actions: ["VIEW", "EDIT"] },
+        ],
+      }),
+    });
+    const supplierPass = "SupplierManagerPass#2026";
+    const supplierStaffRes = await fetch(`${baseUrl}/api/v1/admin/staff`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        username: "supplier_manager",
+        displayName: "مدیر تأمین‌کنندگان",
+        role: "SUPPLIER_MANAGER",
+        password: supplierPass,
+      }),
+    });
+    const supplierLoginRes = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "supplier_manager", password: supplierPass }),
+    });
+    const supplierCookie = (supplierLoginRes.headers.get("set-cookie") || "").split(";")[0];
+    const supplierRoleMe = await (await fetch(`${baseUrl}/api/v1/admin/me`, {
+      headers: { Cookie: supplierCookie },
+    })).json();
+    const supplierOriginsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierShipmentsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierConfirmationsAllowed = await fetch(`${baseUrl}/api/v1/admin/supplier-confirmations`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierCheckAllowed = await fetch(`${baseUrl}/api/v1/admin/products/prod_ported_shaker/supplier-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: supplierCookie },
+      body: JSON.stringify({
+        offerId: seededProduct.selectedOfferId || seededProduct.supplierOffers?.[0]?.id,
+        stock: 7,
+        offerPrice: Math.max(1, Number(seededProduct.baseCost || 1)),
+        contactMethod: "تست RBAC",
+        note: "تست نقش تأمین‌کننده بدون دسترسی اطلاعات گیرنده",
+      }),
+    });
+    assert(
+      supplierRoleRes.status === 201 &&
+        supplierStaffRes.status === 201 &&
+        supplierLoginRes.status === 200 &&
+        supplierRoleMe?.actor?.role === "SUPPLIER_MANAGER" &&
+        supplierOriginsDenied.status === 403 &&
+        supplierShipmentsDenied.status === 403 &&
+        supplierConfirmationsAllowed.status === 200 &&
+        supplierCheckAllowed.status === 200,
+      "HYB-14.7",
+      "Supplier-only role can manage supplier confirmations but cannot read shipping origins or shipment/recipient details",
+      `role=${supplierRoleRes.status} staff=${supplierStaffRes.status} login=${supplierLoginRes.status} origins=${supplierOriginsDenied.status} shipments=${supplierShipmentsDenied.status} confirmations=${supplierConfirmationsAllowed.status} supplierCheck=${supplierCheckAllowed.status}`
+    );
+
+    const deleteSupplierRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/SUPPLIER_MANAGER`, {
+      method: "DELETE",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ reassignToRole: "AUTHOR" }),
+    });
+    assert(deleteSupplierRoleRes.status === 200, "HYB-14.8", "Supplier-only custom role can be safely removed after the RBAC test.");
+
     // 14.6: Delete custom role WAREHOUSE_LEAD with safe staff reassignment to AUTHOR
     const deleteCustomRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/WAREHOUSE_LEAD`, {
       method: "DELETE",
