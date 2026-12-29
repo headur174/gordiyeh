@@ -165,11 +165,45 @@ const sameShipment = service.createShipment({
   quoteId: quote1.id,
   provider: "TAPIN",
   idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
-  recipient: { name: "گیرنده نمونه", phone: "09333333333" },
+  carrierCode: "POST",
+  carrierName: "پست",
+  serviceCode: "EXPRESS",
+  serviceName: "پیشتاز",
+  recipient: { name: "گیرنده نمونه", phone: "09333333333", address: "اصفهان، خیابان نمونه" },
   originSnapshot: origin.address,
-  parcel: { weightGrams: 900 },
+  parcel: { weightGrams: 900, lengthCm: 20, widthCm: 15, heightCm: 10 },
+  items: [{
+    orderItemKey: "order-item-1",
+    productId: "product-1",
+    quantity: 2,
+    snapshot: { title: "محصول نمونه", unitPrice: 500_000 },
+  }],
 });
-assert.equal(sameShipment.id, shipment1.id, "Repeated booking request must return the original shipment.");
+assert.equal(sameShipment.id, shipment1.id, "Repeated identical booking request must return the original shipment.");
+assert.throws(
+  () => service.createShipment({
+    orderId: "order-shipping-1",
+    orderNumber: "ORD-SHIP-001",
+    originId: origin.id,
+    quoteId: quote1.id,
+    provider: "TAPIN",
+    idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
+    carrierCode: "POST",
+    carrierName: "پست",
+    serviceCode: "EXPRESS",
+    serviceName: "پیشتاز",
+    recipient: { name: "گیرنده نمونه", phone: "09333333333", address: "اصفهان، خیابان نمونه" },
+    originSnapshot: origin.address,
+    parcel: { weightGrams: 901, lengthCm: 20, widthCm: 15, heightCm: 10 },
+    items: [{
+      orderItemKey: "order-item-1",
+      productId: "product-1",
+      quantity: 2,
+      snapshot: { title: "محصول نمونه", unitPrice: 500_000 },
+    }],
+  }),
+  /محتوای متفاوتی/
+);
 assert.throws(
   () => service.createShipment({
     orderId: "order-shipping-2",
