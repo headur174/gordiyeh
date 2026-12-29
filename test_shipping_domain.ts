@@ -416,11 +416,21 @@ assert.throws(
   () => service.recordManualShipmentTracking({
     shipmentId: shipment2.id,
     carrierName: "شرکت حمل دیگر",
+    trackingCode: "MANUAL-TRACK-001",
+    note: "نباید شرکت حمل عوض شود",
+    actor: "warehouse-admin",
+  }),
+  /شرکت حمل/
+);
+assert.throws(
+  () => service.recordManualShipmentTracking({
+    shipmentId: shipment2.id,
+    carrierName: "پست",
     trackingCode: "MANUAL-TRACK-002",
     note: "نباید کد رهگیری عوض شود",
     actor: "warehouse-admin",
   }),
-  /شرکت حمل/
+  /کد رهگیری/
 );
 const manualInTransit = service.setManualShipmentStatus({
   shipmentId: shipment2.id,
