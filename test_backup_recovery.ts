@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -138,7 +139,7 @@ try {
   assert.equal(latestManifest.offsiteStatus, "NOT_CONFIGURED");
   assert.match(latestManifest.sha256, /^[a-f0-9]{64}$/);
   const operationalStatus = await scheduler.getOperationalStatus();
-  assert.equal(operationalStatus.latest?.sha256, undefined);
+  assert.match(String(operationalStatus.latest?.sha256 || ""), /^[a-f0-9]{64}$/);
   assert.equal(operationalStatus.latest?.integrity, "ok");
   assert.equal((await scheduler.runIfDue(scheduleNow + 60 * 60 * 1000)).status, "NOT_DUE");
 
@@ -179,12 +180,16 @@ try {
   const oldTime = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
   fs.utimesSync(retainedCandidate, oldTime, oldTime);
   const uploadedKeys: string[] = [];
+  const uploadedObjects = new Map<string, Buffer>();
   const mockSchedulerS3Fetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    uploadedKeys.push(String(input));
+    const url = String(input);
+    uploadedKeys.push(url);
     const body = init?.body as any;
+    const chunks: Buffer[] = [];
     if (body && typeof body[Symbol.asyncIterator] === "function") {
-      for await (const _chunk of body) { /* drain the mocked streaming upload */ }
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
     }
+    uploadedObjects.set(url, Buffer.concat(chunks));
     return new Response("", {
       status: 200,
       headers: { ETag: '"mock-scheduler-etag"', "x-amz-version-id": "mock-scheduler-version" },
@@ -208,6 +213,47 @@ try {
   assert.equal(offsiteManifest.offsiteStatus, "UPLOADED");
   assert.match(offsiteManifest.sha256, /^[a-f0-9]{64}$/);
   assert.ok(offsiteManifest.offsiteKey);
+
+  // Exercise an end-to-end mocked S3 restore: exact manifest key, sidecar checksum and SQLite integrity.
+  const testS3Config = {
+    endpoint: "https://s3.example.test",
+    bucket: "gordiyeh-backups-test",
+    accessKeyId: "mock-access-key",
+    secretAccessKey: "mock-secret-key-not-real",
+    region: "us-east-1",
+  };
+  const remoteBackupPath = path.join(testDir, "s3-restored-source", "commerce.db");
+  const remoteManifestPath = remoteBackupPath + ".json";
+  const mockS3DownloadFetch: typeof fetch = async (input: RequestInfo | URL) => {
+    const bytes = uploadedObjects.get(String(input));
+    if (!bytes) return new Response("No such mock object", { status: 404 });
+    return new Response(bytes, { status: 200, headers: { "Content-Length": String(bytes.length) } });
+  };
+  const remoteObject = await downloadFileFromS3CompatibleStorage(
+    testS3Config,
+    String(offsiteManifest.offsiteKey),
+    remoteBackupPath,
+    mockS3DownloadFetch
+  );
+  const remoteSidecar = await downloadFileFromS3CompatibleStorage(
+    testS3Config,
+    String(offsiteManifest.offsiteKey) + ".json",
+    remoteManifestPath,
+    mockS3DownloadFetch
+  );
+  const downloadedManifest = JSON.parse(fs.readFileSync(remoteManifestPath, "utf8"));
+  assert.equal(downloadedManifest.status, "SUCCESS");
+  assert.equal(downloadedManifest.offsiteStatus, "UPLOADED");
+  assert.equal(downloadedManifest.offsiteKey, offsiteManifest.offsiteKey);
+  assert.equal(remoteObject.sha256, downloadedManifest.sha256);
+  assert.equal(remoteObject.sizeBytes, downloadedManifest.sizeBytes);
+  assert.equal(remoteSidecar.sha256, crypto.createHash("sha256").update(fs.readFileSync(remoteManifestPath)).digest("hex"));
+  const remoteStagingPath = path.join(testDir, "s3-restored-staging", "commerce.db");
+  assert.equal(restoreDatabaseFromBackup(remoteBackupPath, remoteStagingPath).ok, true);
+  assert.equal(verifyDatabaseIntegrity(remoteStagingPath, true).ok, true);
+  const remoteDb = new DatabaseSync(remoteStagingPath);
+  assert.equal((remoteDb.prepare("SELECT COUNT(*) AS count FROM orders").get() as any).count, 1);
+  remoteDb.close();
 
   // Failed offsite upload must be visible and must preserve older local recovery points.
   const failedOffsiteDir = path.join(testDir, "scheduler-offsite-failed");
