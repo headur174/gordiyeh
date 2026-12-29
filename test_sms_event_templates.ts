@@ -8,6 +8,8 @@ assert.equal(isSmsRecipientAssignedToAnyRole(["OPERATOR"], ["SUPER_ADMIN", "ADMI
 assert.equal(isSmsRecipientAssignedToAnyRole(["SUPPORT"], ["SUPER_ADMIN", "ADMIN", "OPERATOR"]), false);
 assert.equal(isSmsRecipientAssignedToAnyRole(["ADMIN"], ["SUPER_ADMIN"]), false);
 assert.equal(isSmsRecipientAssignedToAnyRole(["SUPER_ADMIN"], ["SUPER_ADMIN"]), true);
+assert.equal(isSmsRecipientAssignedToAnyRole(["WAREHOUSE_LEAD"], ["WAREHOUSE_LEAD"]), true);
+assert.equal(isSmsRecipientAssignedToAnyRole(["WAREHOUSE_LEAD"], ["EDITOR"]), false);
 
 const db = new DatabaseSync(":memory:");
 const inbox = new AdminNotificationService(db);
@@ -20,7 +22,7 @@ const created = inbox.create({
   severity: "CRITICAL",
   title: "سفارش نیازمند بررسی",
   message: "یک سفارش در صف بررسی قرار گرفت.",
-  targetRoles: ["ADMIN", "FINANCE"],
+  targetRoles: ["EDITOR", "FINANCE"],
   entityType: "ORDER",
   entityId: "1001",
 });
@@ -40,6 +42,17 @@ assert.throws(() => inbox.create({
   message: "فهرست خالی نقش‌ها نباید اعلان عمومی بسازد.",
   targetRoles: [],
 }), /نقش‌های گیرنده/);
+const customRoleNotice = inbox.create({
+  dedupeKey: "test:custom-role",
+  eventKey: "ORDER_REQUIRES_REVIEW",
+  title: "اعلان برای مسئول انبار",
+  message: "این اعلان فقط برای نقش سفارشی است.",
+  targetRoles: ["WAREHOUSE_LEAD"],
+});
+assert.ok(customRoleNotice);
+assert.equal(inbox.listForActor({ actorId: "warehouse-a", role: "WAREHOUSE_LEAD" }).unreadCount, 1);
+assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).items.length, 1);
+
 const repeated = inbox.create({
   dedupeKey: "test:order:1001",
   eventKey: "ORDER_REQUIRES_REVIEW",
@@ -242,6 +255,8 @@ sms.upsertBinding({
 }, "test-admin");
 assert.equal(sms.hasEnabledBindings("ORDER_CREATED", "CUSTOMER"), false);
 assert.equal(sms.listBindings().filter((binding) => binding.eventKey === "ORDER_CREATED").length, 1);
+sms.addAdminRecipient({ label: "مسئول انبار آزمون", phone: "09333333333", roles: ["WAREHOUSE_LEAD"] }, "test-admin");
+assert.ok(sms.listAdminRecipients().some((recipient) => recipient.roles.includes("WAREHOUSE_LEAD")));
 
 db.close();
 console.log("✅ Admin inbox role isolation, provider-specific templates, durable SMS claims, and mocked send tests passed.");
