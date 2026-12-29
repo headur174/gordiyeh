@@ -367,6 +367,7 @@ const secondOrigin = service.createOrigin({
   id: "origin-isfahan-1",
   label: "انبار اصفهان",
   address: { province: "اصفهان", city: "اصفهان", street: "خیابان دوم", postalCode: "2222222222" },
+  contact: { name: "مسئول انبار اصفهان", phone: "03112345678" },
 });
 const manualAccount = service.attachProviderAccount({
   originId: secondOrigin.id,
