@@ -5,7 +5,7 @@
 > تاریخ ایجاد: 2026-12-28  
 > شاخه: `docs/gordiyeh-completion-master-checklist`  
 > مبنای ایجاد: `main@da1a68df3528f511d1e3f19f0f24c8e97650f9a7`  
-> وضعیت کلی: **در حال برنامه‌ریزی؛ هیچ‌یک از قابلیت‌های جدید این سند با این فایل پیاده‌سازی نشده است.**
+> وضعیت کلی: **در حال تکمیل عملیاتی؛ PRهای مستقل #24 تا #26 باز هستند و Merge/Deploy نشده‌اند.**
 
 ## تصویر وضعیت مستند و کد در ۲۸ دسامبر ۲۰۲۶
 
@@ -51,28 +51,38 @@
 
 ## وضعیت اجرایی به‌روزشده — 2026-12-29
 
-> وضعیت‌های زیر از روی شاخه‌ها، PRها و نتایج GitHub Actions ثبت شده‌اند. «پیاده‌سازی شده» به معنی Merge یا فعال‌سازی Production نیست.
+> شواهد بر اساس head شاخه‌ها و GitHub Actions است. وضعیت CI فقط به SHA مشخص مربوط است؛ هیچ Merge یا Deploy از این گزارش نتیجه نمی‌شود.
 
-| حوزه | شاخه / PR | وضعیت مستند |
+| حوزه | شاخه / PR | وضعیت |
 |---|---|---|
-| کیف پول، دفتر کل، علاقه‌مندی و کوپن | `feat/customer-wallet-wishlist-coupons` / [PR #24](https://github.com/headur174/gordiyeh/pull/24) | پیاده‌سازی و تست CI موفق؛ Draft و Mergeنشده |
-| پیامک رویدادی و صندوق اعلان مدیران | `feat/admin-notification-inbox-sms-adapters` / [PR #25](https://github.com/headur174/gordiyeh/pull/25) | Adapterها، نقش‌ها، تاریخچه، UI و مسیرهای اعلان در PR؛ وضعیت CI را فقط برای آخرین SHA از Actions ملاک بگیر؛ Draft و Mergeنشده |
-| مدل مستقل ارسال و Shipment | `feat/tapin-shipment-domain-schema` / [PR #26](https://github.com/headur174/gordiyeh/pull/26) | Migration افزایشی و تست دامنه اضافه شده؛ اولین CI در تست رهگیری خطا داد؛ اصلاح ترتیب زمان انجام شده و CI مجدد لازم است؛ Draft و Mergeنشده |
-| اتصال واقعی Tapin | Issueهای #8 تا #23 | هنوز API عملیاتی/Booking واقعی فعال نشده؛ Token در این مرحله لازم نیست |
-| اسنپ‌پی | در انتظار پذیرندگی و قرارداد رسمی Stage | هیچ اتصال واقعی یا API حدسی پیاده‌سازی نشده است |
+| کیف پول، دفتر کل، Wishlist و Coupon | `feat/customer-wallet-wishlist-coupons` / [PR #24](https://github.com/headur174/gordiyeh/pull/24) | تست CI و Build موفق؛ Draft و Mergeنشده |
+| پیامک رویدادی و صندوق اعلان مدیران | `feat/admin-notification-inbox-sms-adapters` / [PR #25](https://github.com/headur174/gordiyeh/pull/25) | CI موفق روی آخرین SHA تأییدشده؛ Draft و Mergeنشده |
+| دامنه ارسال، مبدأها و پنل Shipment | `feat/tapin-shipment-domain-schema` / [PR #26](https://github.com/headur174/gordiyeh/pull/26) | Migration، RBAC API و UI محلی پیاده‌سازی شده؛ تست دامنه/TypeScript/Build روی SHA `8a87c984` موفق و Playwright در آن Run در جریان بود؛ فیلتر تأمین‌کننده/تاریخ، Quote summary و اصلاحات Audit پس از آن اضافه شده و نیازمند CI نهایی روی head فعلی است. Draft و Mergeنشده |
+| اتصال زنده تاپین | Issueهای #8 و #11 تا #16، #18 تا #23 | انجام نشده؛ قرارداد Stage، Shop ID واقعی و دسترسی رسمی لازم است |
+| اسنپ‌پی | پذیرندگی و قرارداد Stage | پیش‌نیاز بیرونی؛ هیچ اتصال/Token واقعی فعال نشده است |
 
-### پیشرفت‌های فنی که باید حفظ شوند
+### پیشرفت‌های فنی و مرز تکمیل
 
-- [x] کیف پول مشتری دارای دفتر کل و رزرو اعتبار است؛ بازپرداخت کامل، اعتبار مصرف‌شده را با تراکنش جبرانی برمی‌گرداند و اگر رزرو/دفتر کل ناسازگار باشد Refund را fail-closed متوقف می‌کند.
-- [x] Wishlist و موتور Coupon سمت سرور در PR #24 پیاده‌سازی و تست شده‌اند؛ Partial refund و شارژ/برداشت مستقیم کیف پول هنوز فعال نیستند.
-- [x] پیامک دارای binding مستقل رویداد/Provider/گیرنده و مسیرهای Provider-specific است؛ SMS.ir، کاوه‌نگار، ملی‌پیامک، IPPanel Edge Pattern و Custom از یک Template ID عمومی استفاده نمی‌کنند.
-- [x] صندوق اعلان مدیران از دفتر سفارش مشتری مستقل است؛ خوانده‌شدن برای هر کاربر مجزا، role-scope، صفحه‌بندی و تاریخچه تحویل دارد.
-- [x] نقش‌های داخلی و سفارشی فقط وقتی اعلان می‌بینند که نقش ثبت‌شده‌شان دقیقاً هدف اعلان باشد.
-- [x] تلاش‌های پیامکی/اعلانی تاریخچه append-only دارند و ارسال‌های مبهم/Timeout به‌صورت موفق فرض نمی‌شوند.
-- [ ] پوشش تمام رویدادهای واقعی کاتالوگ و تست زنده هر Provider هنوز نیازمند تکمیل/دسترسی حساب سرویس‌دهنده است.
-- [x] Shipment domain محلی دارای Origin، Provider account بدون Token، Quote، Shipment، Shipment item، event timeline و financial ledger است.
-- [ ] Tapin API client، quote واقعی، carrier coverage، booking/label و tracking callback هنوز کارهای بعدی Issueهای #8 و #11 تا #18 هستند.
-- [ ] Backup/restore عملیاتی و تأیید فضای پایدار Production همچنان Issue #22 است.
+- [x] کیف پول مشتری دارای دفتر کل و رزرو اعتبار است؛ بازپرداخت کامل سهم کیف پول را با تراکنش جبرانی برمی‌گرداند و ناسازگاری دفتر کل باعث توقف fail-closed Refund می‌شود.
+- [x] Wishlist و Coupon Engine سمت سرور در PR #24 پیاده‌سازی و تست CI شده‌اند؛ Partial refund و شارژ/برداشت مستقیم کیف پول هنوز فعال نیستند.
+- [x] پیامک دارای binding مجزای رویداد/Provider/گیرنده، تاریخچه append-only، dedupe و جلوگیری از retry مبهم است؛ SMS.ir، کاوه‌نگار، ملی‌پیامک، IPPanel Edge Pattern و Custom از یک Template ID عمومی استفاده نمی‌کنند.
+- [x] صندوق اعلان مدیران مستقل از `order_notifications` است؛ read/unread فردی، role-scope، صفحه‌بندی و تاریخچه تحویل دارد.
+- [x] نقش‌های داخلی و سفارشی فقط برای اعلان‌هایی که صریحاً هدف گرفته‌اند دسترسی دارند.
+- [x] دامنه محلی Shipment دارای Origin، Provider account بدون Secret، Quote، Shipment، اقلام، رخدادهای timeline و دفتر مالی است.
+- [x] مدیریت مبدأ در پنل: ایجاد/ویرایش/فعال‌سازی، اعتبارسنجی استان/شهر/نشانی/کدپستی/تماس و نگاشت Shop ID؛ حساب تاپین تا تأیید واقعی سمت سرور غیرفعال می‌ماند.
+- [x] پنل محلی Shipment: فهرست، فیلتر وضعیت/Provider/مبدأ/تأمین‌کننده/بازه زمانی، جزئیات Quote/دفتر مالی و timeline؛ عملیات دستی فقط برای Provider نوع MANUAL.
+- [x] ثبت دستی رهگیری و تغییر وضعیت با RBAC، Audit قبل/بعد، State Machine، dedupe و حفاظت در برابر overwrite هم‌زمان.
+- [ ] Tapin API Client، Quote واقعی، carrier coverage، Booking/Barcode/Label، webhook/polling و Retry شبکه هنوز اجرا نشده‌اند.
+- [ ] پنل تاپین هنوز خطاهای API واقعی، زمان آخرین sync واقعی، retry count، دریافت مجدد label و sync رهگیری را نمایش نمی‌دهد؛ این‌ها به API واقعی وابسته‌اند.
+- [ ] پوشش تمام تولیدکنندگان رویدادهای پیامک و تست زنده هر Provider نیازمند تکمیل/حساب سرویس‌دهنده است.
+- [ ] Backup/restore واقعی، آزمون restore و تأیید فضای پایدار Production همچنان Issue #22 است.
+
+### وضعیت Issueهای موجود تاپین
+
+- #9: schema محلی و migration افزایشی پیاده‌سازی شده؛ CI نهایی head باید تأیید شود.
+- #10: Origin و نگاشت Shop ID در PR #26 پیاده‌سازی شده؛ اعتبارسنجی واقعی شناسه و تطبیق با Shop ID تأمین‌کننده باقی است.
+- #17: فهرست/جزئیات/timeline و عملیات دستی محلی در PR #26 پیاده‌سازی شده؛ ابزارهای sync/quote/booking/label و خطاهای زنده باقی است.
+- #8 و #11 تا #16، #18 تا #23: باز و نیازمند پیش‌نیاز رسمی تاپین یا توسعه و تست‌های بعدی.
 
 ### پیش‌نیازهای بیرونی اسنپ‌پی
 
