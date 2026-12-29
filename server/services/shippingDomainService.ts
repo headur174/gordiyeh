@@ -863,12 +863,12 @@ export class ShippingDomainService {
       params.push(input.status);
     }
     const limit = Math.max(1, Math.min(500, Math.trunc(Number(input.limit) || 100)));
-    const query = \`
+    const query = `
       SELECT * FROM shipping_shipments
-      \${where.length ? \`WHERE \${where.join(" AND ")}\` : ""}
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY updated_at DESC, created_at DESC, id DESC
       LIMIT ?
-    \`;
+    `;
     params.push(limit);
     return (this.db.prepare(query).all(...params) as any[]).map((row) => mapShipment(row));
   }
@@ -900,7 +900,7 @@ export class ShippingDomainService {
       throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
     }
     const nextStatus: ShipmentStatus = shipment.status === "MANUAL_REQUIRED" ? "BOOKED" : shipment.status;
-    const updated = this.db.prepare(\`
+    const updated = this.db.prepare(`
       UPDATE shipping_shipments
       SET carrier_name = COALESCE(NULLIF(carrier_name, ''), ?),
           service_name = COALESCE(NULLIF(service_name, ''), NULLIF(?, '')),
@@ -909,7 +909,7 @@ export class ShippingDomainService {
           status = ?,
           updated_at = ?
       WHERE id = ? AND provider = 'MANUAL'
-    \`).run(
+    `).run(
       carrierName,
       String(input.serviceName || "").slice(0, 160),
       trackingCode,
@@ -922,7 +922,7 @@ export class ShippingDomainService {
     const event = this.appendShipmentEvent({
       shipmentId: shipment.id,
       source: "MANUAL",
-      dedupeKey: \`manual-booking:\${trackingCode}\`,
+      dedupeKey: `manual-booking:${trackingCode}`,
       rawStatus: "MANUAL_TRACKING_RECORDED",
       canonicalStatus: nextStatus,
       payload: { carrierName, serviceName: input.serviceName || "", trackingCode, barcode, note },
@@ -946,7 +946,7 @@ export class ShippingDomainService {
     const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
     const dedupeKey = requiredText(input.dedupeKey, "کلید یکتای رویداد دستی", 240);
     if (shipment.status !== input.status && !ALLOWED_TRANSITIONS[shipment.status]?.has(input.status)) {
-      throw new Error(\`انتقال وضعیت از \${shipment.status} به \${input.status} مجاز نیست.\`);
+      throw new Error(`انتقال وضعیت از ${shipment.status} به ${input.status} مجاز نیست.`);
     }
     return this.appendShipmentEvent({
       shipmentId: shipment.id,
