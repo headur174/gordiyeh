@@ -257,6 +257,20 @@ export class TapinApiClient {
   }
 }
 
+/**
+ * The shop-detail endpoint documents both the numeric code and a display label.
+ * The general API index and endpoint-specific page disagree about the active
+ * numeric code; require the explicit endpoint response label plus documented
+ * shop-detail code=1 so an ambiguous response never enables the account.
+ */
+export function isTapinShopDetailActive(shop: Record<string, unknown>): boolean {
+  const status = Number(shop.status);
+  const display = String(shop.status_display || "")
+    .replace(/[\u200c\u200f\u202a-\u202e]/g, "")
+    .trim();
+  return status === 1 && display === "فعال";
+}
+
 export function createTapinApiClientFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = globalThis.fetch

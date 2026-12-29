@@ -26,7 +26,7 @@ import {
 } from "../services/paymentGatewayService";
 import { getSiteUrl } from "../seoEngine";
 import { ShippingDomainService } from "../services/shippingDomainService";
-import { createTapinApiClientFromEnv, TapinApiError } from "../services/tapinApiClient";
+import { createTapinApiClientFromEnv, isTapinShopDetailActive, TapinApiError } from "../services/tapinApiClient";
 import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 import {
   dispatchHybridNotification,
@@ -921,7 +921,7 @@ hybridRouter.post(
       const originPostalCode = String(origin.address.postalCode || "").replace(/\D/g, "");
       const shopProvinceCode = String(shop.province_code || "");
       const shopCityCode = String(shop.city_code || "");
-      if (shopStatus !== 1) {
+      if (!isTapinShopDetailActive(shop)) {
         return res.status(409).json({
           success: false,
           code: "TAPIN_SHOP_NOT_ACTIVE",

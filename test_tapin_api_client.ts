@@ -3,6 +3,7 @@ import {
   TapinApiClient,
   TapinApiError,
   TAPIN_V2_ENDPOINTS,
+  isTapinShopDetailActive,
 } from "./server/services/tapinApiClient";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -56,6 +57,11 @@ const client = new TapinApiClient({
   fetchImpl: fetchMock,
 });
 assert.equal(client.isConfigured, true);
+assert.equal(isTapinShopDetailActive({ status: 1, status_display: "فعال" }), true);
+assert.equal(isTapinShopDetailActive({ status: 1, status_display: "غیرفعال" }), false);
+assert.equal(isTapinShopDetailActive({ status: 0, status_display: "فعال" }), false);
+assert.equal(isTapinShopDetailActive({ status: 1 }), false);
+assert.equal(isTapinShopDetailActive({ status: 2, status_display: "مسدود شده" }), false);
 
 const price = await client.checkPrice({
   shop_id: "shop-test",
