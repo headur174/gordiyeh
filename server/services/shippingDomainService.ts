@@ -845,6 +845,9 @@ export class ShippingDomainService {
     originId?: string;
     provider?: ShippingProvider;
     status?: ShipmentStatus;
+    supplierId?: string;
+    createdFrom?: string;
+    createdTo?: string;
     limit?: number;
   } = {}) {
     const where: string[] = [];
@@ -866,6 +869,25 @@ export class ShippingDomainService {
       if (!SHIPMENT_STATUSES.has(input.status)) throw new Error("وضعیت فیلتر ارسال معتبر نیست.");
       where.push("status = ?");
       params.push(input.status);
+    }
+    if (input.supplierId) {
+      where.push("origin_id IN (SELECT id FROM shipping_origins WHERE supplier_id = ?)");
+      params.push(String(input.supplierId).slice(0, 100));
+    }
+    if (input.createdFrom) {
+      const createdFrom = new Date(input.createdFrom);
+      if (!Number.isFinite(createdFrom.getTime())) throw new Error("تاریخ شروع فیلتر ارسال معتبر نیست.");
+      where.push("created_at >= ?");
+      params.push(createdFrom.toISOString());
+    }
+    if (input.createdTo) {
+      const createdTo = new Date(input.createdTo);
+      if (!Number.isFinite(createdTo.getTime())) throw new Error("تاریخ پایان فیلتر ارسال معتبر نیست.");
+      where.push("created_at <= ?");
+      params.push(createdTo.toISOString());
+    }
+    if (input.createdFrom && input.createdTo && new Date(input.createdFrom).getTime() > new Date(input.createdTo).getTime()) {
+      throw new Error("بازه زمانی فیلتر ارسال نامعتبر است.");
     }
     const limit = Math.max(1, Math.min(500, Math.trunc(Number(input.limit) || 100)));
     const query = `
@@ -1127,6 +1149,21 @@ export class ShippingDomainService {
         actor: String(event.actor || ""),
       })),
       financialEntries: finances.map((entry) => this.mapFinancialEntry(entry)),
+      quote: shipment.quoteId ? (() => {
+        const quote = this.getQuote(shipment.quoteId!);
+        return quote ? {
+          id: quote.id,
+          provider: quote.provider,
+          carrierCode: quote.carrierCode,
+          carrierName: quote.carrierName,
+          serviceCode: quote.serviceCode,
+          serviceName: quote.serviceName,
+          amount: quote.amount,
+          currency: quote.currency,
+          expiresAt: quote.expiresAt,
+          createdAt: quote.createdAt,
+        } : null;
+      })() : null,
     };
   }
 
