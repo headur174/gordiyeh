@@ -136,6 +136,10 @@ try {
   assert.equal(latestManifest.integrity, "ok");
   assert.equal(latestManifest.storage, "LOCAL_PERSISTENT_DISK");
   assert.equal(latestManifest.offsiteStatus, "NOT_CONFIGURED");
+  assert.match(latestManifest.sha256, /^[a-f0-9]{64}$/);
+  const operationalStatus = await scheduler.getOperationalStatus();
+  assert.equal(operationalStatus.latest?.sha256, undefined);
+  assert.equal(operationalStatus.latest?.integrity, "ok");
   assert.equal((await scheduler.runIfDue(scheduleNow + 60 * 60 * 1000)).status, "NOT_DUE");
 
   const secondScheduled = await scheduler.runIfDue(scheduleNow + 25 * 60 * 60 * 1000);
@@ -196,6 +200,7 @@ try {
   });
   const offsiteRun = await offsiteScheduler.runIfDue(Date.now() + 4 * 24 * 60 * 60 * 1000);
   assert.equal(offsiteRun.status, "SUCCESS");
+  if (offsiteRun.status !== "SUCCESS") throw new Error("Offsite scheduler did not create its local snapshot.");
   assert.equal(offsiteRun.offsiteStatus, "UPLOADED");
   assert.equal(uploadedKeys.length, 2, "Both the database snapshot and its checksum manifest must be uploaded.");
   assert.equal(fs.existsSync(retainedCandidate), false, "Retention can prune stale local backups after verified offsite success.");
@@ -220,6 +225,7 @@ try {
   });
   const failedOffsiteRun = await failedScheduler.runIfDue(Date.now() + 5 * 24 * 60 * 60 * 1000);
   assert.equal(failedOffsiteRun.status, "SUCCESS", "A verified local snapshot remains usable when offsite upload fails.");
+  if (failedOffsiteRun.status !== "SUCCESS") throw new Error("Expected local snapshot despite offsite failure.");
   assert.equal(failedOffsiteRun.offsiteStatus, "FAILED");
   assert.equal(fs.existsSync(preservedCandidate), true, "Remote failure must not prune older local recovery points.");
   const failedManifest = JSON.parse(fs.readFileSync(path.join(failedOffsiteDir, "latest.json"), "utf8"));
