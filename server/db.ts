@@ -792,6 +792,9 @@ function initSchema() {
     // Safe non-fatal migration guard
   }
 
+  // Additive local shipment domain; orders remain the system of record if a carrier is unavailable.
+  ensureShippingSchema(db);
+
   // Ensure Phase 4 payment & stock recovery schema migrations are present on existing DBs
   ensurePaymentSchema(db);
 }
