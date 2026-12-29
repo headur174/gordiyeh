@@ -44,6 +44,12 @@ const account = service.attachProviderAccount({
   settings: { apiVersion: "v2", defaultPackagingCode: "BOX" },
 });
 assert.equal(account.externalShopId, "shop-123");
+assert.equal(account.enabled, false);
+assert.equal(account.verificationStatus, "UNVERIFIED");
+assert.throws(
+  () => service.attachProviderAccount({ originId: origin.id, provider: "TAPIN", externalShopId: "" }),
+  /Shop ID واقعی/
+);
 assert.throws(
   () => service.attachProviderAccount({
     originId: origin.id,
@@ -94,6 +100,31 @@ assert.throws(
   }),
   /زمان اعتبار/
 );
+
+assert.throws(
+  () => service.createShipment({
+    orderId: "order-shipping-1",
+    orderNumber: "ORD-SHIP-001",
+    originId: origin.id,
+    quoteId: quote1.id,
+    provider: "TAPIN",
+    idempotencyKey: "tapin:blocked-unverified",
+    recipient: { name: "گیرنده نمونه" },
+    originSnapshot: origin.address,
+    parcel: { weightGrams: 900 },
+  }),
+  /Shop ID هنوز از سمت سرور تأیید نشده/
+);
+
+// This simulates a successful server-side Tapin validation response; no real Tapin API is called.
+const verifiedAccount = service.recordProviderAccountVerification({
+  originId: origin.id,
+  provider: "TAPIN",
+  validationReference: "mock-validation-reference-001",
+  verifiedBy: "test-admin",
+});
+assert.equal(verifiedAccount.enabled, true);
+assert.equal(verifiedAccount.verificationStatus, "VERIFIED");
 
 const shipment1 = service.createShipment({
   orderId: "order-shipping-1",
@@ -237,12 +268,29 @@ assert.throws(
 );
 assert.equal(service.getShipmentDetails(shipment1.id)!.financialEntries.length, 1);
 
+// Updating an origin never rewrites the address snapshot already stored on a shipment.
+const storedOriginSnapshot = service.getShipment(shipment1.id)!.origin;
+service.updateOrigin({
+  id: origin.id,
+  address: { province: "تهران", city: "تهران جدید", street: "نشانی به‌روزشده", postalCode: "1111111111" },
+});
+assert.equal(service.getOrigin(origin.id)!.address.city, "تهران جدید");
+assert.equal(service.getShipment(shipment1.id)!.origin.city, storedOriginSnapshot.city);
+assert.equal(service.getShipment(shipment1.id)!.origin.city, "تهران");
+
 // A second parcel from another origin can belong to the same order.
 const secondOrigin = service.createOrigin({
   id: "origin-isfahan-1",
   label: "انبار اصفهان",
-  address: { province: "اصفهان", city: "اصفهان", street: "خیابان دوم" },
+  address: { province: "اصفهان", city: "اصفهان", street: "خیابان دوم", postalCode: "2222222222" },
 });
+const manualAccount = service.attachProviderAccount({
+  originId: secondOrigin.id,
+  provider: "MANUAL",
+  enabled: true,
+});
+assert.equal(manualAccount.enabled, true);
+assert.equal(manualAccount.verificationStatus, "NOT_REQUIRED");
 const shipment2 = service.createShipment({
   orderId: "order-shipping-1",
   orderNumber: "ORD-SHIP-001",
@@ -254,7 +302,7 @@ const shipment2 = service.createShipment({
   parcel: { weightGrams: 300 },
 });
 assert.equal(service.listShipments("order-shipping-1").length, 2);
-assert.equal(shipment2.status, "BOOKING_PENDING");
+assert.equal(shipment2.status, "MANUAL_REQUIRED");
 
-console.log("✅ Independent shipping schema, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
+console.log("✅ Shipping origin RBAC prerequisites, verified-Shop gate, manual fallback, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
 db.close();
