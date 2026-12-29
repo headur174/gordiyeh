@@ -42,6 +42,8 @@ jobs:
         run: npm run test:backup
 
       - name: Test hybrid operations, supplier workflow and RBAC
+        env:
+          NODE_ENV: test
         run: npm run test:hybrid
 
       # Keep the test runner out of package.json/package-lock.json.
