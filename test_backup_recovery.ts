@@ -8,6 +8,7 @@ import {
   restoreDatabaseFromBackup,
   verifyDatabaseIntegrity,
 } from "./server/dbConfig";
+import { DatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
 const sourcePath = path.join(testDir, "commerce-source.db");
@@ -106,7 +107,50 @@ try {
   assert.equal(corruptRestore.ok, false);
   assert.equal(fs.existsSync(path.join(testDir, "corrupt-restore.db")), false);
 
-  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, safe staging restore, and corrupt-source rejection.");
+  // Local persistent-disk scheduler: due interval, manifest, retention and process lock behavior.
+  const scheduledBackupDir = path.join(testDir, "scheduled-backups");
+  const schedulerLogs: Record<string, unknown>[] = [];
+  let nestedRunStatus = "";
+  const scheduleNow = Date.now();
+  let scheduler: DatabaseBackupScheduler;
+  scheduler = new DatabaseBackupScheduler({
+    dbPath: sourcePath,
+    backupDir: scheduledBackupDir,
+    intervalMs: 24 * 60 * 60 * 1000,
+    retentionDays: 14,
+    enabled: true,
+    onLog: (event) => {
+      schedulerLogs.push(event);
+      if (event.status === "SUCCESS") {
+        nestedRunStatus = scheduler.runIfDue(scheduleNow + 1).status;
+      }
+    },
+  });
+  const firstScheduled = scheduler.runIfDue(scheduleNow);
+  assert.equal(firstScheduled.status, "SUCCESS");
+  assert.equal(nestedRunStatus, "LOCKED", "Re-entrant/concurrent scheduler call must not start another backup.");
+  assert.equal(fs.existsSync(path.join(scheduledBackupDir, "latest.json")), true);
+  const latestManifest = JSON.parse(fs.readFileSync(path.join(scheduledBackupDir, "latest.json"), "utf8"));
+  assert.equal(latestManifest.status, "SUCCESS");
+  assert.equal(latestManifest.integrity, "ok");
+  assert.equal(latestManifest.storage, "LOCAL_PERSISTENT_DISK");
+  assert.equal(latestManifest.offsiteStatus, "NOT_CONFIGURED");
+  assert.equal(scheduler.runIfDue(scheduleNow + 60 * 60 * 1000).status, "NOT_DUE");
+
+  const secondScheduled = scheduler.runIfDue(scheduleNow + 25 * 60 * 60 * 1000);
+  assert.equal(secondScheduled.status, "SUCCESS");
+  assert.equal(fs.existsSync(path.join(scheduledBackupDir, "latest.json")), true);
+  assert.equal(schedulerLogs.filter((event) => event.status === "SUCCESS").length, 2);
+
+  const disabledScheduler = new DatabaseBackupScheduler({
+    dbPath: sourcePath,
+    backupDir: path.join(testDir, "disabled-backups"),
+    enabled: false,
+  });
+  assert.equal(disabledScheduler.runIfDue().status, "DISABLED");
+  assert.equal(fs.existsSync(path.join(testDir, "disabled-backups")), false);
+
+  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, safe staging restore, corrupt-source rejection, opt-in scheduler, due interval, manifests and concurrency lock.");
 } finally {
   try { source?.close(); } catch {}
   fs.rmSync(testDir, { recursive: true, force: true });
