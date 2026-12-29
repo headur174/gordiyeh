@@ -441,6 +441,16 @@ const repeatedManualStatus = service.setManualShipmentStatus({
 assert.equal(repeatedManualStatus.inserted, false);
 assert.throws(
   () => service.setManualShipmentStatus({
+    shipmentId: shipment1.id,
+    status: "IN_TRANSIT",
+    dedupeKey: "manual:tapin-shipment:forbidden",
+    note: "نباید وضعیت تاپین دستی تغییر کند",
+    actor: "warehouse-admin",
+  }),
+  /فقط برای Shipmentهای مسیر MANUAL/
+);
+assert.throws(
+  () => service.setManualShipmentStatus({
     shipmentId: shipment2.id,
     status: "RETURNED",
     dedupeKey: "manual:shipment-2:invalid-return",
