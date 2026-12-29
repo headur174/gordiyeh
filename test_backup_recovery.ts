@@ -9,6 +9,7 @@ import {
   verifyDatabaseIntegrity,
 } from "./server/dbConfig";
 import { DatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
+import { uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
 const sourcePath = path.join(testDir, "commerce-source.db");
@@ -150,7 +151,58 @@ try {
   assert.equal((await disabledScheduler.runIfDue()).status, "DISABLED");
   assert.equal(fs.existsSync(path.join(testDir, "disabled-backups")), false);
 
-  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, safe staging restore, corrupt-source rejection, opt-in scheduler, due interval, manifests and concurrency lock.");
+  // S3-compatible SigV4 upload contract is tested with a mock; no real bucket or credentials are used.
+  let s3RequestUrl = "";
+  let s3RequestInit: RequestInit | undefined;
+  const mockS3Fetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    s3RequestUrl = String(input);
+    s3RequestInit = init;
+    return new Response("", {
+      status: 200,
+      headers: { ETag: '"mock-etag"', "x-amz-version-id": "mock-version-1" },
+    });
+  };
+  const upload = await uploadFileToS3CompatibleStorage({
+    endpoint: "https://s3.example.test",
+    bucket: "gordiyeh-backups-test",
+    accessKeyId: "mock-access-key",
+    secretAccessKey: "mock-secret-key-not-real",
+    region: "us-east-1",
+    prefix: "gordiyeh/database-backups",
+    serverSideEncryption: true,
+  }, backupPath, "2026/12/commerce-test.db", mockS3Fetch);
+  assert.match(s3RequestUrl, /^https:\/\/s3\.example\.test\/gordiyeh-backups-test\/gordiyeh\/database-backups\/2026\/12\/commerce-test\.db$/);
+  const s3Headers = new Headers(s3RequestInit?.headers);
+  assert.match(s3Headers.get("authorization") || "", /^AWS4-HMAC-SHA256 Credential=mock-access-key\//);
+  assert.equal(s3Headers.get("x-amz-server-side-encryption"), "AES256");
+  assert.equal(s3Headers.get("content-length"), String(fs.statSync(backupPath).size));
+  assert.equal(upload.etag, '"mock-etag"');
+  assert.equal(upload.versionId, "mock-version-1");
+
+  await assert.rejects(
+    () => uploadFileToS3CompatibleStorage({
+      endpoint: "http://s3.example.test",
+      bucket: "gordiyeh-backups-test",
+      accessKeyId: "mock-access-key",
+      secretAccessKey: "mock-secret-key-not-real",
+    }, backupPath, "bad.db", mockS3Fetch),
+    /HTTPS/
+  );
+  let rejectedAuthorization = "";
+  await assert.rejects(
+    () => uploadFileToS3CompatibleStorage({
+      endpoint: "https://s3.example.test",
+      bucket: "gordiyeh-backups-test",
+      accessKeyId: "mock-access-key",
+      secretAccessKey: "mock-secret-key-not-real",
+    }, backupPath, "forbidden.db", async () => new Response("mock-secret-key-not-real is invalid", { status: 403 })),
+    (error: any) => {
+      rejectedAuthorization = error.message;
+      return /HTTP 403/.test(error.message) && !error.message.includes("mock-secret-key-not-real");
+    }
+  );
+
+  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, safe staging restore, corrupt-source rejection, opt-in scheduler, due interval, manifests, concurrency lock and mocked SigV4 S3 upload.");
 } finally {
   try { source?.close(); } catch {}
   fs.rmSync(testDir, { recursive: true, force: true });
