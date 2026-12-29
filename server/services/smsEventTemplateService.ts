@@ -55,6 +55,13 @@ export function isSmsRecipientAssignedToAnyRole(assignedRoles: string[], targetR
   return targetRoles.some((role) => assigned.has(String(role).trim().toUpperCase()));
 }
 
+function sanitizeSmsError(value: unknown): string {
+  return String(value instanceof Error ? value.message : value || "خطای نامشخص سرویس پیامک")
+    .replace(/09\\d{9}/g, "09*********")
+    .replace(/(api[_-]?key|authorization|password|secret|token)(\\s*[:=]\\s*)[^\\s,;]+/gi, "$1$2[REDACTED]")
+    .slice(0, 400);
+}
+
 function isAmbiguousSmsTransportError(error: unknown): boolean {
   const name = error instanceof Error ? error.name : "";
   const message = String(error instanceof Error ? error.message : error || "").toLowerCase();
@@ -526,7 +533,7 @@ export class SmsEventTemplateService {
         attempts.push({ provider, status: "SENT", messageId });
         return { success: true, status: "SENT", provider, messageId, attempts };
       } catch (error: any) {
-        const message = String(error?.message || "SMS provider request failed").slice(0, 400);
+        const message = sanitizeSmsError(error);
         this.recordAttempt({
           dedupeKey, eventKey, provider, recipient, recipientBlindIndex,
           recipientType: input.recipientType, status: "FAILED", error: message,
@@ -544,7 +551,15 @@ export class SmsEventTemplateService {
       }
     }
     this.finishClaim(dedupeKey, recipientBlindIndex, "FAILED");
-    return { success: false, status: "FAILED", error: "ارسال پیامک از تمام ارائه‌دهندگان فعال ناموفق بود.", attempts };
+    const providerErrors = attempts
+      .filter((attempt) => attempt.status === "FAILED" && attempt.error)
+      .map((attempt) => `${attempt.provider}: ${attempt.error}`);
+    return {
+      success: false,
+      status: "FAILED",
+      error: providerErrors.length ? providerErrors.join(" | ").slice(0, 700) : "ارسال پیامک از تمام ارائه‌دهندگان فعال ناموفق بود.",
+      attempts,
+    };
   }
 
   public async sendToAdminRoles(input: {
