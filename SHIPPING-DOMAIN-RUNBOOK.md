@@ -75,3 +75,12 @@
 
 ### محدودیت‌های فعلی پنل
 پنل Shipment محلی را فهرست و timeline را نمایش می‌دهد. برای Provider تاپین فقط داده‌های ذخیره‌شده را نمایش می‌دهد و ادعای آخرین sync زنده ندارد. Quote مجدد، Booking/Label، Polling/Webhook، Retry شبکه و Cancel/Return تا زمان دریافت قرارداد و دسترسی Stage تاپین فعال نشده‌اند.
+
+## SQLite Backup & Offsite Status
+
+- Local backup uses SQLite `VACUUM INTO` and is WAL-consistent. Backup targets are never overwritten.
+- Staging restore refuses existing DB/WAL/SHM targets and never replaces `COMMERCE_DB_PATH`.
+- Local scheduling is opt-in via `DB_BACKUP_ENABLED=true`; default interval is 24 hours and default local retention is 14 days.
+- Offsite upload uses a configurable S3-compatible endpoint, bucket and environment-only credentials. It is not marked configured until all settings exist and the upload succeeds.
+- Local Retention is automated; remote Object Storage Lifecycle/Retention still requires configuration in the Bucket console.
+- No real Liara bucket, access key, offsite upload, Production restore or Production environment change has been performed.
