@@ -30,6 +30,7 @@ import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettin
 import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
+import { DatabaseBackupManager } from './admin/DatabaseBackupManager';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
 
@@ -577,7 +578,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </div>
           )}
 
-          {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
+          {canManageSystem && <DatabaseBackupManager />}
+
+      {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
           <MultiAiRouterPanel />
 
       {/* SECTION 1: CUSTOMER PROFILE FIELD CONTROLS */}
