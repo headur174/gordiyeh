@@ -82,5 +82,7 @@
 - Staging restore refuses existing DB/WAL/SHM targets and never replaces `COMMERCE_DB_PATH`.
 - Local scheduling is opt-in via `DB_BACKUP_ENABLED=true`; default interval is 24 hours and default local retention is 14 days.
 - Offsite upload uses a configurable S3-compatible endpoint, bucket and environment-only credentials. It is not marked configured until all settings exist and the upload succeeds.
+- Every run is persisted to `backup-history.jsonl` on the same local disk (2 MB cap + one rotated file) and surfaced through a read-only admin status API.
+- An authorized system admin can trigger a manual snapshot through the admin settings panel; this action is audit-logged and does not restore/replace the production DB.
 - Local Retention is automated; remote Object Storage Lifecycle/Retention still requires configuration in the Bucket console.
 - No real Liara bucket, access key, offsite upload, Production restore or Production environment change has been performed.
