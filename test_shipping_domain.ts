@@ -118,7 +118,10 @@ service.saveOrderOriginSnapshots("order-shipping-3", [
   { id: "order-3-item-a", supplierId: "supplier-1", shippingOriginId: origin.id },
   { id: "order-3-item-b", supplierId: "supplier-2", shippingOriginId: supplierTwoOrigin.id },
 ]);
-const originalOrderOriginSnapshot = service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a");
+const originalOrderOriginSnapshot = service.getOrderOriginSnapshot("order-shipping-3", "order-3-item-a") as {
+  address?: { street?: string };
+  providers?: { tapin?: { shopId?: string } | null };
+} | null;
 assert.equal(originalOrderOriginSnapshot?.address?.street, "خیابان نمونه ۱۲");
 assert.equal(originalOrderOriginSnapshot?.providers?.tapin?.shopId, "shop-123");
 
