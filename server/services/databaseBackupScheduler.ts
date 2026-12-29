@@ -50,8 +50,59 @@ export class DatabaseBackupScheduler {
   }
 
   private log(event: Record<string, unknown>) {
-    if (this.options.onLog) this.options.onLog(event);
-    else console.log("[DatabaseBackup]", JSON.stringify(event));
+    const record = { at: new Date().toISOString(), ...event };
+    try {
+      fs.mkdirSync(this.options.backupDir, { recursive: true, mode: 0o700 });
+      const historyPath = path.join(this.options.backupDir, "backup-history.jsonl");
+      try { fs.chmodSync(this.options.backupDir, 0o700); } catch {}
+      try {
+        if (fs.existsSync(historyPath) && fs.statSync(historyPath).size > 2 * 1024 * 1024) {
+          const rotatedPath = historyPath + ".1";
+          try { if (fs.existsSync(rotatedPath)) fs.unlinkSync(rotatedPath); } catch {}
+          fs.renameSync(historyPath, rotatedPath);
+        }
+        fs.appendFileSync(historyPath, JSON.stringify(record) + "\\n", { mode: 0o600 });
+        try { fs.chmodSync(historyPath, 0o600); } catch {}
+      } catch (historyError: any) {
+        console.error("[DatabaseBackup] Could not persist local backup history:", historyError?.message || historyError);
+      }
+    } catch (directoryError: any) {
+      console.error("[DatabaseBackup] Could not create local backup directory:", directoryError?.message || directoryError);
+    }
+    if (this.options.onLog) this.options.onLog(record);
+    else console.log("[DatabaseBackup]", JSON.stringify(record));
+  }
+
+  isEnabled() {
+    return this.enabled;
+  }
+
+  getOperationalStatus() {
+    const latest = this.readLatestManifest();
+    const historyPath = path.join(this.options.backupDir, "backup-history.jsonl");
+    let recentHistory: Record<string, unknown>[] = [];
+    try {
+      if (fs.existsSync(historyPath)) {
+        const lines = fs.readFileSync(historyPath, "utf8").trim().split("\\n").filter(Boolean);
+        recentHistory = lines.slice(-20).flatMap((line) => {
+          try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; }
+        });
+      }
+    } catch {}
+    return {
+      enabled: this.enabled,
+      intervalHours: this.intervalMs / (60 * 60 * 1000),
+      retentionDays: this.retentionDays,
+      latest: latest ? {
+        createdAt: latest.createdAt,
+        sizeBytes: latest.sizeBytes,
+        integrity: latest.integrity,
+        offsiteStatus: latest.offsiteStatus,
+        offsiteKey: latest.offsiteKey || null,
+        offsiteError: latest.offsiteError || null,
+      } : null,
+      recentHistory,
+    };
   }
 
   private acquireLock(): string | null {
@@ -171,14 +222,14 @@ export class DatabaseBackupScheduler {
     }
   }
 
-  async runIfDue(nowMs = Date.now()): Promise<BackupRunResult> {
+  async runIfDue(nowMs = Date.now(), force = false): Promise<BackupRunResult> {
     if (!this.enabled) return { status: "DISABLED" };
     if (this.running) return { status: "LOCKED" };
     this.running = true;
     let lockPath: string | null = null;
     try {
       const latest = this.readLatestManifest();
-      if (latest && nowMs - Date.parse(latest.createdAt) < this.intervalMs) {
+      if (!force && latest && nowMs - Date.parse(latest.createdAt) < this.intervalMs) {
         return { status: "NOT_DUE" };
       }
       lockPath = this.acquireLock();
@@ -276,6 +327,10 @@ export class DatabaseBackupScheduler {
     }
   }
 
+  runNow() {
+    return this.runIfDue(Date.now(), true);
+  }
+
   start() {
     if (!this.enabled || this.timer) return;
     void this.runIfDue();
@@ -313,6 +368,8 @@ export function startDatabaseBackupScheduler() {
     enabled,
   });
 
+  sharedDatabaseBackupScheduler = scheduler;
+
   if (config.isProduction && !enabled) {
     console.warn("[DatabaseBackup] Automatic local backups are DISABLED. Set DB_BACKUP_ENABLED=true only after confirming persistent disk capacity and an independent offsite backup policy.");
   } else if (enabled) {
@@ -321,4 +378,10 @@ export function startDatabaseBackupScheduler() {
   }
 
   return scheduler;
+}
+
+let sharedDatabaseBackupScheduler: DatabaseBackupScheduler | null = null;
+
+export function getDatabaseBackupScheduler() {
+  return sharedDatabaseBackupScheduler;
 }
