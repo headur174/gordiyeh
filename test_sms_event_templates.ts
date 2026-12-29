@@ -79,7 +79,7 @@ assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unrea
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
 assert.equal(inbox.listForActor({ actorId: "finance-a", role: "PUBLISHER" }).items.length, 1);
 assert.equal(inbox.listForActor({ actorId: "support-a", role: "SUPPORT_AGENT" }).items.length, 0);
-assert.equal(inbox.markRead(created!.id, "operator-a", "ADMIN"), true);
+assert.equal(inbox.markRead(created!.id, "operator-a", "EDITOR"), true);
 assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unreadCount, 0);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
 assert.equal(inbox.markAllRead("operator-b", "EDITOR"), 1);
