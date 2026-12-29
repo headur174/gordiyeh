@@ -52,6 +52,7 @@ jobs:
             echo "DB_ENCRYPTION_KEY=$(openssl rand -hex 32)"
             echo "ADMIN_SECRET_KEY=$(openssl rand -hex 32)"
             echo "ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo "PAYMENT_GATEWAY_SECRET=$(openssl rand -hex 32)"
           } >> "$GITHUB_ENV"
 
       - name: Start isolated test server
