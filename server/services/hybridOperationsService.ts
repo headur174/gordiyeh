@@ -150,12 +150,10 @@ export async function dispatchHybridNotification(params: {
     if (isAdminAudience) {
       const eventCategory = eventDefinition?.category || "ORDER";
       const targetRoles = eventCategory === "PAYMENT" || eventCategory === "REFUND"
-        ? ["SUPER_ADMIN", "ADMIN", "FINANCE"]
+        ? ["SUPER_ADMIN", "PUBLISHER"]
         : eventCategory === "SUPPORT"
-          ? ["SUPER_ADMIN", "ADMIN", "SUPPORT"]
-          : eventCategory === "INVENTORY"
-            ? ["SUPER_ADMIN", "ADMIN", "OPERATOR"]
-            : ["SUPER_ADMIN", "ADMIN", "OPERATOR"];
+          ? ["SUPER_ADMIN", "PUBLISHER", "SUPPORT_AGENT"]
+          : ["SUPER_ADMIN", "PUBLISHER", "EDITOR"];
       const severity = ["PAYMENT_FAILED", "ORDER_REQUIRES_REVIEW", "ORDER_STOCK_UNAVAILABLE", "ORDER_DELIVERY_FAILED"].includes(params.eventType)
         ? "CRITICAL" as const
         : ["REFUND_REQUESTED", "RETURN_REQUESTED", "SUPPORT_CUSTOMER_MESSAGE"].includes(params.eventType)
