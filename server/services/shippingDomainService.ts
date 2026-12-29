@@ -601,7 +601,7 @@ export class ShippingDomainService {
           (id, order_id, order_number, origin_id, quote_id, provider, carrier_code, carrier_name,
            service_code, service_name, status, idempotency_key, recipient_snapshot_encrypted,
            origin_snapshot_encrypted, parcel_snapshot_encrypted, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         requiredText(input.orderId, "سفارش", 120),
