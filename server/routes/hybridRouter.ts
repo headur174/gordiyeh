@@ -34,6 +34,7 @@ import { getNotificationEventDefinition } from "../services/notificationEventCat
 import { normalizeDigits } from "../../src/utils/iranianValidators";
 import { AdminNotificationService } from "../services/adminNotificationService";
 import { SmsEventTemplateService, type SmsProviderKey } from "../services/smsEventTemplateService";
+import { BUILTIN_ROLE_DEFINITIONS } from "../security/permissionsCatalog";
 
 export const hybridRouter = express.Router();
 
@@ -111,6 +112,13 @@ hybridRouter.post("/admin/inbox/:id/read", requirePermission("orders.notificatio
 // ============================================================================
 // PROVIDER-SPECIFIC SMS EVENT TEMPLATES, CREDENTIALS AND ADMIN RECIPIENTS
 // ============================================================================
+hybridRouter.get("/admin/sms/roles", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  const builtins = BUILTIN_ROLE_DEFINITIONS.map((role) => ({ key: role.id, label: role.label }));
+  const custom = CommerceDB.listCustomRoles().map((role) => ({ key: role.id, label: role.label }));
+  const roles = [...builtins, ...custom.filter((role) => !BUILTIN_ROLE_DEFINITIONS.some((item) => item.id === role.key))];
+  return res.json({ success: true, roles });
+});
+
 hybridRouter.get("/admin/sms/config", requirePermission("settings.system", "VIEW"), (_req, res) => {
   return res.json({
     success: true,
