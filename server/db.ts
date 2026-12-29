@@ -4,6 +4,7 @@ import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
+import { ensureShippingSchema } from "./services/shippingDomainService";
 import {
   AccessActionType,
   AccessLevel,
