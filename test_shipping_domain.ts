@@ -142,7 +142,7 @@ assert.throws(
   }),
   /کلید یکتای ثبت مرسوله/
 );
-assert.equal(service.getShipmentDetails(shipment1.id).items[0].quantity, 2);
+assert.equal(service.getShipmentDetails(shipment1.id)!.items[0].quantity, 2);
 
 const booking = service.recordBookingResult({
   shipmentId: shipment1.id,
@@ -204,7 +204,7 @@ const delivered = service.appendShipmentEvent({
   occurredAt: new Date(Date.now() + 2_000).toISOString(),
 });
 assert.equal(delivered.shipment.status, "DELIVERED");
-assert.equal(service.getShipmentDetails(shipment1.id).events.length, 4);
+assert.equal(service.getShipmentDetails(shipment1.id)!.events.length, 4);
 
 const finance = service.addShipmentFinancialEntry({
   shipmentId: shipment1.id,
@@ -235,7 +235,7 @@ assert.throws(
   }),
   /عدد صحیح مثبت/
 );
-assert.equal(service.getShipmentDetails(shipment1.id).financialEntries.length, 1);
+assert.equal(service.getShipmentDetails(shipment1.id)!.financialEntries.length, 1);
 
 // A second parcel from another origin can belong to the same order.
 const secondOrigin = service.createOrigin({
