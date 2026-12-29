@@ -24,8 +24,9 @@ import {
   OrderNotificationRecord,
   RefundRequestRecord,
 } from '../../types';
+import { ShippingOriginsManager } from './ShippingOriginsManager';
 
-type SubTab = 'orders' | 'notifications' | 'refunds' | 'audit';
+type SubTab = 'orders' | 'shipping' | 'notifications' | 'refunds' | 'audit';
 
 export const HybridOperationsView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('orders');
@@ -222,7 +223,8 @@ export const HybridOperationsView: React.FC = () => {
 
   const visibleSubTabs = useMemo(() => {
     const allTabs: Array<{ id: SubTab; label: string; icon: any }> = [
-      { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
+      { id: 'orders', label: 'سفارش‌ها، پرداخت و تأمین', icon: Package },
+      { id: 'shipping', label: 'مبدأها و اتصالات ارسال', icon: Truck },
       { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
       { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
@@ -1380,6 +1382,9 @@ export const HybridOperationsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB: SHIPPING ORIGINS AND PROVIDER MAPPINGS */}
+      {subTab === 'shipping' && <ShippingOriginsManager />}
 
       {/* TAB 4: AUDIT LOGS */}
       {subTab === 'audit' && (
