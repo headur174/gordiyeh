@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import {
+  TapinApiClient,
+  TapinApiError,
+  TAPIN_V2_ENDPOINTS,
+} from "./server/services/tapinApiClient";
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const calls: Array<{ url: string; init: RequestInit }> = [];
+const fetchMock: typeof fetch = async (input, init = {}) => {
+  calls.push({ url: String(input), init });
+  const url = new URL(String(input));
+  if (url.pathname === TAPIN_V2_ENDPOINTS.checkPrice) {
+    return jsonResponse(200, {
+      returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+      entries: {
+        send_price: 182500,
+        send_price_tax: 18250,
+        total_price: 254650,
+        total_weight: 600,
+      },
+    });
+  }
+  if (url.pathname === TAPIN_V2_ENDPOINTS.registerOrder) {
+    return jsonResponse(200, {
+      returns: { status: 201, message: "ثبت با موفقیت انجام شد." },
+      entries: { barcode: "21242000512705555221", order_id: 16013, status: 2 },
+    });
+  }
+  if (url.pathname === TAPIN_V2_ENDPOINTS.getBulkStatus) {
+    return jsonResponse(200, {
+      returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+      entries: { list: [{ id: "external-order-1", order_id: 19393, barcode: "", status: 100 }], count: 1 },
+    });
+  }
+  if (url.pathname === TAPIN_V2_ENDPOINTS.changeStatus || url.pathname === TAPIN_V2_ENDPOINTS.shopDetail) {
+    return jsonResponse(200, {
+      returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+      entries: { status: 1, title: "Test shop" },
+    });
+  }
+  return jsonResponse(404, { returns: { status: 404, message: "not found" }, entries: {} });
+};
+
+const client = new TapinApiClient({
+  baseUrl: "https://api.tapin.ir",
+  token: "unit-test-token",
+  authHeaderName: "X-Tapin-Token",
+  authHeaderPrefix: "",
+  fetchImpl: fetchMock,
+});
+assert.equal(client.isConfigured, true);
+
+const price = await client.checkPrice({
+  shop_id: "shop-test",
+  address: "نشانی تست",
+  city_code: 1,
+  province_code: 1,
+  first_name: "کاربر",
+  last_name: "تست",
+  mobile: "09000000000",
+  postal_code: "1111111111",
+  pay_type: 1,
+  order_type: 0,
+  package_weight: 600,
+  box_id: 10,
+  products: [{ count: 1, discount: 0, price: 50000, title: "محصول تست", weight: 600, product_id: null }],
+});
+assert.equal(price.entries.total_price, 254650);
+assert.equal(calls[0].url, `https://api.tapin.ir${TAPIN_V2_ENDPOINTS.checkPrice}`);
+const firstHeaders = new Headers(calls[0].init.headers);
+assert.equal(firstHeaders.get("X-Tapin-Token"), "unit-test-token");
+assert.equal(firstHeaders.get("Content-Type"), "application/json");
+const priceBody = JSON.parse(String(calls[0].init.body));
+assert.equal(priceBody.shop_id, "shop-test");
+assert.equal(priceBody.package_weight, 600); // No unit conversion is guessed by the API client.
+
+const registered = await client.registerOrder({
+  register_type: 0,
+  shop_id: "shop-test",
+  address: "نشانی تست",
+  city_code: 1,
+  province_code: 1,
+  first_name: "کاربر",
+  last_name: "تست",
+  mobile: "09000000000",
+  postal_code: "1111111111",
+  pay_type: 1,
+  order_type: 0,
+  box_id: 10,
+  package_weight: 600,
+  manual_id: "gordiyeh-order-123-supplier-1-parcel-1",
+  content_type: 1,
+  products: [{ count: 1, discount: 0, price: 50000, title: "محصول تست", weight: 600, product_id: null }],
+});
+assert.equal(registered.entries.barcode, "21242000512705555221");
+assert.equal(registered.entries.order_id, 16013);
+assert.equal(calls.length, 2); // No retries or hidden extra calls.
+
+const bulk = await client.getBulkStatus("shop-test", [{ id: "external-order-1" }]);
+assert.equal((bulk.entries.list as Array<Record<string, unknown>>)[0].status, 100);
+assert.equal(calls[2].url, `https://api.tapin.ir${TAPIN_V2_ENDPOINTS.getBulkStatus}`);
+assert.deepEqual(JSON.parse(String(calls[2].init.body)), {
+  shop_id: "shop-test",
+  orders: [{ id: "external-order-1" }],
+});
+
+await client.changeStatus({ shop_id: "shop-test", order_id: 16013, status: 1 });
+await client.getShopDetail("shop-test");
+assert.equal(calls.length, 5);
+
+// Missing or partial auth must fail closed before any network call.
+let networkCallsWithoutAuth = 0;
+const noAuthClient = new TapinApiClient({
+  fetchImpl: async () => {
+    networkCallsWithoutAuth += 1;
+    return jsonResponse(200, { returns: { status: 200 }, entries: {} });
+  },
+});
+assert.equal(noAuthClient.isConfigured, false);
+await assert.rejects(() => noAuthClient.checkPrice({ shop_id: "shop-test" }), TapinApiError);
+assert.equal(networkCallsWithoutAuth, 0);
+
+// Never guess an auth header or prefix from a similarly named API.
+const partialAuthClient = new TapinApiClient({ token: "secret-but-no-header", fetchImpl: fetchMock });
+await assert.rejects(() => partialAuthClient.getShopDetail("shop-test"), /نام\/قالب Header/);
+
+// Reject insecure or malformed base URLs.
+assert.throws(() => new TapinApiClient({ baseUrl: "http://api.tapin.ir" }), /HTTPS/);
+assert.throws(() => new TapinApiClient({ baseUrl: "https://api.tapin.ir/path/" }), /origin/);
+
+// Provider-level errors become typed errors; secrets and request bodies are not added to the error.
+const failedClient = new TapinApiClient({
+  token: "never-echo-this",
+  authHeaderName: "Authorization",
+  authHeaderPrefix: "Unknown ",
+  fetchImpl: async () => jsonResponse(200, {
+    returns: { status: 405, message: "امکان استفاده از این سرویس ارسال برای این فروشگاه امکان پذیر نیست" },
+    entries: {},
+  }),
+});
+await assert.rejects(
+  () => failedClient.getShopDetail("shop-test"),
+  (error: unknown) => {
+    assert(error instanceof TapinApiError);
+    assert.equal(error.providerStatus, 405);
+    assert.equal(error.message.includes("never-echo-this"), false);
+    return true;
+  }
+);
+
+// A transport timeout during registration is not retried automatically.
+let registrationAttempts = 0;
+const timeoutClient = new TapinApiClient({
+  token: "unit-test-token",
+  authHeaderName: "X-Tapin-Token",
+  fetchImpl: async () => {
+    registrationAttempts += 1;
+    throw new Error("simulated network timeout");
+  },
+});
+await assert.rejects(
+  () => timeoutClient.registerOrder({
+    shop_id: "shop-test",
+    manual_id: "stable-order-key",
+    products: [{ count: 1 }],
+  }),
+  (error: unknown) => {
+    assert(error instanceof TapinApiError);
+    assert.equal(error.retryable, false);
+    return true;
+  }
+);
+assert.equal(registrationAttempts, 1);
+
+console.log("TAPIN API CLIENT TESTS PASSED");
