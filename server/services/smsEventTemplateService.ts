@@ -242,6 +242,12 @@ export class SmsEventTemplateService {
     if (!["SMS_IR", "KAVENEGAR", "MELIPAYAMAK", "IPPANEL", "CUSTOM"].includes(provider)) throw new Error("ارائه‌دهنده پیامک معتبر نیست.");
     if (input.templateType !== expectedType) throw new Error("نوع قالب با ارائه‌دهنده انتخاب‌شده سازگار نیست.");
     if (provider !== "CUSTOM" && !templateId) throw new Error("شناسه قالب الزامی است.");
+    if ((provider === "SMS_IR" || provider === "MELIPAYAMAK") && !/^[1-9]\\d{0,14}$/.test(templateId)) {
+      throw new Error("شناسه قالب SMS.ir و Body ID ملی‌پیامک باید عدد صحیح مثبت باشد.");
+    }
+    if (names.length > 10 || names.some((name) => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name))) {
+      throw new Error("نام پارامترهای قالب نامعتبر است؛ حداکثر ۱۰ نام انگلیسی معتبر مجاز است.");
+    }
     if (provider === "KAVENEGAR" && names.length > 3) throw new Error("الگوی Lookup کاوه‌نگار حداکثر سه پارامتر توکن دارد.");
     if (!["CUSTOMER", "ADMIN"].includes(recipientType)) throw new Error("نوع گیرنده معتبر نیست.");
     if (new Set(names).size !== names.length) throw new Error("نام پارامترهای قالب نباید تکراری باشد.");
@@ -289,7 +295,7 @@ export class SmsEventTemplateService {
     if (provider !== "CUSTOM" && provider !== "MELIPAYAMAK" && !next.apiKey) {
       throw new Error("API Key این ارائه‌دهنده ثبت نشده است.");
     }
-    if ((provider === "SMS_IR" || provider === "IPPANEL") && !next.sender) {
+    if (provider === "IPPANEL" && !next.sender) {
       throw new Error("شماره/خط ارسال برای این ارائه‌دهنده الزامی است.");
     }
     const now = nowIso();
@@ -658,7 +664,7 @@ export class SmsEventTemplateService {
       if (!credentials.apiKey) throw new Error("کلید API پیامک SMS.ir ثبت نشده است.");
       url = "https://api.sms.ir/v1/send/verify";
       headers["X-API-KEY"] = credentials.apiKey;
-      body = { mobile: input.recipient, templateId: input.templateId, parameters: params };
+      body = { mobile: input.recipient, templateId: Number(input.templateId), parameters: params };
     } else if (provider === "KAVENEGAR") {
       if (!credentials.apiKey) throw new Error("کلید API کاوه‌نگار ثبت نشده است.");
       const tokenValues = input.parameterNames.map((name) => String(input.parameters[name] ?? ""));
