@@ -170,7 +170,7 @@ const firstEvent = service.appendShipmentEvent({
   rawStatus: "IN_TRANSIT",
   canonicalStatus: "IN_TRANSIT",
   payload: { location: "مرکز مبادله اصفهان" },
-  occurredAt: new Date(Date.now() - 10_000).toISOString(),
+  occurredAt: new Date(Date.now() + 1_000).toISOString(),
 });
 assert.equal(firstEvent.inserted, true);
 assert.equal(firstEvent.shipment.status, "IN_TRANSIT");
