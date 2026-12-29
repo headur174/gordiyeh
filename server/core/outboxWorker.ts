@@ -298,6 +298,32 @@ export class OutboxProcessor {
 
       case "order:refunded": {
         await eventBus.dispatchSync("order:refunded", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          let recipientPhone = "";
+          let customerName = "";
+          try {
+            const orderRow = this.getDb()
+              .prepare("SELECT data FROM orders WHERE id = ? LIMIT 1")
+              .get(payload.orderId) as { data?: string } | undefined;
+            if (orderRow?.data) {
+              const decoded = CryptoVault.decryptJson<any>(orderRow.data, null);
+              recipientPhone = decoded?.phone || "";
+              customerName = decoded?.customerName || "";
+            }
+          } catch {
+            // Notification is still recorded as an operational issue if the customer contact is unavailable.
+          }
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "REFUND_EXECUTED",
+            recipientPhone,
+            customerName,
+            totalAmount: payload.refundAmount,
+            refundStatus: payload.reason || "بازپرداخت اجرا شد",
+            dedupeKeyOverride: `${payload.orderId}:REFUND_EXECUTED`,
+          }).catch(() => {});
+        }
         break;
       }
 
