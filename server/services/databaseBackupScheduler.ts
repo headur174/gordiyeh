@@ -79,13 +79,13 @@ export class DatabaseBackupScheduler {
     return this.enabled;
   }
 
-  getOperationalStatus() {
-    const latest = this.readLatestManifest();
+  async getOperationalStatus() {
+    const latest = await this.readLatestManifest();
     const historyPath = path.join(this.options.backupDir, "backup-history.jsonl");
     let recentHistory: Record<string, unknown>[] = [];
     try {
       if (fs.existsSync(historyPath)) {
-        const lines = fs.readFileSync(historyPath, "utf8").trim().split("\\n").filter(Boolean);
+        const lines = fs.readFileSync(historyPath, "utf8").trim().split("\n").filter(Boolean);
         recentHistory = lines.slice(-20).flatMap((line) => {
           try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; }
         });
