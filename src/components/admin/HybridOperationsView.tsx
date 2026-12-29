@@ -1387,8 +1387,8 @@ export const HybridOperationsView: React.FC = () => {
       {/* TAB: SHIPPING ORIGINS AND PROVIDER MAPPINGS */}
       {subTab === 'shipping' && (
         <div className="space-y-5">
-          <ShippingOriginsManager />
-          <ShippingShipmentsManager />
+          {canDo(["orders.operations", "suppliers.manage"], "VIEW") && <ShippingOriginsManager />}
+          {canDo("orders.operations", "VIEW") && <ShippingShipmentsManager />}
         </div>
       )}
 
