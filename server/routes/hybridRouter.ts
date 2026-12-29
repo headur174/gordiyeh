@@ -889,6 +889,60 @@ hybridRouter.put(
 );
 
 hybridRouter.get(
+  "/admin/shipping/orders/:orderId/dispatch-preview",
+  requirePermission("orders.operations", "VIEW"),
+  (req, res) => {
+    try {
+      const preview = shippingDomainService.getOrderDispatchPreview(req.params.orderId);
+      return res.json({ success: true, preview });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "دریافت سفارش برای ساخت مرسوله ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/from-order",
+  requirePermission("orders.operations", "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const shipment = shippingDomainService.createShipmentFromOrder({
+        orderIdOrNumber: req.body?.orderIdOrNumber,
+        originId: req.body?.originId,
+        idempotencyKey: req.body?.idempotencyKey,
+        parcel: req.body?.parcel,
+        items: req.body?.items,
+        carrierName: req.body?.carrierName,
+        serviceName: req.body?.serviceName,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_MANUAL_SHIPMENT_CREATED_FROM_ORDER",
+        mode: "MANUAL",
+        targetType: "SHIPMENT",
+        targetId: shipment.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "ساخت مرسوله دستی از سفارش موجود",
+        details: {
+          orderNumber: shipment.orderNumber,
+          originId: shipment.originId,
+          provider: shipment.provider,
+          status: shipment.status,
+          itemCount: Array.isArray(req.body?.items) ? req.body.items.length : 0,
+          idempotencyKey: String(req.body?.idempotencyKey || "").slice(0, 100),
+        },
+      });
+      return res.status(201).json({ success: true, shipment });
+    } catch (error: any) {
+      const message = String(error?.message || "ساخت مرسوله ناموفق بود.");
+      const status = /پیدا نشد|متعلق|تعداد|تخصیص|وضعیت سفارش|قلم انتخاب‌شده|مرسوله جدید/.test(message) ? 409 : 400;
+      return res.status(status).json({ success: false, error: message });
+    }
+  }
+);
+
+hybridRouter.get(
   "/admin/shipping/shipments",
   requirePermission("orders.operations", "VIEW"),
   (req, res) => {
