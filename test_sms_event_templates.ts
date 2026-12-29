@@ -79,6 +79,21 @@ assert.equal(capturedOutboxNotifications[0].customerName, "مشتری آزمون
 assert.equal(capturedOutboxNotifications[0].dedupeKeyOverride, `${refundedOrderId}:REFUND_EXECUTED`);
 assert.equal((db.prepare("SELECT status FROM outbox_events WHERE id = ?").get("evt-refund-notification-001") as any)?.status, "DELIVERED");
 
+// Unknown event keys cannot create templates or be sent as non-marketing notifications.
+assert.throws(
+  () => sms.upsertBinding({
+    eventKey: "TYPO_OR_UNREGISTERED_EVENT",
+    provider: "SMS_IR",
+    templateId: "12345",
+    templateType: "VERIFY",
+    parameterNames: ["OrderNumber"],
+    recipientType: "CUSTOMER",
+    priority: 1,
+    enabled: true,
+  }, "test-admin"),
+  /کاتالوگ رسمی/
+);
+
 // Notification creation is durable and deduplicated.
 const created = inbox.create({
   dedupeKey: "test:order:1001",
