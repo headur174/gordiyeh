@@ -890,6 +890,10 @@ export class ShippingDomainService {
     const note = requiredText(input.note, "دلیل ثبت دستی", 500);
     const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
     const barcode = String(input.barcode || "").trim();
+    const serviceName = String(input.serviceName || "").trim();
+    if (shipment.serviceName && serviceName && shipment.serviceName !== serviceName) {
+      throw new Error("نوع سرویس این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
+    }
     if (shipment.trackingCode && shipment.trackingCode !== trackingCode) {
       throw new Error("کد رهگیری این مرسوله قبلاً ثبت شده و برای تغییر آن باید رویداد اصلاحی مجاز تعریف شود.");
     }
@@ -909,14 +913,26 @@ export class ShippingDomainService {
           status = ?,
           updated_at = ?
       WHERE id = ? AND provider = 'MANUAL'
+        AND status = ?
+        AND (COALESCE(tracking_code, '') = '' OR tracking_code = ?)
+        AND (COALESCE(barcode, '') = '' OR ? = '' OR barcode = ?)
+        AND (COALESCE(carrier_name, '') = '' OR carrier_name = ?)
+        AND (COALESCE(service_name, '') = '' OR ? = '' OR service_name = ?)
     `).run(
       carrierName,
-      String(input.serviceName || "").slice(0, 160),
+      serviceName,
       trackingCode,
       barcode,
       nextStatus,
       nowIso(),
-      shipment.id
+      shipment.id,
+      shipment.status,
+      trackingCode,
+      barcode,
+      barcode,
+      carrierName,
+      serviceName,
+      serviceName
     );
     if (Number(updated.changes) !== 1) throw new Error("ثبت اطلاعات دستی مرسوله انجام نشد.");
     const event = this.appendShipmentEvent({
