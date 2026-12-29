@@ -322,6 +322,46 @@ assert.equal(service.getOrigin(origin.id)!.address.city, "تهران جدید");
 assert.equal(service.getShipment(shipment1.id)!.origin.city, storedOriginSnapshot.city);
 assert.equal(service.getShipment(shipment1.id)!.origin.city, "تهران");
 
+// Disabling an origin blocks new shipments but does not rewrite existing snapshots or break idempotent reads.
+service.updateOrigin({ id: origin.id, active: false });
+assert.equal(service.getOrigin(origin.id)!.active, false);
+assert.equal(service.getShipment(shipment1.id)!.origin.city, "تهران");
+assert.throws(
+  () => service.createShipment({
+    orderId: "order-shipping-2",
+    orderNumber: "ORD-SHIP-002",
+    originId: origin.id,
+    provider: "TAPIN",
+    idempotencyKey: "tapin:disabled-origin:new-parcel",
+    recipient: { name: "گیرنده نمونه" },
+    originSnapshot: origin.address,
+    parcel: { weightGrams: 500 },
+  }),
+  /مبدأ ارسال وجود ندارد یا غیرفعال است/
+);
+// The exact original idempotent request still returns the stored shipment after deactivation.
+assert.equal(service.createShipment({
+  orderId: "order-shipping-1",
+  orderNumber: "ORD-SHIP-001",
+  originId: origin.id,
+  quoteId: quote1.id,
+  provider: "TAPIN",
+  idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
+  carrierCode: "POST",
+  carrierName: "پست",
+  serviceCode: "EXPRESS",
+  serviceName: "پیشتاز",
+  recipient: { name: "گیرنده نمونه", phone: "09333333333", address: "اصفهان، خیابان نمونه" },
+  originSnapshot: origin.address,
+  parcel: { weightGrams: 900, lengthCm: 20, widthCm: 15, heightCm: 10 },
+  items: [{
+    orderItemKey: "order-item-1",
+    productId: "product-1",
+    quantity: 2,
+    snapshot: { title: "محصول نمونه", unitPrice: 500_000 },
+  }],
+}).id, shipment1.id);
+
 // A second parcel from another origin can belong to the same order.
 const secondOrigin = service.createOrigin({
   id: "origin-isfahan-1",
@@ -347,6 +387,43 @@ const shipment2 = service.createShipment({
 });
 assert.equal(service.listShipments("order-shipping-1").length, 2);
 assert.equal(shipment2.status, "MANUAL_REQUIRED");
+
+// Migration upgrades a database created by the earlier draft schema without dropping rows.
+const legacyDb = new DatabaseSync(":memory:");
+legacyDb.exec(`
+  CREATE TABLE orders (id TEXT PRIMARY KEY, orderNumber TEXT);
+  CREATE TABLE shipping_origins (
+    id TEXT PRIMARY KEY, label TEXT NOT NULL, supplier_id TEXT NOT NULL DEFAULT '',
+    supplier_name TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+    address_encrypted TEXT NOT NULL, contact_encrypted TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE shipping_origin_accounts (
+    id TEXT PRIMARY KEY, origin_id TEXT NOT NULL, provider TEXT NOT NULL,
+    external_shop_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+    settings_encrypted TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE shipping_shipments (
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL, order_number TEXT NOT NULL, origin_id TEXT NOT NULL,
+    quote_id TEXT, provider TEXT NOT NULL, provider_shipment_id TEXT, carrier_code TEXT NOT NULL DEFAULT '',
+    carrier_name TEXT NOT NULL DEFAULT '', service_code TEXT NOT NULL DEFAULT '', service_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, barcode TEXT, tracking_code TEXT,
+    label_reference TEXT, recipient_snapshot_encrypted TEXT NOT NULL, origin_snapshot_encrypted TEXT NOT NULL,
+    parcel_snapshot_encrypted TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  INSERT INTO shipping_origins
+    (id, label, address_encrypted, created_at, updated_at)
+    VALUES ('legacy-origin', 'مبدأ قدیمی', 'encrypted', '2026-01-01', '2026-01-01');
+`);
+ensureShippingSchema(legacyDb);
+ensureShippingSchema(legacyDb);
+const legacyAccountColumns = new Set((legacyDb.prepare("PRAGMA table_info(shipping_origin_accounts)").all() as any[]).map((row) => row.name));
+const legacyShipmentColumns = new Set((legacyDb.prepare("PRAGMA table_info(shipping_shipments)").all() as any[]).map((row) => row.name));
+assert.equal(legacyAccountColumns.has("verification_status"), true);
+assert.equal(legacyAccountColumns.has("verification_reference"), true);
+assert.equal(legacyShipmentColumns.has("request_fingerprint"), true);
+assert.equal((legacyDb.prepare("SELECT COUNT(*) AS count FROM shipping_origins WHERE id = 'legacy-origin'").get() as any).count, 1);
+legacyDb.close();
 
 console.log("✅ Shipping origin RBAC prerequisites, verified-Shop gate, manual fallback, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
 db.close();
