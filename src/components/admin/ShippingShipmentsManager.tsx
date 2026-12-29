@@ -236,6 +236,7 @@ export const ShippingShipmentsManager: React.FC = () => {
         `/api/v1/admin/shipping/orders/${encodeURIComponent(dispatchLookup.trim())}/dispatch-preview`
       );
       setDispatchPreview(result.preview);
+      setDispatchKey(crypto.randomUUID());
       setDispatchQuantities(Object.fromEntries(result.preview.items.map((item) => [item.id, "0"])));
       const activeOrigins = origins.filter((origin) => origin.active);
       if (!activeOrigins.some((origin) => origin.id === dispatchOriginId)) {
