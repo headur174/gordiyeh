@@ -99,6 +99,7 @@ export class DatabaseBackupScheduler {
         createdAt: latest.createdAt,
         sizeBytes: latest.sizeBytes,
         integrity: latest.integrity,
+        sha256: latest.sha256,
         offsiteStatus: latest.offsiteStatus,
         offsiteKey: latest.offsiteKey || null,
         offsiteError: latest.offsiteError || null,
