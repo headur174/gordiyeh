@@ -30,12 +30,20 @@ async function resolveBackupSource(
     const sidecarPath = localPath + ".json";
     if (fs.existsSync(sidecarPath)) {
       const manifest = JSON.parse(fs.readFileSync(sidecarPath, "utf8"));
-      if (manifest.sha256) {
-        const actualHash = await hashFileSha256(localPath);
-        const actualSize = fs.statSync(localPath).size;
-        if (actualHash !== manifest.sha256 || actualSize !== Number(manifest.sizeBytes)) {
-          throw new Error("Local backup does not match its sidecar SHA-256/size manifest.");
-        }
+      if (
+        manifest.status !== "SUCCESS" ||
+        manifest.integrity !== "ok" ||
+        manifest.backupFile !== path.basename(localPath)
+      ) {
+        throw new Error("Local backup sidecar is not a successful manifest for this file.");
+      }
+      if (!/^[a-f0-9]{64}$/.test(String(manifest.sha256 || ""))) {
+        throw new Error("Local backup sidecar is missing a valid SHA-256 digest.");
+      }
+      const actualHash = await hashFileSha256(localPath);
+      const actualSize = fs.statSync(localPath).size;
+      if (actualHash !== manifest.sha256 || actualSize !== Number(manifest.sizeBytes)) {
+        throw new Error("Local backup does not match its sidecar SHA-256/size manifest.");
       }
     }
     return { backupPath: localPath, sourceType: "LOCAL", cleanup: [] };
@@ -69,6 +77,7 @@ async function resolveBackupSource(
     const manifest = JSON.parse(fs.readFileSync(manifestTemporary, "utf8")) as Record<string, unknown>;
     if (
       manifest.status !== "SUCCESS" ||
+      manifest.integrity !== "ok" ||
       manifest.offsiteStatus !== "UPLOADED" ||
       manifest.offsiteKey !== objectKey ||
       manifest.sha256 !== downloaded.sha256 ||
