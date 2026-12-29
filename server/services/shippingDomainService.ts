@@ -323,15 +323,15 @@ export class ShippingDomainService {
     contact?: Record<string, unknown>;
     active?: boolean;
   }) {
-    const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : \`origin_\${crypto.randomUUID()}\`;
+    const id = input.id ? requiredText(input.id, "شناسه مبدأ", 100) : `origin_${crypto.randomUUID()}`;
     const now = nowIso();
     const address = this.validateOriginAddress(safeJsonSnapshot(input.address, "نشانی مبدأ"));
     const contact = this.validateOriginContact(input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : {});
-    this.db.prepare(\`
+    this.db.prepare(`
       INSERT INTO shipping_origins
         (id, label, supplier_id, supplier_name, active, address_encrypted, contact_encrypted, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    \`).run(
+    `).run(
       id,
       requiredText(input.label, "عنوان مبدأ"),
       String(input.supplierId || "").slice(0, 100),
@@ -361,12 +361,12 @@ export class ShippingDomainService {
     );
     const contact = this.validateOriginContact(input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : current.contact);
     const updatedAt = nowIso();
-    this.db.prepare(\`
+    this.db.prepare(`
       UPDATE shipping_origins
       SET label = ?, supplier_id = ?, supplier_name = ?, active = ?,
           address_encrypted = ?, contact_encrypted = ?, updated_at = ?
       WHERE id = ?
-    \`).run(
+    `).run(
       input.label === undefined ? current.label : requiredText(input.label, "عنوان مبدأ"),
       input.supplierId === undefined ? current.supplierId : String(input.supplierId).slice(0, 100),
       input.supplierName === undefined ? current.supplierName : String(input.supplierName).slice(0, 180),
@@ -499,12 +499,12 @@ export class ShippingDomainService {
     if (input.provider === "TAPIN" && !externalShopId) {
       throw new Error("Shop ID واقعی تاپین برای این مبدأ الزامی است؛ مبدأ پیش‌فرض یا حدسی پذیرفته نیست.");
     }
-    const id = \`shipacct_\${crypto.randomUUID()}\`;
+    const id = `shipacct_${crypto.randomUUID()}`;
     const now = nowIso();
     const verificationStatus = input.provider === "MANUAL" ? "NOT_REQUIRED" : "UNVERIFIED";
     // Tapin accounts remain disabled until a future server-side validation step confirms the Shop ID.
     const enabled = input.provider === "TAPIN" ? false : input.enabled !== false;
-    this.db.prepare(\`
+    this.db.prepare(`
       INSERT INTO shipping_origin_accounts
         (id, origin_id, provider, external_shop_id, enabled, verification_status,
          verified_at, verified_by, settings_encrypted, created_at, updated_at)
@@ -518,7 +518,7 @@ export class ShippingDomainService {
         verification_reference = NULL,
         settings_encrypted = excluded.settings_encrypted,
         updated_at = excluded.updated_at
-    \`).run(
+    `).run(
       id,
       input.originId,
       input.provider,
