@@ -78,10 +78,23 @@
 
 ## SQLite Backup & Offsite Status
 
+### عملیات دستی کنترل‌شده (فقط محیط غیر Production)
+
+متغیرهای `BACKUP_S3_ENDPOINT`، `BACKUP_S3_BUCKET`، `BACKUP_S3_ACCESS_KEY_ID` و `BACKUP_S3_SECRET_ACCESS_KEY` باید فقط در Secret/Environment امن runtime تنظیم شوند. کلید مخصوص Bucket با کمترین دسترسی لازم ساخته شود. مقدارها در command line، Git، log یا چت قرار نگیرند.
+
+- ساخت Snapshot محلی و در صورت پیکربندی، Upload هم‌زمان S3: `npm run backup:local`
+- Restore محلی به مسیر جدید: `RESTORE_CONFIRM=YES npm run restore:staging -- /data/backups/<backup-file>.db /tmp/gordiyeh-restore.db`
+- Restore از S3 به مسیر جدید (کلید دقیق از `offsiteKey` در sidecar/Manifest برداشته شود): `RESTORE_CONFIRM=YES npm run restore:staging -- s3://<private-bucket>/<offsiteKey> /tmp/gordiyeh-offsite-restore.db`
+
+Restore در `NODE_ENV=production` عمداً مسدود است. مقصد باید خالی و متفاوت از `COMMERCE_DB_PATH` باشد؛ بعد از Restore، تعداد رکوردها، foreign-key check و مسیرهای حیاتی برنامه در محیط staging بررسی شوند. این دستور هیچ‌گاه دیتابیس زنده را جایگزین نمی‌کند.
+
+
 - Local backup uses SQLite `VACUUM INTO` and is WAL-consistent. Backup targets are never overwritten.
 - Staging restore refuses existing DB/WAL/SHM targets and never replaces `COMMERCE_DB_PATH`.
 - Local scheduling is opt-in via `DB_BACKUP_ENABLED=true`; default interval is 24 hours and default local retention is 14 days.
-- Offsite upload uses a configurable S3-compatible endpoint, bucket and environment-only credentials. It is not marked configured until all settings exist and the upload succeeds.
+- Offsite upload uses a configurable S3-compatible endpoint, bucket and environment-only credentials. Both scheduled and manual local backup commands upload the SQLite snapshot and its JSON sidecar; status is `UPLOADED` only after both operations succeed.
+- Each snapshot sidecar records size and SHA-256. The restore path verifies both before creating a new staging DB. S3 downloads use SigV4, HTTPS, a temporary 0600 file and atomic no-overwrite publication.
+- S3 keys are stored exactly in `offsiteKey`; the configured prefix is applied once, followed by `YYYY-MM/backup-file.db`.
 - Every run is persisted to `backup-history.jsonl` on the same local disk (2 MB cap + one rotated file) and surfaced through a read-only admin status API.
 - An authorized system admin can trigger a manual snapshot through the admin settings panel; this action is audit-logged and does not restore/replace the production DB.
 - Local Retention is automated; remote Object Storage Lifecycle/Retention still requires configuration in the Bucket console.
