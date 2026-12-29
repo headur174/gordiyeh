@@ -43,7 +43,9 @@ import { normalizeDigits } from "../../src/utils/iranianValidators";
 export const hybridRouter = express.Router();
 export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
 
-const tapinPublicApiClient = new TapinPublicApiClient();
+const tapinPublicApiClient = new TapinPublicApiClient({
+  baseUrl: process.env.TAPIN_PUBLIC_API_BASE_URL || undefined,
+});
 let tapinProvinceTreeCache: { value: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>; expiresAt: number } | null = null;
 
 async function getTapinProvinceTree() {

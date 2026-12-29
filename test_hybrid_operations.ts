@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -134,6 +135,9 @@ async function runHybridSuite() {
 
   let testServerProc: ChildProcess | null = null;
   let prodServerProc: ChildProcess | null = null;
+  let tapinMockServer: Server | null = null;
+  let tapinMockBaseUrl = "";
+  const tapinMockRequests: Array<{ method: string; path: string; headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
 
   let passed = 0;
   let failed = 0;
@@ -154,6 +158,71 @@ async function runHybridSuite() {
   console.log("=================================================================\n");
 
   try {
+    const tapinMockPort = await findFreePort();
+    tapinMockBaseUrl = `http://127.0.0.1:${tapinMockPort}`;
+    tapinMockServer = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
+      request.on("end", () => {
+        let body: Record<string, unknown> = {};
+        try {
+          const rawBody = Buffer.concat(chunks).toString("utf8");
+          body = rawBody ? JSON.parse(rawBody) as Record<string, unknown> : {};
+        } catch {
+          response.writeHead(400, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ returns: { status: 400, message: "invalid json" }, entries: {} }));
+          return;
+        }
+        const path = new URL(request.url || "/", tapinMockBaseUrl).pathname;
+        tapinMockRequests.push({
+          method: request.method || "GET",
+          path,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          body,
+        });
+        let result: Record<string, unknown>;
+        if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
+          result = {
+            returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+            entries: {
+              title: "فروشگاه آزمایشی گوردیه",
+              address: "تهران، نشانی آزمایشی انبار",
+              postal_code: "1111111111",
+              province_code: 1,
+              city_code: 1,
+              status: 1,
+              status_display: "فعال",
+            },
+          };
+        } else if (request.method === "GET" && path === "/api/v1/public/state/tree/") {
+          result = {
+            returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+            entries: [{
+              code: 1,
+              title: "تهران",
+              cities: [{ code: 1, title: "تهران" }, { code: 331, title: "اسلام‌شهر" }],
+            }],
+          };
+        } else if (request.method === "POST" && path === "/api/v1/public/check-price/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { send_price: 135700, just_send_price: 135700, tax: 12213, total: 147913 },
+          };
+        } else {
+          result = { returns: { status: 404, message: "not found" }, entries: {} };
+          response.writeHead(404, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(result));
+          return;
+        }
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(result));
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      tapinMockServer!.once("error", reject);
+      tapinMockServer!.listen(tapinMockPort, "127.0.0.1", resolve);
+    });
+
     const testPort = await findFreePort();
     const baseUrl = `http://127.0.0.1:${testPort}`;
 
@@ -166,9 +235,11 @@ async function runHybridSuite() {
       PAYMENT_GATEWAY_SECRET: paymentSecret,
       DB_ENCRYPTION_KEY: encryptionKey,
       REQUIRE_NATIONAL_ID: "false",
-      TAPIN_API_TOKEN: "",
-      TAPIN_API_AUTH_HEADER_NAME: "",
+      TAPIN_API_BASE_URL: tapinMockBaseUrl,
+      TAPIN_API_TOKEN: "test-only-tapin-token",
+      TAPIN_API_AUTH_HEADER_NAME: "X-Tapin-Test",
       TAPIN_API_AUTH_HEADER_PREFIX: "",
+      TAPIN_PUBLIC_API_BASE_URL: tapinMockBaseUrl,
     });
     testServerProc = tProc;
 
@@ -254,18 +325,38 @@ async function runHybridSuite() {
       "Saving a Shop ID never activates Tapin without server-side verification",
       JSON.stringify(tapinAccountSetupJson)
     );
-    const unconfiguredTapinVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/verify-tapin`, {
+    const tapinVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/verify-tapin`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({}),
     });
-    const unconfiguredTapinVerifyJson = await unconfiguredTapinVerifyRes.json();
+    const tapinVerifyJson = await tapinVerifyRes.json();
     assert(
-      unconfiguredTapinVerifyRes.status === 503 &&
-        unconfiguredTapinVerifyJson?.code === "TAPIN_V2_AUTH_NOT_CONFIGURED",
+      tapinVerifyRes.status === 200 &&
+        tapinVerifyJson?.account?.verificationStatus === "VERIFIED" &&
+        tapinVerifyJson?.account?.enabled === true &&
+        tapinVerifyJson?.shop?.postalCodeMatched === true,
       "HYB-SETUP-ORIGIN-5",
-      "Shop verification fails closed without v2 credentials and does not call external Tapin",
-      JSON.stringify(unconfiguredTapinVerifyJson)
+      "Shop ID is verified by the v2 shop-detail endpoint and local postcode is matched",
+      JSON.stringify(tapinVerifyJson)
+    );
+    const verifyCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/shop/detail/");
+    assert(
+      verifyCall?.method === "POST" &&
+        verifyCall?.body?.shop_id === "test-shop-not-real" &&
+        verifyCall?.headers["x-tapin-test"] === "test-only-tapin-token",
+      "HYB-SETUP-ORIGIN-6",
+      "Authenticated Shop Detail request uses the configured v2 header and stored Shop ID",
+      JSON.stringify({ called: Boolean(verifyCall), method: verifyCall?.method, shopId: verifyCall?.body?.shop_id })
+    );
+    const treeRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/province-tree`);
+    const treeJson = await treeRes.json();
+    assert(
+      treeRes.status === 200 &&
+        treeJson?.provinces?.some((province: any) => province.code === 1 && province.cities?.some((city: any) => city.code === 331)),
+      "HYB-SETUP-ORIGIN-7",
+      "Public Tapin province/city tree is returned and validated by server",
+      JSON.stringify(treeJson)
     );
 
     // -----------------------------------------------------------------------
@@ -846,6 +937,42 @@ async function runHybridSuite() {
       "HYB-5.4.2",
       "The shipment uses the preconfigured supplier/warehouse origin and manual account",
       JSON.stringify({ shipmentOriginId, orderSupplierId })
+    );
+    const tapinQuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tapin-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity }],
+        packageWeightGrams: 600,
+        declaredGoodsValue: 500000,
+        boxId: 10,
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        orderType: 0,
+        payType: 1,
+      }),
+    });
+    const tapinQuoteJson = await tapinQuoteRes.json();
+    assert(
+      tapinQuoteRes.status === 200 &&
+        tapinQuoteJson?.quote?.total === 147913 &&
+        tapinQuoteJson?.currency === "TAPIN_UNSPECIFIED" &&
+        tapinQuoteJson?.appliedToOrder === false,
+      "HYB-5.4.2A",
+      "Protected Tapin quote route validates order source/destination and returns a non-payable preview",
+      JSON.stringify(tapinQuoteJson)
+    );
+    const publicQuoteCall = tapinMockRequests.find((request) => request.path === "/api/v1/public/check-price/");
+    assert(
+      publicQuoteCall?.body?.from_province === "1" &&
+        publicQuoteCall?.body?.from_city === "1" &&
+        publicQuoteCall?.body?.to_province === "1" &&
+        publicQuoteCall?.body?.to_city === "331" &&
+        publicQuoteCall?.body?.weight === "600",
+      "HYB-5.4.2B",
+      "Tapin quote uses verified source city and official destination tree codes",
+      JSON.stringify(publicQuoteCall?.body || {})
     );
 
     const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
@@ -2115,6 +2242,9 @@ async function runHybridSuite() {
   } finally {
     await stopServerProcess(prodServerProc);
     await stopServerProcess(testServerProc);
+    if (tapinMockServer?.listening) {
+      await new Promise<void>((resolve) => tapinMockServer!.close(() => resolve()));
+    }
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 

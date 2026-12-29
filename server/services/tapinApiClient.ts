@@ -26,6 +26,15 @@ export const TAPIN_PUBLIC_V1_ENDPOINTS = {
   checkPrice: "/api/v1/public/check-price/",
 } as const;
 
+function isAllowedTapinBaseUrl(url: URL): boolean {
+  const isHttps = url.protocol === "https:";
+  const isTestLoopbackHttp =
+    process.env.NODE_ENV === "test" &&
+    url.protocol === "http:" &&
+    url.hostname === "127.0.0.1";
+  return isHttps || isTestLoopbackHttp;
+}
+
 export type TapinApiOptions = {
   baseUrl?: string;
   token?: string;
@@ -101,7 +110,7 @@ export class TapinApiClient {
       throw new Error("TAPIN_API_BASE_URL باید یک URL معتبر باشد.");
     }
     if (
-      baseUrl.protocol !== "https:" ||
+      !isAllowedTapinBaseUrl(baseUrl) ||
       baseUrl.username ||
       baseUrl.password ||
       baseUrl.search ||
@@ -288,7 +297,7 @@ export class TapinPublicApiClient {
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: { baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {}) {
-    const rawBaseUrl = options.baseUrl || TAPIN_PUBLIC_V1_BASE_URL;
+    const rawBaseUrl = options.baseUrl || process.env.TAPIN_PUBLIC_API_BASE_URL || TAPIN_PUBLIC_V1_BASE_URL;
     let baseUrl: URL;
     try {
       baseUrl = new URL(rawBaseUrl);
@@ -296,7 +305,7 @@ export class TapinPublicApiClient {
       throw new Error("TAPIN_PUBLIC_API_BASE_URL باید یک URL معتبر باشد.");
     }
     if (
-      baseUrl.protocol !== "https:" ||
+      !isAllowedTapinBaseUrl(baseUrl) ||
       baseUrl.username ||
       baseUrl.password ||
       baseUrl.search ||

@@ -67,6 +67,7 @@
 - `POST /origins/:id/verify-tapin`: اعتبارسنجی سمت سرور از endpoint رسمی جزئیات فروشگاه v2؛ هم کد عددی مستند endpoint (۱) و هم متن صریح `status_display=فعال` باید برقرار باشد و کدپستی پاسخ با مبدأ محلی برابر شود. چون فهرست کلی API دربارهٔ کد فعال اختلاف دارد، پاسخ مبهم fail-closed است. تا پیش از تنظیم هدر احراز هویت واقعی v2 در محیط امن، endpoint با 503 متوقف می‌شود.
 - `GET /shipping/tapin/province-tree`: دریافت درخت رسمی استان/شهر از API عمومی تاپین، با cache سمت سرور شش‌ساعته.
 - `POST /admin/shipping/orders/:orderId/tapin-quote`: استعلام public rate فقط برای اقلام یک مبدأ، با کنترل Snapshot، تأمین‌کننده، حساب تأییدشده و کد مقصد رسمی. پاسخ با برچسب `TAPIN_UNSPECIFIED` و ثبت Audit برمی‌گردد و عمداً در پرداخت/کیف پول/دفتر مالی اعمال نمی‌شود تا واحد پول روشن شود.
+- تست Hybrid یک HTTP mock loopback ایزوله برای Shop Detail، درخت شهر و استعلام قیمت بالا می‌آورد؛ تست‌ها routeهای واقعی و Header احراز هویت را با داده ساختگی می‌سنجند و هیچ اتصال خارجی به حساب تاپین برقرار نمی‌کنند. HTTP loopback فقط وقتی `NODE_ENV=test` است پذیرفته می‌شود؛ Production همچنان HTTPS اجباری دارد.
 - `PUT /origins/:id/default`: تعیین صریح مبدأ پیش‌فرض برای تأمین‌کنندهٔ همان مبدأ یا انبار اصلی گوردیه؛ عملیات ثبت و حسابرسی می‌شود.
 - `GET /shipments`: فهرست با فیلتر order، origin، supplier، provider، status و بازه زمانی.
 - `GET /shipments/:id`: جزئیات Snapshot، Quote summary، اقلام، رخدادهای timeline و دفتر مالی.
