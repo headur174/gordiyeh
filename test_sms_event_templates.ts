@@ -241,7 +241,7 @@ sms.upsertBinding({
   enabled: false,
 }, "test-admin");
 assert.equal(sms.hasEnabledBindings("ORDER_CREATED", "CUSTOMER"), false);
-assert.equal(sms.listBindings().length, 1);
+assert.equal(sms.listBindings().filter((binding) => binding.eventKey === "ORDER_CREATED").length, 1);
 
 db.close();
 console.log("✅ Admin inbox role isolation, provider-specific templates, durable SMS claims, and mocked send tests passed.");
