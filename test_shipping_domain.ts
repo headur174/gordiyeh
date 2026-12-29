@@ -582,7 +582,7 @@ assert.throws(
 );
 assert.equal(service.getShipmentDetails(shipment1.id)!.quote?.amount, 125_000);
 assert.equal(shipment2.status, "MANUAL_REQUIRED");
-assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 3);
+assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 4);
 const manualBooking = service.recordManualShipmentTracking({
   shipmentId: shipment2.id,
   carrierName: "پست",
