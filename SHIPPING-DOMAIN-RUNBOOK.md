@@ -64,6 +64,7 @@
 - `POST /origins`: ایجاد مبدأ با عنوان، تأمین‌کننده، استان، شهر، نشانی، کدپستی و تماس مسئول.
 - `PATCH /origins/:id`: ویرایش یا فعال/غیرفعال‌کردن مبدأ.
 - `PUT /origins/:id/provider-account`: نگاشت Provider و Shop ID. ثبت Shop ID به‌تنهایی وضعیت را VERIFIED یا enabled نمی‌کند.
+- `POST /origins/:id/verify-tapin`: اعتبارسنجی سمت سرور از endpoint رسمی جزئیات فروشگاه v2؛ وضعیت فروشگاه باید فعال و کدپستی پاسخ با مبدأ محلی برابر باشد. تا پیش از تنظیم هدر احراز هویت واقعی v2 در محیط امن، endpoint با 503 متوقف می‌شود.
 - `PUT /origins/:id/default`: تعیین صریح مبدأ پیش‌فرض برای تأمین‌کنندهٔ همان مبدأ یا انبار اصلی گوردیه؛ عملیات ثبت و حسابرسی می‌شود.
 - `GET /shipments`: فهرست با فیلتر order، origin، supplier، provider، status و بازه زمانی.
 - `GET /shipments/:id`: جزئیات Snapshot، Quote summary، اقلام، رخدادهای timeline و دفتر مالی.

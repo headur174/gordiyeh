@@ -611,13 +611,12 @@ export class ShippingDomainService {
         if (itemSupplierId !== String(origin.supplierId || "").trim()) {
           throw new Error("مبدأ انتخاب‌شده با تأمین‌کننده قلم سفارش مطابقت ندارد؛ برای هر تأمین‌کننده مبدأ متناظر لازم است.");
         }
-        if (String(item.shippingOriginId || "").trim()) {
-          throw new Error("این قلم قبلاً Snapshot مبدأ داشته و تخصیص مجدد آن بدون فرایند اصلاح مرسوله مجاز نیست.");
-        }
-
         const priorSnapshot = this.getOrderOriginSnapshot(String(row.id), itemKey);
         if (priorSnapshot && priorSnapshot.configured !== false) {
           throw new Error("Snapshot مبدأ این قلم قبلاً پیکربندی شده و قابل بازنویسی نیست.");
+        }
+        if (String(item.shippingOriginId || "").trim()) {
+          throw new Error("این قلم قبلاً Snapshot مبدأ داشته و تخصیص مجدد آن بدون فرایند اصلاح مرسوله مجاز نیست.");
         }
         const priorShipment = this.db.prepare(`
           SELECT COUNT(*) AS count

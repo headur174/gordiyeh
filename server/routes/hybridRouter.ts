@@ -26,6 +26,7 @@ import {
 } from "../services/paymentGatewayService";
 import { getSiteUrl } from "../seoEngine";
 import { ShippingDomainService } from "../services/shippingDomainService";
+import { createTapinApiClientFromEnv, TapinApiError } from "../services/tapinApiClient";
 import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 import {
   dispatchHybridNotification,
@@ -884,6 +885,107 @@ hybridRouter.put(
       });
     } catch (error: any) {
       return res.status(400).json({ success: false, error: error?.message || "ثبت اتصال مبدأ ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/origins/:id/verify-tapin",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    const actor = getRequestAuthActor(req);
+    const origin = shippingDomainService.getOrigin(req.params.id);
+    if (!origin || !origin.active) {
+      return res.status(404).json({ success: false, error: "مبدأ فعال پیدا نشد." });
+    }
+    const account = shippingDomainService.listProviderAccounts(origin.id)
+      .find((item) => item.provider === "TAPIN");
+    if (!account?.externalShopId) {
+      return res.status(409).json({ success: false, error: "ابتدا Shop ID واقعی تاپین را برای این مبدأ ذخیره کن." });
+    }
+
+    const tapinClient = createTapinApiClientFromEnv();
+    if (!tapinClient.isConfigured) {
+      return res.status(503).json({
+        success: false,
+        code: "TAPIN_V2_AUTH_NOT_CONFIGURED",
+        error: "احراز هویت API نسخه ۲ تاپین در تنظیمات امن سرور کامل نیست؛ نام Header و قالب توکن را فقط پس از تأیید تاپین تنظیم کن.",
+      });
+    }
+
+    try {
+      const response = await tapinClient.getShopDetail(account.externalShopId);
+      const shop = response.entries;
+      const shopStatus = Number(shop.status);
+      const shopPostalCode = String(shop.postal_code || "").replace(/\D/g, "");
+      const originPostalCode = String(origin.address.postalCode || "").replace(/\D/g, "");
+      const shopProvinceCode = String(shop.province_code || "");
+      const shopCityCode = String(shop.city_code || "");
+      if (shopStatus !== 1) {
+        return res.status(409).json({
+          success: false,
+          code: "TAPIN_SHOP_NOT_ACTIVE",
+          error: "تاپین این فروشگاه را فعال اعلام نکرده است؛ Shop ID تأیید نشد.",
+        });
+      }
+      if (!String(shop.title || "").trim() || !String(shop.address || "").trim() ||
+          !/^\d{10}$/.test(shopPostalCode) ||
+          !/^\d+$/.test(shopProvinceCode) || !/^\d+$/.test(shopCityCode)) {
+        return res.status(502).json({
+          success: false,
+          code: "TAPIN_SHOP_DETAIL_INCOMPLETE",
+          error: "اطلاعات هویتی و نشانی فروشگاه از تاپین کامل نبود؛ حساب همچنان غیرفعال می‌ماند.",
+        });
+      }
+      if (!/^\d{10}$/.test(originPostalCode) || originPostalCode !== shopPostalCode) {
+        return res.status(409).json({
+          success: false,
+          code: "TAPIN_SHOP_POSTAL_CODE_MISMATCH",
+          error: "کدپستی فروشگاه تاپین با کدپستی مبدأ گوردیه یکسان نیست؛ اتصال فعال نشد.",
+        });
+      }
+
+      const verifiedAccount = shippingDomainService.recordProviderAccountVerification({
+        originId: origin.id,
+        provider: "TAPIN",
+        validationReference: `tapin-v2-shop-detail:${account.externalShopId}:${shopPostalCode}:${shopProvinceCode}:${shopCityCode}`,
+        verifiedBy: actor.username,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_SHOP_ID_VERIFIED",
+        mode: "AUTOMATED",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: origin.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "اعتبارسنجی Shop ID از API نسخه ۲ تاپین و تطبیق وضعیت فعال و کدپستی",
+        details: {
+          provider: "TAPIN",
+          shopStatus,
+          postalCodeMatched: true,
+          provinceCode: shopProvinceCode,
+          cityCode: shopCityCode,
+        },
+      });
+      return res.json({
+        success: true,
+        account: verifiedAccount,
+        shop: {
+          title: String(shop.title),
+          status: shopStatus,
+          postalCodeMatched: true,
+        },
+        message: "Shop ID از API نسخه ۲ تاپین دریافت شد؛ فروشگاه فعال و کدپستی آن با مبدأ ثبت‌شده مطابقت دارد.",
+      });
+    } catch (error: any) {
+      const message = error instanceof TapinApiError
+        ? error.message
+        : "اعتبارسنجی Shop ID از تاپین ناموفق بود؛ اتصال غیرفعال باقی ماند.";
+      return res.status(error instanceof TapinApiError && error.httpStatus ? 502 : 503).json({
+        success: false,
+        code: "TAPIN_SHOP_VERIFICATION_FAILED",
+        error: message,
+      });
     }
   }
 );

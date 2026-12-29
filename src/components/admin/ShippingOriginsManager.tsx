@@ -102,12 +102,29 @@ const ProviderAccountForm: React.FC<{
   const [shopId, setShopId] = useState(currentTapin?.externalShopId || "");
   const [manualEnabled, setManualEnabled] = useState(currentManual?.enabled ?? true);
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
     setShopId(currentTapin?.externalShopId || "");
     setManualEnabled(currentManual?.enabled ?? true);
     if (currentTapin) setProvider("TAPIN");
   }, [currentTapin?.externalShopId, currentManual?.enabled]);
+
+  const verifyTapin = async () => {
+    if (!currentTapin || shopId.trim() !== currentTapin.externalShopId) return;
+    setVerifying(true);
+    try {
+      await requestJson(
+        `/api/v1/admin/shipping/origins/${encodeURIComponent(origin.id)}/verify-tapin`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      onSaved();
+    } catch (error: any) {
+      onError(error?.message || "اعتبارسنجی Shop ID از تاپین ناموفق بود.");
+    } finally {
+      setVerifying(false);
+    }
+  };
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -157,9 +174,19 @@ const ProviderAccountForm: React.FC<{
           ? "ثبت این شناسه فقط نگاشت محلی را ذخیره می‌کند. تا وقتی API سمت سرور آن را تأیید نکرده، حساب غیرفعال می‌ماند. Token تاپین در این فرم دریافت یا ذخیره نمی‌شود."
           : "این گزینه فقط ثبت دستی شرکت حمل، بارکد و کد رهگیری را برای مدیر مجاز می‌کند؛ نرخ یا وضعیت خودکار تولید نمی‌شود."}
       </div>
-      <button type="submit" disabled={saving || (provider === "TAPIN" && !shopId.trim())} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
-        <Save className="h-3.5 w-3.5" /> {saving ? "در حال ذخیره..." : "ذخیره نگاشت"}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={saving || verifying || (provider === "TAPIN" && !shopId.trim())} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
+          <Save className="h-3.5 w-3.5" /> {saving ? "در حال ذخیره..." : "ذخیره نگاشت"}
+        </button>
+        {provider === "TAPIN" && currentTapin && currentTapin.verificationStatus !== "VERIFIED" && shopId.trim() === currentTapin.externalShopId ? (
+          <button type="button" onClick={() => void verifyTapin()} disabled={saving || verifying} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+            <CheckCircle2 className="h-3.5 w-3.5" /> {verifying ? "در حال اعتبارسنجی از تاپین..." : "اعتبارسنجی واقعی Shop ID"}
+          </button>
+        ) : null}
+      </div>
+      {provider === "TAPIN" && !currentTapin ? (
+        <p className="text-[10px] leading-5 text-[var(--text-muted)]">پس از ذخیره Shop ID، دکمه اعتبارسنجی فعال می‌شود.</p>
+      ) : null}
     </form>
   );
 };

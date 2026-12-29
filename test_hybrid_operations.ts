@@ -166,6 +166,9 @@ async function runHybridSuite() {
       PAYMENT_GATEWAY_SECRET: paymentSecret,
       DB_ENCRYPTION_KEY: encryptionKey,
       REQUIRE_NATIONAL_ID: "false",
+      TAPIN_API_TOKEN: "",
+      TAPIN_API_AUTH_HEADER_NAME: "",
+      TAPIN_API_AUTH_HEADER_PREFIX: "",
     });
     testServerProc = tProc;
 
@@ -236,6 +239,33 @@ async function runHybridSuite() {
       "HYB-SETUP-ORIGIN-3",
       "Default origin has a valid manual shipment route",
       JSON.stringify(setupManualAccountJson)
+    );
+    const tapinAccountSetupRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", externalShopId: "test-shop-not-real", enabled: true }),
+    });
+    const tapinAccountSetupJson = await tapinAccountSetupRes.json();
+    assert(
+      tapinAccountSetupRes.status === 200 &&
+        tapinAccountSetupJson?.account?.verificationStatus === "UNVERIFIED" &&
+        tapinAccountSetupJson?.account?.enabled === false,
+      "HYB-SETUP-ORIGIN-4",
+      "Saving a Shop ID never activates Tapin without server-side verification",
+      JSON.stringify(tapinAccountSetupJson)
+    );
+    const unconfiguredTapinVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const unconfiguredTapinVerifyJson = await unconfiguredTapinVerifyRes.json();
+    assert(
+      unconfiguredTapinVerifyRes.status === 503 &&
+        unconfiguredTapinVerifyJson?.code === "TAPIN_V2_AUTH_NOT_CONFIGURED",
+      "HYB-SETUP-ORIGIN-5",
+      "Shop verification fails closed without v2 credentials and does not call external Tapin",
+      JSON.stringify(unconfiguredTapinVerifyJson)
     );
 
     // -----------------------------------------------------------------------
