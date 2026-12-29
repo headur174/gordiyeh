@@ -123,6 +123,9 @@ export async function dispatchHybridNotification(params: {
   forceRetry?: boolean;
 }) {
   const eventDefinition = getNotificationEventDefinition(params.eventType);
+  if (!eventDefinition) {
+    throw new Error(`رویداد ${String(params.eventType || "").slice(0, 80)} در کاتالوگ اعلان‌های گوردیه تعریف نشده است.`);
+  }
   const baseKey = params.dedupeKeyOverride || `${params.orderId}:${params.eventType}`;
   const adminPanelKey = `${baseKey}:ADMIN_PANEL`;
   const adminSmsKey = `${baseKey}:ADMIN_SMS`;
