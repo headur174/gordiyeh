@@ -1319,7 +1319,7 @@ export class ShippingDomainService {
         orderItemKey: String(item.order_item_key),
         productId: String(item.product_id || ""),
         quantity: Number(item.quantity),
-        snapshot: CryptoVault.decryptJson(item.item_snapshot_encrypted, {}),
+        snapshot: CryptoVault.decryptJson<Record<string, unknown>>(item.item_snapshot_encrypted, {}),
       })),
       events: events.map((event) => ({
         id: String(event.id),
