@@ -843,7 +843,7 @@ export class ShippingDomainService {
     limit?: number;
   } = {}) {
     const where: string[] = [];
-    const params: unknown[] = [];
+    const params: Array<string | number | null> = [];
     if (input.orderId) {
       where.push("order_id = ?");
       params.push(String(input.orderId).slice(0, 120));
