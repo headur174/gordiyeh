@@ -237,15 +237,15 @@ export async function dispatchHybridNotification(params: {
           });
         }
         for (const result of adminSmsResults) {
+          // A dedupe hit is not a new provider attempt; preserve the original delivery row.
+          if (result.status === "ALREADY_SENT") continue;
           adminNotificationService.recordDelivery({
             notificationId: inboxEntry.id,
             channel: "SMS",
             recipientMasked: result.recipientMasked || "",
             provider: result.provider || "UNCONFIGURED",
             providerMessageId: result.messageId || "",
-            status: result.status === "SENT" || result.status === "ALREADY_SENT"
-              ? "SENT"
-              : result.status === "FAILED" ? "FAILED" : "MANUAL_REQUIRED",
+            status: result.status === "SENT" ? "SENT" : result.status === "FAILED" ? "FAILED" : "MANUAL_REQUIRED",
             attemptCount: result.attempts.length,
             errorMessage: result.error || null,
           });
