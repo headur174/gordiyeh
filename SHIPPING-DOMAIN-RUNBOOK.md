@@ -52,3 +52,26 @@
 ## تست
 
 `npm run test:shipping` روی SQLite حافظه‌ای، migration تکراری، رمزنگاری Snapshot، منع ذخیره Token، quote منقضی، چند مرسوله برای یک سفارش، idempotency، تاریخچه دیررس/تکراری و دفتر مالی را بررسی می‌کند.
+
+## پنل مدیریتی مبدأ و مرسوله — وضعیت PR #26
+
+### مسیرهای محلی مدیر
+این مسیرها زیر `/api/v1/admin/shipping` و با مجوز `orders.operations` یا `suppliers.manage` محافظت شده‌اند:
+
+- `GET /origins`: فهرست مبدأها همراه با وضعیت اتصال Provider، بدون برگرداندن settings یا Secret.
+- `POST /origins`: ایجاد مبدأ با عنوان، تأمین‌کننده، استان، شهر، نشانی، کدپستی و تماس مسئول.
+- `PATCH /origins/:id`: ویرایش یا فعال/غیرفعال‌کردن مبدأ.
+- `PUT /origins/:id/provider-account`: نگاشت Provider و Shop ID. ثبت Shop ID به‌تنهایی وضعیت را VERIFIED یا enabled نمی‌کند.
+- `GET /shipments`: فهرست با فیلتر order، origin، supplier، provider، status و بازه زمانی.
+- `GET /shipments/:id`: جزئیات Snapshot، Quote summary، اقلام، رخدادهای timeline و دفتر مالی.
+- `PATCH /shipments/:id/manual-tracking`: ثبت حامل و کد رهگیری فقط برای Provider از نوع MANUAL.
+- `POST /shipments/:id/events`: ثبت دستی رخداد وضعیت فقط برای Shipment از نوع MANUAL و مطابق State Machine.
+
+### الزامات ثبت مبدأ
+استان، شهر، نشانی، کدپستی دقیقاً ده‌رقمی، نام مسئول و شماره تماس معتبر الزامی هستند. اطلاعات نشانی/تماس در دیتابیس رمزنگاری می‌شوند. تغییر مبدأ روی Snapshot مرسوله‌های قبلی اثر نمی‌گذارد.
+
+### کنترل‌های رهگیری دستی
+ثبت حامل، نوع سرویس، رهگیری و رخداد وضعیت باید همراه actor و دلیل انجام شود. عملیات دستی در جدول Admin Operation Log با before/after وضعیت ثبت می‌شوند. داده‌های Booking و رخداد در تراکنش اتمیک ثبت می‌شوند؛ کلید dedupe از تکرار همان کد رهگیری جلوگیری می‌کند و شروط SQL جلوی overwrite هم‌زمان کد رهگیری، بارکد یا شرکت حمل را می‌گیرند.
+
+### محدودیت‌های فعلی پنل
+پنل Shipment محلی را فهرست و timeline را نمایش می‌دهد. برای Provider تاپین فقط داده‌های ذخیره‌شده را نمایش می‌دهد و ادعای آخرین sync زنده ندارد. Quote مجدد، Booking/Label، Polling/Webhook، Retry شبکه و Cancel/Return تا زمان دریافت قرارداد و دسترسی Stage تاپین فعال نشده‌اند.
