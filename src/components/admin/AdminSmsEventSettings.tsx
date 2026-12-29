@@ -114,7 +114,7 @@ export const AdminSmsEventSettings: React.FC = () => {
 
   const [recipientLabel, setRecipientLabel] = useState("");
   const [recipientPhone, setRecipientPhone] = useState("");
-  const [recipientRoles, setRecipientRoles] = useState<AdminRole[]>(["ADMIN"]);
+  const [recipientRoles, setRecipientRoles] = useState<AdminRole[]>([]);
 
   const [testPhone, setTestPhone] = useState("");
   const [testParameters, setTestParameters] = useState('{"OrderNumber":"TEST-001","CustomerName":"آزمایش","Amount":"100000","EventLabel":"آزمایش قالب"}');
@@ -136,9 +136,7 @@ export const AdminSmsEventSettings: React.FC = () => {
       setRecipients(Array.isArray(config.adminRecipients) ? config.adminRecipients : []);
       const availableRoles = Array.isArray(roleData.roles) && roleData.roles.length ? roleData.roles : DEFAULT_ROLES;
       setRoleOptions(availableRoles);
-      setRecipientRoles((current) => current.filter((role) => availableRoles.some((item) => item.key === role)).length
-        ? current.filter((role) => availableRoles.some((item) => item.key === role))
-        : [availableRoles[0].key]);
+      setRecipientRoles((current) => current.filter((role) => availableRoles.some((item) => item.key === role)));
       setDeliveries(Array.isArray(deliveryData.events) ? deliveryData.events : []);
     } catch (error: any) {
       setNotice({ ok: false, message: error?.message || "دریافت تنظیمات پیامک ناموفق بود." });
@@ -229,7 +227,7 @@ export const AdminSmsEventSettings: React.FC = () => {
       });
       setRecipientLabel("");
       setRecipientPhone("");
-      setRecipientRoles([roleOptions[0]?.key || "SUPER_ADMIN"]);
+      setRecipientRoles([]);
       setNotice({ ok: true, message: "گیرنده پیامک مدیریتی ثبت شد." });
       await load();
     } catch (error: any) {
