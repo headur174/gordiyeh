@@ -171,7 +171,7 @@ export class DatabaseBackupScheduler {
     }
   }
 
-  runIfDue(nowMs = Date.now()): BackupRunResult {
+  async runIfDue(nowMs = Date.now()): Promise<BackupRunResult> {
     if (!this.enabled) return { status: "DISABLED" };
     if (this.running) return { status: "LOCKED" };
     this.running = true;
@@ -278,8 +278,8 @@ export class DatabaseBackupScheduler {
 
   start() {
     if (!this.enabled || this.timer) return;
-    this.runIfDue();
-    this.timer = setInterval(() => { this.runIfDue(); }, 15 * 60 * 1000);
+    void this.runIfDue();
+    this.timer = setInterval(() => { void this.runIfDue(); }, 15 * 60 * 1000);
     this.timer.unref?.();
   }
 
