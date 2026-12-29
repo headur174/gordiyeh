@@ -345,9 +345,9 @@ export const ShippingOriginsManager: React.FC = () => {
             {field("supplierId", "شناسه تأمین‌کننده", false, "ltr", "شناسه داخلی")}
             {field("province", "استان", true)}
             {field("city", "شهر", true)}
-            {field("postalCode", "کدپستی ده‌رقمی", false, "ltr", "کدپستی واقعی")}
-            {field("contactName", "نام مسئول ارسال", false)}
-            {field("contactPhone", "شماره تماس مسئول", false, "ltr", "09xxxxxxxxx")}
+            {field("postalCode", "کدپستی ده‌رقمی", true, "ltr", "کدپستی واقعی")}
+            {field("contactName", "نام مسئول ارسال", true)}
+            {field("contactPhone", "شماره تماس مسئول", true, "ltr", "شماره تماس واقعی")}
             <label className="sm:col-span-2">
               <span className={labelClass}>نشانی کامل مبدأ *</span>
               <textarea className={fieldClass + " min-h-24"} value={form.street} onChange={(event) => updateField("street", event.target.value)} required placeholder="نشانی کامل، پلاک، واحد و اطلاعات لازم برای جمع‌آوری" />
