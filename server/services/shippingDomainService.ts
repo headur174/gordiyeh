@@ -146,6 +146,13 @@ export function ensureShippingSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_shipping_origins_active
       ON shipping_origins(active, label);
 
+    -- One explicit default pickup origin per supplier; an empty key represents Gordiyeh's warehouse.
+    CREATE TABLE IF NOT EXISTS shipping_supplier_origin_defaults (
+      supplier_id TEXT PRIMARY KEY NOT NULL CHECK(length(supplier_id) <= 100),
+      origin_id TEXT NOT NULL UNIQUE REFERENCES shipping_origins(id) ON DELETE RESTRICT,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS shipping_origin_accounts (
       id TEXT PRIMARY KEY,
       origin_id TEXT NOT NULL REFERENCES shipping_origins(id) ON DELETE RESTRICT,
@@ -370,6 +377,9 @@ export class ShippingDomainService {
     );
     const contact = this.validateOriginContact(input.contact ? safeJsonSnapshot(input.contact, "اطلاعات تماس مبدأ") : current.contact);
     const updatedAt = nowIso();
+    const nextSupplierId = input.supplierId === undefined
+      ? current.supplierId
+      : String(input.supplierId).slice(0, 100).trim();
     this.db.prepare(`
       UPDATE shipping_origins
       SET label = ?, supplier_id = ?, supplier_name = ?, active = ?,
@@ -377,7 +387,7 @@ export class ShippingDomainService {
       WHERE id = ?
     `).run(
       input.label === undefined ? current.label : requiredText(input.label, "عنوان مبدأ"),
-      input.supplierId === undefined ? current.supplierId : String(input.supplierId).slice(0, 100),
+      nextSupplierId,
       input.supplierName === undefined ? current.supplierName : String(input.supplierName).slice(0, 180),
       input.active === undefined ? (current.active ? 1 : 0) : (input.active ? 1 : 0),
       CryptoVault.encryptJson(address),
@@ -385,18 +395,65 @@ export class ShippingDomainService {
       updatedAt,
       input.id
     );
+    // Changing source ownership invalidates the old default mapping; never reassign it silently.
+    if (nextSupplierId !== current.supplierId) {
+      this.db.prepare("DELETE FROM shipping_supplier_origin_defaults WHERE origin_id = ? AND supplier_id = ?")
+        .run(input.id, current.supplierId);
+    }
     return this.getOrigin(input.id)!;
+  }
+
+  getDefaultOriginForSupplier(supplierId: string) {
+    const key = requiredText(supplierId, "شناسه تأمین‌کننده", 100);
+    const row = this.db.prepare(
+      "SELECT origin_id FROM shipping_supplier_origin_defaults WHERE supplier_id = ? LIMIT 1"
+    ).get(key) as { origin_id: string } | undefined;
+    if (!row) return null;
+    const origin = this.getOrigin(String(row.origin_id));
+    if (!origin || !origin.active || origin.supplierId !== key) return null;
+    return origin;
+  }
+
+  getDefaultWarehouseOrigin() {
+    const row = this.db.prepare(
+      "SELECT origin_id FROM shipping_supplier_origin_defaults WHERE supplier_id = '' LIMIT 1"
+    ).get() as { origin_id: string } | undefined;
+    if (!row) return null;
+    const origin = this.getOrigin(String(row.origin_id));
+    if (!origin || !origin.active || origin.supplierId) return null;
+    return origin;
+  }
+
+  setDefaultOrigin(originId: string) {
+    const origin = this.getOrigin(requiredText(originId, "شناسه مبدأ", 100));
+    if (!origin || !origin.active) throw new Error("برای تعیین مبدأ پیش‌فرض، یک مبدأ فعال لازم است.");
+    const supplierKey = String(origin.supplierId || "").trim();
+    const updatedAt = nowIso();
+    this.db.prepare(`
+      INSERT INTO shipping_supplier_origin_defaults (supplier_id, origin_id, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(supplier_id) DO UPDATE SET
+        origin_id = excluded.origin_id,
+        updated_at = excluded.updated_at
+    `).run(supplierKey, origin.id, updatedAt);
+    return this.getOrigin(origin.id)!;
   }
 
   getOrigin(id: string) {
     const row = this.db.prepare("SELECT * FROM shipping_origins WHERE id = ? LIMIT 1").get(id) as any;
     if (!row) return null;
+    const defaultMapping = this.db.prepare(
+      "SELECT supplier_id FROM shipping_supplier_origin_defaults WHERE origin_id = ? LIMIT 1"
+    ).get(id) as { supplier_id: string } | undefined;
+    const supplierId = String(row.supplier_id || "");
     return {
       id: String(row.id),
       label: String(row.label),
-      supplierId: String(row.supplier_id || ""),
+      supplierId,
       supplierName: String(row.supplier_name || ""),
       active: Number(row.active) === 1,
+      isDefaultForSupplier: Boolean(supplierId && defaultMapping?.supplier_id === supplierId),
+      isDefaultWarehouse: Boolean(!supplierId && defaultMapping && defaultMapping.supplier_id === ""),
       address: CryptoVault.decryptJson<Record<string, unknown>>(row.address_encrypted, {}),
       contact: CryptoVault.decryptJson<Record<string, unknown>>(row.contact_encrypted, {}),
       createdAt: String(row.created_at),
@@ -638,6 +695,8 @@ export class ShippingDomainService {
           sku: String(item.sku || ""),
           supplierId: String(item.supplierId || ""),
           supplierName: String(item.supplierName || ""),
+          shippingOriginId: String(item.shippingOriginId || ""),
+          shippingOriginLabel: item.shippingOriginId ? String(this.getOrigin(String(item.shippingOriginId))?.label || "") : "",
           quantity: ordered,
           allocatedQuantity: alreadyAllocated,
           availableQuantity: Math.max(0, ordered - alreadyAllocated),
@@ -720,6 +779,7 @@ export class ShippingDomainService {
           sku: String(sourceItem.sku || ""),
           supplierId: String(sourceItem.supplierId || ""),
           supplierName: String(sourceItem.supplierName || ""),
+          shippingOriginId: String(sourceItem.shippingOriginId || ""),
           unitPrice: Number(sourceItem.unitPrice ?? sourceItem.price ?? 0),
         },
       };
@@ -729,6 +789,10 @@ export class ShippingDomainService {
     const originSupplierId = String(origin.supplierId || "").trim();
     for (const item of selected) {
       const itemSupplierId = String(item.snapshot.supplierId || "").trim();
+      const itemOriginId = String(item.snapshot.shippingOriginId || "").trim();
+      if (itemOriginId && itemOriginId !== origin.id) {
+        throw new Error("مبدأ انتخاب‌شده با Snapshot زمان خرید این قلم مطابقت ندارد؛ تغییر مبدأ سفارش‌های قبلی نیازمند اصلاح صریح و حسابرسی‌شده است.");
+      }
       if (itemSupplierId && itemSupplierId !== originSupplierId) {
         throw new Error("مبدأ انتخاب‌شده با تأمین‌کننده قلم سفارش مطابقت ندارد؛ برای هر تأمین‌کننده باید مرسوله و مبدأ مستقل انتخاب شود.");
       }
