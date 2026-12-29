@@ -64,15 +64,15 @@ const repeated = inbox.create({
 assert.equal((repeated as any).isNew, false);
 
 // Read state belongs to each staff identity, not to the notification globally.
-assert.equal(inbox.listForActor({ actorId: "operator-a", role: "ADMIN" }).unreadCount, 1);
-assert.equal(inbox.listForActor({ actorId: "operator-b", role: "ADMIN" }).unreadCount, 1);
+assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unreadCount, 1);
+assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
 assert.equal(inbox.listForActor({ actorId: "finance-a", role: "FINANCE" }).items.length, 1);
 assert.equal(inbox.listForActor({ actorId: "support-a", role: "SUPPORT" }).items.length, 0);
 assert.equal(inbox.markRead(created!.id, "operator-a", "ADMIN"), true);
-assert.equal(inbox.listForActor({ actorId: "operator-a", role: "ADMIN" }).unreadCount, 0);
-assert.equal(inbox.listForActor({ actorId: "operator-b", role: "ADMIN" }).unreadCount, 1);
+assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unreadCount, 0);
+assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
 assert.equal(inbox.markAllRead("operator-b", "ADMIN"), 1);
-assert.equal(inbox.listForActor({ actorId: "operator-b", role: "ADMIN" }).unreadCount, 0);
+assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 0);
 
 // Real provider integration is never contacted by this suite; the injected fetcher is deterministic.
 let providerCalls = 0;
