@@ -741,7 +741,7 @@ hybridRouter.post(
  // ============================================================================
 hybridRouter.get(
   "/admin/shipping/origins",
-  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  requirePermission("orders.operations", "VIEW"),
   (_req, res) => {
     try {
       const origins = shippingDomainService.listOrigins().map((origin) => ({
@@ -768,7 +768,7 @@ hybridRouter.get(
 
 hybridRouter.post(
   "/admin/shipping/origins",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
@@ -799,7 +799,7 @@ hybridRouter.post(
 
 hybridRouter.patch(
   "/admin/shipping/origins/:id",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
@@ -835,7 +835,7 @@ hybridRouter.patch(
 
 hybridRouter.put(
   "/admin/shipping/origins/:id/provider-account",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
@@ -890,7 +890,7 @@ hybridRouter.put(
 
 hybridRouter.get(
   "/admin/shipping/shipments",
-  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  requirePermission("orders.operations", "VIEW"),
   (req, res) => {
     try {
       const providerValue = typeof req.query.provider === "string" ? req.query.provider.toUpperCase() : undefined;
@@ -915,7 +915,7 @@ hybridRouter.get(
 
 hybridRouter.get(
   "/admin/shipping/shipments/:id",
-  requirePermission(["orders.operations", "suppliers.manage"], "VIEW"),
+  requirePermission("orders.operations", "VIEW"),
   (req, res) => {
     try {
       const shipment = shippingDomainService.getShipmentDetails(req.params.id);
@@ -929,7 +929,7 @@ hybridRouter.get(
 
 hybridRouter.patch(
   "/admin/shipping/shipments/:id/manual-tracking",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
@@ -974,7 +974,7 @@ hybridRouter.patch(
 
 hybridRouter.post(
   "/admin/shipping/shipments/:id/events",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
@@ -1027,7 +1027,7 @@ hybridRouter.get(
 
 hybridRouter.post(
   "/admin/products/:id/supplier-check",
-  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
+  requirePermission("orders.operations", "EDIT"),
   async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
