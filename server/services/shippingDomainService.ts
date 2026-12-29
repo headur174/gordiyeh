@@ -139,6 +139,7 @@ export function ensureShippingSchema(db: DatabaseSync): void {
       verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK(verification_status IN ('UNVERIFIED','VERIFIED','REJECTED','NOT_REQUIRED')),
       verified_at TEXT,
       verified_by TEXT,
+      verification_reference TEXT,
       settings_encrypted TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -272,6 +273,9 @@ export function ensureShippingSchema(db: DatabaseSync): void {
   if (!accountColumns.has("verified_by")) {
     db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verified_by TEXT");
   }
+  if (!accountColumns.has("verification_reference")) {
+    db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verification_reference TEXT");
+  }
 }
 
 export class ShippingDomainService {
@@ -378,6 +382,34 @@ export class ShippingDomainService {
     return rows.map((row) => this.getOrigin(String(row.id))).filter(Boolean);
   }
 
+  private assertProviderReady(originId: string, provider: ShippingProvider) {
+    const origin = this.getOrigin(originId);
+    if (!origin || !origin.active) {
+      throw new Error("مبدأ ارسال وجود ندارد یا غیرفعال است؛ هیچ مبدأ جایگزینی به‌صورت خودکار انتخاب نمی‌شود.");
+    }
+    const account = this.db.prepare(`
+      SELECT enabled, verification_status, external_shop_id
+      FROM shipping_origin_accounts
+      WHERE origin_id = ? AND provider = ?
+      LIMIT 1
+    `).get(originId, provider) as { enabled: number; verification_status: string; external_shop_id: string } | undefined;
+    if (provider === "TAPIN") {
+      if (
+        !account ||
+        Number(account.enabled) !== 1 ||
+        String(account.verification_status) !== "VERIFIED" ||
+        !String(account.external_shop_id || "").trim()
+      ) {
+        throw new Error("اتصال تاپین برای این مبدأ آماده نیست: Shop ID هنوز از سمت سرور تأیید نشده یا اتصال غیرفعال است.");
+      }
+      return account;
+    }
+    if (!account || Number(account.enabled) !== 1 || String(account.verification_status) !== "NOT_REQUIRED") {
+      throw new Error("مسیر ثبت دستی برای این مبدأ فعال نشده است.");
+    }
+    return account;
+  }
+
   listProviderAccounts(originId?: string) {
     const rows = originId
       ? this.db.prepare("SELECT * FROM shipping_origin_accounts WHERE origin_id = ? ORDER BY provider").all(originId)
@@ -391,6 +423,7 @@ export class ShippingDomainService {
       verificationStatus: String(row.verification_status || "UNVERIFIED"),
       verifiedAt: row.verified_at ? String(row.verified_at) : null,
       verifiedBy: row.verified_by ? String(row.verified_by) : null,
+      verificationReference: row.verification_reference ? String(row.verification_reference) : null,
       settings: CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {}),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -409,9 +442,9 @@ export class ShippingDomainService {
     const result = this.db.prepare(`
       UPDATE shipping_origin_accounts
       SET verification_status = 'VERIFIED', enabled = 1, verified_at = ?, verified_by = ?,
-          updated_at = ?
+          verification_reference = ?, updated_at = ?
       WHERE origin_id = ? AND provider = 'TAPIN' AND external_shop_id <> ''
-    `).run(now, verifiedBy, now, input.originId);
+    `).run(now, verifiedBy, validationReference, now, input.originId);
     if (Number(result.changes) !== 1) {
       throw new Error("اتصال تاپین برای این مبدأ وجود ندارد یا Shop ID ثبت نشده است.");
     }
@@ -454,6 +487,7 @@ export class ShippingDomainService {
         verification_status = excluded.verification_status,
         verified_at = NULL,
         verified_by = NULL,
+        verification_reference = NULL,
         settings_encrypted = excluded.settings_encrypted,
         updated_at = excluded.updated_at
     \`).run(
@@ -485,6 +519,10 @@ export class ShippingDomainService {
     request: Record<string, unknown>;
     response: Record<string, unknown>;
   }) {
+    if (input.provider !== "TAPIN") {
+      throw new Error("استعلام قیمت خودکار فقط از Provider معتبر پشتیبانی می‌شود؛ مسیر دستی نرخ ساختگی ایجاد نمی‌کند.");
+    }
+    this.assertProviderReady(input.originId, input.provider);
     const amount = Number(input.amount);
     if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("مبلغ استعلام حمل معتبر نیست.");
     if (input.currency && input.currency !== "IRT") throw new Error("واحد پول استعلام حمل باید ریال داخلی (IRT) باشد.");
@@ -556,33 +594,9 @@ export class ShippingDomainService {
       }
 
       let initialStatus: ShipmentStatus = "BOOKING_PENDING";
-      if (input.provider === "TAPIN") {
-        const account = this.db.prepare(`
-          SELECT enabled, verification_status, external_shop_id
-          FROM shipping_origin_accounts
-          WHERE origin_id = ? AND provider = 'TAPIN'
-          LIMIT 1
-        `).get(input.originId) as { enabled: number; verification_status: string; external_shop_id: string } | undefined;
-        if (
-          !account ||
-          Number(account.enabled) !== 1 ||
-          String(account.verification_status) !== "VERIFIED" ||
-          !String(account.external_shop_id || "").trim()
-        ) {
-          throw new Error("ثبت مرسوله تاپین برای این مبدأ متوقف است: Shop ID هنوز از سمت سرور تأیید نشده یا اتصال غیرفعال است.");
-        }
-      } else {
-        const account = this.db.prepare(\`
-          SELECT enabled, verification_status
-          FROM shipping_origin_accounts
-          WHERE origin_id = ? AND provider = 'MANUAL'
-          LIMIT 1
-        \`).get(input.originId) as { enabled: number; verification_status: string } | undefined;
-        if (!account || Number(account.enabled) !== 1 || String(account.verification_status) !== "NOT_REQUIRED") {
-          throw new Error("مسیر ثبت دستی برای این مبدأ فعال نشده است.");
-        }
-        initialStatus = "MANUAL_REQUIRED";
-      }
+      const origin = this.getOrigin(input.originId);
+      this.assertProviderReady(input.originId, input.provider);
+      let initialStatus: ShipmentStatus = input.provider === "MANUAL" ? "MANUAL_REQUIRED" : "BOOKING_PENDING";
 
       if (input.quoteId) {
         const quote = this.getQuote(input.quoteId);
