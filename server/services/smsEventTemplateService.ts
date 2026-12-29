@@ -674,13 +674,19 @@ export class SmsEventTemplateService {
       };
     } else if (provider === "IPPANEL") {
       if (!credentials.apiKey || !credentials.sender) throw new Error("کلید API یا خط ارسال IPPanel ثبت نشده است.");
-      url = "https://api.ippanel.com/v1/messages/patterns/send";
-      headers["apikey"] = credentials.apiKey;
+      const fromNumber = String(credentials.sender).trim();
+      if (!/^\\+98\\d{5,13}$/.test(fromNumber)) {
+        throw new Error("خط ارسال IPPanel باید با فرمت E.164 و با +98 ثبت شود.");
+      }
+      const recipientE164 = `+98${input.recipient.slice(1)}`;
+      url = "https://edge.ippanel.com/v1/api/send";
+      headers["Authorization"] = credentials.apiKey;
       body = {
-        pattern_code: input.templateId,
-        originator: credentials.sender,
-        recipient: input.recipient,
-        values: Object.fromEntries(params.map((entry) => [entry.name, entry.value])),
+        sending_type: "pattern",
+        from_number: fromNumber,
+        code: input.templateId,
+        recipients: [recipientE164],
+        params: Object.fromEntries(params.map((entry) => [entry.name, entry.value])),
       };
     } else {
       if (!credentials.webhookUrl || !credentials.webhookSecret) throw new Error("Webhook سفارشی پیکربندی نشده است.");
@@ -712,9 +718,15 @@ export class SmsEventTemplateService {
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${String(data?.message || data?.meta?.message || "provider rejected request")}`);
     if (provider === "MELIPAYAMAK" && Number(data?.RetStatus) !== 1) throw new Error(String(data?.Value || data?.StrRetStatus || "ملی‌پیامک ارسال را تأیید نکرد."));
     if (provider === "KAVENEGAR" && Number(data?.return?.status) !== 200) throw new Error(String(data?.return?.message || "کاوه‌نگار ارسال را تأیید نکرد."));
+    if (provider === "IPPANEL" && data?.meta?.status !== true) {
+      throw new Error(String(data?.meta?.message || "IPPanel درخواست Pattern را تأیید نکرد."));
+    }
     const messageId =
-      String(data?.data?.messageId || data?.data?.message_id || data?.entries?.[0]?.messageid ||
-        data?.Value || data?.messageId || data?.message_id || "");
+      String(
+        (provider === "IPPANEL" ? data?.data?.message_outbox_ids?.[0] : undefined) ||
+        data?.data?.messageId || data?.data?.message_id || data?.entries?.[0]?.messageid ||
+        data?.Value || data?.messageId || data?.message_id || ""
+      );
     return { messageId };
   }
 }
