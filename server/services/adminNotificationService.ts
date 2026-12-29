@@ -104,7 +104,7 @@ export class AdminNotificationService {
     }
     const now = new Date().toISOString();
     const id = `aninbox_${crypto.randomUUID()}`;
-    const requestedRoles = input.targetRoles ?? ["SUPER_ADMIN", "ADMIN", "OPERATOR"];
+    const requestedRoles = input.targetRoles ?? ["SUPER_ADMIN"];
     const normalizedRoles = [...new Set(requestedRoles.map((role) => String(role).trim().toUpperCase()))];
     if (!normalizedRoles.length || !normalizedRoles.every((role) => validRole(this.db, role))) {
       throw new Error("نقش‌های گیرنده اعلان مدیریتی معتبر نیستند.");
