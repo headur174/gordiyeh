@@ -200,7 +200,7 @@ export async function downloadFileFromS3CompatibleStorage(
   const accessKeyId = String(config.accessKeyId || "").trim();
   const secretAccessKey = String(config.secretAccessKey || "");
   const region = String(config.region || "us-east-1").trim();
-  const key = String(objectKey || "").replace(/^\\/+/, "");
+  const key = String(objectKey || "").replace(/^\/+/, "");
 
   if (!endpointText || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error("Offsite backup configuration is incomplete.");
@@ -209,10 +209,10 @@ export async function downloadFileFromS3CompatibleStorage(
     throw new Error("S3 bucket name is invalid.");
   }
   if (!/^[a-z0-9-]{1,64}$/.test(region)) throw new Error("S3 region is invalid.");
-  if (!key || key.includes("\\0") || key.split("/").some((part) => !part || part === "." || part === "..")) {
+  if (!key || key.includes("\0") || key.split("/").some((part) => !part || part === "." || part === "..")) {
     throw new Error("S3 object key is invalid.");
   }
-  if (!destinationPath || destinationPath.includes("\\0")) throw new Error("Download destination path is invalid.");
+  if (!destinationPath || destinationPath.includes("\0")) throw new Error("Download destination path is invalid.");
   const destination = path.resolve(destinationPath);
   if (fs.existsSync(destination) || fs.existsSync(destination + "-wal") || fs.existsSync(destination + "-shm")) {
     throw new Error("Download destination or SQLite sidecar already exists; refusing to overwrite it.");
@@ -237,13 +237,13 @@ export async function downloadFileFromS3CompatibleStorage(
   url.pathname = canonicalUri;
   const emptyPayloadHash = sha256Hex("");
   const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\\.\\d{3}/g, "");
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
   const canonicalHeaders = [
     `host:${host}`,
     `x-amz-content-sha256:${emptyPayloadHash}`,
     `x-amz-date:${amzDate}`,
-  ].join("\\n") + "\\n";
+  ].join("\n") + "\n";
   const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
   const canonicalRequest = [
     "GET",
@@ -252,14 +252,14 @@ export async function downloadFileFromS3CompatibleStorage(
     canonicalHeaders,
     signedHeaders,
     emptyPayloadHash,
-  ].join("\\n");
+  ].join("\n");
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
   const stringToSign = [
     "AWS4-HMAC-SHA256",
     amzDate,
     scope,
     sha256Hex(canonicalRequest),
-  ].join("\\n");
+  ].join("\n");
   const dateKey = hmac("AWS4" + secretAccessKey, dateStamp) as Buffer;
   const regionKey = hmac(dateKey, region) as Buffer;
   const serviceKey = hmac(regionKey, "s3") as Buffer;
