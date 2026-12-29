@@ -65,6 +65,8 @@
 - `PATCH /origins/:id`: ویرایش یا فعال/غیرفعال‌کردن مبدأ.
 - `PUT /origins/:id/provider-account`: نگاشت Provider و Shop ID. ثبت Shop ID به‌تنهایی وضعیت را VERIFIED یا enabled نمی‌کند.
 - `POST /origins/:id/verify-tapin`: اعتبارسنجی سمت سرور از endpoint رسمی جزئیات فروشگاه v2؛ هم کد عددی مستند endpoint (۱) و هم متن صریح `status_display=فعال` باید برقرار باشد و کدپستی پاسخ با مبدأ محلی برابر شود. چون فهرست کلی API دربارهٔ کد فعال اختلاف دارد، پاسخ مبهم fail-closed است. تا پیش از تنظیم هدر احراز هویت واقعی v2 در محیط امن، endpoint با 503 متوقف می‌شود.
+- `GET /shipping/tapin/province-tree`: دریافت درخت رسمی استان/شهر از API عمومی تاپین، با cache سمت سرور شش‌ساعته.
+- `POST /admin/shipping/orders/:orderId/tapin-quote`: استعلام public rate فقط برای اقلام یک مبدأ، با کنترل Snapshot، تأمین‌کننده، حساب تأییدشده و کد مقصد رسمی. پاسخ با برچسب `TAPIN_UNSPECIFIED` و ثبت Audit برمی‌گردد و عمداً در پرداخت/کیف پول/دفتر مالی اعمال نمی‌شود تا واحد پول روشن شود.
 - `PUT /origins/:id/default`: تعیین صریح مبدأ پیش‌فرض برای تأمین‌کنندهٔ همان مبدأ یا انبار اصلی گوردیه؛ عملیات ثبت و حسابرسی می‌شود.
 - `GET /shipments`: فهرست با فیلتر order، origin، supplier، provider، status و بازه زمانی.
 - `GET /shipments/:id`: جزئیات Snapshot، Quote summary، اقلام، رخدادهای timeline و دفتر مالی.

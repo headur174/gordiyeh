@@ -26,7 +26,12 @@ import {
 } from "../services/paymentGatewayService";
 import { getSiteUrl } from "../seoEngine";
 import { ShippingDomainService } from "../services/shippingDomainService";
-import { createTapinApiClientFromEnv, isTapinShopDetailActive, TapinApiError } from "../services/tapinApiClient";
+import {
+  createTapinApiClientFromEnv,
+  isTapinShopDetailActive,
+  TapinApiError,
+  TapinPublicApiClient,
+} from "../services/tapinApiClient";
 import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 import {
   dispatchHybridNotification,
@@ -37,6 +42,18 @@ import { normalizeDigits } from "../../src/utils/iranianValidators";
 
 export const hybridRouter = express.Router();
 export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
+
+const tapinPublicApiClient = new TapinPublicApiClient();
+let tapinProvinceTreeCache: { value: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>; expiresAt: number } | null = null;
+
+async function getTapinProvinceTree() {
+  if (tapinProvinceTreeCache && tapinProvinceTreeCache.expiresAt > Date.now()) {
+    return tapinProvinceTreeCache.value;
+  }
+  const value = await tapinPublicApiClient.getProvinceTree();
+  tapinProvinceTreeCache = { value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 };
+  return value;
+}
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -992,6 +1009,145 @@ hybridRouter.post(
         code: "TAPIN_SHOP_VERIFICATION_FAILED",
         error: message,
       });
+    }
+  }
+);
+
+hybridRouter.get("/shipping/tapin/province-tree", async (_req, res) => {
+  try {
+    const provinces = await getTapinProvinceTree();
+    return res.json({ success: true, provinces, cachedForSeconds: 6 * 60 * 60 });
+  } catch (error: any) {
+    return res.status(502).json({
+      success: false,
+      error: error?.message || "دریافت فهرست رسمی استان و شهر تاپین ناموفق بود.",
+    });
+  }
+});
+
+hybridRouter.post(
+  "/admin/shipping/orders/:orderId/tapin-quote",
+  requirePermission("orders.operations", "VIEW"),
+  async (req, res) => {
+    try {
+      const orderId = String(req.params.orderId || "").trim();
+      const originId = String(req.body?.originId || "").trim();
+      const origin = shippingDomainService.getOrigin(originId);
+      if (!origin || !origin.active) {
+        return res.status(409).json({ success: false, error: "مبدأ فعال برای استعلام تاپین پیدا نشد." });
+      }
+      const account = shippingDomainService.listProviderAccounts(origin.id)
+        .find((item) => item.provider === "TAPIN");
+      if (!account || !account.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین این مبدأ باید قبلاً از API فروشگاه تأیید شده باشد." });
+      }
+      const accountSettings = (account.settings || {}) as Record<string, unknown>;
+      const fromProvince = Number(accountSettings.provinceCode);
+      const fromCity = Number(accountSettings.cityCode);
+      const boxId = Number(req.body?.boxId);
+      const weight = Number(req.body?.packageWeightGrams);
+      const goodsValue = Number(req.body?.declaredGoodsValue);
+      const toProvince = Number(req.body?.destinationProvinceCode);
+      const toCity = Number(req.body?.destinationCityCode);
+      const orderType = Number(req.body?.orderType);
+      const payType = Number(req.body?.payType);
+      if (![fromProvince, fromCity].every((value) => Number.isSafeInteger(value) && value > 0)) {
+        return res.status(409).json({ success: false, error: "کد استان و شهر مبدأ از Shop Detail تأییدشده در دسترس نیست؛ اعتبارسنجی حساب را دوباره انجام بده." });
+      }
+      if (!Array.isSafeInteger(boxId) || boxId <= 0 ||
+          !Number.isSafeInteger(weight) || weight <= 0 ||
+          !Number.isSafeInteger(goodsValue) || goodsValue < 0 ||
+          !Number.isSafeInteger(toProvince) || toProvince <= 0 ||
+          !Number.isSafeInteger(toCity) || toCity <= 0 ||
+          ![0, 1].includes(orderType) ||
+          ![0, 1, 2, 3].includes(payType)) {
+        return res.status(400).json({ success: false, error: "وزن، ارزش اظهارشده، شناسه بسته، کد مقصد یا کد نوع پرداخت/سفارش معتبر نیست." });
+      }
+
+      const provinces = await getTapinProvinceTree();
+      const sourceProvince = provinces.find((province) => province.code === fromProvince);
+      const sourceCity = sourceProvince?.cities.find((city) => city.code === fromCity);
+      const destinationProvince = provinces.find((province) => province.code === toProvince);
+      const destinationCity = destinationProvince?.cities.find((city) => city.code === toCity);
+      if (!sourceCity || !destinationCity) {
+        return res.status(409).json({ success: false, error: "کد شهر مبدأ یا مقصد در فهرست رسمی تاپین معتبر نیست." });
+      }
+
+      const preview = shippingDomainService.getOrderDispatchPreview(orderId);
+      const requestedItems = req.body?.items;
+      if (!Array.isArray(requestedItems) || requestedItems.length < 1 || requestedItems.length > 50) {
+        return res.status(400).json({ success: false, error: "برای استعلام نرخ، حداقل یک قلم سفارش لازم است." });
+      }
+      const seen = new Set<string>();
+      const selectedItems = requestedItems.map((requested: any) => {
+        const key = String(requested?.orderItemKey || "").trim();
+        const quantity = Number(requested?.quantity);
+        if (!key || seen.has(key) || !Number.isSafeInteger(quantity) || quantity <= 0) {
+          throw new Error("شناسه قلم یا تعداد انتخاب‌شده برای استعلام معتبر نیست.");
+        }
+        seen.add(key);
+        const item = preview.items.find((candidate) => candidate.id === key);
+        if (!item || quantity > item.availableQuantity) {
+          throw new Error("قلم انتخاب‌شده متعلق به سفارش نیست یا تعداد آن از مقدار قابل ارسال بیشتر است.");
+        }
+        if (item.shippingOriginId !== origin.id || item.supplierId !== origin.supplierId) {
+          throw new Error("تمام اقلام استعلام باید Snapshot مبدأ یکسان و متعلق به همان تأمین‌کننده داشته باشند.");
+        }
+        return { orderItemKey: key, quantity };
+      });
+
+      const quote = await tapinPublicApiClient.checkPrice({
+        price: goodsValue,
+        weight,
+        orderType: orderType as 0 | 1,
+        payType: payType as 0 | 1 | 2 | 3,
+        toProvince,
+        fromProvince,
+        toCity,
+        fromCity,
+        boxId,
+      });
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_PUBLIC_RATE_QUOTED",
+        mode: "AUTOMATED",
+        targetType: "ORDER",
+        targetId: preview.orderId,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "پیش‌نمایش نرخ عمومی تاپین برای یک مرسوله تک‌مبدأ",
+        details: {
+          orderNumber: preview.orderNumber,
+          originId: origin.id,
+          supplierId: origin.supplierId,
+          itemCount: selectedItems.length,
+          packageWeightGrams: weight,
+          declaredGoodsValue: goodsValue,
+          fromProvince,
+          fromCity,
+          toProvince,
+          toCity,
+          boxId,
+          providerTotal: quote.total,
+          currency: "TAPIN_UNSPECIFIED",
+          appliedToOrder: false,
+        },
+      });
+      return res.json({
+        success: true,
+        quote,
+        source: { originId: origin.id, province: sourceProvince?.title, city: sourceCity.title, provinceCode: fromProvince, cityCode: fromCity },
+        destination: { province: destinationProvince?.title, city: destinationCity.title, provinceCode: toProvince, cityCode: toCity },
+        packageWeightGrams: weight,
+        declaredGoodsValue: goodsValue,
+        currency: "TAPIN_UNSPECIFIED",
+        appliedToOrder: false,
+        warning: "واحد پول خروجی در مستندات عمومی مشخص نشده است؛ این عدد پیش‌نمایش است و وارد مبلغ پرداخت، کیف پول یا دفتر مالی نمی‌شود.",
+      });
+    } catch (error: any) {
+      const message = String(error?.message || "استعلام نرخ تاپین ناموفق بود.");
+      return res.status(/پیدا نشد|تعداد|Snapshot|تأمین‌کننده|متعلق/.test(message) ? 409 : 502)
+        .json({ success: false, error: message });
     }
   }
 );
