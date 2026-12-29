@@ -391,6 +391,64 @@ const shipment2 = service.createShipment({
 });
 assert.equal(service.listShipments("order-shipping-1").length, 2);
 assert.equal(shipment2.status, "MANUAL_REQUIRED");
+assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 1);
+const manualBooking = service.recordManualShipmentTracking({
+  shipmentId: shipment2.id,
+  carrierName: "پست",
+  serviceName: "پیشتاز",
+  trackingCode: "MANUAL-TRACK-001",
+  note: "ثبت دستی رهگیری برای آزمون",
+  actor: "warehouse-admin",
+});
+assert.equal(manualBooking.shipment.status, "BOOKED");
+assert.equal(manualBooking.shipment.trackingCode, "MANUAL-TRACK-001");
+assert.equal(manualBooking.event.inserted, true);
+const repeatedManualBooking = service.recordManualShipmentTracking({
+  shipmentId: shipment2.id,
+  carrierName: "پست",
+  serviceName: "پیشتاز",
+  trackingCode: "MANUAL-TRACK-001",
+  note: "تکرار ایمن ثبت رهگیری",
+  actor: "warehouse-admin",
+});
+assert.equal(repeatedManualBooking.event.inserted, false);
+assert.throws(
+  () => service.recordManualShipmentTracking({
+    shipmentId: shipment2.id,
+    carrierName: "شرکت حمل دیگر",
+    trackingCode: "MANUAL-TRACK-002",
+    note: "نباید کد رهگیری عوض شود",
+    actor: "warehouse-admin",
+  }),
+  /شرکت حمل/
+);
+const manualInTransit = service.setManualShipmentStatus({
+  shipmentId: shipment2.id,
+  status: "IN_TRANSIT",
+  dedupeKey: "manual:shipment-2:in-transit-001",
+  note: "تحویل به حامل ثبت شد",
+  actor: "warehouse-admin",
+});
+assert.equal(manualInTransit.shipment.status, "IN_TRANSIT");
+assert.equal(manualInTransit.inserted, true);
+const repeatedManualStatus = service.setManualShipmentStatus({
+  shipmentId: shipment2.id,
+  status: "IN_TRANSIT",
+  dedupeKey: "manual:shipment-2:in-transit-001",
+  note: "تکرار همان رویداد",
+  actor: "warehouse-admin",
+});
+assert.equal(repeatedManualStatus.inserted, false);
+assert.throws(
+  () => service.setManualShipmentStatus({
+    shipmentId: shipment2.id,
+    status: "RETURNED",
+    dedupeKey: "manual:shipment-2:invalid-return",
+    note: "انتقال نامعتبر",
+    actor: "warehouse-admin",
+  }),
+  /انتقال وضعیت/
+);
 
 // Migration upgrades a database created by the earlier draft schema without dropping rows.
 const legacyDb = new DatabaseSync(":memory:");
