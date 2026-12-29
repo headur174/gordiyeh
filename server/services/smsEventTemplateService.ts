@@ -726,15 +726,19 @@ export class SmsEventTemplateService {
     });
     const data = await response.json().catch(() => ({})) as any;
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${String(data?.message || data?.meta?.message || "provider rejected request")}`);
+    if (provider === "SMS_IR" && Number(data?.status) !== 1) {
+      throw new Error(String(data?.message || "SMS.ir ارسال الگو را تأیید نکرد."));
+    }
     if (provider === "MELIPAYAMAK" && Number(data?.RetStatus) !== 1) throw new Error(String(data?.Value || data?.StrRetStatus || "ملی‌پیامک ارسال را تأیید نکرد."));
     if (provider === "KAVENEGAR" && Number(data?.return?.status) !== 200) throw new Error(String(data?.return?.message || "کاوه‌نگار ارسال را تأیید نکرد."));
     if (provider === "IPPANEL" && data?.meta?.status !== true) {
       throw new Error(String(data?.meta?.message || "IPPanel درخواست Pattern را تأیید نکرد."));
     }
+    const kavenegarEntry = Array.isArray(data?.entries) ? data.entries[0] : data?.entries;
     const messageId =
       String(
         (provider === "IPPANEL" ? data?.data?.message_outbox_ids?.[0] : undefined) ||
-        data?.data?.messageId || data?.data?.message_id || data?.entries?.[0]?.messageid ||
+        data?.data?.messageId || data?.data?.message_id || kavenegarEntry?.messageid ||
         data?.Value || data?.messageId || data?.message_id || ""
       );
     return { messageId };
