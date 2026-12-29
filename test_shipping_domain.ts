@@ -618,5 +618,89 @@ assert.equal(legacyShipmentColumns.has("request_fingerprint"), true);
 assert.equal((legacyDb.prepare("SELECT COUNT(*) AS count FROM shipping_origins WHERE id = 'legacy-origin'").get() as any).count, 1);
 legacyDb.close();
 
+// Creating shipments from an existing paid order reads PII/items from the order DB and enforces allocation.
+const dispatchOrderId = "order-shipping-dispatch-001";
+db.prepare("INSERT INTO orders (id, orderNumber, status, data) VALUES (?, ?, ?, ?)").run(
+  dispatchOrderId,
+  "ORD-SHIP-DISPATCH-001",
+  "PAID",
+  CryptoVault.encryptJson({
+    customerName: "مشتری سفارش",
+    phone: "09112223344",
+    province: "تهران",
+    city: "تهران",
+    address: "تهران، خیابان نمونه، پلاک ۱۰",
+    postalCode: "1111111111",
+    items: [
+      { id: "order-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 200_000 },
+      { id: "order-item-b", title: "کالای ب", sku: "SKU-B", quantity: 1, unitPrice: 100_000 },
+    ],
+  })
+);
+const dispatchPreview = service.getOrderDispatchPreview("ORD-SHIP-DISPATCH-001");
+assert.equal(dispatchPreview.orderId, dispatchOrderId);
+assert.equal(dispatchPreview.items.find((item) => item.id === "order-item-a")?.availableQuantity, 3);
+
+const orderShipmentA = service.createShipmentFromOrder({
+  orderIdOrNumber: dispatchOrderId,
+  originId: secondOrigin.id,
+  idempotencyKey: "manual:order-shipping-dispatch-001:parcel-a",
+  parcel: { weightGrams: 1_200, lengthCm: 25, widthCm: 20, heightCm: 10 },
+  items: [{ orderItemKey: "order-item-a", quantity: 2 }],
+});
+assert.equal(orderShipmentA.status, "MANUAL_REQUIRED");
+assert.equal(orderShipmentA.recipient.phone, "09112223344");
+assert.equal(orderShipmentA.recipient.address, "تهران، خیابان نمونه، پلاک ۱۰");
+assert.equal(orderShipmentA.items[0].quantity, 2);
+assert.equal(orderShipmentA.items[0].snapshot.title, "کالای الف");
+
+const dispatchPreviewAfterFirst = service.getOrderDispatchPreview(dispatchOrderId);
+assert.equal(dispatchPreviewAfterFirst.items.find((item) => item.id === "order-item-a")?.allocatedQuantity, 2);
+assert.equal(dispatchPreviewAfterFirst.items.find((item) => item.id === "order-item-a")?.availableQuantity, 1);
+
+// Same idempotency key and same item/parcel payload returns the original shipment.
+const orderShipmentARetry = service.createShipmentFromOrder({
+  orderIdOrNumber: dispatchOrderId,
+  originId: secondOrigin.id,
+  idempotencyKey: "manual:order-shipping-dispatch-001:parcel-a",
+  parcel: { weightGrams: 1_200, lengthCm: 25, widthCm: 20, heightCm: 10 },
+  items: [{ orderItemKey: "order-item-a", quantity: 2 }],
+});
+assert.equal(orderShipmentARetry.id, orderShipmentA.id);
+
+// The remaining quantity can be dispatched in a second parcel; over-allocation is rejected.
+const orderShipmentB = service.createShipmentFromOrder({
+  orderIdOrNumber: dispatchOrderId,
+  originId: secondOrigin.id,
+  idempotencyKey: "manual:order-shipping-dispatch-001:parcel-b",
+  parcel: { weightGrams: 500 },
+  items: [{ orderItemKey: "order-item-a", quantity: 1 }, { orderItemKey: "order-item-b", quantity: 1 }],
+});
+assert.equal(orderShipmentB.status, "MANUAL_REQUIRED");
+assert.equal(service.getOrderDispatchPreview(dispatchOrderId).items.every((item) => item.availableQuantity === 0), true);
+assert.throws(
+  () => service.createShipmentFromOrder({
+    orderIdOrNumber: dispatchOrderId,
+    originId: secondOrigin.id,
+    idempotencyKey: "manual:order-shipping-dispatch-001:over-allocation",
+    parcel: { weightGrams: 300 },
+    items: [{ orderItemKey: "order-item-a", quantity: 1 }],
+  }),
+  /مقدار قابل ارسال/
+);
+
+// Payment state and order ownership are checked server-side.
+db.prepare("UPDATE orders SET status = 'PENDING_PAYMENT' WHERE id = ?").run(dispatchOrderId);
+assert.throws(
+  () => service.createShipmentFromOrder({
+    orderIdOrNumber: dispatchOrderId,
+    originId: secondOrigin.id,
+    idempotencyKey: "manual:order-shipping-dispatch-001:pending",
+    parcel: { weightGrams: 300 },
+    items: [{ orderItemKey: "order-item-b", quantity: 1 }],
+  }),
+  /فقط سفارش پرداخت‌شده/
+);
+
 console.log("✅ Shipping origin RBAC prerequisites, verified-Shop gate, manual fallback, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
 db.close();
