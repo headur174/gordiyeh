@@ -63,7 +63,7 @@ export class DatabaseBackupScheduler {
           try { if (fs.existsSync(rotatedPath)) fs.unlinkSync(rotatedPath); } catch {}
           fs.renameSync(historyPath, rotatedPath);
         }
-        fs.appendFileSync(historyPath, JSON.stringify(record) + "\\n", { mode: 0o600 });
+        fs.appendFileSync(historyPath, JSON.stringify(record) + "\n", { mode: 0o600 });
         try { fs.chmodSync(historyPath, 0o600); } catch {}
       } catch (historyError: any) {
         console.error("[DatabaseBackup] Could not persist local backup history:", historyError?.message || historyError);
@@ -388,7 +388,9 @@ export function startDatabaseBackupScheduler() {
   if (config.isProduction && !enabled) {
     console.warn("[DatabaseBackup] Automatic local backups are DISABLED. Set DB_BACKUP_ENABLED=true only after confirming persistent disk capacity and an independent offsite backup policy.");
   } else if (enabled) {
-    console.log("[DatabaseBackup] Local persistent-disk backup scheduler enabled; offsite backup remains NOT CONFIGURED.");
+    const offsiteConfigured = ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]
+      .every((key) => Boolean(String(process.env[key] || "").trim()));
+    console.log("[DatabaseBackup] Local persistent-disk backup scheduler enabled; offsite settings: " + (offsiteConfigured ? "PRESENT (upload will be verified at runtime)." : "NOT CONFIGURED."));
     scheduler.start();
   }
 
