@@ -35,7 +35,7 @@ import { sendTransactionalSms } from "../services/smsService";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
 
 export const hybridRouter = express.Router();
-const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
+export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
