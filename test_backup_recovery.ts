@@ -234,9 +234,17 @@ try {
   // S3-compatible SigV4 upload contract is tested with a mock; no real bucket or credentials are used.
   let s3RequestUrl = "";
   let s3RequestInit: RequestInit | undefined;
+  const consumeMockBody = async (body: BodyInit | null | undefined) => {
+    if (body && typeof (body as any)[Symbol.asyncIterator] === "function") {
+      for await (const _chunk of body as any) {
+        // Consume the stream exactly as a successful HTTP client would.
+      }
+    }
+  };
   const mockS3Fetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     s3RequestUrl = String(input);
     s3RequestInit = init;
+    await consumeMockBody(init?.body);
     return new Response("", {
       status: 200,
       headers: { ETag: '"mock-etag"', "x-amz-version-id": "mock-version-1" },
@@ -306,7 +314,10 @@ try {
       bucket: "gordiyeh-backups-test",
       accessKeyId: "mock-access-key",
       secretAccessKey: "mock-secret-key-not-real",
-    }, backupPath, "forbidden.db", async () => new Response("mock-secret-key-not-real is invalid", { status: 403 })),
+    }, backupPath, "forbidden.db", async (_input, init) => {
+      await consumeMockBody(init?.body);
+      return new Response("mock-secret-key-not-real is invalid", { status: 403 });
+    }),
     (error: any) => {
       rejectedAuthorization = error.message;
       return /HTTP 403/.test(error.message) && !error.message.includes("mock-secret-key-not-real");
