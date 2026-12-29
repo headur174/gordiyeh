@@ -858,6 +858,9 @@ hybridRouter.get(
         originId: typeof req.query.originId === "string" ? req.query.originId : undefined,
         provider,
         status: typeof req.query.status === "string" ? req.query.status as any : undefined,
+        supplierId: typeof req.query.supplierId === "string" ? req.query.supplierId : undefined,
+        createdFrom: typeof req.query.createdFrom === "string" ? req.query.createdFrom : undefined,
+        createdTo: typeof req.query.createdTo === "string" ? req.query.createdTo : undefined,
         limit: Number(req.query.limit) || 100,
       });
       return res.json({ success: true, shipments });
@@ -887,6 +890,8 @@ hybridRouter.patch(
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
+      const before = shippingDomainService.getShipment(req.params.id);
+      if (!before) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
       const result = shippingDomainService.recordManualShipmentTracking({
         shipmentId: req.params.id,
         carrierName: req.body?.carrierName,
@@ -909,6 +914,10 @@ hybridRouter.patch(
           details: {
             carrierName: String(req.body?.carrierName || "").slice(0, 160),
             trackingCodeMasked: trackingCode.length > 6 ? trackingCode.slice(0, 3) + "***" + trackingCode.slice(-3) : "***",
+            beforeStatus: before.status,
+            afterStatus: result.shipment.status,
+            beforeCarrier: before.carrierName,
+            afterCarrier: result.shipment.carrierName,
             status: result.shipment.status,
           },
         });
@@ -926,6 +935,8 @@ hybridRouter.post(
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
+      const before = shippingDomainService.getShipment(req.params.id);
+      if (!before) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
       const result = shippingDomainService.setManualShipmentStatus({
         shipmentId: req.params.id,
         status: String(req.body?.status || "").toUpperCase() as any,
@@ -943,7 +954,11 @@ hybridRouter.post(
           actor: actor.username,
           actorRole: actor.role,
           reason: String(req.body?.note || "").slice(0, 500),
-          details: { status: result.shipment?.status, eventId: req.body?.dedupeKey },
+          details: {
+            beforeStatus: before.status,
+            afterStatus: result.shipment?.status,
+            eventId: req.body?.dedupeKey,
+          },
         });
       }
       return res.json({ success: true, shipment: result.shipment, eventInserted: result.inserted });
