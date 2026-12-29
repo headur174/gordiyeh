@@ -1027,7 +1027,7 @@ hybridRouter.get(
 
 hybridRouter.post(
   "/admin/products/:id/supplier-check",
-  requirePermission("orders.operations", "EDIT"),
+  requirePermission(["orders.operations", "suppliers.manage"], "EDIT"),
   async (req, res) => {
   try {
     const actor = getRequestAuthActor(req);
