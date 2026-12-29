@@ -51,7 +51,7 @@ async function resolveBackupSource(
     throw new Error("Offsite source must use s3://bucket/exact-object-key without credentials, query or fragment.");
   }
   const bucket = parsed.hostname;
-  const objectKey = decodeURIComponent(parsed.pathname.replace(/^\\/+/, ""));
+  const objectKey = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
   if (!objectKey || objectKey.split("/").some((part) => !part || part === "." || part === "..")) {
     throw new Error("Offsite object key is invalid.");
   }
