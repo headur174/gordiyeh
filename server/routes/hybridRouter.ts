@@ -700,10 +700,11 @@ hybridRouter.post(
 hybridRouter.get(
   "/admin/system/backup/status",
   requirePermission("settings.system", "VIEW"),
-  (_req, res) => {
+  async (_req, res) => {
     const scheduler = getDatabaseBackupScheduler();
     if (!scheduler) return res.status(503).json({ success: false, error: "سرویس پشتیبان‌گیری راه‌اندازی نشده است." });
-    return res.json({ success: true, backup: scheduler.getOperationalStatus() });
+    const backup = await scheduler.getOperationalStatus();
+    return res.json({ success: true, backup });
   }
 );
 
