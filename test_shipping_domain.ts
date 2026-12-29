@@ -15,7 +15,8 @@ db.exec(`
   INSERT INTO orders (id, orderNumber) VALUES
     ('order-shipping-1', 'ORD-SHIP-001'),
     ('order-shipping-2', 'ORD-SHIP-002'),
-    ('order-shipping-3', 'ORD-SHIP-003');
+    ('order-shipping-3', 'ORD-SHIP-003'),
+    ('order-shipping-4', 'ORD-SHIP-004');
 `);
 const encryptedOrderFixture = (items: Array<Record<string, unknown>>) => CryptoVault.encryptJson({
   customerName: "مشتری ارسال",
@@ -50,6 +51,13 @@ db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
   ]),
   "order-shipping-3"
 );
+db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
+  "PAID",
+  encryptedOrderFixture([
+    { id: "order-4-item-a", title: "کالای بدون مبدأ در زمان خرید", sku: "SKU-4A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", shippingOriginId: null, quantity: 1, unitPrice: 100_000 },
+  ]),
+  "order-shipping-4"
+);
 
 // Migration is additive and idempotent on an existing order database.
 ensureShippingSchema(db);
@@ -75,6 +83,10 @@ const supplierTwoOrigin = service.createOrigin({
   contact: { name: "مسئول دوم", phone: "09333333333" },
 });
 service.attachProviderAccount({ originId: supplierTwoOrigin.id, provider: "MANUAL", enabled: true });
+// This order was checked out before any supplier default existed.
+service.saveOrderOriginSnapshots("order-shipping-4", [
+  { id: "order-4-item-a", supplierId: "supplier-1", shippingOriginId: null },
+]);
 service.setDefaultOrigin(origin.id);
 service.setDefaultOrigin(supplierTwoOrigin.id);
 assert.equal(service.getDefaultOriginForSupplier("supplier-1")?.id, origin.id);
@@ -342,18 +354,14 @@ const supplierTwoShipment = service.createShipmentFromOrder({
 assert.equal(supplierTwoShipment.items[0].snapshot.supplierId, "supplier-2");
 assert.equal(supplierTwoShipment.items[0].snapshot.shippingOriginId, supplierTwoOrigin.id);
 
-// New orders that had no default at checkout may not silently inherit today's default.
-service.saveOrderOriginSnapshots("order-shipping-2", [
-  { id: "order-2-item-a", supplierId: "", shippingOriginId: null },
-  { id: "order-2-item-b", supplierId: "", shippingOriginId: null },
-]);
+// A later default must not retroactively bind an order that had no source at checkout.
 assert.throws(
   () => service.createShipmentFromOrder({
-    orderIdOrNumber: "ORD-SHIP-002",
+    orderIdOrNumber: "ORD-SHIP-004",
     originId: origin.id,
-    idempotencyKey: "manual:order-shipping-2:late-default-must-not-be-used",
+    idempotencyKey: "manual:order-shipping-4:late-default-must-not-be-used",
     parcel: { weightGrams: 500 },
-    items: [{ orderItemKey: "order-2-item-a", quantity: 1 }],
+    items: [{ orderItemKey: "order-4-item-a", quantity: 1 }],
   }),
   /در زمان خرید برای این قلم مبدأ ارسال پیش‌فرض معتبری ثبت نشده است/
 );
