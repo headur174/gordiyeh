@@ -5,7 +5,7 @@ import { NOTIFICATION_EVENT_CATALOG } from "../../../server/services/notificatio
 type ProviderKey = "SMS_IR" | "KAVENEGAR" | "MELIPAYAMAK" | "IPPANEL" | "CUSTOM";
 type RecipientType = "CUSTOMER" | "ADMIN";
 type TemplateType = "VERIFY" | "LOOKUP" | "BODY_ID" | "PATTERN" | "WEBHOOK";
-type AdminRole = "SUPER_ADMIN" | "ADMIN" | "OPERATOR" | "FINANCE" | "SUPPORT" | "AUTHOR";
+type AdminRole = string;
 
 interface Binding {
   eventKey: string;
@@ -57,13 +57,12 @@ const PROVIDERS: Array<{ key: ProviderKey; label: string; type: TemplateType; no
   { key: "IPPANEL", label: "IPPanel", type: "PATTERN", note: "Pattern با پارامترهای نام‌گذاری‌شده" },
   { key: "CUSTOM", label: "وب‌هوک سفارشی", type: "WEBHOOK", note: "HTTPS، دامنه مجاز و امضای HMAC" },
 ];
-const ROLES: Array<{ key: AdminRole; label: string }> = [
-  { key: "SUPER_ADMIN", label: "مدیر ارشد" },
-  { key: "ADMIN", label: "مدیر" },
-  { key: "OPERATOR", label: "اپراتور" },
-  { key: "FINANCE", label: "مالی" },
-  { key: "SUPPORT", label: "پشتیبانی" },
+const DEFAULT_ROLES: Array<{ key: AdminRole; label: string }> = [
+  { key: "SUPER_ADMIN", label: "مدیر کل و مالک" },
+  { key: "PUBLISHER", label: "ناشر / سردبیر" },
+  { key: "EDITOR", label: "ویراستار" },
   { key: "AUTHOR", label: "نویسنده" },
+  { key: "SUPPORT_AGENT", label: "پشتیبان مشتریان" },
 ];
 const EVENT_OPTIONS = [
   ...NOTIFICATION_EVENT_CATALOG.map((event) => ({ key: event.key, label: event.labelFa })),
@@ -90,6 +89,7 @@ export const AdminSmsEventSettings: React.FC = () => {
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [recipients, setRecipients] = useState<AdminRecipient[]>([]);
+  const [roleOptions, setRoleOptions] = useState<Array<{ key: AdminRole; label: string }>>(DEFAULT_ROLES);
   const [deliveries, setDeliveries] = useState<DeliveryEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -126,13 +126,19 @@ export const AdminSmsEventSettings: React.FC = () => {
     setLoading(true);
     setNotice(null);
     try {
-      const [config, deliveryData] = await Promise.all([
+      const [config, deliveryData, roleData] = await Promise.all([
         api<{ bindings: Binding[]; providers: ProviderStatus[]; adminRecipients: AdminRecipient[] }>("/api/v1/admin/sms/config"),
         api<{ events: DeliveryEvent[] }>("/api/v1/admin/sms/deliveries?limit=80"),
+        api<{ roles: Array<{ key: AdminRole; label: string }> }>("/api/v1/admin/sms/roles"),
       ]);
       setBindings(Array.isArray(config.bindings) ? config.bindings : []);
       setProviders(Array.isArray(config.providers) ? config.providers : []);
       setRecipients(Array.isArray(config.adminRecipients) ? config.adminRecipients : []);
+      const availableRoles = Array.isArray(roleData.roles) && roleData.roles.length ? roleData.roles : DEFAULT_ROLES;
+      setRoleOptions(availableRoles);
+      setRecipientRoles((current) => current.filter((role) => availableRoles.some((item) => item.key === role)).length
+        ? current.filter((role) => availableRoles.some((item) => item.key === role))
+        : [availableRoles[0].key]);
       setDeliveries(Array.isArray(deliveryData.events) ? deliveryData.events : []);
     } catch (error: any) {
       setNotice({ ok: false, message: error?.message || "دریافت تنظیمات پیامک ناموفق بود." });
@@ -223,7 +229,7 @@ export const AdminSmsEventSettings: React.FC = () => {
       });
       setRecipientLabel("");
       setRecipientPhone("");
-      setRecipientRoles(["ADMIN"]);
+      setRecipientRoles([roleOptions[0]?.key || "SUPER_ADMIN"]);
       setNotice({ ok: true, message: "گیرنده پیامک مدیریتی ثبت شد." });
       await load();
     } catch (error: any) {
@@ -378,7 +384,7 @@ export const AdminSmsEventSettings: React.FC = () => {
               <h4 className="text-xs font-black text-[var(--text-main)]">۳. گیرندگان پیامک مدیران و اپراتورها</h4>
               <form onSubmit={addRecipient} className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label><span className={labelClass}>عنوان گیرنده</span><input className={fieldClass} value={recipientLabel} onChange={(e) => setRecipientLabel(e.target.value)} placeholder="مثلاً مدیر فروش" /></label><label><span className={labelClass}>شماره موبایل</span><input className={fieldClass} dir="ltr" inputMode="tel" value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} placeholder="09xxxxxxxxx" /></label></div>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">{ROLES.map((role) => <label key={role.key} className="flex items-center gap-2 text-[11px] text-[var(--text-main)]"><input type="checkbox" checked={recipientRoles.includes(role.key)} onChange={() => toggleRole(role.key)} className="h-4 w-4 accent-[var(--accent-primary)]" />{role.label}</label>)}</div>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">{roleOptions.map((role) => <label key={role.key} className="flex items-center gap-2 text-[11px] text-[var(--text-main)]"><input type="checkbox" checked={recipientRoles.includes(role.key)} onChange={() => toggleRole(role.key)} className="h-4 w-4 accent-[var(--accent-primary)]" />{role.label}</label>)}</div>
                 <button type="submit" disabled={Boolean(busy) || !recipientPhone.trim() || recipientRoles.length === 0} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50"><Save className="h-4 w-4" /> ثبت گیرنده</button>
               </form>
               <div className="space-y-2 border-t border-[var(--border-color)] pt-3">
