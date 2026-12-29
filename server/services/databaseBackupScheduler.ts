@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { createConsistentBackup, verifyDatabaseIntegrity } from "../dbConfig";
+import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
 
 export type BackupRunResult =
   | { status: "DISABLED" | "NOT_DUE" | "LOCKED" }
@@ -204,4 +204,38 @@ export class DatabaseBackupScheduler {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+export function startDatabaseBackupScheduler() {
+  const config = getDatabaseConfig();
+  const enabled = process.env.DB_BACKUP_ENABLED === "true";
+  const parseBoundedInteger = (value: string | undefined, fallback: number, min: number, max: number, name: string) => {
+    const parsed = value === undefined || value === "" ? fallback : Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+      throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+    }
+    return parsed;
+  };
+
+  const intervalHours = parseBoundedInteger(process.env.BACKUP_INTERVAL_HOURS, 24, 1, 168, "BACKUP_INTERVAL_HOURS");
+  const retentionDays = parseBoundedInteger(process.env.BACKUP_RETENTION_DAYS, 14, 1, 365, "BACKUP_RETENTION_DAYS");
+  const backupDir = path.resolve(
+    process.env.BACKUP_LOCAL_DIR || path.join(config.dataDir, "backups")
+  );
+  const scheduler = new DatabaseBackupScheduler({
+    dbPath: config.dbPath,
+    backupDir,
+    intervalMs: intervalHours * 60 * 60 * 1000,
+    retentionDays,
+    enabled,
+  });
+
+  if (config.isProduction && !enabled) {
+    console.warn("[DatabaseBackup] Automatic local backups are DISABLED. Set DB_BACKUP_ENABLED=true only after confirming persistent disk capacity and an independent offsite backup policy.");
+  } else if (enabled) {
+    console.log("[DatabaseBackup] Local persistent-disk backup scheduler enabled; offsite backup remains NOT CONFIGURED.");
+    scheduler.start();
+  }
+
+  return scheduler;
 }
