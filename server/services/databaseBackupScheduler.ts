@@ -3,10 +3,11 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
+import { uploadFileToS3CompatibleStorage, type S3CompatibleBackupConfig } from "./s3CompatibleBackupStorage";
 
 export type BackupRunResult =
   | { status: "DISABLED" | "NOT_DUE" | "LOCKED" }
-  | { status: "SUCCESS"; backupPath: string; sizeBytes: number; manifestPath: string }
+  | { status: "SUCCESS"; backupPath: string; sizeBytes: number; manifestPath: string; offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED" }
   | { status: "FAILED"; error: string };
 
 export interface DatabaseBackupSchedulerOptions {
@@ -27,7 +28,10 @@ type BackupManifest = {
   integrity: "ok";
   retentionDays: number;
   storage: "LOCAL_PERSISTENT_DISK";
-  offsiteStatus: "NOT_CONFIGURED";
+  offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED";
+  offsiteKey?: string;
+  offsiteVersionId?: string | null;
+  offsiteError?: string;
 };
 
 export class DatabaseBackupScheduler {
@@ -114,6 +118,41 @@ export class DatabaseBackupScheduler {
     fs.renameSync(temporary, latestPath);
   }
 
+  private getOffsiteConfig(): { config: S3CompatibleBackupConfig | null; error?: string } {
+    const endpoint = String(process.env.BACKUP_S3_ENDPOINT || "").trim();
+    const bucket = String(process.env.BACKUP_S3_BUCKET || "").trim();
+    const accessKeyId = String(process.env.BACKUP_S3_ACCESS_KEY_ID || "").trim();
+    const secretAccessKey = String(process.env.BACKUP_S3_SECRET_ACCESS_KEY || "");
+    const configuredCount = [endpoint, bucket, accessKeyId, secretAccessKey].filter(Boolean).length;
+    if (configuredCount === 0) return { config: null };
+    if (configuredCount !== 4) {
+      return { config: null, error: "Offsite S3 settings are partially configured; endpoint, bucket, access key and secret key are all required." };
+    }
+    return {
+      config: {
+        endpoint,
+        bucket,
+        accessKeyId,
+        secretAccessKey,
+        region: String(process.env.BACKUP_S3_REGION || "us-east-1").trim(),
+        prefix: String(process.env.BACKUP_S3_PREFIX || "gordiyeh/database-backups").trim(),
+        serverSideEncryption: process.env.BACKUP_S3_SERVER_SIDE_ENCRYPTION === "true",
+      },
+    };
+  }
+
+  private writeBackupSidecar(backupPath: string, manifest: BackupManifest) {
+    const sidecar = backupPath + ".json";
+    const temporary = sidecar + "." + randomUUID() + ".tmp";
+    fs.writeFileSync(temporary, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    try {
+      fs.renameSync(temporary, sidecar);
+    } catch (error) {
+      try { fs.unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
+
   private applyRetention(currentBackup: string, nowMs: number) {
     const cutoff = nowMs - this.retentionDays * 24 * 60 * 60 * 1000;
     for (const entry of fs.readdirSync(this.options.backupDir, { withFileTypes: true })) {
@@ -166,6 +205,7 @@ export class DatabaseBackupScheduler {
       }
 
       const stat = fs.statSync(backupPath);
+      const offsiteSettings = this.getOffsiteConfig();
       const manifest: BackupManifest = {
         status: "SUCCESS",
         backupFile,
@@ -174,13 +214,56 @@ export class DatabaseBackupScheduler {
         integrity: "ok",
         retentionDays: this.retentionDays,
         storage: "LOCAL_PERSISTENT_DISK",
-        offsiteStatus: "NOT_CONFIGURED",
+        offsiteStatus: offsiteSettings.error ? "FAILED" : "NOT_CONFIGURED",
+        ...(offsiteSettings.error ? { offsiteError: offsiteSettings.error } : {}),
       };
-      fs.writeFileSync(backupPath + ".json", JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+
+      if (offsiteSettings.config) {
+        try {
+          const keyPrefix = `database-backups/${new Date(nowMs).toISOString().slice(0, 7)}`;
+          const objectKey = `${keyPrefix}/${backupFile}`;
+          const uploaded = await uploadFileToS3CompatibleStorage(
+            offsiteSettings.config,
+            backupPath,
+            objectKey
+          );
+          manifest.offsiteStatus = "UPLOADED";
+          manifest.offsiteKey = uploaded.objectKey;
+          manifest.offsiteVersionId = uploaded.versionId;
+          this.writeBackupSidecar(backupPath, manifest);
+          await uploadFileToS3CompatibleStorage(
+            offsiteSettings.config,
+            backupPath + ".json",
+            objectKey + ".json"
+          );
+        } catch (error: any) {
+          manifest.offsiteStatus = "FAILED";
+          manifest.offsiteError = String(error?.message || error).replace(/\\s+/g, " ").slice(0, 400);
+          this.log({ status: "OFFSITE_UPLOAD_FAILED", backupFile, error: manifest.offsiteError });
+          this.writeBackupSidecar(backupPath, manifest);
+        }
+      } else {
+        this.writeBackupSidecar(backupPath, manifest);
+      }
+
       this.writeManifestAtomic(manifest);
-      this.applyRetention(backupPath, nowMs);
-      this.log({ status: "SUCCESS", backupFile, sizeBytes: stat.size, integrity: "ok", storage: "LOCAL_PERSISTENT_DISK", offsiteStatus: "NOT_CONFIGURED" });
-      return { status: "SUCCESS", backupPath, sizeBytes: stat.size, manifestPath: path.join(this.options.backupDir, "latest.json") };
+      if (manifest.offsiteStatus !== "FAILED") this.applyRetention(backupPath, nowMs);
+      this.log({
+        status: "SUCCESS",
+        backupFile,
+        sizeBytes: stat.size,
+        integrity: "ok",
+        storage: "LOCAL_PERSISTENT_DISK",
+        offsiteStatus: manifest.offsiteStatus,
+        ...(manifest.offsiteKey ? { offsiteKey: manifest.offsiteKey } : {}),
+      });
+      return {
+        status: "SUCCESS",
+        backupPath,
+        sizeBytes: stat.size,
+        manifestPath: path.join(this.options.backupDir, "latest.json"),
+        offsiteStatus: manifest.offsiteStatus,
+      };
     } catch (error: any) {
       const message = String(error?.message || error).replace(/\s+/g, " ").slice(0, 500);
       this.log({ status: "FAILED", error: message });
