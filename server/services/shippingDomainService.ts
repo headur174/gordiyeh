@@ -56,6 +56,13 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function stableSerialize(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((item) => stableSerialize(item)).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`).join(",")}}`;
+}
+
 function containsSecretKey(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(containsSecretKey);
@@ -188,6 +195,7 @@ export function ensureShippingSchema(db: DatabaseSync): void {
         'CANCELLED','FAILED','MANUAL_REQUIRED','UNKNOWN'
       )),
       idempotency_key TEXT NOT NULL UNIQUE,
+      request_fingerprint TEXT NOT NULL DEFAULT '',
       barcode TEXT,
       tracking_code TEXT,
       label_reference TEXT,
@@ -275,6 +283,12 @@ export function ensureShippingSchema(db: DatabaseSync): void {
   }
   if (!accountColumns.has("verification_reference")) {
     db.exec("ALTER TABLE shipping_origin_accounts ADD COLUMN verification_reference TEXT");
+  }
+  const shipmentColumns = new Set(
+    (db.prepare("PRAGMA table_info(shipping_shipments)").all() as Array<{ name: string }>).map((column) => column.name)
+  );
+  if (!shipmentColumns.has("request_fingerprint")) {
+    db.exec("ALTER TABLE shipping_shipments ADD COLUMN request_fingerprint TEXT NOT NULL DEFAULT ''");
   }
 }
 
@@ -577,12 +591,30 @@ export class ShippingDomainService {
     items?: Array<{ orderItemKey: string; productId?: string; quantity: number; snapshot: Record<string, unknown> }>;
   }) {
     const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای ثبت مرسوله", 240);
+    const requestFingerprint = CryptoVault.blindIndex(stableSerialize({
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      originId: input.originId,
+      quoteId: input.quoteId || null,
+      provider: input.provider,
+      carrierCode: String(input.carrierCode || ""),
+      carrierName: String(input.carrierName || ""),
+      serviceCode: String(input.serviceCode || ""),
+      serviceName: String(input.serviceName || ""),
+      recipient: input.recipient,
+      originSnapshot: input.originSnapshot,
+      parcel: input.parcel,
+      items: input.items || [],
+    }));
     this.db.exec("BEGIN IMMEDIATE;");
     try {
       const existing = this.db.prepare("SELECT * FROM shipping_shipments WHERE idempotency_key = ? LIMIT 1").get(idempotencyKey) as any;
       if (existing) {
         if (String(existing.order_id) !== input.orderId || String(existing.origin_id) !== input.originId) {
           throw new Error("کلید یکتای ثبت مرسوله قبلاً برای سفارش یا مبدأ دیگری استفاده شده است.");
+        }
+        if (String(existing.request_fingerprint || "") && String(existing.request_fingerprint) !== requestFingerprint) {
+          throw new Error("کلید یکتای ثبت مرسوله با محتوای متفاوتی دوباره استفاده شده است.");
         }
         this.db.exec("COMMIT;");
         return mapShipment(existing);
@@ -622,6 +654,7 @@ export class ShippingDomainService {
         String(input.serviceName || "").slice(0, 160),
         initialStatus,
         idempotencyKey,
+        requestFingerprint,
         CryptoVault.encryptJson(safeJsonSnapshot(input.recipient, "اطلاعات گیرنده")),
         CryptoVault.encryptJson(safeJsonSnapshot(input.originSnapshot, "تصویر مبدأ")),
         CryptoVault.encryptJson(safeJsonSnapshot(input.parcel, "مشخصات بسته")),
