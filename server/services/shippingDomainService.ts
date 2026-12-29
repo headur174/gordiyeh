@@ -775,6 +775,7 @@ export class ShippingDomainService {
     payload?: Record<string, unknown>;
     occurredAt?: string;
     actor?: string;
+    rejectInvalidTransition?: boolean;
   }) {
     const canonicalStatus = input.canonicalStatus;
     if (!SHIPMENT_STATUSES.has(canonicalStatus)) throw new Error("وضعیت مرسوله نامعتبر است.");
@@ -819,11 +820,15 @@ export class ShippingDomainService {
       `).get(input.shipmentId, id) as { occurred_at: string } | undefined;
       const isChronologicallyCurrent = !latestEvent || occurred.getTime() >= new Date(latestEvent.occurred_at).getTime();
       const currentStatus = shipmentRow.status;
-      if (
-        isChronologicallyCurrent &&
-        currentStatus !== canonicalStatus &&
-        ALLOWED_TRANSITIONS[currentStatus]?.has(canonicalStatus)
-      ) {
+      const transitionAllowed = currentStatus === canonicalStatus || Boolean(ALLOWED_TRANSITIONS[currentStatus]?.has(canonicalStatus));
+      if (input.rejectInvalidTransition && (!isChronologicallyCurrent || !transitionAllowed)) {
+        throw new Error(
+          !isChronologicallyCurrent
+            ? "رخداد دستی قدیمی‌تر از آخرین وضعیت ثبت‌شده است."
+            : `انتقال وضعیت از ${currentStatus} به ${canonicalStatus} مجاز نیست.`
+        );
+      }
+      if (isChronologicallyCurrent && currentStatus !== canonicalStatus && transitionAllowed) {
         this.db.prepare("UPDATE shipping_shipments SET status = ?, updated_at = ? WHERE id = ?")
           .run(canonicalStatus, now, input.shipmentId);
       }
@@ -882,69 +887,101 @@ export class ShippingDomainService {
     note: string;
     actor: string;
   }) {
-    const shipment = this.getShipment(requiredText(input.shipmentId, "شناسه مرسوله", 120));
-    if (!shipment) throw new Error("مرسوله پیدا نشد.");
-    if (shipment.provider !== "MANUAL") throw new Error("ثبت دستی رهگیری فقط برای Shipmentهای مسیر MANUAL مجاز است.");
+    const shipmentId = requiredText(input.shipmentId, "شناسه مرسوله", 120);
     const carrierName = requiredText(input.carrierName, "نام شرکت حمل", 160);
     const trackingCode = requiredText(input.trackingCode, "کد رهگیری", 160);
     const note = requiredText(input.note, "دلیل ثبت دستی", 500);
     const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
     const barcode = String(input.barcode || "").trim();
     const serviceName = String(input.serviceName || "").trim();
-    if (shipment.serviceName && serviceName && shipment.serviceName !== serviceName) {
-      throw new Error("نوع سرویس این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
+    const now = nowIso();
+    const dedupeKey = `manual-booking:${trackingCode}`;
+    const eventId = `shipevent_${crypto.randomUUID()}`;
+
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const row = this.db.prepare("SELECT * FROM shipping_shipments WHERE id = ? LIMIT 1").get(shipmentId) as any;
+      const shipment = mapShipment(row);
+      if (!shipment) throw new Error("مرسوله پیدا نشد.");
+      if (shipment.provider !== "MANUAL") {
+        throw new Error("ثبت دستی رهگیری فقط برای Shipmentهای مسیر MANUAL مجاز است.");
+      }
+      if (!["MANUAL_REQUIRED", "BOOKED", "LABEL_READY"].includes(shipment.status)) {
+        throw new Error("وضعیت فعلی مرسوله اجازه ثبت یا اصلاح اطلاعات رهگیری را نمی‌دهد.");
+      }
+      if (shipment.serviceName && serviceName && shipment.serviceName !== serviceName) {
+        throw new Error("نوع سرویس این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
+      }
+      if (shipment.trackingCode && shipment.trackingCode !== trackingCode) {
+        throw new Error("کد رهگیری این مرسوله قبلاً ثبت شده و برای تغییر آن باید رویداد اصلاحی مجاز تعریف شود.");
+      }
+      if (shipment.carrierName && shipment.carrierName !== carrierName) {
+        throw new Error("شرکت حمل این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
+      }
+      if (shipment.barcode && barcode && shipment.barcode !== barcode) {
+        throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
+      }
+
+      const nextStatus: ShipmentStatus = shipment.status === "MANUAL_REQUIRED" ? "BOOKED" : shipment.status;
+      const updated = this.db.prepare(`
+        UPDATE shipping_shipments
+        SET carrier_name = COALESCE(NULLIF(carrier_name, ''), ?),
+            service_name = COALESCE(NULLIF(service_name, ''), NULLIF(?, '')),
+            tracking_code = COALESCE(NULLIF(tracking_code, ''), ?),
+            barcode = COALESCE(NULLIF(barcode, ''), NULLIF(?, '')),
+            status = ?,
+            updated_at = ?
+        WHERE id = ? AND provider = 'MANUAL'
+          AND status = ?
+          AND (COALESCE(tracking_code, '') = '' OR tracking_code = ?)
+          AND (COALESCE(barcode, '') = '' OR ? = '' OR barcode = ?)
+          AND (COALESCE(carrier_name, '') = '' OR carrier_name = ?)
+          AND (COALESCE(service_name, '') = '' OR ? = '' OR service_name = ?)
+      `).run(
+        carrierName,
+        serviceName,
+        trackingCode,
+        barcode,
+        nextStatus,
+        now,
+        shipmentId,
+        shipment.status,
+        trackingCode,
+        barcode,
+        barcode,
+        carrierName,
+        serviceName,
+        serviceName
+      );
+      if (Number(updated.changes) !== 1) {
+        throw new Error("اطلاعات مرسوله هم‌زمان تغییر کرده است؛ فهرست را تازه‌سازی و دوباره بررسی کنید.");
+      }
+
+      const event = this.db.prepare(`
+        INSERT INTO shipping_shipment_events
+          (id, shipment_id, source, dedupe_key, provider_event_id, raw_status, canonical_status,
+           payload_encrypted, occurred_at, received_at, actor)
+        VALUES (?, ?, 'MANUAL', ?, '', 'MANUAL_TRACKING_RECORDED', ?, ?, ?, ?, ?)
+        ON CONFLICT(shipment_id, dedupe_key) DO NOTHING
+      `).run(
+        eventId,
+        shipmentId,
+        dedupeKey,
+        nextStatus,
+        CryptoVault.encryptJson({ carrierName, serviceName, trackingCode, barcode, note }),
+        now,
+        now,
+        actor
+      );
+      this.db.exec("COMMIT;");
+      return {
+        shipment: this.getShipment(shipmentId)!,
+        event: { inserted: Number(event.changes) === 1 },
+      };
+    } catch (error) {
+      try { this.db.exec("ROLLBACK;"); } catch {}
+      throw error;
     }
-    if (shipment.trackingCode && shipment.trackingCode !== trackingCode) {
-      throw new Error("کد رهگیری این مرسوله قبلاً ثبت شده و برای تغییر آن باید رویداد اصلاحی مجاز تعریف شود.");
-    }
-    if (shipment.carrierName && shipment.carrierName !== carrierName) {
-      throw new Error("شرکت حمل این مرسوله قبلاً ثبت شده و قابل جایگزینی خاموش نیست.");
-    }
-    if (shipment.barcode && barcode && shipment.barcode !== barcode) {
-      throw new Error("بارکد مرسوله پس از ثبت قابل تغییر نیست.");
-    }
-    const nextStatus: ShipmentStatus = shipment.status === "MANUAL_REQUIRED" ? "BOOKED" : shipment.status;
-    const updated = this.db.prepare(`
-      UPDATE shipping_shipments
-      SET carrier_name = COALESCE(NULLIF(carrier_name, ''), ?),
-          service_name = COALESCE(NULLIF(service_name, ''), NULLIF(?, '')),
-          tracking_code = COALESCE(NULLIF(tracking_code, ''), ?),
-          barcode = COALESCE(NULLIF(barcode, ''), NULLIF(?, '')),
-          status = ?,
-          updated_at = ?
-      WHERE id = ? AND provider = 'MANUAL'
-        AND status = ?
-        AND (COALESCE(tracking_code, '') = '' OR tracking_code = ?)
-        AND (COALESCE(barcode, '') = '' OR ? = '' OR barcode = ?)
-        AND (COALESCE(carrier_name, '') = '' OR carrier_name = ?)
-        AND (COALESCE(service_name, '') = '' OR ? = '' OR service_name = ?)
-    `).run(
-      carrierName,
-      serviceName,
-      trackingCode,
-      barcode,
-      nextStatus,
-      nowIso(),
-      shipment.id,
-      shipment.status,
-      trackingCode,
-      barcode,
-      barcode,
-      carrierName,
-      serviceName,
-      serviceName
-    );
-    if (Number(updated.changes) !== 1) throw new Error("ثبت اطلاعات دستی مرسوله انجام نشد.");
-    const event = this.appendShipmentEvent({
-      shipmentId: shipment.id,
-      source: "MANUAL",
-      dedupeKey: `manual-booking:${trackingCode}`,
-      rawStatus: "MANUAL_TRACKING_RECORDED",
-      canonicalStatus: nextStatus,
-      payload: { carrierName, serviceName: input.serviceName || "", trackingCode, barcode, note },
-      actor,
-    });
-    return { shipment: this.getShipment(shipment.id)!, event };
   }
 
   setManualShipmentStatus(input: {
@@ -976,6 +1013,7 @@ export class ShippingDomainService {
       payload: { note, manuallyChanged: true },
       occurredAt: input.occurredAt,
       actor,
+      rejectInvalidTransition: true,
     });
   }
 
