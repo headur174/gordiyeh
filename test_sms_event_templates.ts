@@ -12,6 +12,17 @@ assert.equal(isSmsRecipientAssignedToAnyRole(["WAREHOUSE_LEAD"], ["WAREHOUSE_LEA
 assert.equal(isSmsRecipientAssignedToAnyRole(["WAREHOUSE_LEAD"], ["EDITOR"]), false);
 
 const db = new DatabaseSync(":memory:");
+db.exec(`
+  CREATE TABLE rbac_roles (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+  );
+  INSERT INTO rbac_roles (id, label) VALUES ('WAREHOUSE_LEAD', 'مسئول انبار');
+`);
 const inbox = new AdminNotificationService(db);
 const sms = new SmsEventTemplateService(db);
 
@@ -22,7 +33,7 @@ const created = inbox.create({
   severity: "CRITICAL",
   title: "سفارش نیازمند بررسی",
   message: "یک سفارش در صف بررسی قرار گرفت.",
-  targetRoles: ["EDITOR", "FINANCE"],
+  targetRoles: ["EDITOR", "PUBLISHER"],
   entityType: "ORDER",
   entityId: "1001",
 });
@@ -59,19 +70,19 @@ const repeated = inbox.create({
   severity: "CRITICAL",
   title: "سفارش تکراری",
   message: "نباید اعلان دوم ساخته شود.",
-  targetRoles: ["ADMIN"],
+  targetRoles: ["EDITOR"],
 });
 assert.equal((repeated as any).isNew, false);
 
 // Read state belongs to each staff identity, not to the notification globally.
 assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unreadCount, 1);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
-assert.equal(inbox.listForActor({ actorId: "finance-a", role: "FINANCE" }).items.length, 1);
-assert.equal(inbox.listForActor({ actorId: "support-a", role: "SUPPORT" }).items.length, 0);
+assert.equal(inbox.listForActor({ actorId: "finance-a", role: "PUBLISHER" }).items.length, 1);
+assert.equal(inbox.listForActor({ actorId: "support-a", role: "SUPPORT_AGENT" }).items.length, 0);
 assert.equal(inbox.markRead(created!.id, "operator-a", "ADMIN"), true);
 assert.equal(inbox.listForActor({ actorId: "operator-a", role: "EDITOR" }).unreadCount, 0);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 1);
-assert.equal(inbox.markAllRead("operator-b", "ADMIN"), 1);
+assert.equal(inbox.markAllRead("operator-b", "EDITOR"), 1);
 assert.equal(inbox.listForActor({ actorId: "operator-b", role: "EDITOR" }).unreadCount, 0);
 
 // Real provider integration is never contacted by this suite; the injected fetcher is deterministic.
@@ -124,11 +135,11 @@ mockedSms.upsertBinding({
   priority: 1,
   enabled: true,
 }, "test-admin");
-mockedSms.addAdminRecipient({ label: "اپراتور آزمون", phone: "09111111111", roles: ["OPERATOR"] }, "test-admin");
-mockedSms.addAdminRecipient({ label: "پشتیبان آزمون", phone: "09222222222", roles: ["SUPPORT"] }, "test-admin");
+mockedSms.addAdminRecipient({ label: "اپراتور آزمون", phone: "09111111111", roles: ["EDITOR"] }, "test-admin");
+mockedSms.addAdminRecipient({ label: "پشتیبان آزمون", phone: "09222222222", roles: ["SUPPORT_AGENT"] }, "test-admin");
 const adminSends = await mockedSms.sendToAdminRoles({
   eventKey: "ORDER_REQUIRES_REVIEW",
-  targetRoles: ["SUPER_ADMIN", "ADMIN", "OPERATOR"],
+  targetRoles: ["SUPER_ADMIN", "PUBLISHER", "EDITOR"],
   parameters: { EventLabel: "سفارش نیازمند بررسی" },
   dedupeKey: "test:admin-role-delivery",
 });
@@ -256,6 +267,10 @@ sms.upsertBinding({
 assert.equal(sms.hasEnabledBindings("ORDER_CREATED", "CUSTOMER"), false);
 assert.equal(sms.listBindings().filter((binding) => binding.eventKey === "ORDER_CREATED").length, 1);
 sms.addAdminRecipient({ label: "مسئول انبار آزمون", phone: "09333333333", roles: ["WAREHOUSE_LEAD"] }, "test-admin");
+assert.throws(
+  () => sms.addAdminRecipient({ label: "نقش جعلی", phone: "09444444444", roles: ["NOT_A_REAL_ROLE"] }, "test-admin"),
+  /شناسه نقش گیرنده/
+);
 assert.ok(sms.listAdminRecipients().some((recipient) => recipient.roles.includes("WAREHOUSE_LEAD")));
 
 db.close();
