@@ -14,7 +14,8 @@ db.exec(`
   );
   INSERT INTO orders (id, orderNumber) VALUES
     ('order-shipping-1', 'ORD-SHIP-001'),
-    ('order-shipping-2', 'ORD-SHIP-002');
+    ('order-shipping-2', 'ORD-SHIP-002'),
+    ('order-shipping-3', 'ORD-SHIP-003');
 `);
 const encryptedOrderFixture = (items: Array<Record<string, unknown>>) => CryptoVault.encryptJson({
   customerName: "مشتری ارسال",
@@ -36,10 +37,18 @@ db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
 db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
   "PAID",
   encryptedOrderFixture([
-    { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", quantity: 3, unitPrice: 500_000 },
-    { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", supplierId: "supplier-2", supplierName: "تأمین‌کننده دوم", quantity: 2, unitPrice: 250_000 },
+    { id: "order-2-item-a", title: "کالای الف", sku: "SKU-A", quantity: 3, unitPrice: 500_000 },
+    { id: "order-2-item-b", title: "کالای ب", sku: "SKU-B", quantity: 2, unitPrice: 250_000 },
   ]),
   "order-shipping-2"
+);
+db.prepare("UPDATE orders SET status = ?, data = ? WHERE id = ?").run(
+  "PAID",
+  encryptedOrderFixture([
+    { id: "order-3-item-a", title: "کالای تأمین‌کننده اول", sku: "SKU-3A", supplierId: "supplier-1", supplierName: "تأمین‌کننده اول", quantity: 3, unitPrice: 500_000 },
+    { id: "order-3-item-b", title: "کالای تأمین‌کننده دوم", sku: "SKU-3B", supplierId: "supplier-2", supplierName: "تأمین‌کننده دوم", quantity: 2, unitPrice: 250_000 },
+  ]),
+  "order-shipping-3"
 );
 
 // Migration is additive and idempotent on an existing order database.
@@ -73,13 +82,13 @@ const account = service.attachProviderAccount({
 assert.equal(account.externalShopId, "shop-123");
 assert.equal(account.enabled, false);
 assert.equal(account.verificationStatus, "UNVERIFIED");
-const manualAccount = service.attachProviderAccount({
+const supplierIsolationManualAccount = service.attachProviderAccount({
   originId: origin.id,
   provider: "MANUAL",
   enabled: true,
 });
-assert.equal(manualAccount.enabled, true);
-assert.equal(manualAccount.verificationStatus, "NOT_REQUIRED");
+assert.equal(supplierIsolationManualAccount.enabled, true);
+assert.equal(supplierIsolationManualAccount.verificationStatus, "NOT_REQUIRED");
 assert.throws(
   () => service.attachProviderAccount({ originId: origin.id, provider: "TAPIN", externalShopId: "" }),
   /Shop ID واقعی/
@@ -257,25 +266,25 @@ assert.throws(
 assert.equal(service.getShipmentDetails(shipment1.id)!.items[0].quantity, 2);
 
 // Supplier identity from the chosen offer is snapshotted at checkout and enforced at dispatch.
-const dispatchPreview = service.getOrderDispatchPreview("ORD-SHIP-002");
-assert.equal(dispatchPreview.items.find((item) => item.id === "order-2-item-a")?.supplierId, "supplier-1");
-assert.equal(dispatchPreview.items.find((item) => item.id === "order-2-item-b")?.supplierId, "supplier-2");
+const supplierIsolationDispatchPreview = service.getOrderDispatchPreview("ORD-SHIP-003");
+assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-a")?.supplierId, "supplier-1");
+assert.equal(supplierIsolationDispatchPreview.items.find((item) => item.id === "order-3-item-b")?.supplierId, "supplier-2");
 const supplierOneShipment = service.createShipmentFromOrder({
-  orderIdOrNumber: "ORD-SHIP-002",
+  orderIdOrNumber: "ORD-SHIP-003",
   originId: origin.id,
-  idempotencyKey: "manual:order-shipping-2:supplier-1:parcel-1",
+  idempotencyKey: "manual:order-shipping-3:supplier-1:parcel-1",
   parcel: { weightGrams: 800, lengthCm: 20, widthCm: 15, heightCm: 10 },
-  items: [{ orderItemKey: "order-2-item-a", quantity: 1 }],
+  items: [{ orderItemKey: "order-3-item-a", quantity: 1 }],
 });
 assert.equal(supplierOneShipment.status, "MANUAL_REQUIRED");
 assert.equal(supplierOneShipment.items[0].snapshot.supplierId, "supplier-1");
 assert.throws(
   () => service.createShipmentFromOrder({
-    orderIdOrNumber: "ORD-SHIP-002",
+    orderIdOrNumber: "ORD-SHIP-003",
     originId: origin.id,
-    idempotencyKey: "manual:order-shipping-2:supplier-2:wrong-origin",
+    idempotencyKey: "manual:order-shipping-3:supplier-2:wrong-origin",
     parcel: { weightGrams: 600 },
-    items: [{ orderItemKey: "order-2-item-b", quantity: 1 }],
+    items: [{ orderItemKey: "order-3-item-b", quantity: 1 }],
   }),
   /با تأمین‌کننده قلم سفارش مطابقت ندارد/
 );
