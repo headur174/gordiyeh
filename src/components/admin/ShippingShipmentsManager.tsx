@@ -41,8 +41,18 @@ type ShipmentDetails = ShipmentRow & {
   items: Array<{ id: string; orderItemKey: string; productId: string; quantity: number; snapshot: Record<string, unknown> }>;
   events: ShipmentEvent[];
   financialEntries: Array<{ id: string; entryType: string; direction: string; amount: number; currency: string; createdAt: string }>;
+  quote?: {
+    id: string;
+    provider: "TAPIN" | "MANUAL";
+    carrierName: string;
+    serviceName: string;
+    amount: number;
+    currency: string;
+    expiresAt: string;
+    createdAt: string;
+  } | null;
 };
-type OriginOption = { id: string; label: string; active: boolean };
+type OriginOption = { id: string; label: string; active: boolean; supplierId?: string; supplierName?: string };
 
 const STATUS_LABELS: Record<ShipmentStatus, string> = {
   DRAFT: "پیش‌نویس",
@@ -110,6 +120,9 @@ export const ShippingShipmentsManager: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("");
   const [originFilter, setOriginFilter] = useState("");
+  const [supplierFilter, setSupplierFilter] = useState("");
+  const [createdFrom, setCreatedFrom] = useState("");
+  const [createdTo, setCreatedTo] = useState("");
   const [orderSearch, setOrderSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -130,8 +143,11 @@ export const ShippingShipmentsManager: React.FC = () => {
     if (statusFilter) params.set("status", statusFilter);
     if (providerFilter) params.set("provider", providerFilter);
     if (originFilter) params.set("originId", originFilter);
+    if (supplierFilter) params.set("supplierId", supplierFilter);
+    if (createdFrom) params.set("createdFrom", new Date(createdFrom + "T00:00:00.000Z").toISOString());
+    if (createdTo) params.set("createdTo", new Date(createdTo + "T23:59:59.999Z").toISOString());
     return params.toString();
-  }, [statusFilter, providerFilter, originFilter]);
+  }, [statusFilter, providerFilter, originFilter, supplierFilter, createdFrom, createdTo]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -253,11 +269,14 @@ export const ShippingShipmentsManager: React.FC = () => {
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-6 text-rose-700 dark:text-rose-300"><AlertCircle className="mt-1 h-4 w-4 shrink-0" />{error}</div>}
       {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-6 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />{notice}</div>}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
         <label><span className={labelClass}>جست‌وجوی سفارش / رهگیری</span><div className="relative"><Search className="absolute right-3 top-3 h-4 w-4 text-[var(--text-muted)]" /><input className={fieldClass + " pr-9"} value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="شماره سفارش یا کد رهگیری" /></div></label>
         <label><span className={labelClass}>وضعیت</span><select className={fieldClass} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">همه وضعیت‌ها</option>{Object.entries(STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label><span className={labelClass}>سرویس‌دهنده</span><select className={fieldClass} value={providerFilter} onChange={(event) => setProviderFilter(event.target.value)}><option value="">همه سرویس‌دهنده‌ها</option><option value="TAPIN">تاپین</option><option value="MANUAL">دستی</option></select></label>
         <label><span className={labelClass}>مبدأ</span><select className={fieldClass} value={originFilter} onChange={(event) => setOriginFilter(event.target.value)}><option value="">همه مبدأها</option>{origins.map((origin) => <option key={origin.id} value={origin.id}>{origin.label}</option>)}</select></label>
+        <label><span className={labelClass}>تأمین‌کننده</span><select className={fieldClass} value={supplierFilter} onChange={(event) => setSupplierFilter(event.target.value)}><option value="">همه تأمین‌کنندگان</option>{Array.from(new Map(origins.filter((origin) => origin.supplierId).map((origin) => [origin.supplierId!, origin.supplierName || origin.supplierId!])).entries()).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+        <label><span className={labelClass}>از تاریخ</span><input type="date" className={fieldClass} value={createdFrom} onChange={(event) => setCreatedFrom(event.target.value)} /></label>
+        <label><span className={labelClass}>تا تاریخ</span><input type="date" className={fieldClass} value={createdTo} onChange={(event) => setCreatedTo(event.target.value)} /></label>
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(300px,.8fr)_minmax(0,1.2fr)]">
@@ -293,6 +312,7 @@ export const ShippingShipmentsManager: React.FC = () => {
                   <div><span className="text-[var(--text-muted)]">بارکد:</span> <span dir="ltr">{details.barcode || "—"}</span></div>
                   <div><span className="text-[var(--text-muted)]">زمان ایجاد:</span> {formatTime(details.createdAt)}</div>
                   <div><span className="text-[var(--text-muted)]">آخرین تغییر:</span> {formatTime(details.updatedAt)}</div>
+                  <div><span className="text-[var(--text-muted)]">Quote:</span> {details.quote ? `${details.quote.amount.toLocaleString("fa-IR")} ${details.quote.currency} · ${details.quote.carrierName} · اعتبار تا ${formatTime(details.quote.expiresAt)}` : "Quote ثبت نشده"}</div>
                 </div>
                 <div className="mt-3 rounded-lg bg-[var(--bg-main)] p-3 text-[11px] leading-6">
                   **گیرنده:** {String(details.recipient?.name || "—")} · {String(details.recipient?.phone || "—")}
