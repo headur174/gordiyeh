@@ -1661,7 +1661,7 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requirePermission("order
       recipientPhone: order.phone,
       customerName: order.customerName,
       refundStatus: `وجه به مبلغ ${existing.requestedAmount.toLocaleString("fa-IR")} تومان بازپرداخت شد (مرجع: ${paymentReference || result.refundTransactionId})`,
-      dedupeKeyOverride: `${order.id}:REFUND_EXECUTED_${existing.id}`,
+      dedupeKeyOverride: `${order.id}:REFUND_EXECUTED`,
     }).catch(() => {});
 
     const refreshedOrder = CommerceDB.getOrderByIdOrNumber(order.id);
