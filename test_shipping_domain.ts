@@ -61,6 +61,41 @@ assert.throws(
 const accountColumns = db.prepare("PRAGMA table_info(shipping_origin_accounts)").all() as Array<{ name: string }>;
 assert.equal(accountColumns.some((column) => /token|secret|password|api_key/i.test(column.name)), false);
 
+assert.throws(
+  () => service.createQuote({
+    originId: origin.id,
+    provider: "TAPIN",
+    amount: 125_000,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    request: {},
+    response: {},
+  }),
+  /اتصال تاپین برای این مبدأ آماده نیست/
+);
+assert.throws(
+  () => service.createShipment({
+    orderId: "order-shipping-1",
+    orderNumber: "ORD-SHIP-001",
+    originId: origin.id,
+    provider: "TAPIN",
+    idempotencyKey: "tapin:blocked-unverified",
+    recipient: { name: "گیرنده نمونه" },
+    originSnapshot: origin.address,
+    parcel: { weightGrams: 900 },
+  }),
+  /اتصال تاپین برای این مبدأ آماده نیست/
+);
+
+// This simulates a successful server-side Tapin validation response; no real Tapin API is called.
+const verifiedAccount = service.recordProviderAccountVerification({
+  originId: origin.id,
+  provider: "TAPIN",
+  validationReference: "mock-validation-reference-001",
+  verifiedBy: "test-admin",
+});
+assert.equal(verifiedAccount.enabled, true);
+assert.equal(verifiedAccount.verificationStatus, "VERIFIED");
+
 const quote1 = service.createQuote({
   id: "quote-shipping-1",
   orderId: "order-shipping-1",
@@ -115,16 +150,6 @@ assert.throws(
   }),
   /Shop ID هنوز از سمت سرور تأیید نشده/
 );
-
-// This simulates a successful server-side Tapin validation response; no real Tapin API is called.
-const verifiedAccount = service.recordProviderAccountVerification({
-  originId: origin.id,
-  provider: "TAPIN",
-  validationReference: "mock-validation-reference-001",
-  verifiedBy: "test-admin",
-});
-assert.equal(verifiedAccount.enabled, true);
-assert.equal(verifiedAccount.verificationStatus, "VERIFIED");
 
 const shipment1 = service.createShipment({
   orderId: "order-shipping-1",
