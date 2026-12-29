@@ -25,6 +25,7 @@ import {
   RefundRequestRecord,
 } from '../../types';
 import { ShippingOriginsManager } from './ShippingOriginsManager';
+import { ShippingShipmentsManager } from './ShippingShipmentsManager';
 
 type SubTab = 'orders' | 'shipping' | 'notifications' | 'refunds' | 'audit';
 
@@ -1384,7 +1385,12 @@ export const HybridOperationsView: React.FC = () => {
       )}
 
       {/* TAB: SHIPPING ORIGINS AND PROVIDER MAPPINGS */}
-      {subTab === 'shipping' && <ShippingOriginsManager />}
+      {subTab === 'shipping' && (
+        <div className="space-y-5">
+          <ShippingOriginsManager />
+          <ShippingShipmentsManager />
+        </div>
+      )}
 
       {/* TAB 4: AUDIT LOGS */}
       {subTab === 'audit' && (
