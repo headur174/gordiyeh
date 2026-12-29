@@ -143,7 +143,7 @@ export class DatabaseBackupScheduler {
     }
   }
 
-  private readLatestManifest(): BackupManifest | null {
+  private async readLatestManifest(): Promise<BackupManifest | null> {
     const latestPath = path.join(this.options.backupDir, "latest.json");
     if (!fs.existsSync(latestPath)) return null;
     try {
@@ -152,12 +152,21 @@ export class DatabaseBackupScheduler {
         manifest.status !== "SUCCESS" ||
         manifest.integrity !== "ok" ||
         !manifest.backupFile ||
-        !Number.isFinite(Date.parse(manifest.createdAt))
+        !Number.isFinite(Date.parse(manifest.createdAt)) ||
+        !/^[a-f0-9]{64}$/.test(String(manifest.sha256 || "")) ||
+        !Number.isSafeInteger(Number(manifest.sizeBytes)) ||
+        Number(manifest.sizeBytes) <= 0
       ) return null;
-      const backupPath = path.resolve(this.options.backupDir, manifest.backupFile);
-      if (path.dirname(backupPath) !== path.resolve(this.options.backupDir) || !fs.existsSync(backupPath)) return null;
+      const backupDir = path.resolve(this.options.backupDir);
+      const backupPath = path.resolve(backupDir, manifest.backupFile);
+      if (path.dirname(backupPath) !== backupDir || !fs.existsSync(backupPath)) return null;
+      const stat = fs.lstatSync(backupPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== Number(manifest.sizeBytes)) return null;
+      const actualHash = await hashFileSha256(backupPath);
+      if (actualHash !== manifest.sha256) return null;
       return manifest;
     } catch {
+      // A stale/corrupt manifest must never suppress creation of a fresh recovery point.
       return null;
     }
   }
@@ -230,7 +239,7 @@ export class DatabaseBackupScheduler {
     this.running = true;
     let lockPath: string | null = null;
     try {
-      const latest = this.readLatestManifest();
+      const latest = await this.readLatestManifest();
       if (!force && latest && nowMs - Date.parse(latest.createdAt) < this.intervalMs) {
         return { status: "NOT_DUE" };
       }
