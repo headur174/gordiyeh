@@ -296,7 +296,7 @@ const adminSends = await mockedSms.sendToAdminRoles({
 assert.equal(adminSends.length, 1);
 assert.deepEqual(capturedRecipients.slice(1), ["09111111111"]);
 assert.equal(
-  db.prepare("SELECT COUNT(*) AS count FROM sms_delivery_events WHERE dedupe_key = ?").get("test:admin-role-delivery")?.count,
+  db.prepare("SELECT COUNT(*) AS count FROM sms_delivery_events WHERE dedupe_key LIKE ?").get("test:admin-role-delivery:ADMIN:%")?.count,
   1
 );
 
