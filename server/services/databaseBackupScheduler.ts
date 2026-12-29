@@ -294,7 +294,7 @@ export class DatabaseBackupScheduler {
           );
         } catch (error: any) {
           manifest.offsiteStatus = "FAILED";
-          manifest.offsiteError = String(error?.message || error).replace(/\\s+/g, " ").slice(0, 400);
+          manifest.offsiteError = String(error?.message || error).replace(/\s+/g, " ").slice(0, 400);
           this.log({ status: "OFFSITE_UPLOAD_FAILED", backupFile, error: manifest.offsiteError });
           this.writeBackupSidecar(backupPath, manifest);
         }
