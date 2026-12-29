@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { CryptoVault } from "../cryptoVault";
 import { BUILTIN_ROLE_IDS } from "../security/permissionsCatalog";
+import { getNotificationEventDefinition } from "./notificationEventCatalog";
 
 export type SmsProviderKey = "SMS_IR" | "KAVENEGAR" | "MELIPAYAMAK" | "IPPANEL" | "CUSTOM";
 export type SmsRecipientType = "CUSTOMER" | "ADMIN";
@@ -246,6 +247,9 @@ export class SmsEventTemplateService {
     const templateId = String(input.templateId || "").trim().slice(0, 120);
     const names = (input.parameterNames || []).map((name) => String(name).trim()).filter(Boolean).slice(0, 10);
     if (!/^[A-Z][A-Z0-9_.-]{1,79}$/.test(eventKey)) throw new Error("کلید رویداد پیامک معتبر نیست.");
+    if (!getNotificationEventDefinition(eventKey)) {
+      throw new Error("این رویداد در کاتالوگ رسمی اعلان‌های گوردیه تعریف نشده است.");
+    }
     if (!["SMS_IR", "KAVENEGAR", "MELIPAYAMAK", "IPPANEL", "CUSTOM"].includes(provider)) throw new Error("ارائه‌دهنده پیامک معتبر نیست.");
     if (input.templateType !== expectedType) throw new Error("نوع قالب با ارائه‌دهنده انتخاب‌شده سازگار نیست.");
     if (provider !== "CUSTOM" && !templateId) throw new Error("شناسه قالب الزامی است.");
@@ -484,8 +488,8 @@ export class SmsEventTemplateService {
     targetRole?: string;
   }): Promise<SmsSendResult> {
     const eventKey = String(input.eventKey || "").trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9_.-]{1,79}$/.test(eventKey)) {
-      throw new Error("کلید رویداد پیامک معتبر نیست.");
+    if (!/^[A-Z][A-Z0-9_.-]{1,79}$/.test(eventKey) || !getNotificationEventDefinition(eventKey)) {
+      throw new Error("کلید رویداد پیامک در کاتالوگ رسمی گوردیه معتبر نیست.");
     }
     const recipient = normalizePhone(input.recipient);
     const recipientBlindIndex = CryptoVault.blindIndex(recipient);
