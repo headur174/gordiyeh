@@ -10,6 +10,7 @@ import {
   verifyDatabaseIntegrity,
 } from "./server/dbConfig";
 import { DatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
+import { createHash } from "node:crypto";
 import { downloadFileFromS3CompatibleStorage, uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
@@ -135,6 +136,11 @@ try {
   const latestManifest = JSON.parse(fs.readFileSync(path.join(scheduledBackupDir, "latest.json"), "utf8"));
   assert.equal(latestManifest.status, "SUCCESS");
   assert.equal(latestManifest.integrity, "ok");
+  assert.equal(
+    latestManifest.sha256,
+    createHash("sha256").update(fs.readFileSync(firstScheduled.backupPath)).digest("hex"),
+    "Manifest SHA-256 must match the exact backup file bytes."
+  );
   assert.equal(latestManifest.storage, "LOCAL_PERSISTENT_DISK");
   assert.equal(latestManifest.offsiteStatus, "NOT_CONFIGURED");
   assert.match(latestManifest.sha256, /^[a-f0-9]{64}$/);
