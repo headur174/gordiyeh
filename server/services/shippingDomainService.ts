@@ -587,6 +587,172 @@ export class ShippingDomainService {
     return mapQuote(row);
   }
 
+  getOrderDispatchPreview(orderIdOrNumber: string) {
+    const key = requiredText(orderIdOrNumber, "شماره یا شناسه سفارش", 120);
+    const row = this.db.prepare(`
+      SELECT id, orderNumber, status, data
+      FROM orders
+      WHERE id = ? OR orderNumber = ?
+      LIMIT 1
+    `).get(key, key) as { id: string; orderNumber: string; status: string; data: string } | undefined;
+    if (!row?.data) throw new Error("سفارش پیدا نشد یا داده آن قابل خواندن نیست.");
+    const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
+    const status = String(row.status || order.status || "");
+    if (!["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
+      throw new Error("فقط سفارش پرداخت‌شده و در حال آماده‌سازی/ارسال می‌تواند مرسوله جدید داشته باشد.");
+    }
+    const orderItems = Array.isArray(order.items) ? order.items : [];
+    if (!orderItems.length) throw new Error("اقلام سفارش برای ساخت مرسوله پیدا نشد.");
+    const allocatedRows = this.db.prepare(`
+      SELECT si.order_item_key AS item_key, COALESCE(SUM(si.quantity), 0) AS allocated
+      FROM shipping_shipment_items si
+      INNER JOIN shipping_shipments s ON s.id = si.shipment_id
+      WHERE s.order_id = ? AND s.status <> 'CANCELLED'
+      GROUP BY si.order_item_key
+    `).all(row.id) as Array<{ item_key: string; allocated: number }>;
+    const allocated = new Map(allocatedRows.map((entry) => [String(entry.item_key), Number(entry.allocated)]));
+    return {
+      orderId: String(row.id),
+      orderNumber: String(row.orderNumber),
+      status,
+      createdAt: String(order.createdAt || ""),
+      items: orderItems.map((item: any) => {
+        const itemId = requiredText(item.id, "شناسه قلم سفارش", 160);
+        const ordered = Number(item.quantity);
+        if (!Number.isSafeInteger(ordered) || ordered <= 0) {
+          throw new Error(`تعداد قلم سفارش ${itemId} نامعتبر است.`);
+        }
+        const alreadyAllocated = allocated.get(itemId) || 0;
+        return {
+          id: itemId,
+          title: String(item.title || "کالای سفارش"),
+          sku: String(item.sku || ""),
+          quantity: ordered,
+          allocatedQuantity: alreadyAllocated,
+          availableQuantity: Math.max(0, ordered - alreadyAllocated),
+          unitPrice: Number(item.unitPrice || 0),
+        };
+      }),
+    };
+  }
+
+  private assertOrderItemAllocationAvailable(orderId: string, selectedItems: Array<{ orderItemKey: string; quantity: number }>) {
+    const row = this.db.prepare("SELECT status, data FROM orders WHERE id = ? LIMIT 1").get(orderId) as { status: string; data: string } | undefined;
+    if (!row?.data) throw new Error("سفارش برای بررسی تخصیص اقلام پیدا نشد.");
+    const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
+    const status = String(row.status || order.status || "");
+    if (!["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
+      throw new Error("وضعیت سفارش اجازه ساخت مرسوله جدید نمی‌دهد.");
+    }
+    const items = Array.isArray(order.items) ? order.items : [];
+    const sourceById = new Map(items.map((item: any) => [String(item.id), item]));
+    const allocations = new Map<string, number>();
+    for (const item of selectedItems) {
+      const key = requiredText(item.orderItemKey, "شناسه قلم سفارش", 160);
+      if (allocations.has(key)) throw new Error("یک قلم سفارش در درخواست مرسوله تکرار شده است.");
+      const quantity = Number(item.quantity);
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("تعداد قلم مرسوله باید عدد صحیح مثبت باشد.");
+      allocations.set(key, quantity);
+      if (!sourceById.has(key)) throw new Error("قلم انتخاب‌شده متعلق به این سفارش نیست.");
+    }
+    const allocatedRows = this.db.prepare(`
+      SELECT si.order_item_key AS item_key, COALESCE(SUM(si.quantity), 0) AS allocated
+      FROM shipping_shipment_items si
+      INNER JOIN shipping_shipments s ON s.id = si.shipment_id
+      WHERE s.order_id = ? AND s.status <> 'CANCELLED'
+      GROUP BY si.order_item_key
+    `).all(orderId) as Array<{ item_key: string; allocated: number }>;
+    const currentAllocation = new Map(allocatedRows.map((entry) => [String(entry.item_key), Number(entry.allocated)]));
+    for (const [itemId, newQuantity] of allocations) {
+      const sourceItem = sourceById.get(itemId) as any;
+      const orderedQuantity = Number(sourceItem.quantity);
+      const allocatedQuantity = currentAllocation.get(itemId) || 0;
+      if (!Number.isSafeInteger(orderedQuantity) || orderedQuantity <= 0 || allocatedQuantity + newQuantity > orderedQuantity) {
+        throw new Error(`مقدار قابل ارسال قلم ${itemId} کافی نیست؛ احتمال تخصیص تکراری وجود دارد.`);
+      }
+    }
+  }
+
+  createShipmentFromOrder(input: {
+    orderIdOrNumber: string;
+    originId: string;
+    idempotencyKey: string;
+    parcel: Record<string, unknown>;
+    items: Array<{ orderItemKey: string; quantity: number }>;
+    carrierName?: string;
+    serviceName?: string;
+  }) {
+    const preview = this.getOrderDispatchPreview(input.orderIdOrNumber);
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throw new Error("برای ساخت مرسوله حداقل یک قلم سفارش انتخاب کن.");
+    }
+    const orderRow = this.db.prepare("SELECT data FROM orders WHERE id = ? LIMIT 1").get(preview.orderId) as { data: string } | undefined;
+    if (!orderRow?.data) throw new Error("اطلاعات سفارش برای ساخت مرسوله پیدا نشد.");
+    const order = CryptoVault.decryptJson<Record<string, any>>(orderRow.data, {});
+    const sourceItems = new Map((Array.isArray(order.items) ? order.items : []).map((item: any) => [String(item.id), item]));
+    const selected = input.items.map((selectedItem) => {
+      const key = requiredText(selectedItem.orderItemKey, "شناسه قلم سفارش", 160);
+      const sourceItem = sourceItems.get(key) as any;
+      if (!sourceItem) throw new Error("قلم انتخاب‌شده متعلق به سفارش نیست.");
+      const quantity = Number(selectedItem.quantity);
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("تعداد قلم مرسوله معتبر نیست.");
+      return {
+        orderItemKey: key,
+        productId: String(sourceItem.sku || ""),
+        quantity,
+        snapshot: {
+          title: String(sourceItem.title || "کالای سفارش"),
+          sku: String(sourceItem.sku || ""),
+          unitPrice: Number(sourceItem.unitPrice || 0),
+        },
+      };
+    });
+    const origin = this.getOrigin(input.originId);
+    if (!origin || !origin.active) throw new Error("مبدأ ارسال انتخاب‌شده وجود ندارد یا غیرفعال است.");
+    const recipient = {
+      name: String(order.customerName || order.fullName || "").trim(),
+      phone: String(order.customerPhone || order.phone || "").trim(),
+      province: String(order.province || "").trim(),
+      city: String(order.city || "").trim(),
+      address: String(order.address || "").trim(),
+      postalCode: String(order.postalCode || "").trim(),
+    };
+    requiredText(recipient.name, "نام گیرنده");
+    requiredText(recipient.phone, "شماره تماس گیرنده", 40);
+    requiredText(recipient.province, "استان گیرنده", 100);
+    requiredText(recipient.city, "شهر گیرنده", 100);
+    requiredText(recipient.address, "نشانی گیرنده", 500);
+    const parcel = safeJsonSnapshot(input.parcel, "مشخصات بسته");
+    const weightGrams = Number(parcel.weightGrams);
+    if (!Number.isSafeInteger(weightGrams) || weightGrams <= 0) throw new Error("وزن بسته باید عدد صحیح مثبت بر حسب گرم باشد.");
+    for (const dimension of ["lengthCm", "widthCm", "heightCm"]) {
+      if (parcel[dimension] !== undefined && parcel[dimension] !== null && parcel[dimension] !== "") {
+        const value = Number(parcel[dimension]);
+        if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`اندازه ${dimension} باید عدد صحیح مثبت باشد.`);
+      }
+    }
+    return this.createShipment({
+      orderId: preview.orderId,
+      orderNumber: preview.orderNumber,
+      originId: input.originId,
+      provider: "MANUAL",
+      idempotencyKey: requiredText(input.idempotencyKey, "کلید یکتای ساخت مرسوله", 240),
+      carrierName: String(input.carrierName || "").slice(0, 160),
+      serviceName: String(input.serviceName || "").slice(0, 160),
+      recipient,
+      originSnapshot: {
+        label: origin.label,
+        supplierId: origin.supplierId,
+        supplierName: origin.supplierName,
+        address: origin.address,
+        contact: origin.contact,
+      },
+      parcel,
+      items: selected,
+      validateOrderItems: true,
+    });
+  }
+
   createShipment(input: {
     id?: string;
     orderId: string;
@@ -603,6 +769,7 @@ export class ShippingDomainService {
     originSnapshot: Record<string, unknown>;
     parcel: Record<string, unknown>;
     items?: Array<{ orderItemKey: string; productId?: string; quantity: number; snapshot: Record<string, unknown> }>;
+    validateOrderItems?: boolean;
   }) {
     const idempotencyKey = requiredText(input.idempotencyKey, "کلید یکتای ثبت مرسوله", 240);
     const requestFingerprint = CryptoVault.blindIndex(stableSerialize({
@@ -634,6 +801,7 @@ export class ShippingDomainService {
         return mapShipment(existing);
       }
 
+      if (input.validateOrderItems) this.assertOrderItemAllocationAvailable(input.orderId, input.items || []);
       this.assertProviderReady(input.originId, input.provider);
       const initialStatus: ShipmentStatus = input.provider === "MANUAL" ? "MANUAL_REQUIRED" : "BOOKING_PENDING";
 
