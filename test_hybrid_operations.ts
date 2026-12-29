@@ -138,6 +138,7 @@ async function runHybridSuite() {
   let tapinMockServer: Server | null = null;
   let tapinMockBaseUrl = "";
   const tapinMockRequests: Array<{ method: string; path: string; headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
+  let tapinMockShopDetailOverride: Record<string, unknown> | null = null;
 
   let passed = 0;
   let failed = 0;
@@ -184,7 +185,7 @@ async function runHybridSuite() {
         if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
           result = {
             returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
-            entries: {
+            entries: tapinMockShopDetailOverride || {
               title: "فروشگاه آزمایشی گوردیه",
               address: "تهران، نشانی آزمایشی انبار",
               postal_code: "1111111111",
@@ -349,6 +350,67 @@ async function runHybridSuite() {
       "Authenticated Shop Detail request uses the configured v2 header and stored Shop ID",
       JSON.stringify({ called: Boolean(verifyCall), method: verifyCall?.method, shopId: verifyCall?.body?.shop_id })
     );
+
+    const mismatchOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        label: "مبدأ تست با کدپستی متفاوت",
+        supplierId: testSupplierId,
+        supplierName: String(selectedTestOffer?.supplierName || ""),
+        address: { province: "تهران", city: "تهران", street: "نشانی تست", postalCode: "2222222222" },
+        contact: { name: "مسئول تست", phone: "09120000000" },
+        active: true,
+      }),
+    });
+    const mismatchOriginJson = await mismatchOriginRes.json();
+    const mismatchOriginId = String(mismatchOriginJson?.origin?.id || "");
+    assert(mismatchOriginRes.status === 201 && Boolean(mismatchOriginId), "HYB-SETUP-ORIGIN-8", "Created origin for negative postcode verification test");
+    const mismatchAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", externalShopId: "test-shop-postcode-mismatch", enabled: true }),
+    });
+    const mismatchAccountJson = await mismatchAccountRes.json();
+    assert(mismatchAccountRes.status === 200 && mismatchAccountJson?.account?.verificationStatus === "UNVERIFIED" && mismatchAccountJson?.account?.enabled === false,
+      "HYB-SETUP-ORIGIN-9", "Unverified Shop ID stays disabled before remote checks", JSON.stringify(mismatchAccountJson));
+
+    tapinMockShopDetailOverride = {
+      title: "فروشگاه آزمایشی گوردیه",
+      address: "تهران، نشانی متفاوت",
+      postal_code: "9999999999",
+      province_code: 1,
+      city_code: 1,
+      status: 1,
+      status_display: "فعال",
+    };
+    const mismatchVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const mismatchVerifyJson = await mismatchVerifyRes.json();
+    assert(mismatchVerifyRes.status === 409 && mismatchVerifyJson?.code === "TAPIN_SHOP_POSTAL_CODE_MISMATCH",
+      "HYB-SETUP-ORIGIN-10", "Shop ID postcode mismatch is rejected and cannot be activated", JSON.stringify(mismatchVerifyJson));
+
+    tapinMockShopDetailOverride = {
+      title: "فروشگاه آزمایشی گوردیه",
+      address: "تهران، نشانی آزمایشی انبار",
+      postal_code: "2222222222",
+      province_code: 1,
+      city_code: 1,
+      status: 0,
+      status_display: "غیرفعال",
+    };
+    const inactiveVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const inactiveVerifyJson = await inactiveVerifyRes.json();
+    assert(inactiveVerifyRes.status === 409 && inactiveVerifyJson?.code === "TAPIN_SHOP_NOT_ACTIVE",
+      "HYB-SETUP-ORIGIN-11", "Inactive Tapin shops are rejected before postcode matching", JSON.stringify(inactiveVerifyJson));
+    tapinMockShopDetailOverride = null;
     const treeRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/province-tree`, {
       headers: adminHeaders(),
     });
