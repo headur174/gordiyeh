@@ -223,7 +223,7 @@ export class DatabaseBackupScheduler {
   }
 
   async runIfDue(nowMs = Date.now(), force = false): Promise<BackupRunResult> {
-    if (!this.enabled) return { status: "DISABLED" };
+    if (!this.enabled && !force) return { status: "DISABLED" };
     if (this.running) return { status: "LOCKED" };
     this.running = true;
     let lockPath: string | null = null;
