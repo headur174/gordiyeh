@@ -123,6 +123,75 @@ assert.equal(adminSends.length, 1);
 assert.deepEqual(capturedRecipients.slice(1), ["09111111111"]);
 assert.equal(mockedSms.listDeliveryEvents(10).length, 2);
 
+// IPPanel adapter follows the current Edge Pattern contract and validates provider-level success.
+let ipPanelRequest: { url: string; headers: HeadersInit; body: any } | null = null;
+const ipPanelSms = new SmsEventTemplateService(db, async (input: RequestInfo | URL, init?: RequestInit) => {
+  ipPanelRequest = {
+    url: String(input),
+    headers: init?.headers || {},
+    body: typeof init?.body === "string" ? JSON.parse(init.body) : {},
+  };
+  return new Response(JSON.stringify({
+    data: { message_outbox_ids: [987654321] },
+    meta: { status: true, message: "انجام شد", message_code: "200-1" },
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+});
+ipPanelSms.saveProviderCredentials("IPPANEL", { apiKey: "test-ip-panel-key", sender: "+983000505" }, "test-admin");
+ipPanelSms.upsertBinding({
+  eventKey: "ORDER_TRACKING_UPDATED",
+  provider: "IPPANEL",
+  templateId: "pattern-code-123",
+  templateType: "PATTERN",
+  parameterNames: ["OrderNumber", "TrackingCode"],
+  recipientType: "CUSTOMER",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+const ipPanelResult = await ipPanelSms.sendEvent({
+  eventKey: "ORDER_TRACKING_UPDATED",
+  recipientType: "CUSTOMER",
+  recipient: "09123456789",
+  parameters: { OrderNumber: "1002", TrackingCode: "TRK-123" },
+  dedupeKey: "test:ippanel:tracking:1",
+});
+assert.equal(ipPanelResult.status, "SENT");
+assert.equal(ipPanelResult.messageId, "987654321");
+assert.equal(ipPanelRequest?.url, "https://edge.ippanel.com/v1/api/send");
+assert.equal((ipPanelRequest?.headers as Record<string, string>)?.Authorization, "test-ip-panel-key");
+assert.deepEqual(ipPanelRequest?.body, {
+  sending_type: "pattern",
+  from_number: "+983000505",
+  code: "pattern-code-123",
+  recipients: ["+989123456789"],
+  params: { OrderNumber: "1002", TrackingCode: "TRK-123" },
+});
+
+const ipPanelRejected = new SmsEventTemplateService(db, async () =>
+  new Response(JSON.stringify({
+    data: null, meta: { status: false, message: "الگو یافت نشد", message_code: "404-1" },
+  }), { status: 200, headers: { "Content-Type": "application/json" } })
+);
+ipPanelRejected.saveProviderCredentials("IPPANEL", { apiKey: "test-ip-panel-key", sender: "+983000505" }, "test-admin");
+ipPanelRejected.upsertBinding({
+  eventKey: "ORDER_TRACKING_UPDATED",
+  provider: "IPPANEL",
+  templateId: "missing-pattern",
+  templateType: "PATTERN",
+  parameterNames: ["TrackingCode"],
+  recipientType: "CUSTOMER",
+  priority: 1,
+  enabled: true,
+}, "test-admin");
+const ipPanelRejectedResult = await ipPanelRejected.sendEvent({
+  eventKey: "ORDER_TRACKING_UPDATED",
+  recipientType: "CUSTOMER",
+  recipient: "09123456789",
+  parameters: { TrackingCode: "TRK-404" },
+  dedupeKey: "test:ippanel:tracking:rejected",
+});
+assert.equal(ipPanelRejectedResult.status, "FAILED");
+assert.match(ipPanelRejectedResult.error || "", /الگو یافت نشد/);
+
 // SMS bindings are provider-specific and keep one configuration per event/provider/recipient.
 const lookup = sms.upsertBinding({
   eventKey: "ORDER_CREATED",
