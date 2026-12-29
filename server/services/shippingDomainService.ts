@@ -607,8 +607,8 @@ export class ShippingDomainService {
     if (!row?.data) throw new Error("سفارش پیدا نشد یا داده آن قابل خواندن نیست.");
     const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
     const status = String(row.status || order.status || "");
-    if (!allowExistingShipmentReplay && !["PAID", "FULFILLING", "SHIPPED"].includes(status)) {
-      throw new Error("فقط سفارش پرداخت‌شده و در حال آماده‌سازی/ارسال می‌تواند مرسوله جدید داشته باشد.");
+    if (!allowExistingShipmentReplay && !FULFILLMENT_ELIGIBLE_ORDER_STATUSES.has(status)) {
+      throw new Error("فقط سفارش پرداخت‌شده یا تأییدشده برای آماده‌سازی/ارسال می‌تواند مرسوله جدید داشته باشد.");
     }
     const orderItems = Array.isArray(order.items) ? order.items : [];
     if (!orderItems.length) throw new Error("اقلام سفارش برای ساخت مرسوله پیدا نشد.");
