@@ -372,6 +372,38 @@ assert.throws(
   }),
   /در زمان خرید برای این قلم مبدأ ارسال پیش‌فرض معتبری ثبت نشده است/
 );
+const explicitAssignment = service.resolveOrderOriginSnapshot({
+  orderIdOrNumber: "ORD-SHIP-004",
+  originId: origin.id,
+  orderItemKeys: ["order-4-item-a"],
+  reason: "مبدأ انبار تأمین‌کننده پس از خرید به‌صورت کتبی تأیید شد.",
+  actor: "admin-test",
+});
+assert.equal(explicitAssignment.assignedAfterCheckout, true);
+assert.equal(explicitAssignment.originId, origin.id);
+assert.equal(service.getOrderOriginSnapshot("order-shipping-4", "order-4-item-a")?.assignedAfterCheckout, true);
+assert.equal(service.getOrderOriginSnapshot("order-shipping-4", "order-4-item-a")?.assignment?.assignedBy, "admin-test");
+assert.equal(service.getOrderOriginSnapshot("order-shipping-4", "order-4-item-a")?.assignment?.reason, "مبدأ انبار تأمین‌کننده پس از خرید به‌صورت کتبی تأیید شد.");
+assert.equal(service.getOrderDispatchPreview("ORD-SHIP-004").items[0].shippingOriginId, origin.id);
+assert.throws(
+  () => service.resolveOrderOriginSnapshot({
+    orderIdOrNumber: "ORD-SHIP-004",
+    originId: supplierOneReplacement.id,
+    orderItemKeys: ["order-4-item-a"],
+    reason: "تلاش برای تغییر منبع معتبر قبلی",
+    actor: "admin-test",
+  }),
+  /Snapshot مبدأ این قلم قبلاً پیکربندی شده/
+);
+const explicitlyResolvedShipment = service.createShipmentFromOrder({
+  orderIdOrNumber: "ORD-SHIP-004",
+  originId: origin.id,
+  idempotencyKey: "manual:order-shipping-4:explicit-origin-resolution",
+  parcel: { weightGrams: 500 },
+  items: [{ orderItemKey: "order-4-item-a", quantity: 1 }],
+});
+assert.equal(explicitlyResolvedShipment.status, "MANUAL_REQUIRED");
+assert.equal(explicitlyResolvedShipment.items[0].snapshot.shippingOriginId, origin.id);
 
 const booking = service.recordBookingResult({
   shipmentId: shipment1.id,
@@ -652,7 +684,7 @@ assert.equal(service.listShipmentsFiltered({ provider: "MANUAL", orderId: "order
 assert.equal(service.listShipmentsFiltered({
   createdFrom: new Date(Date.now() - 60_000).toISOString(),
   createdTo: new Date(Date.now() + 60_000).toISOString(),
-}).length, 6);
+}).length, 7);
 assert.throws(
   () => service.listShipmentsFiltered({ createdFrom: "not-a-date" }),
   /تاریخ شروع/
@@ -666,7 +698,7 @@ assert.throws(
 );
 assert.equal(service.getShipmentDetails(shipment1.id)!.quote?.amount, 125_000);
 assert.equal(shipment2.status, "MANUAL_REQUIRED");
-assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 5);
+assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 6);
 const manualBooking = service.recordManualShipmentTracking({
   shipmentId: shipment2.id,
   carrierName: "پست",

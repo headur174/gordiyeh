@@ -938,6 +938,45 @@ hybridRouter.get(
 );
 
 hybridRouter.post(
+  "/admin/shipping/orders/:orderId/origin-snapshots/resolve",
+  requirePermission("orders.operations", "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const assignment = shippingDomainService.resolveOrderOriginSnapshot({
+        orderIdOrNumber: req.params.orderId,
+        originId: req.body?.originId,
+        orderItemKeys: req.body?.orderItemKeys,
+        reason: req.body?.reason,
+        actor: actor.username,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORDER_ORIGIN_RESOLVED_AFTER_CHECKOUT",
+        mode: "MANUAL",
+        targetType: "ORDER",
+        targetId: assignment.orderId,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: assignment.reason,
+        details: {
+          orderNumber: assignment.orderNumber,
+          originId: assignment.originId,
+          supplierId: assignment.supplierId,
+          orderItemKeys: assignment.orderItemKeys,
+          assignedAfterCheckout: true,
+        },
+      });
+      const preview = shippingDomainService.getOrderDispatchPreview(assignment.orderId);
+      return res.json({ success: true, assignment, preview });
+    } catch (error: any) {
+      const message = String(error?.message || "تخصیص مبدأ به سفارش ناموفق بود.");
+      const status = /پیدا نشد|متعلق|مرسوله|Snapshot|تأمین‌کننده|وضعیت سفارش|تکراری/.test(message) ? 409 : 400;
+      return res.status(status).json({ success: false, error: message });
+    }
+  }
+);
+
+hybridRouter.post(
   "/admin/shipping/shipments/from-order",
   requirePermission("orders.operations", "EDIT"),
   (req, res) => {

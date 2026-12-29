@@ -539,6 +539,166 @@ export class ShippingDomainService {
     return CryptoVault.decryptJson<Record<string, any>>(row.snapshot_encrypted, {});
   }
 
+  /**
+   * Explicit, audited-after-checkout resolution for an order item that had no
+   * usable default source at checkout (or predates source snapshots).
+   * A valid checkout snapshot is immutable and cannot be reassigned here.
+   */
+  resolveOrderOriginSnapshot(input: {
+    orderIdOrNumber: string;
+    originId: string;
+    orderItemKeys: string[];
+    reason: string;
+    actor: string;
+  }) {
+    const orderKey = requiredText(input.orderIdOrNumber, "شماره یا شناسه سفارش", 120);
+    const originId = requiredText(input.originId, "شناسه مبدأ", 100);
+    const reason = requiredText(input.reason, "دلیل تخصیص مبدأ پس از خرید", 500);
+    const actor = requiredText(input.actor, "کاربر مسئول تخصیص مبدأ", 120);
+    if (!Array.isArray(input.orderItemKeys) || input.orderItemKeys.length < 1 || input.orderItemKeys.length > 50) {
+      throw new Error("برای تخصیص مبدأ، بین ۱ تا ۵۰ قلم سفارش لازم است.");
+    }
+    const requestedKeys = input.orderItemKeys.map((key) => requiredText(key, "شناسه قلم سفارش", 160));
+    if (new Set(requestedKeys).size !== requestedKeys.length) {
+      throw new Error("شناسه قلم تکراری در درخواست تخصیص مبدأ وجود دارد.");
+    }
+
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const row = this.db.prepare(`
+        SELECT id, orderNumber, status, data
+        FROM orders
+        WHERE id = ? OR orderNumber = ?
+        LIMIT 1
+      `).get(orderKey, orderKey) as { id: string; orderNumber: string; status: string; data: string } | undefined;
+      if (!row?.data) throw new Error("سفارش پیدا نشد یا داده آن قابل خواندن نیست.");
+      const order = CryptoVault.decryptJson<Record<string, any>>(row.data, {});
+      const orderStatus = String(row.status || order.status || "");
+      if (!FULFILLMENT_ELIGIBLE_ORDER_STATUSES.has(orderStatus)) {
+        throw new Error("فقط سفارش پرداخت‌شده یا در حال آماده‌سازی/ارسال امکان تخصیص مبدأ پس از خرید دارد.");
+      }
+      const orderItems = Array.isArray(order.items) ? order.items : [];
+      const itemByKey = new Map<string, Record<string, any>>();
+      orderItems.forEach((item: any, index: number) => {
+        itemByKey.set(getStableOrderItemKey(item, index), item);
+      });
+
+      const origin = this.getOrigin(originId);
+      if (!origin || !origin.active) throw new Error("مبدأ انتخاب‌شده وجود ندارد یا غیرفعال است.");
+      const address = this.validateOriginAddress(origin.address);
+      const contact = this.validateOriginContact(origin.contact);
+
+      const tapinAccount = this.db.prepare(`
+        SELECT external_shop_id, enabled, verification_status, verified_at
+        FROM shipping_origin_accounts
+        WHERE origin_id = ? AND provider = 'TAPIN'
+        LIMIT 1
+      `).get(originId) as { external_shop_id: string; enabled: number; verification_status: string; verified_at: string | null } | undefined;
+      const manualAccount = this.db.prepare(`
+        SELECT enabled, verification_status
+        FROM shipping_origin_accounts
+        WHERE origin_id = ? AND provider = 'MANUAL'
+        LIMIT 1
+      `).get(originId) as { enabled: number; verification_status: string } | undefined;
+
+      const assignedAt = nowIso();
+      for (const itemKey of requestedKeys) {
+        const item = itemByKey.get(itemKey);
+        if (!item) throw new Error("قلم انتخاب‌شده متعلق به این سفارش نیست.");
+        if (Number(item.quantity) <= 0) throw new Error("تعداد قلم سفارش برای تخصیص مبدأ معتبر نیست.");
+
+        const itemSupplierId = String(item.supplierId || "").trim();
+        if (itemSupplierId !== String(origin.supplierId || "").trim()) {
+          throw new Error("مبدأ انتخاب‌شده با تأمین‌کننده قلم سفارش مطابقت ندارد؛ برای هر تأمین‌کننده مبدأ متناظر لازم است.");
+        }
+        if (String(item.shippingOriginId || "").trim()) {
+          throw new Error("این قلم قبلاً Snapshot مبدأ داشته و تخصیص مجدد آن بدون فرایند اصلاح مرسوله مجاز نیست.");
+        }
+
+        const priorSnapshot = this.getOrderOriginSnapshot(String(row.id), itemKey);
+        if (priorSnapshot && priorSnapshot.configured !== false) {
+          throw new Error("Snapshot مبدأ این قلم قبلاً پیکربندی شده و قابل بازنویسی نیست.");
+        }
+        const priorShipment = this.db.prepare(`
+          SELECT COUNT(*) AS count
+          FROM shipping_shipment_items si
+          INNER JOIN shipping_shipments s ON s.id = si.shipment_id
+          WHERE s.order_id = ? AND si.order_item_key = ?
+        `).get(row.id, itemKey) as { count: number };
+        if (Number(priorShipment.count) > 0) {
+          throw new Error("برای این قلم قبلاً مرسوله ثبت شده است؛ تغییر مبدأ پس از ایجاد سابقه مرسوله مجاز نیست.");
+        }
+
+        const snapshot = {
+          configured: true,
+          originId: origin.id,
+          label: origin.label,
+          supplierId: origin.supplierId,
+          supplierName: origin.supplierName,
+          address,
+          contact,
+          providers: {
+            tapin: tapinAccount ? {
+              shopId: String(tapinAccount.external_shop_id || ""),
+              enabled: Number(tapinAccount.enabled) === 1,
+              verificationStatus: String(tapinAccount.verification_status || "UNVERIFIED"),
+              verifiedAt: tapinAccount.verified_at ? String(tapinAccount.verified_at) : null,
+            } : null,
+            manual: manualAccount ? {
+              enabled: Number(manualAccount.enabled) === 1,
+              verificationStatus: String(manualAccount.verification_status || "UNVERIFIED"),
+            } : null,
+          },
+          capturedAt: assignedAt,
+          assignedAfterCheckout: true,
+          assignment: {
+            assignedAt,
+            assignedBy: actor,
+            reason,
+            previousConfiguration: priorSnapshot?.reason || "LEGACY_ORIGIN_NOT_CAPTURED",
+          },
+        };
+
+        item.shippingOriginId = origin.id;
+        this.db.prepare(`
+          INSERT INTO shipping_order_origin_snapshots
+            (order_id, order_item_key, origin_id, snapshot_encrypted, created_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(order_id, order_item_key) DO UPDATE SET
+            origin_id = excluded.origin_id,
+            snapshot_encrypted = excluded.snapshot_encrypted,
+            created_at = excluded.created_at
+        `).run(
+          row.id,
+          itemKey,
+          origin.id,
+          CryptoVault.encryptJson(snapshot),
+          assignedAt
+        );
+      }
+
+      const updated = this.db.prepare("UPDATE orders SET data = ? WHERE id = ?")
+        .run(CryptoVault.encryptJson(order), row.id);
+      if (Number(updated.changes) !== 1) throw new Error("ذخیره Snapshot مبدأ سفارش ناموفق بود.");
+      this.db.exec("COMMIT;");
+      return {
+        orderId: String(row.id),
+        orderNumber: String(row.orderNumber),
+        originId: origin.id,
+        originLabel: origin.label,
+        supplierId: origin.supplierId,
+        orderItemKeys: requestedKeys,
+        assignedAfterCheckout: true,
+        assignedAt,
+        assignedBy: actor,
+        reason,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK;");
+      throw error;
+    }
+  }
+
   getOrigin(id: string) {
     const row = this.db.prepare("SELECT * FROM shipping_origins WHERE id = ? LIMIT 1").get(id) as any;
     if (!row) return null;

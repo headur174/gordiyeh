@@ -160,6 +160,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [dispatchPreview, setDispatchPreview] = useState<DispatchPreview | null>(null);
   const [dispatchQuantities, setDispatchQuantities] = useState<Record<string, string>>({});
   const [dispatchOriginId, setDispatchOriginId] = useState("");
+  const [originResolutionReason, setOriginResolutionReason] = useState("");
   const [dispatchWeight, setDispatchWeight] = useState("");
   const [dispatchLength, setDispatchLength] = useState("");
   const [dispatchWidth, setDispatchWidth] = useState("");
@@ -249,6 +250,52 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     } catch (cause: any) {
       setDispatchPreview(null);
       setError(cause?.message || "دریافت سفارش برای ساخت مرسوله ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const resolveMissingOrderOrigins = async () => {
+    if (!dispatchPreview || !dispatchOriginId) return;
+    const selectedItems = dispatchPreview.items.filter((item) => Number(dispatchQuantities[item.id] || 0) > 0);
+    const missingItems = selectedItems.filter((item) => !item.shippingOriginId);
+    if (!missingItems.length) {
+      setError("از بین اقلام انتخاب‌شده، قلمی بدون مبدأ ثبت‌شده وجود ندارد.");
+      return;
+    }
+    const selectedOrigin = origins.find((origin) => origin.id === dispatchOriginId && origin.active);
+    if (!selectedOrigin) {
+      setError("مبدأ فعال برای تخصیص پیدا نشد.");
+      return;
+    }
+    if (missingItems.some((item) => String(item.supplierId || "") !== String(selectedOrigin.supplierId || ""))) {
+      setError("مبدأ انتخاب‌شده متعلق به تأمین‌کننده همه اقلام بدون مبدأ نیست؛ اقلام تأمین‌کنندگان را جداگانه تخصیص بده.");
+      return;
+    }
+    if (originResolutionReason.trim().length < 8) {
+      setError("برای تخصیص مبدأ پس از خرید، دلیل روشن و قابل حسابرسی وارد کن.");
+      return;
+    }
+    setBusy("origin-resolve");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ preview: DispatchPreview; assignment: { originLabel: string; orderItemKeys: string[] } }>(
+        `/api/v1/admin/shipping/orders/${encodeURIComponent(dispatchPreview.orderId)}/origin-snapshots/resolve`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            originId: dispatchOriginId,
+            orderItemKeys: missingItems.map((item) => item.id),
+            reason: originResolutionReason.trim(),
+          }),
+        }
+      );
+      setDispatchPreview(result.preview);
+      setOriginResolutionReason("");
+      setNotice(`مبدأ «${result.assignment.originLabel}» با ثبت دلیل، برای ${result.assignment.orderItemKeys.length} قلم تخصیص یافت. سفارش بعد از خرید اصلاح شده و این تغییر در سوابق مدیر ثبت شد.`);
+    } catch (cause: any) {
+      setError(cause?.message || "تخصیص مبدأ پس از خرید ناموفق بود.");
     } finally {
       setBusy("");
     }
@@ -406,6 +453,14 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               <label><span className={labelClass}>عرض (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWidth} onChange={(event) => setDispatchWidth(event.target.value)} /></label>
               <label><span className={labelClass}>ارتفاع (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchHeight} onChange={(event) => setDispatchHeight(event.target.value)} /></label>
             </div>
+            {dispatchPreview.items.some((item) => !item.shippingOriginId && Number(dispatchQuantities[item.id] || 0) > 0) ? (
+              <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+                <div className="text-xs font-bold text-[var(--text-main)]">تخصیص صریح مبدأ برای سفارش بدون Snapshot</div>
+                <p className="text-[10px] leading-5 text-[var(--text-muted)]">این کار مبدأ سفارش را به‌صورت پس از خرید ثبت می‌کند. فقط اقلام انتخاب‌شدهٔ بدون مبدأ و متعلق به همان تأمین‌کننده را می‌پذیرد؛ دلیل، نام مدیر و زمان تغییر در Snapshot رمزنگاری‌شده و سابقه عملیات ثبت می‌شود. هیچ مبدأیی خودکار انتخاب نمی‌شود.</p>
+                <label className="block"><span className={labelClass}>دلیل تخصیص مبدأ پس از خرید *</span><input className={fieldClass} value={originResolutionReason} onChange={(event) => setOriginResolutionReason(event.target.value)} minLength={8} maxLength={500} placeholder="مثلاً تأیید کتبی مبدأ از تأمین‌کننده در سفارش..." /></label>
+                <button type="button" onClick={() => void resolveMissingOrderOrigins()} disabled={busy !== "" || !dispatchOriginId || originResolutionReason.trim().length < 8} className="min-h-10 rounded-xl border border-amber-500/40 px-4 text-xs font-bold disabled:opacity-50">{busy === "origin-resolve" ? "در حال ثبت و حسابرسی..." : "ثبت مبدأ و دلیل برای اقلام انتخاب‌شده"}</button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : "ساخت مرسوله دستی"}</button>
               <button type="button" onClick={() => setDispatchPreview(null)} disabled={busy !== ""} className="min-h-10 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold">بستن پیش‌نمایش</button>
