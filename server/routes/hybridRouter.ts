@@ -732,7 +732,7 @@ hybridRouter.post(
     if (result.status === "FAILED") return res.status(502).json({ success: false, error: result.error, result });
     if (result.status === "LOCKED") return res.status(409).json({ success: false, error: "پشتیبان‌گیری دیگری در حال اجراست.", result });
     if (result.status === "DISABLED") return res.status(503).json({ success: false, error: "پشتیبان‌گیری دستی در دسترس نیست.", result });
-    return res.json({ success: true, result, backup: scheduler.getOperationalStatus() });
+    return res.json({ success: true, result, backup: await scheduler.getOperationalStatus() });
   }
 );
 
