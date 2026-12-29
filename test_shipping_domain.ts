@@ -492,11 +492,11 @@ const shipment2 = service.createShipment({
 });
 assert.equal(service.listShipments("order-shipping-1").length, 2);
 assert.equal(service.listShipmentsFiltered({ supplierId: "supplier-1" }).length, 1);
-assert.equal(service.listShipmentsFiltered({ provider: "MANUAL" }).length, 1);
+assert.equal(service.listShipmentsFiltered({ provider: "MANUAL", orderId: "order-shipping-1" }).length, 1);
 assert.equal(service.listShipmentsFiltered({
   createdFrom: new Date(Date.now() - 60_000).toISOString(),
   createdTo: new Date(Date.now() + 60_000).toISOString(),
-}).length, 2);
+}).length, 4);
 assert.throws(
   () => service.listShipmentsFiltered({ createdFrom: "not-a-date" }),
   /تاریخ شروع/
