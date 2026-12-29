@@ -957,6 +957,9 @@ export class ShippingDomainService {
   }) {
     const shipment = this.getShipment(requiredText(input.shipmentId, "شناسه مرسوله", 120));
     if (!shipment) throw new Error("مرسوله پیدا نشد.");
+    if (shipment.provider !== "MANUAL") {
+      throw new Error("تغییر دستی وضعیت فقط برای Shipmentهای مسیر MANUAL مجاز است.");
+    }
     if (!SHIPMENT_STATUSES.has(input.status)) throw new Error("وضعیت مرسوله نامعتبر است.");
     const note = requiredText(input.note, "دلیل تغییر وضعیت", 500);
     const actor = requiredText(input.actor, "کاربر ثبت‌کننده", 120);
