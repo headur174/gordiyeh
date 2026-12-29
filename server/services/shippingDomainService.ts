@@ -550,6 +550,12 @@ export class ShippingDomainService {
         return mapShipment(existing);
       }
 
+      const origin = this.getOrigin(input.originId);
+      if (!origin || !origin.active) {
+        throw new Error("مبدأ ارسال وجود ندارد یا غیرفعال است؛ هیچ مبدأ جایگزینی به‌صورت خودکار انتخاب نمی‌شود.");
+      }
+
+      let initialStatus: ShipmentStatus = "BOOKING_PENDING";
       if (input.provider === "TAPIN") {
         const account = this.db.prepare(`
           SELECT enabled, verification_status, external_shop_id
@@ -565,6 +571,17 @@ export class ShippingDomainService {
         ) {
           throw new Error("ثبت مرسوله تاپین برای این مبدأ متوقف است: Shop ID هنوز از سمت سرور تأیید نشده یا اتصال غیرفعال است.");
         }
+      } else {
+        const account = this.db.prepare(\`
+          SELECT enabled, verification_status
+          FROM shipping_origin_accounts
+          WHERE origin_id = ? AND provider = 'MANUAL'
+          LIMIT 1
+        \`).get(input.originId) as { enabled: number; verification_status: string } | undefined;
+        if (!account || Number(account.enabled) !== 1 || String(account.verification_status) !== "NOT_REQUIRED") {
+          throw new Error("مسیر ثبت دستی برای این مبدأ فعال نشده است.");
+        }
+        initialStatus = "MANUAL_REQUIRED";
       }
 
       if (input.quoteId) {
@@ -584,7 +601,7 @@ export class ShippingDomainService {
           (id, order_id, order_number, origin_id, quote_id, provider, carrier_code, carrier_name,
            service_code, service_name, status, idempotency_key, recipient_snapshot_encrypted,
            origin_snapshot_encrypted, parcel_snapshot_encrypted, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BOOKING_PENDING', ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         requiredText(input.orderId, "سفارش", 120),
@@ -596,6 +613,7 @@ export class ShippingDomainService {
         String(input.carrierName || "").slice(0, 160),
         String(input.serviceCode || "").slice(0, 100),
         String(input.serviceName || "").slice(0, 160),
+        initialStatus,
         idempotencyKey,
         CryptoVault.encryptJson(safeJsonSnapshot(input.recipient, "اطلاعات گیرنده")),
         CryptoVault.encryptJson(safeJsonSnapshot(input.originSnapshot, "تصویر مبدأ")),
