@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { CryptoVault } from "./server/cryptoVault";
+import { ShippingDomainService, ensureShippingSchema } from "./server/services/shippingDomainService";
+
+const db = new DatabaseSync(":memory:");
+db.exec("PRAGMA foreign_keys = ON;");
+db.exec(`
+  CREATE TABLE orders (
+    id TEXT PRIMARY KEY,
+    orderNumber TEXT UNIQUE NOT NULL
+  );
+  INSERT INTO orders (id, orderNumber) VALUES
+    ('order-shipping-1', 'ORD-SHIP-001'),
+    ('order-shipping-2', 'ORD-SHIP-002');
+`);
+
+// Migration is additive and idempotent on an existing order database.
+ensureShippingSchema(db);
+ensureShippingSchema(db);
+const service = new ShippingDomainService(db);
+
+const origin = service.createOrigin({
+  id: "origin-tehran-1",
+  label: "انبار مرکزی",
+  supplierId: "supplier-1",
+  supplierName: "تأمین‌کننده نمونه",
+  address: { province: "تهران", city: "تهران", street: "خیابان نمونه ۱۲", postalCode: "1111111111" },
+  contact: { name: "انباردار نمونه", phone: "09123456789" },
+});
+assert.equal(origin.id, "origin-tehran-1");
+assert.equal(origin.address.city, "تهران");
+assert.equal(service.listOrigins(true).length, 1);
+
+const rawOrigin = db.prepare("SELECT address_encrypted, contact_encrypted FROM shipping_origins WHERE id = ?").get(origin.id) as any;
+assert.equal(String(rawOrigin.address_encrypted).includes("خیابان نمونه ۱۲"), false);
+assert.equal(String(rawOrigin.contact_encrypted).includes("09123456789"), false);
+assert.deepEqual(CryptoVault.decryptJson(rawOrigin.address_encrypted), origin.address);
+
+const account = service.attachProviderAccount({
+  originId: origin.id,
+  provider: "TAPIN",
+  externalShopId: "shop-123",
+  settings: { apiVersion: "v2", defaultPackagingCode: "BOX" },
+});
+assert.equal(account.externalShopId, "shop-123");
+assert.throws(
+  () => service.attachProviderAccount({
+    originId: origin.id,
+    provider: "MANUAL",
+    settings: { apiToken: "must-not-be-persisted" },
+  }),
+  /ذخیره Token و Secret/
+);
+const accountColumns = db.prepare("PRAGMA table_info(shipping_origin_accounts)").all() as Array<{ name: string }>;
+assert.equal(accountColumns.some((column) => /token|secret|password|api_key/i.test(column.name)), false);
+
+const quote1 = service.createQuote({
+  id: "quote-shipping-1",
+  orderId: "order-shipping-1",
+  originId: origin.id,
+  provider: "TAPIN",
+  carrierCode: "POST",
+  carrierName: "پست",
+  serviceCode: "EXPRESS",
+  serviceName: "پیشتاز",
+  amount: 125_000,
+  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  request: { fromCity: "تهران", toCity: "اصفهان", weightGrams: 900 },
+  response: { quoteReference: "mock-quote-1", amount: 125_000, currency: "IRT" },
+});
+assert.equal(quote1.amount, 125_000);
+assert.equal(quote1.orderId, "order-shipping-1");
+assert.equal(quote1.response.quoteReference, "mock-quote-1");
+assert.throws(
+  () => service.createQuote({
+    originId: origin.id,
+    provider: "TAPIN",
+    amount: -1,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    request: {},
+    response: {},
+  }),
+  /مبلغ استعلام/
+);
+assert.throws(
+  () => service.createQuote({
+    originId: origin.id,
+    provider: "TAPIN",
+    amount: 100,
+    expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    request: {},
+    response: {},
+  }),
+  /زمان اعتبار/
+);
+
+const shipment1 = service.createShipment({
+  orderId: "order-shipping-1",
+  orderNumber: "ORD-SHIP-001",
+  originId: origin.id,
+  quoteId: quote1.id,
+  provider: "TAPIN",
+  idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
+  carrierCode: "POST",
+  carrierName: "پست",
+  serviceCode: "EXPRESS",
+  serviceName: "پیشتاز",
+  recipient: { name: "گیرنده نمونه", phone: "09333333333", address: "اصفهان، خیابان نمونه" },
+  originSnapshot: origin.address,
+  parcel: { weightGrams: 900, lengthCm: 20, widthCm: 15, heightCm: 10 },
+  items: [{
+    orderItemKey: "order-item-1",
+    productId: "product-1",
+    quantity: 2,
+    snapshot: { title: "محصول نمونه", unitPrice: 500_000 },
+  }],
+});
+assert.equal(shipment1.status, "BOOKING_PENDING");
+const sameShipment = service.createShipment({
+  orderId: "order-shipping-1",
+  orderNumber: "ORD-SHIP-001",
+  originId: origin.id,
+  quoteId: quote1.id,
+  provider: "TAPIN",
+  idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
+  recipient: { name: "گیرنده نمونه", phone: "09333333333" },
+  originSnapshot: origin.address,
+  parcel: { weightGrams: 900 },
+});
+assert.equal(sameShipment.id, shipment1.id, "Repeated booking request must return the original shipment.");
+assert.throws(
+  () => service.createShipment({
+    orderId: "order-shipping-2",
+    orderNumber: "ORD-SHIP-002",
+    originId: origin.id,
+    provider: "TAPIN",
+    idempotencyKey: "tapin:order-shipping-1:origin-tehran-1:parcel-1",
+    recipient: { name: "گیرنده دیگر" },
+    originSnapshot: origin.address,
+    parcel: { weightGrams: 900 },
+  }),
+  /کلید یکتای ثبت مرسوله/
+);
+assert.equal(service.getShipmentDetails(shipment1.id).items[0].quantity, 2);
+
+const booking = service.recordBookingResult({
+  shipmentId: shipment1.id,
+  providerShipmentId: "tapin-booking-001",
+  barcode: "12345678901234",
+  trackingCode: "POST-TRACK-001",
+  labelReference: "private-labels/tapin-booking-001.pdf",
+});
+assert.equal(booking.status, "LABEL_READY");
+assert.equal(booking.trackingCode, "POST-TRACK-001");
+assert.throws(
+  () => service.recordBookingResult({
+    shipmentId: shipment1.id,
+    providerShipmentId: "another-booking",
+    barcode: "12345678901234",
+  }),
+  /شناسه خارجی/
+);
+
+const firstEvent = service.appendShipmentEvent({
+  shipmentId: shipment1.id,
+  source: "TAPIN",
+  dedupeKey: "tapin-event-1",
+  providerEventId: "provider-event-1",
+  rawStatus: "IN_TRANSIT",
+  canonicalStatus: "IN_TRANSIT",
+  payload: { location: "مرکز مبادله اصفهان" },
+  occurredAt: new Date(Date.now() - 10_000).toISOString(),
+});
+assert.equal(firstEvent.inserted, true);
+assert.equal(firstEvent.shipment.status, "IN_TRANSIT");
+const duplicateEvent = service.appendShipmentEvent({
+  shipmentId: shipment1.id,
+  source: "TAPIN",
+  dedupeKey: "tapin-event-1",
+  providerEventId: "provider-event-1",
+  rawStatus: "IN_TRANSIT",
+  canonicalStatus: "IN_TRANSIT",
+  payload: { location: "مرکز مبادله اصفهان" },
+});
+assert.equal(duplicateEvent.inserted, false);
+
+const lateEvent = service.appendShipmentEvent({
+  shipmentId: shipment1.id,
+  source: "TAPIN",
+  dedupeKey: "tapin-event-late",
+  rawStatus: "OUT_FOR_DELIVERY",
+  canonicalStatus: "OUT_FOR_DELIVERY",
+  occurredAt: new Date(Date.now() - 20_000).toISOString(),
+});
+assert.equal(lateEvent.inserted, true);
+assert.equal(lateEvent.shipment.status, "IN_TRANSIT", "An older/out-of-order status must not roll a shipment backwards.");
+const delivered = service.appendShipmentEvent({
+  shipmentId: shipment1.id,
+  source: "TAPIN",
+  dedupeKey: "tapin-event-delivered",
+  rawStatus: "DELIVERED",
+  canonicalStatus: "DELIVERED",
+});
+assert.equal(delivered.shipment.status, "DELIVERED");
+assert.equal(service.getShipmentDetails(shipment1.id).events.length, 3);
+
+const finance = service.addShipmentFinancialEntry({
+  shipmentId: shipment1.id,
+  orderId: "order-shipping-1",
+  entryType: "PROVIDER_DEBIT",
+  direction: "DEBIT",
+  amount: 125_000,
+  idempotencyKey: "tapin:shipment-1:provider-debit",
+  externalReference: "provider-charge-001",
+});
+const sameFinance = service.addShipmentFinancialEntry({
+  shipmentId: shipment1.id,
+  orderId: "order-shipping-1",
+  entryType: "PROVIDER_DEBIT",
+  direction: "DEBIT",
+  amount: 125_000,
+  idempotencyKey: "tapin:shipment-1:provider-debit",
+});
+assert.equal(sameFinance.id, finance.id);
+assert.throws(
+  () => service.addShipmentFinancialEntry({
+    shipmentId: shipment1.id,
+    orderId: "order-shipping-1",
+    entryType: "PROVIDER_DEBIT",
+    direction: "DEBIT",
+    amount: -10,
+    idempotencyKey: "tapin:shipment-1:invalid",
+  }),
+  /عدد صحیح مثبت/
+);
+assert.equal(service.getShipmentDetails(shipment1.id).financialEntries.length, 1);
+
+// A second parcel from another origin can belong to the same order.
+const secondOrigin = service.createOrigin({
+  id: "origin-isfahan-1",
+  label: "انبار اصفهان",
+  address: { province: "اصفهان", city: "اصفهان", street: "خیابان دوم" },
+});
+const shipment2 = service.createShipment({
+  orderId: "order-shipping-1",
+  orderNumber: "ORD-SHIP-001",
+  originId: secondOrigin.id,
+  provider: "MANUAL",
+  idempotencyKey: "manual:order-shipping-1:origin-isfahan-1:parcel-2",
+  recipient: { name: "گیرنده نمونه" },
+  originSnapshot: secondOrigin.address,
+  parcel: { weightGrams: 300 },
+});
+assert.equal(service.listShipments("order-shipping-1").length, 2);
+assert.equal(shipment2.status, "BOOKING_PENDING");
+
+console.log("✅ Independent shipping schema, encrypted snapshots, idempotency, multi-parcel orders, append-only tracking, and shipping ledger tests passed.");
+db.close();
