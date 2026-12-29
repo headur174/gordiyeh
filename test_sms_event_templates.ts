@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { AdminNotificationService } from "./server/services/adminNotificationService";
+import { CryptoVault } from "./server/cryptoVault";
+import { OutboxProcessor } from "./server/core/outboxWorker";
 import { SmsEventTemplateService } from "./server/services/smsEventTemplateService";
 import { isSmsRecipientAssignedToAnyRole } from "./server/services/smsEventTemplateService";
 
@@ -22,9 +24,60 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT ''
   );
   INSERT INTO rbac_roles (id, label) VALUES ('WAREHOUSE_LEAD', 'مسئول انبار');
+  CREATE TABLE orders (
+    id TEXT PRIMARY KEY,
+    data TEXT
+  );
+  CREATE TABLE outbox_events (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_retry_at TEXT NOT NULL,
+    last_error TEXT,
+    locked_at TEXT,
+    locked_until TEXT,
+    lease_token TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+  );
+
 `);
 const inbox = new AdminNotificationService(db);
 const sms = new SmsEventTemplateService(db);
+
+// Durable outbox refund events must reach the customer notification hook once with shared dedupe.
+const refundedOrderId = "order-outbox-refund-001";
+db.prepare("INSERT INTO orders (id, data) VALUES (?, ?)").run(
+  refundedOrderId,
+  CryptoVault.encryptJson({ phone: "09123456789", customerName: "مشتری آزمون" })
+);
+db.prepare(`
+  INSERT INTO outbox_events (id, topic, schema_version, payload, status, attempt_count, max_attempts, next_retry_at, created_at)
+  VALUES (?, 'order:refunded', 1, ?, 'PENDING', 0, 5, ?, ?)
+`).run(
+  "evt-refund-notification-001",
+  JSON.stringify({ orderId: refundedOrderId, orderNumber: "ORD-OUTBOX-REFUND-001", refundAmount: 21_000, reason: "بازپرداخت کامل" }),
+  new Date(Date.now() - 1000).toISOString(),
+  new Date(Date.now() - 1000).toISOString()
+);
+const capturedOutboxNotifications: any[] = [];
+const refundOutbox = new OutboxProcessor(() => db);
+refundOutbox.setNotificationHook(async (input) => {
+  capturedOutboxNotifications.push(input);
+  return { notification: null };
+});
+const refundOutboxResult = await refundOutbox.processBatch(5);
+assert.equal(refundOutboxResult.succeeded, 1);
+assert.equal(capturedOutboxNotifications.length, 1);
+assert.equal(capturedOutboxNotifications[0].eventType, "REFUND_EXECUTED");
+assert.equal(capturedOutboxNotifications[0].recipientPhone, "09123456789");
+assert.equal(capturedOutboxNotifications[0].customerName, "مشتری آزمون");
+assert.equal(capturedOutboxNotifications[0].dedupeKeyOverride, `${refundedOrderId}:REFUND_EXECUTED`);
+assert.equal((db.prepare("SELECT status FROM outbox_events WHERE id = ?").get("evt-refund-notification-001") as any)?.status, "DELIVERED");
 
 // Notification creation is durable and deduplicated.
 const created = inbox.create({
