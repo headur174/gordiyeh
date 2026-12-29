@@ -44,15 +44,25 @@ jobs:
 
       - name: Prepare isolated test environment
         run: |
+          DB_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          ADMIN_SECRET_KEY="$(openssl rand -hex 32)"
+          ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          PAYMENT_GATEWAY_SECRET="$(openssl rand -hex 32)"
+
+          # Mask run-scoped credentials before exporting them to later steps.
+          for value in "$DB_ENCRYPTION_KEY" "$ADMIN_SECRET_KEY" "$ADMIN_PASSWORD" "$PAYMENT_GATEWAY_SECRET"; do
+            echo "::add-mask::$value"
+          done
+
           {
             echo "NODE_ENV=test"
             echo "PORT=3000"
             echo "BASE_URL=http://127.0.0.1:3000"
             echo "COMMERCE_DB_PATH=/tmp/gordiyeh-ci-${GITHUB_RUN_ID}.db"
-            echo "DB_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-            echo "ADMIN_SECRET_KEY=$(openssl rand -hex 32)"
-            echo "ADMIN_PASSWORD=$(openssl rand -hex 24)"
-            echo "PAYMENT_GATEWAY_SECRET=$(openssl rand -hex 32)"
+            echo "DB_ENCRYPTION_KEY=$DB_ENCRYPTION_KEY"
+            echo "ADMIN_SECRET_KEY=$ADMIN_SECRET_KEY"
+            echo "ADMIN_PASSWORD=$ADMIN_PASSWORD"
+            echo "PAYMENT_GATEWAY_SECRET=$PAYMENT_GATEWAY_SECRET"
           } >> "$GITHUB_ENV"
 
       - name: Start isolated test server
