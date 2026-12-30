@@ -880,7 +880,7 @@ export class ShippingDomainService {
     serviceCode?: string;
     serviceName?: string;
     amount: number;
-    currency?: "IRT";
+    currency?: "IRT" | "TAPIN_RAW";
     expiresAt: string;
     request: Record<string, unknown>;
     response: Record<string, unknown>;
@@ -891,7 +891,7 @@ export class ShippingDomainService {
     this.assertProviderReady(input.originId, input.provider);
     const amount = Number(input.amount);
     if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("مبلغ استعلام حمل معتبر نیست.");
-    if (input.currency && input.currency !== "IRT") throw new Error("واحد پول استعلام حمل باید ریال داخلی (IRT) باشد.");
+    if (input.currency && !["IRT", "TAPIN_RAW"].includes(input.currency)) throw new Error("واحد پول استعلام حمل معتبر نیست.");
     const expiresAt = new Date(input.expiresAt);
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
       throw new Error("زمان اعتبار نرخ حمل باید در آینده باشد.");
@@ -901,7 +901,7 @@ export class ShippingDomainService {
       INSERT INTO shipping_quotes
         (id, order_id, origin_id, provider, carrier_code, carrier_name, service_code, service_name,
          amount, currency, expires_at, request_encrypted, response_encrypted, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'IRT', ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       input.orderId || null,
@@ -912,6 +912,7 @@ export class ShippingDomainService {
       String(input.serviceCode || "").slice(0, 100),
       String(input.serviceName || "").slice(0, 160),
       amount,
+      input.currency || "IRT",
       expiresAt.toISOString(),
       CryptoVault.encryptJson(safeJsonSnapshot(input.request, "درخواست استعلام")),
       CryptoVault.encryptJson(safeJsonSnapshot(input.response, "پاسخ استعلام")),
