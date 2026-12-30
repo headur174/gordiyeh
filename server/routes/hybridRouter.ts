@@ -119,10 +119,10 @@ export function checkoutShippingRecipientFingerprint(input: {
   unit?: unknown;
 }) {
   const clean = {
-    fullName: String(input.fullName || "").trim().replace(/\\s+/g, " "),
+    fullName: String(input.fullName || "").trim().replace(/\s+/g, " "),
     phone: normalizePhoneStrict(input.phone) || "",
-    address: String(input.address || "").trim().replace(/\\s+/g, " "),
-    postalCode: normalizeDigits(String(input.postalCode || "")).replace(/\\D/g, ""),
+    address: String(input.address || "").trim().replace(/\s+/g, " "),
+    postalCode: normalizeDigits(String(input.postalCode || "")).replace(/\D/g, ""),
     provinceCode: Number(input.provinceCode),
     cityCode: Number(input.cityCode),
     plaque: String(input.plaque || "").trim(),
@@ -297,11 +297,11 @@ hybridRouter.post(
       if (!client.isConfigured) {
         return res.status(503).json({ success: false, code: "TAPIN_AUTH_NOT_CONFIGURED", error: "اتصال امن تاپین روی سرور تنظیم نشده است." });
       }
-      const fullName = String(req.body?.customer?.fullName || "").trim().replace(/\\s+/g, " ");
+      const fullName = String(req.body?.customer?.fullName || "").trim().replace(/\s+/g, " ");
       const nameParts = fullName.split(" ").filter(Boolean);
       const mobile = normalizePhoneStrict(req.body?.customer?.phone);
       const address = String(req.body?.customer?.address || "").trim().slice(0, 300);
-      const postalCode = normalizeDigits(String(req.body?.customer?.postalCode || "")).replace(/\\D/g, "");
+      const postalCode = normalizeDigits(String(req.body?.customer?.postalCode || "")).replace(/\D/g, "");
       const provinceCode = Number(req.body?.destinationProvinceCode);
       const cityCode = Number(req.body?.destinationCityCode);
       if (nameParts.length < 2 || !mobile || address.length < 5 ||
