@@ -1471,6 +1471,19 @@ v1Router.post("/orders", async (req, res) => {
       return res.status(400).json({ success: false, code: "INVALID_SHIPPING_QUOTES", error: "شناسه‌های نرخ ارسال نامعتبر یا تکراری هستند." });
     }
 
+    const shippingRecipientFingerprint = shippingQuoteIds.length > 0
+      ? checkoutShippingRecipientFingerprint({
+          fullName: customer.fullName,
+          phone: customer.phone,
+          address: customer.address,
+          postalCode: customer.postalCode,
+          provinceCode: customer.provinceCode,
+          cityCode: customer.cityCode,
+          plaque: customer.plaque,
+          unit: customer.unit,
+        })
+      : null;
+
     let shippingCost = 0;
     if (shippingQuoteIds.length === 0) {
       if (process.env.NODE_ENV !== "test") {
@@ -1520,16 +1533,6 @@ v1Router.post("/orders", async (req, res) => {
         if (expectedByOrigin.size !== quotes.length) {
           return res.status(409).json({ success: false, code: "SHIPPING_QUOTE_GROUP_MISMATCH", error: "تعداد نرخ‌ها با تعداد مبدأهای واقعی اقلام سفارش مطابقت ندارد." });
         }
-        const recipientFingerprint = checkoutShippingRecipientFingerprint({
-          fullName: customer.fullName,
-          phone: customer.phone,
-          address: customer.address,
-          postalCode: customer.postalCode,
-          provinceCode: customer.provinceCode,
-          cityCode: customer.cityCode,
-          plaque: customer.plaque,
-          unit: customer.unit,
-        });
         const moneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
         if (moneyUnit !== "TOMAN" && moneyUnit !== "RIAL") {
           return res.status(503).json({ success: false, code: "TAPIN_MONEY_UNIT_UNCONFIRMED", error: "واحد مبلغ API تاپین هنگام ثبت سفارش تأییدشده نیست." });
@@ -1553,7 +1556,7 @@ v1Router.post("/orders", async (req, res) => {
           }
           seenQuoteOrigins.add(originId);
           if (!originId || quote.originId !== originId || meta.checkout !== true ||
-              meta.recipientFingerprint !== recipientFingerprint ||
+              meta.recipientFingerprint !== shippingRecipientFingerprint ||
               Number(meta.destinationProvinceCode) !== Number(customer.provinceCode) ||
               Number(meta.destinationCityCode) !== Number(customer.cityCode) ||
               String(meta.tapinMoneyUnit || "") !== moneyUnit ||
@@ -1626,6 +1629,7 @@ v1Router.post("/orders", async (req, res) => {
         .map((i) => ({ id: i.id, offerId: i.offerId || "", quantity: i.quantity }))
         .sort((a, b) => `${a.id}:${a.offerId}`.localeCompare(`${b.id}:${b.offerId}`)),
       shippingQuoteIds: [...shippingQuoteIds].sort(),
+      shippingRecipientFingerprint,
       shippingCost,
       totalAmount,
       phone: normalizeDigits(String(customer.phone)).slice(0, 25),
