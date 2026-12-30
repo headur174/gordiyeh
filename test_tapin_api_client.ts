@@ -3,6 +3,7 @@ import {
   TapinApiClient,
   TapinApiError,
   TAPIN_V2_ENDPOINTS,
+  TAPIN_TIPAX_V4_ENDPOINTS,
   isTapinShopDetailActive,
 } from "./server/services/tapinApiClient";
 
@@ -17,6 +18,36 @@ const calls: Array<{ url: string; init: RequestInit }> = [];
 const fetchMock: typeof fetch = async (input, init = {}) => {
   calls.push({ url: String(input), init });
   const url = new URL(String(input));
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.orderOptions) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { payment_types: [{ pk: 10, title: "آنلاین" }], service_types: [{ pk: 2, title: "بین‌شهری" }], pack_types: [{ pk: 2, title: "کارتن تست", length: 20, width: 15, height: 10, max_weight: 30000 }] },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.provinceFilter) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { provinces: [{ pk: 1, title: "تهران" }] },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.cityFilter) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { cities: [{ pk: 1, title: "تهران", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2] } }] },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.checkPrice) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { send_price: 618636, send_tax: 30896, total_send_price: 618636, total_receive_price: 948636, total_weight: 2000 },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.registerOrder) {
+    return jsonResponse(200, {
+      returns: { status: 21, message: "موفق" },
+      entries: { uuid: "tipax-order-uuid", status: 0, contract_code: "tipax-barcode-test" },
+    });
+  }
   if (url.pathname === TAPIN_V2_ENDPOINTS.checkPrice) {
     return jsonResponse(200, {
       returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
@@ -177,6 +208,52 @@ assert.deepEqual(JSON.parse(String(barcodeRequest?.init.body)), {
 assert.throws(() => client.getBarcodeHtml("shop-test", "1404-13-01", "1404-13-02"), TapinApiError);
 const credit = await client.getShopCredit("shop-test");
 assert.equal(credit.credit, 990000);
+
+const tipaxOptions = await client.getTipaxOrderOptions("shop-test");
+assert.equal((tipaxOptions.entries.payment_types as any[])[0].pk, 10);
+const tipaxProvinces = await client.getTipaxProvinces();
+assert.equal((tipaxProvinces.entries.provinces as any[])[0].pk, 1);
+const tipaxCities = await client.getTipaxCities("shop-test");
+assert.equal((tipaxCities.entries.cities as any[])[0].tipax.is_available, true);
+const tipaxPricePayload = {
+  shop_id: "shop-test",
+  receiver_province_id: 1,
+  receiver_city_id: 1,
+  product_type_id: 1,
+  packing_type_id: 2,
+  payment_type: 10,
+  service_type: 2,
+  delivery_type: 10,
+  pickup_type: 20,
+  length: 20,
+  width: 15,
+  height: 10,
+  package_weight: 1000,
+  products: [{ discount_per_count: 0, amount_per_count: 5000000, weight_per_count: 800, count: 1 }],
+};
+const tipaxPrice = await client.checkTipaxPrice(tipaxPricePayload);
+assert.equal(tipaxPrice.entries.total_send_price, 618636);
+assert.equal(new URL(calls.at(-1)!.url).pathname, TAPIN_TIPAX_V4_ENDPOINTS.checkPrice);
+assert.deepEqual(JSON.parse(String(calls.at(-1)!.init.body)), tipaxPricePayload);
+const tipaxRegistration = await client.registerTipaxOrder({
+  ...tipaxPricePayload,
+  receiver_first_name: "کاربر",
+  receiver_last_name: "آزمایشی",
+  receiver_mobile: "09120000000",
+  receiver_address: "نشانی تست",
+  receiver_postal_code: "1111111111",
+  receiver_lat: 35.7,
+  receiver_long: 51.4,
+  enable_label_privacy: false,
+  register_type: 0,
+  manual_id: "gordiyeh-tipax-test-order",
+});
+assert.equal(tipaxRegistration.entries.contract_code, "tipax-barcode-test");
+await client.setTipaxOrderReadyToSend("shop-test", "tipax-order-uuid");
+await client.cancelTipaxOrder("shop-test", "tipax-order-uuid");
+const tipaxFiltered = await client.filterTipaxOrders({ shop_id: "shop-test", page: 1, count: 20 });
+assert.ok(tipaxFiltered.entries);
+
 
 // Current official v2 contract: raw token in Authorization, with no implicit JWT/Bearer prefix.
 assert.equal(new Headers(calls[0].init.headers).get("Authorization")?.startsWith("Bearer "), false);
