@@ -163,8 +163,8 @@ function resolveTapinCheckoutItems(rawItems: unknown) {
       }
       seen.add(productId);
       const product = catalog.find((item) => item.id === productId);
-      if (!product || product.status !== "PUBLISHED") {
-        throw new Error("یکی از محصولات سبد خرید منتشرشده یا در کاتالوگ موجود نیست.");
+      if (!product || product.status === "UNPUBLISHED" || product.status === "KILL_LIST") {
+        throw new Error("یکی از محصولات سبد خرید غیرفعال یا در فهرست حذف است.");
       }
       const offer = product.supplierOffers?.find((candidate) => candidate.id === product.selectedOfferId)
         || product.supplierOffers?.[0];
