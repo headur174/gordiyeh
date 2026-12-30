@@ -437,6 +437,170 @@ async function runHybridSuite() {
       "Shop ID is verified by the v2 shop-detail endpoint and local postcode is matched",
       JSON.stringify(tapinVerifyJson)
     );
+    const tapinPackageWeightRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-settings`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", checkoutPackagingWeightGrams: 100 }),
+    });
+    const tapinPackageWeightJson = await tapinPackageWeightRes.json();
+    assert(
+      tapinPackageWeightRes.status === 200 &&
+        tapinPackageWeightJson?.settings?.checkoutPackagingWeightGrams === 100,
+      "HYB-SETUP-ORIGIN-5C",
+      "Admin can save actual origin packaging tare weight without resetting verified Tapin Shop ID",
+      JSON.stringify(tapinPackageWeightJson)
+    );
+
+    const checkoutProfileDb = new DatabaseSync(testDbPath);
+    checkoutProfileDb.exec("PRAGMA busy_timeout = 5000;");
+    const checkoutProfileRow = checkoutProfileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
+    if (!checkoutProfileRow) {
+      checkoutProfileDb.close();
+      throw new Error("The isolated checkout product was not found in the products table.");
+    }
+    const checkoutProfileProduct = JSON.parse(checkoutProfileRow.data);
+    checkoutProfileProduct.shippingProfile = {
+      enabled: true,
+      weightGrams: 500,
+      lengthCm: 10,
+      widthCm: 8,
+      heightCm: 5,
+    };
+    checkoutProfileDb.prepare("UPDATE products SET data = ? WHERE id = ?").run(JSON.stringify(checkoutProfileProduct), "prod_ported_shaker");
+    checkoutProfileDb.close();
+
+    const checkoutOptionsRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [{ productId: "prod_ported_shaker", quantity: 1 }] }),
+    });
+    const checkoutOptionsJson = await checkoutOptionsRes.json();
+    const checkoutGroup = checkoutOptionsJson?.groups?.[0];
+    assert(
+      checkoutOptionsRes.status === 200 &&
+        checkoutOptionsJson?.apiVersion === "v2" &&
+        checkoutOptionsJson?.carrier === "TAPIN_POST" &&
+        checkoutOptionsJson?.provinces?.some((province: any) => province.code === 1) &&
+        checkoutOptionsJson?.groups?.length === 1 &&
+        checkoutGroup?.originId === shipmentOriginId &&
+        checkoutGroup?.packageWeightConfigured === true &&
+        checkoutGroup?.packageWeightGrams === 100 &&
+        checkoutGroup?.boxes?.some((box: any) => box.pk === 10) &&
+        !JSON.stringify(checkoutOptionsJson).includes("test-shop-not-real"),
+      "HYB-CHECKOUT-1",
+      "Customer checkout loads Tapin province tree and live origin boxes without disclosing Shop ID",
+      JSON.stringify(checkoutOptionsJson)
+    );
+
+    const checkoutQuoteCallsBefore = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length;
+    const checkoutQuoteRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [{ productId: "prod_ported_shaker", quantity: 1 }],
+        customer: {
+          fullName: "آرش کاظمی",
+          phone: "09123456789",
+          email: "arash@example.com",
+          address: "خیابان ولیعصر، کوچه شقایق، پلاک ۱۴",
+          postalCode: "1415512345",
+          plaque: "14",
+          unit: "3",
+        },
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        shippingChoices: [{
+          originId: shipmentOriginId,
+          boxId: 10,
+          packetType: 2,
+          orderType: 1,
+          contentType: 1,
+          hasInsurance: true,
+        }],
+      }),
+    });
+    const checkoutQuoteJson = await checkoutQuoteRes.json();
+    const checkoutQuoteCall = tapinMockRequests.find((request, index) =>
+      index >= tapinMockRequests.findIndex((entry) => entry.path === "/api/v2/public/order/post/check-price/") &&
+      request.path === "/api/v2/public/order/post/check-price/"
+    );
+    assert(
+      checkoutQuoteRes.status === 200 &&
+        checkoutQuoteJson?.success === true &&
+        checkoutQuoteJson?.appliedToOrder === false &&
+        checkoutQuoteJson?.totalShippingCost === 147913 &&
+        checkoutQuoteJson?.currency === "IRT" &&
+        checkoutQuoteJson?.shippingQuoteIds?.length === 1 &&
+        checkoutQuoteCall?.body?.shop_id === "test-shop-not-real" &&
+        checkoutQuoteCall?.body?.package_weight === 100 &&
+        checkoutQuoteCall?.body?.pay_type === 1 &&
+        (checkoutQuoteCall?.body?.products as any[])?.[0]?.weight === 500 &&
+        (checkoutQuoteCall?.body?.products as any[])?.[0]?.price === Number(seededProduct?.retailPrice) &&
+        tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length === checkoutQuoteCallsBefore + 1,
+      "HYB-CHECKOUT-2",
+      "Checkout receives a real pre-order Tapin v2 quote using authoritative product weight/price and configured packaging weight",
+      JSON.stringify({ quote: checkoutQuoteJson, tapinPayload: checkoutQuoteCall?.body })
+    );
+
+    const checkoutIdempotencyKey = `tapin-checkout-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    const checkoutOrderBody = {
+      idempotencyKey: checkoutIdempotencyKey,
+      shippingQuoteIds: checkoutQuoteJson.shippingQuoteIds,
+      items: [{ id: "prod_ported_shaker", sku: "SKU-SHAKER-01", quantity: 1 }],
+      customer: {
+        fullName: "آرش کاظمی",
+        phone: "09123456789",
+        email: "arash@example.com",
+        province: "تهران",
+        city: "اسلام‌شهر",
+        provinceCode: 1,
+        cityCode: 331,
+        address: "خیابان ولیعصر، کوچه شقایق، پلاک ۱۴",
+        postalCode: "1415512345",
+        plaque: "14",
+        unit: "3",
+      },
+    };
+    const checkoutOrderRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": checkoutIdempotencyKey },
+      body: JSON.stringify(checkoutOrderBody),
+    });
+    const checkoutOrderJson = await checkoutOrderRes.json();
+    const expectedCheckoutTotal = Number(seededProduct?.retailPrice) + checkoutQuoteJson.totalShippingCost;
+    const boundQuoteDb = new DatabaseSync(testDbPath);
+    boundQuoteDb.exec("PRAGMA busy_timeout = 5000;");
+    const boundQuoteRow = boundQuoteDb.prepare("SELECT order_id FROM shipping_quotes WHERE id = ?").get(checkoutQuoteJson.shippingQuoteIds[0]) as { order_id: string } | undefined;
+    boundQuoteDb.close();
+    assert(
+      checkoutOrderRes.status === 201 &&
+        checkoutOrderJson?.order?.shippingCost === checkoutQuoteJson.totalShippingCost &&
+        checkoutOrderJson?.order?.totalAmount === expectedCheckoutTotal &&
+        checkoutOrderJson?.order?.shippingQuoteIds?.[0] === checkoutQuoteJson.shippingQuoteIds[0] &&
+        boundQuoteRow?.order_id === checkoutOrderJson?.order?.id,
+      "HYB-CHECKOUT-3",
+      "A checkout order atomically includes its Tapin freight and binds the quote to that exact order",
+      JSON.stringify({ status: checkoutOrderRes.status, order: checkoutOrderJson?.order, boundQuoteRow })
+    );
+
+    const checkPriceCallCountBeforeRetry = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length;
+    const checkoutRetryRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": checkoutIdempotencyKey },
+      body: JSON.stringify(checkoutOrderBody),
+    });
+    const checkoutRetryJson = await checkoutRetryRes.json();
+    assert(
+      checkoutRetryRes.status === 200 &&
+        checkoutRetryJson?.idempotentReused === true &&
+        checkoutRetryJson?.order?.id === checkoutOrderJson?.order?.id &&
+        checkoutRetryJson?.order?.shippingCost === checkoutQuoteJson.totalShippingCost &&
+        tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length === checkPriceCallCountBeforeRetry,
+      "HYB-CHECKOUT-4",
+      "Checkout retry reuses the already-bound quote/order idempotently without a second stock deduction or provider quote",
+      JSON.stringify({ status: checkoutRetryRes.status, orderId: checkoutRetryJson?.order?.id })
+    );
+
     const verifyCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/shop/detail/");
     assert(
       verifyCall?.method === "POST" &&
