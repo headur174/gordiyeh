@@ -34,6 +34,9 @@ export const TAPIN_TIPAX_V4_ENDPOINTS = {
   readyToSend: "/api/v4/tipax/public/user/order/change-status/ready-to-send/",
   cancelOrder: "/api/v4/tipax/public/user/order/change-status/cancel",
   filterOrders: "/api/v4/tipax/public/user/order/filter/",
+  statusBulk: "/api/v4/tipax/public/user/order/get-status/bulk/",
+  fullDetail: "/api/v4/tipax/public/user/order/full-detail/",
+  parcelLabel: "/api/v4/tipax/public/all/order/parcel/label/{raw_hash}",
 } as const;
 
 function isAllowedTapinBaseUrl(url: URL): boolean {
@@ -519,6 +522,61 @@ export class TapinApiClient {
   filterTipaxOrders(payload: Record<string, unknown>) {
     requireNonEmptyString(payload.shop_id, "Shop ID", 100);
     return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.filterOrders, payload);
+  }
+
+  getTipaxStatusBulk(shopId: string, manualIds: string[] = [], barcodes: string[] = []) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    if (!Array.isArray(manualIds) || !Array.isArray(barcodes) ||
+        manualIds.length > 200 || barcodes.length > 200 || manualIds.length + barcodes.length < 1) {
+      throw new TapinApiError("برای دریافت وضعیت تیپاکس باید حداقل یک manual_id یا بارکد معتبر ارسال شود.");
+    }
+    const cleanManualIds = manualIds.map((id) => requireNonEmptyString(id, "شناسه دستی تیپاکس", 120));
+    const cleanBarcodes = barcodes.map((code) => requireNonEmptyString(code, "بارکد تیپاکس", 120));
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.statusBulk, {
+      shop_id: shopId,
+      manual_ids: cleanManualIds,
+      barcodes: cleanBarcodes,
+    });
+  }
+
+  getTipaxFullDetail(shopId: string, orderUuid: string) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    requireNonEmptyString(orderUuid, "شناسه سفارش تیپاکس", 120);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.fullDetail, {
+      shop_id: shopId,
+      order_uuid: orderUuid,
+    });
+  }
+
+  async getTipaxParcelLabel(rawHash: string): Promise<{ contentType: string; base64: string; bytes: number }> {
+    const hash = requireNonEmptyString(rawHash, "Hash خام فاکتور تیپاکس", 128);
+    if (!/^[a-f0-9]{64}$/i.test(hash)) throw new TapinApiError("hash_raw فاکتور تیپاکس معتبر نیست.");
+    if (tapinRequestGuard) await tapinRequestGuard();
+    const headers = this.buildHeaders();
+    headers.set("Accept", "application/pdf, application/octet-stream, application/json");
+    let response: Response;
+    try {
+      response = await this.fetchImpl(new URL(TAPIN_TIPAX_V4_ENDPOINTS.parcelLabel.replace("{raw_hash}", encodeURIComponent(hash)), this.baseUrl), {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new TapinApiError("دریافت لیبل تیپاکس برقرار نشد یا مهلت پاسخ به پایان رسید.", { retryable: false });
+    }
+    if (!response.ok) {
+      const message = (await response.text().catch(() => "")).slice(0, 180);
+      throw new TapinApiError(message || `دریافت لیبل تیپاکس با HTTP ${response.status} ناموفق بود.`, { httpStatus: response.status });
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length || buffer.length > 10 * 1024 * 1024) {
+      throw new TapinApiError("حجم فایل لیبل تیپاکس خالی یا از حد مجاز داخلی بیشتر است.");
+    }
+    return {
+      contentType: response.headers.get("content-type") || "application/octet-stream",
+      base64: buffer.toString("base64"),
+      bytes: buffer.length,
+    };
   }
 
   getPackingBoxes(shopId: string): Promise<TapinPackingBox[]> {
