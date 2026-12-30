@@ -177,8 +177,23 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       .sort()
       .join('|');
     const cleanPhoneSig = normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim();
-    return `${itemSig}#${discountAmount}#${cleanPhoneSig}`;
-  }, [cart, discountAmount, customerPhone]);
+    return JSON.stringify({
+      itemSig,
+      discountAmount,
+      phone: cleanPhoneSig,
+      name: customerName.trim(),
+      province,
+      city,
+      provinceCode: checkoutDestinationProvinceCode,
+      cityCode: checkoutDestinationCityCode,
+      address: address.trim(),
+      postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+      plaque: plaque.trim(),
+      unit: unit.trim(),
+      shippingChoices: checkoutShippingChoices,
+      shippingQuoteIds: checkoutShippingQuote?.shippingQuoteIds || [],
+    });
+  }, [cart, discountAmount, customerPhone, customerName, province, city, checkoutDestinationProvinceCode, checkoutDestinationCityCode, address, postalCode, plaque, unit, checkoutShippingChoices, checkoutShippingQuote?.shippingQuoteIds]);
 
   const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
     const freshKey = () => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -243,6 +258,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setPlaque(addr.plaque || '');
     setUnit(addr.unit || '');
     setPostalCode(addr.postalCode || '');
+    setCheckoutDestinationProvinceCode('');
+    setCheckoutDestinationCityCode('');
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
     setAddressError(null);
   };
 
@@ -518,7 +537,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const handleCompleteOrder = async () => {
     if (isSubmittingOrder) return;
     if (shippingQuotePending) {
-      setCheckoutError('پرداخت متوقف شد: نرخ زندهٔ ارسال تاپین هنوز برای این سبد خرید ثبت نشده است.');
+      setCheckoutError('نرخ ارسال معتبر نیست یا منقضی شده است؛ لطفاً دوباره استعلام بگیر.');
+      setCheckoutShippingQuote(null);
+      setCheckoutShippingQuoteSignature('');
+      setStep('address');
       return;
     }
     setCheckoutError(null);
@@ -556,11 +578,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             nationalId: cleanNationalId || undefined,
             province,
             city,
+            provinceCode: Number(checkoutDestinationProvinceCode),
+            cityCode: Number(checkoutDestinationCityCode),
             address,
             plaque: plaque || undefined,
             unit: unit || undefined,
             postalCode: cleanPostal || undefined,
           },
+          shippingQuoteIds: checkoutShippingQuote?.shippingQuoteIds || [],
           discountAmount,
         }),
       });
@@ -569,6 +594,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       if (!orderRes.ok || !orderResp?.order) {
         if (orderRes.status === 409 && orderResp?.code === 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH') {
           rotateCheckoutIdemKey(checkoutPayloadSignature);
+        }
+        if (["SHIPPING_QUOTE_CHANGED", "SHIPPING_QUOTE_EXPIRED", "SHIPPING_QUOTE_ALREADY_USED", "TAPIN_PACKAGING_WEIGHT_CHANGED"].includes(String(orderResp?.code || ""))) {
+          setCheckoutShippingQuote(null);
+          setCheckoutShippingQuoteSignature('');
+          setStep('address');
+          setAddressError(orderResp?.error || 'نرخ ارسال نیازمند استعلام دوباره است.');
         }
         setCheckoutError(orderResp?.error || 'ثبت سفارش در سرور با خطا مواجه شد. لطفاً دوباره تلاش کنید.');
         return;
@@ -909,12 +940,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     )}
 
                     <div className="flex justify-between text-[var(--text-muted)]">
-                      <span>هزینه ارسال از تاپین:</span>
-                      <span className="tabular-nums text-amber-700 dark:text-amber-300">پس از استعلام زنده مشخص می‌شود</span>
+                      <span>هزینه ارسال تاپین:</span>
+                      <span className="tabular-nums text-[var(--text-main)]">
+                        {checkoutShippingQuote && !shippingQuotePending ? formatCurrency(shippingCost, currency) : 'پس از استعلام آدرس مشخص می‌شود'}
+                      </span>
                     </div>
 
                     <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
-                      <span className="text-xs font-bold text-[var(--text-main)]">جمع کالاها (بدون ارسال):</span>
+                      <span className="text-xs font-bold text-[var(--text-main)]">جمع کالاها و ارسال:</span>
                       <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
                         {formatCurrency(finalPayable, currency)}
                       </span>
@@ -1296,10 +1329,11 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </button>
 
               <button
-                onClick={handleProceedToPayment}
+                onClick={() => void handleProceedToPayment()}
+                disabled={checkoutShippingQuoteLoading || checkoutTapinOptionsLoading}
                 className="px-6 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
               >
-                <span>مرحله بعد: پرداخت</span>
+                <span>{checkoutShippingQuoteLoading ? 'در حال استعلام نرخ...' : 'استعلام ارسال و ادامه پرداخت'}</span>
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
@@ -1334,12 +1368,27 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               <CheckCircle2 className="w-5 h-5 text-[var(--accent-primary)]" />
             </div>
 
-            {/* Total payable banner */}
-            <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-2xl p-4 flex items-center justify-between text-xs">
-              <span className="text-[var(--text-secondary)] font-medium">مبلغ قابل پرداخت:</span>
-              <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
-                {formatCurrency(finalPayable, currency)}
-              </span>
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-3 text-[var(--text-muted)]">
+                <span>جمع کالاها پس از تخفیف:</span><span>{formatCurrency(rawSubtotal - discountAmount, currency)}</span>
+              </div>
+              <div className="flex justify-between gap-3 text-[var(--text-muted)]">
+                <span>ارسال پست تاپین:</span><span>{formatCurrency(shippingCost, currency)}</span>
+              </div>
+              {checkoutShippingQuote?.quotes.map((quote) => (
+                <div key={quote.quoteId} className="flex justify-between gap-3 text-[10px] text-[var(--text-muted)]">
+                  <span>{quote.originLabel} · {quote.serviceName}</span><span>{formatCurrency(quote.amount, currency)}</span>
+                </div>
+              ))}
+              <div className="pt-2 border-t border-[var(--border-color)] flex justify-between items-baseline">
+                <span className="font-bold text-[var(--text-main)]">مبلغ قابل پرداخت:</span>
+                <span className="text-base font-black text-[var(--accent-primary)] tabular-nums">{formatCurrency(finalPayable, currency)}</span>
+              </div>
+              {shippingQuotePending ? (
+                <div className="text-[10px] text-rose-700 dark:text-rose-300">نرخ ارسال معتبر نیست یا منقضی شده؛ برای استعلام دوباره به مرحله آدرس برگرد.</div>
+              ) : (
+                <div className="text-[10px] text-[var(--text-muted)]">اعتبار نرخ ارسال تا {new Date(checkoutShippingQuote!.expiresAt).toLocaleTimeString('fa-IR')}</div>
+              )}
             </div>
 
             {checkoutError && (
@@ -1382,14 +1431,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
               <button
                 onClick={() => void handleCompleteOrder()}
-                disabled={isSubmittingOrder}
+                disabled={isSubmittingOrder || shippingQuotePending}
                 className="px-7 py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] shadow-sm flex items-center gap-2 transition-colors cursor-pointer tabular-nums disabled:opacity-60"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>
                   {isSubmittingOrder
                     ? 'در حال ثبت سفارش و اتصال به درگاه...'
-                    : `پرداخت پس از استعلام نرخ ارسال`}
+                    : shippingQuotePending ? 'استعلام ارسال لازم است' : `پرداخت ${formatCurrency(finalPayable, currency)}`}
                 </span>
               </button>
             </div>
