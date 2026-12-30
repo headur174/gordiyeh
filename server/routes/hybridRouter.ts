@@ -1261,9 +1261,12 @@ hybridRouter.post(
       const toCity = Number(req.body?.destinationCityCode);
       const orderType = Number(req.body?.orderType);
       const payType = Number(req.body?.payType);
-      const packetType = Number(req.body?.packetType ?? 2);
-      const contentType = Number(req.body?.contentType ?? 1);
-      const hasInsurance = req.body?.hasInsurance !== false;
+      const packetType = Number(req.body?.packetType);
+      const contentType = Number(req.body?.contentType);
+      if (typeof req.body?.hasInsurance !== "boolean") {
+        return res.status(400).json({ success: false, error: "وضعیت بیمه باید صریحاً از گزینه‌های سرویس ارسال انتخاب شود؛ هیچ پیش‌فرضی اعمال نمی‌شود." });
+      }
+      const hasInsurance = req.body.hasInsurance;
       if (![fromProvince, fromCity].every((value) => Number.isSafeInteger(value) && value > 0)) {
         return res.status(409).json({ success: false, error: "کد استان و شهر مبدأ از Shop Detail تأییدشده در دسترس نیست؛ اعتبارسنجی حساب را دوباره انجام بده." });
       }
