@@ -457,10 +457,19 @@ export class TapinApiClient {
 
   getBarcodeHtml(shopId: string, fromDate: string, toDate: string): Promise<string> {
     requireNonEmptyString(shopId, "Shop ID", 100);
-    const validDate = /^\\d{4}-\\d{1,2}-\\d{1,2}(?: \\d{1,2}:\\d{2})?$/.test.bind(null);
     const from = requireNonEmptyString(fromDate, "تاریخ شروع", 32);
     const to = requireNonEmptyString(toDate, "تاریخ پایان", 32);
-    if (!validDate(from) || !validDate(to) || from > to) {
+    const parseDate = (value: string): number[] | null => {
+      const match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?: (\d{1,2}):(\d{2}))?$/.exec(value);
+      if (!match) return null;
+      const parts = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4] || 0), Number(match[5] || 0)];
+      if (parts[0] < 1300 || parts[0] > 1600 || parts[1] < 1 || parts[1] > 12 || parts[2] < 1 || parts[2] > 31 || parts[3] > 23 || parts[4] > 59) return null;
+      return parts;
+    };
+    const fromParts = parseDate(from);
+    const toParts = parseDate(to);
+    const key = (parts: number[]) => parts[0] * 100000000 + parts[1] * 1000000 + parts[2] * 10000 + parts[3] * 100 + parts[4];
+    if (!fromParts || !toParts || key(fromParts) > key(toParts)) {
       throw new TapinApiError("بازه تاریخ تاپین معتبر نیست؛ از قالب شمسی YYYY-MM-DD یا YYYY-MM-DD HH:mm استفاده کن.");
     }
     return this.postHtml(TAPIN_V2_ENDPOINTS.barcodeHtml, { shop_id: shopId, from_date: from, to_date: to });
