@@ -116,7 +116,7 @@ const ProviderAccountForm: React.FC<{
     setTapinPackagingWeight(currentTapin?.checkoutPackagingWeightGrams != null ? String(currentTapin.checkoutPackagingWeightGrams) : "");
     setManualEnabled(currentManual?.enabled ?? true);
     if (currentTapin) setProvider("TAPIN");
-  }, [currentTapin?.externalShopId, currentManual?.enabled]);
+  }, [currentTapin?.externalShopId, currentTapin?.checkoutPackagingWeightGrams, currentManual?.enabled]);
 
   const verifyTapin = async () => {
     if (!currentTapin || shopId.trim() !== currentTapin.externalShopId) return;
