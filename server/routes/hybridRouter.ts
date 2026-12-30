@@ -958,6 +958,9 @@ hybridRouter.get(
           verificationStatus: account.verificationStatus,
           verifiedAt: account.verifiedAt,
           verifiedBy: account.verifiedBy,
+          checkoutPackagingWeightGrams: account.provider === "TAPIN" && account.settings?.checkoutPackagingWeightGrams !== undefined
+            ? Number(account.settings.checkoutPackagingWeightGrams)
+            : null,
           createdAt: account.createdAt,
           updatedAt: account.updatedAt,
         })),
@@ -1087,6 +1090,47 @@ hybridRouter.put(
       });
     } catch (error: any) {
       return res.status(400).json({ success: false, error: error?.message || "ثبت اتصال مبدأ ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.put(
+  "/admin/shipping/origins/:id/provider-settings",
+  requirePermission("orders.operations", "EDIT"),
+  (req, res) => {
+    try {
+      const provider = String(req.body?.provider || "").trim().toUpperCase();
+      if (provider !== "TAPIN") {
+        return res.status(400).json({ success: false, error: "این تنظیم فقط برای اتصال تأییدشدهٔ تاپین پشتیبانی می‌شود." });
+      }
+      const account = shippingDomainService.updateProviderAccountSettings({
+        originId: req.params.id,
+        provider: "TAPIN",
+        checkoutPackagingWeightGrams: Number(req.body?.checkoutPackagingWeightGrams),
+      });
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_PROVIDER_SETTINGS_UPDATED",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: req.params.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "ثبت وزن اضافه بسته‌بندی مبدأ برای نرخ‌گیری Checkout",
+        details: {
+          provider: "TAPIN",
+          checkoutPackagingWeightGrams: Number(account.settings?.checkoutPackagingWeightGrams),
+        },
+      });
+      return res.json({
+        success: true,
+        settings: {
+          checkoutPackagingWeightGrams: Number(account.settings?.checkoutPackagingWeightGrams),
+        },
+        message: "وزن اضافه بسته‌بندی برای استعلام نرخ مشتری ذخیره شد؛ وضعیت تأیید Shop ID تغییری نکرد.",
+      });
+    } catch (error: any) {
+      return res.status(409).json({ success: false, error: error?.message || "ذخیره تنظیمات ارسال تاپین ناموفق بود." });
     }
   }
 );
