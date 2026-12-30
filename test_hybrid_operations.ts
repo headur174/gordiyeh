@@ -275,6 +275,7 @@ async function runHybridSuite() {
       REQUIRE_NATIONAL_ID: "false",
       TAPIN_API_BASE_URL: tapinMockBaseUrl,
       TAPIN_API_TOKEN: "test-only-tapin-token",
+      TAPIN_API_MONEY_UNIT: "TOMAN",
       TAPIN_API_AUTH_HEADER_NAME: "Authorization",
       TAPIN_API_AUTH_HEADER_PREFIX: "",
     });
@@ -1057,7 +1058,7 @@ async function runHybridSuite() {
     assert(
       tapinQuoteRes.status === 200 &&
         tapinQuoteJson?.quote?.total_price === 147913 &&
-        tapinQuoteJson?.amount === 14792 &&
+        tapinQuoteJson?.amount === 147913 &&
         tapinQuoteJson?.currency === "IRT" &&
         tapinQuoteJson?.appliedToOrder === false &&
         Boolean(tapinQuoteJson?.quoteId),
@@ -1073,7 +1074,7 @@ async function runHybridSuite() {
         publicQuoteCall?.body?.city_code === 331 &&
         publicQuoteCall?.body?.package_weight === 100 &&
         (publicQuoteCall?.body?.products as any[])?.[0]?.weight === 500 &&
-        (publicQuoteCall?.body?.products as any[])?.[0]?.price === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0) * 10,
+        (publicQuoteCall?.body?.products as any[])?.[0]?.price === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0),
       "HYB-5.4.2B",
       "Tapin v2 quote uses authenticated request, verified origin/destination and the Rial product price/gram weights",
       JSON.stringify(publicQuoteCall?.body || {})
