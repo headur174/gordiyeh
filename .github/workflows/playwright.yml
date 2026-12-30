@@ -42,6 +42,59 @@ jobs:
       - name: Type-check project
         run: npm run lint
 
+      - name: Prepare isolated test environment
+        run: |
+          DB_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          ADMIN_SECRET_KEY="$(openssl rand -hex 32)"
+          ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          PAYMENT_GATEWAY_SECRET="$(openssl rand -hex 32)"
+
+          # Mask run-scoped credentials before exporting them to later steps.
+          for value in "$DB_ENCRYPTION_KEY" "$ADMIN_SECRET_KEY" "$ADMIN_PASSWORD" "$PAYMENT_GATEWAY_SECRET"; do
+            echo "::add-mask::$value"
+          done
+
+          {
+            echo "NODE_ENV=test"
+            echo "PORT=3000"
+            echo "BASE_URL=http://127.0.0.1:3000"
+            echo "COMMERCE_DB_PATH=/tmp/gordiyeh-ci-${GITHUB_RUN_ID}.db"
+            echo "DB_ENCRYPTION_KEY=$DB_ENCRYPTION_KEY"
+            echo "ADMIN_SECRET_KEY=$ADMIN_SECRET_KEY"
+            echo "ADMIN_PASSWORD=$ADMIN_PASSWORD"
+            echo "PAYMENT_GATEWAY_SECRET=$PAYMENT_GATEWAY_SECRET"
+          } >> "$GITHUB_ENV"
+
+      - name: Start isolated test server
+        run: |
+          npm run dev > "/tmp/gordiyeh-ci-server-${GITHUB_RUN_ID}.log" 2>&1 &
+          echo $! > "/tmp/gordiyeh-ci-server-${GITHUB_RUN_ID}.pid"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health > /dev/null; then
+              echo "Isolated test server is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "/tmp/gordiyeh-ci-server-${GITHUB_RUN_ID}.log"
+          echo "Isolated test server did not become ready."
+          exit 1
+
+      - name: Run full isolated project test suite
+        run: npm run test:all
+
+      - name: Stop isolated test server and clean test database
+        if: always()
+        run: |
+          PID_FILE="/tmp/gordiyeh-ci-server-${GITHUB_RUN_ID}.pid"
+          if [ -f "$PID_FILE" ]; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null || true
+            rm -f "$PID_FILE"
+          fi
+          rm -f "/tmp/gordiyeh-ci-${GITHUB_RUN_ID}.db" \
+                "/tmp/gordiyeh-ci-${GITHUB_RUN_ID}.db-wal" \
+                "/tmp/gordiyeh-ci-${GITHUB_RUN_ID}.db-shm"
+
       - name: Build storefront and server
         run: npm run build
 

@@ -158,6 +158,14 @@ export interface CanonicalProduct {
   gallery?: string[];
   videoUrls?: string[];
   coverFramePreset?: string;
+  /** Physical product shipping data. Values are retained while disabled. */
+  shippingProfile?: {
+    enabled: boolean;
+    weightGrams?: number;
+    lengthCm?: number;
+    widthCm?: number;
+    heightCm?: number;
+  };
   retailPrice: number;
   originalPrice?: number;
   discountPercent?: number;
@@ -469,12 +477,12 @@ export interface OrderNotificationRecord {
   orderId: string;
   orderNumber: string;
   eventType: string;
-  channel: 'SMS' | 'WHATSAPP' | 'EITAA' | 'BALE' | 'PHONE' | 'MANUAL';
+  channel: 'SMS' | 'ADMIN_PANEL' | 'WHATSAPP' | 'EITAA' | 'BALE' | 'PHONE' | 'MANUAL';
   mode: 'AUTOMATIC' | 'MANUAL';
   recipientMasked: string;
   recipientPhone?: string;
   messageText: string;
-  status: 'PENDING' | 'SENT' | 'FAILED' | 'MANUAL_REQUIRED' | 'MANUALLY_SENT';
+  status: 'PENDING' | 'UNREAD' | 'READ' | 'SENT' | 'FAILED' | 'MANUAL_REQUIRED' | 'MANUALLY_SENT';
   provider?: string;
   providerMessageId?: string;
   errorMessage?: string;

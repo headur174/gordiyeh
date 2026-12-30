@@ -650,6 +650,39 @@ async function runTests(): Promise<void> {
     );
 
     // 17c. Human approves the proposal -> atomically applies proposedRetailPrice & proposedAdBudgetDaily
+    const invalidPriceApproveRes = await fetch(
+      `${baseUrl}/api/v1/approvals/${encodeURIComponent(queuedSurgeData.approvalItem.id)}`,
+      {
+        method: "PUT",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          status: "APPROVED",
+          payloadOverride: { proposedRetailPrice: "not-a-number", proposedAdBudgetDaily: 750000 },
+        }),
+      }
+    );
+    const invalidBudgetApproveRes = await fetch(
+      `${baseUrl}/api/v1/approvals/${encodeURIComponent(queuedSurgeData.approvalItem.id)}`,
+      {
+        method: "PUT",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          status: "APPROVED",
+          payloadOverride: { proposedRetailPrice: 1250000, proposedAdBudgetDaily: -1 },
+        }),
+      }
+    );
+    const afterInvalidApproveRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const afterInvalidApprove = await afterInvalidApproveRes.json();
+    assert(
+      invalidPriceApproveRes.status === 400 &&
+        invalidBudgetApproveRes.status === 400 &&
+        afterInvalidApprove.product?.retailPrice === priceBeforeSurge &&
+        afterInvalidApprove.product?.adBudgetDaily === 500000,
+      "WL-SURGE-02A",
+      "Invalid numeric and negative approval overrides are rejected without mutating catalog values"
+    );
+
     const approveSurgeRes = await fetch(
       `${baseUrl}/api/v1/approvals/${encodeURIComponent(queuedSurgeData.approvalItem.id)}`,
       {
@@ -669,6 +702,20 @@ async function runTests(): Promise<void> {
         expectedAdAfterApprove > 500000,
       "WL-SURGE-03",
       "Approving surge item atomically updates both retailPrice and adBudgetDaily in database"
+    );
+
+    const duplicateApproveRes = await fetch(
+      `${baseUrl}/api/v1/approvals/${encodeURIComponent(queuedSurgeData.approvalItem.id)}`,
+      {
+        method: "PUT",
+        headers: adminHeaders,
+        body: JSON.stringify({ status: "APPROVED" }),
+      }
+    );
+    assert(
+      duplicateApproveRes.status === 409,
+      "WL-SURGE-03A",
+      "A finalized approval cannot be approved a second time"
     );
 
     // 17d. Switch product to AUTO_APPLY -> next surge executes immediately without queuing

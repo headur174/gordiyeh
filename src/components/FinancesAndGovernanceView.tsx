@@ -28,6 +28,8 @@ import { toPersianDigits } from '../utils/supportChatStore';
 export const FinancesAndGovernanceView: React.FC = () => {
   const [data, setData] = useState<PodcastFinancesOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [canEditBudget, setCanEditBudget] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -40,10 +42,26 @@ export const FinancesAndGovernanceView: React.FC = () => {
 
   const fetchOverview = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
+    setData(null);
+    setCanEditBudget(false);
     try {
-      const res = await fetch('/api/v1/podcast/admin/finances', { credentials: 'include' });
-      const json = await res.json();
-      if (!res.ok) {
+      const meRes = await fetch('/api/v1/admin/me', { credentials: 'include', cache: 'no-store' });
+      const meData = await meRes.json().catch(() => null);
+      if (!meRes.ok || !meData?.actor || !Array.isArray(meData.permissions)) {
+        setCanEditBudget(false);
+        setLoadError('نشست و مجوزهای مالی از سرور قابل تأیید نیستند.');
+        return;
+      }
+      const isSuperAdmin = Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN');
+      const settingsGrant = meData.permissionDetails?.['settings.system'];
+      setCanEditBudget(isSuperAdmin || Boolean(settingsGrant && settingsGrant.level !== 'NONE' && Array.isArray(settingsGrant.actions) && settingsGrant.actions.includes('EDIT')));
+
+      const res = await fetch('/api/v1/podcast/admin/finances', { credentials: 'include', cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.budget || !json?.spend) {
+        const reason = json?.error || (res.status ? `HTTP ${res.status}` : 'پاسخ نامعتبر');
+        setLoadError(`دریافت اطلاعات مالی مجاز/موفق نبود (${reason}). مقادیر پیش‌فرض به‌جای دادهٔ سرور نمایش داده نمی‌شوند.`);
         setFeedback({ ok: false, text: json?.error || 'خطا در دریافت داده‌های مالی و حاکمیت API.' });
         return;
       }
@@ -57,6 +75,9 @@ export const FinancesAndGovernanceView: React.FC = () => {
         setPreferEconomyModel(Boolean(json.budget.preferEconomyModel));
       }
     } catch {
+      setCanEditBudget(false);
+      setData(null);
+      setLoadError('ارتباط با سرور برای دریافت گزارش مالی برقرار نشد؛ فرم‌های بودجه قفل ماندند.');
       setFeedback({ ok: false, text: 'ارتباط با سرور برای دریافت گزارش مالی برقرار نشد.' });
     } finally {
       setLoading(false);
@@ -69,6 +90,10 @@ export const FinancesAndGovernanceView: React.FC = () => {
 
   const handleSaveBudget = async (e?: React.FormEvent, resumeSuspension = false) => {
     if (e) e.preventDefault();
+    if (!canEditBudget) {
+      setFeedback({ ok: false, text: 'مجوز settings.system / EDIT برای تغییر یا رفع تعلیق بودجه لازم است.' });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -110,6 +135,28 @@ export const FinancesAndGovernanceView: React.FC = () => {
     cost: Number(pt.estimatedCostUsd.toFixed(4)),
     calls: pt.callCount,
   }));
+
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="min-h-[35vh] flex items-center justify-center gap-3 text-sm text-[var(--text-muted)]" dir="rtl">
+        <RefreshCw className="w-5 h-5 animate-spin" />
+        در حال دریافت و تأیید داده‌های مالی…
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="min-h-[35vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <h2 className="text-sm font-black text-[var(--text-main)]">داده‌های مالی قابل تأیید نیستند</h2>
+          <p role="alert" className="text-xs leading-6 text-[var(--text-muted)]">{loadError || 'تا دریافت پاسخ معتبر از سرور، مقادیر، نمودارها و فرم تغییر بودجه نمایش داده نمی‌شوند.'}</p>
+          <button type="button" onClick={() => void fetchOverview()} disabled={loading} className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs inline-flex items-center gap-2">
+            <RefreshCw className="w-4 h-4" /> تلاش مجدد
+          </button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 text-right font-sans text-[var(--text-main)]" dir="rtl">
@@ -155,7 +202,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
           </div>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !canEditBudget}
             onClick={() => void handleSaveBudget(undefined, true)}
             className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
           >
@@ -185,6 +232,12 @@ export const FinancesAndGovernanceView: React.FC = () => {
         >
           {feedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
           <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {!canEditBudget && (
+        <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">
+          شما مجوز مشاهدهٔ گزارش مالی را دارید، اما تغییر سقف‌ها و رفع تعلیق به مجوز مستقل <code>settings.system / EDIT</code> نیاز دارد. فرم تغییرات فقط‌خواندنی است.
         </div>
       )}
 
@@ -284,6 +337,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
             <label className="space-y-1">
               <span className="text-[var(--text-secondary)] block">سقف روزانه (USD)</span>
               <input
+                disabled={!canEditBudget}
                 type="number"
                 step="0.1"
                 min="0"
@@ -296,6 +350,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
             <label className="space-y-1">
               <span className="text-[var(--text-secondary)] block">سقف ماهانه (USD)</span>
               <input
+                disabled={!canEditBudget}
                 type="number"
                 step="0.5"
                 min="0"
@@ -308,6 +363,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
             <label className="space-y-1">
               <span className="text-[var(--text-secondary)] block">سقف هر اپیزود (USD)</span>
               <input
+                disabled={!canEditBudget}
                 type="number"
                 step="0.1"
                 min="0"
@@ -320,6 +376,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
             <label className="space-y-1">
               <span className="text-[var(--text-secondary)] block">آستانه هشدار (٪)</span>
               <input
+                disabled={!canEditBudget}
                 type="number"
                 min="10"
                 max="99"
@@ -340,6 +397,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
                 </div>
               </div>
               <input
+                disabled={!canEditBudget}
                 type="checkbox"
                 checked={hardStopOnLimit}
                 onChange={(e) => setHardStopOnLimit(e.target.checked)}
@@ -355,6 +413,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
                 </div>
               </div>
               <input
+                disabled={!canEditBudget}
                 type="checkbox"
                 checked={preferEconomyModel}
                 onChange={(e) => setPreferEconomyModel(e.target.checked)}
@@ -365,7 +424,7 @@ export const FinancesAndGovernanceView: React.FC = () => {
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || !canEditBudget}
             className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] hover:opacity-95 text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
           >
             <Save className="w-4 h-4" />

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useNetworkDiagnostics } from '../hooks/useNetworkDiagnostics';
 import { NetworkResilienceMode } from '../types';
 import { 
   Wifi, 
@@ -27,42 +28,24 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
   pendingManualTasksCount,
   onOpenManualTasks,
 }) => {
-  const [latency, setLatency] = useState<number>(24); // ms
-  const [packetLoss, setPacketLoss] = useState<number>(0); // %
+  const { latencyMs, requestFailureRate, sampleCount } = useNetworkDiagnostics();
   const [showDetails, setShowDetails] = useState<boolean>(false);
-  const [isSimulatingLatency, setIsSimulatingLatency] = useState<boolean>(false);
 
-  // Periodic ping simulation to local backend
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const start = performance.now();
-      fetch('/api/health')
-        .then(() => {
-          const roundtrip = Math.round(performance.now() - start);
-          if (networkMode === 'INTRANET') {
-            setLatency(Math.min(18, Math.max(8, roundtrip)));
-            setPacketLoss(0);
-          } else if (networkMode === 'AIRGAP_OFFLINE') {
-            setLatency(0);
-            setPacketLoss(100);
-          } else {
-            // Global Mode: realistic jitter of Iran's connection
-            setLatency(Math.min(180, Math.max(45, roundtrip + 35)));
-            setPacketLoss(Math.random() > 0.85 ? 12 : 0);
-          }
-        })
-        .catch(() => {
-          if (networkMode !== 'AIRGAP_OFFLINE') {
-            setLatency(999);
-            setPacketLoss(100);
-          }
-        });
-    }, 8000);
+  const selectNetworkMode = (mode: NetworkResilienceMode) => {
+    onNetworkModeChange(mode);
+    setShowDetails(false);
+  };
+  const handleModeCardKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+    mode: NetworkResilienceMode
+  ) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selectNetworkMode(mode);
+    }
+  };
 
-    return () => clearInterval(interval);
-  }, [networkMode]);
-
-  const getModeInfo = () => {
+const getModeInfo = () => {
     switch (networkMode) {
       case 'GLOBAL':
         return {
@@ -75,7 +58,7 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
       case 'INTRANET':
         return {
           title: 'حالت شبکه ملی (Sovereign Intranet)',
-          desc: 'قطع ۱۰۰٪ وابستگی به سرورهای خارجی، بدون پکت‌لاس، فونت‌ها و منابع کاملاً محلی',
+          desc: 'حالت انتخابی شبکه داخلی؛ وضعیت واقعی منابع خارجی باید مستقل بررسی شود.',
           badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
           dotColor: 'bg-amber-400',
           icon: ShieldCheck,
@@ -97,12 +80,12 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
   return (
     <>
       {/* Network Alert Notification for Packet Loss / Intranet recommendation */}
-      {networkMode === 'GLOBAL' && packetLoss > 0 && (
+      {requestFailureRate !== null && requestFailureRate > 0 && sampleCount >= 3 && (
         <div className="bg-amber-950/90 border-b border-amber-500/40 px-4 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
             <span>
-              <strong>هشدار کندی شبکه بین‌الملل:</strong> پکت‌لاس {packetLoss}٪ یا اختلال در پاسخگویی سرورهای خارجی شناسایی شد.
+              <strong>هشدار سلامت API:</strong> {requestFailureRate}٪ از {sampleCount} درخواست اخیر به سلامت همین سرور ناموفق بوده است؛ این عدد Packet Loss نیست.
             </span>
           </div>
           <button
@@ -120,7 +103,7 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
             <span>
-              <strong>حالت شبکه ملی مستقل فعال است:</strong> کلیه سرویس‌ها به صورت محلی در داخل کشور بدون هرگونه اتکای خارجی اجرا می‌شوند.
+              <strong>حالت شبکه ملی مستقل فعال است:</strong> حالت شبکه داخلی انتخاب شده است؛ این انتخاب به‌تنهایی قطع ارتباطات خارجی یا محلی‌بودن تمام سرویس‌ها را اثبات نمی‌کند.
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -184,18 +167,19 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
             </div>
 
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-              با توجه به نوسانات روتینگ، پکت‌لاس بین‌الملل و سیاست‌های شبکه ملی، می‌توانید رفتار سیستم را در یک کلیک به حالت بهینه تغییر دهید تا هیچ سفارشی متوقف نشود:
+              این گزینه حالت عملیاتی انتخاب‌شده را تغییر می‌دهد. سنجه‌های پایین فقط درخواست HTTP به API همین سرور را اندازه می‌گیرند و وضعیت مسیر اینترنت بین‌الملل یا packet loss شبکه را اندازه‌گیری نمی‌کنند:
             </p>
 
             {/* Mode Selection Cards */}
             <div className="space-y-2.5">
               {/* Option 1: Global */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('GLOBAL');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'GLOBAL'}
+                onClick={() => selectNetworkMode('GLOBAL')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'GLOBAL')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'GLOBAL'
                     ? 'bg-[var(--accent-soft)] border-[var(--border-active)] shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -223,11 +207,12 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
 
               {/* Option 2: Sovereign Intranet */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('INTRANET');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'INTRANET'}
+                onClick={() => selectNetworkMode('INTRANET')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'INTRANET')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'INTRANET'
                     ? 'bg-amber-500/15 border-amber-500 shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -246,7 +231,7 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
                         )}
                       </div>
                       <div className="text-xs text-[var(--text-muted)] mt-0.5">
-                        قطع کامل درخواست‌های خارجی، فونت‌ها و منابع ۱۰۰٪ محلی، سرعت بارگذاری لحظه‌ای.
+                        درخواست‌های مرتبط با منابع خارجی باید جداگانه پیکربندی و آزموده شوند؛ این گزینه به‌تنهایی قطع آن‌ها را تضمین نمی‌کند.
                       </div>
                     </div>
                   </div>
@@ -255,11 +240,12 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
 
               {/* Option 3: Airgap Offline */}
               <div
-                onClick={() => {
-                  onNetworkModeChange('AIRGAP_OFFLINE');
-                  setShowDetails(false);
-                }}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={networkMode === 'AIRGAP_OFFLINE'}
+                onClick={() => selectNetworkMode('AIRGAP_OFFLINE')}
+                onKeyDown={(event) => handleModeCardKeyDown(event, 'AIRGAP_OFFLINE')}
+                className={`p-3.5 rounded-xl border cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-active)] ${
                   networkMode === 'AIRGAP_OFFLINE'
                     ? 'bg-rose-500/15 border-rose-500 shadow-md'
                     : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -278,7 +264,7 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
                         )}
                       </div>
                       <div className="text-xs text-[var(--text-muted)] mt-0.5">
-                        کش محلی، ثبت سفارشات در صف آفلاین و هدایت امور به «صف کارهای دستی».
+                        حالت آفلاین انتخابی؛ انتقال واقعی سفارش‌ها به صف نیازمند پشتیبانی و آزمون مسیر سمت سرور است.
                       </div>
                     </div>
                   </div>
@@ -289,13 +275,13 @@ export const NetworkResilienceBar: React.FC<NetworkResilienceBarProps> = ({
             {/* Diagnostic Stats */}
             <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-3 grid grid-cols-3 gap-2 text-center text-xs">
               <div>
-                <span className="text-[var(--text-muted)] block">پینگ سرور:</span>
-                <span className="font-mono font-bold text-[var(--text-main)]">{networkMode === 'AIRGAP_OFFLINE' ? 'آفلاین' : `${latency} ms`}</span>
+                <span className="text-[var(--text-muted)] block">زمان پاسخ API:</span>
+                <span className="font-mono font-bold text-[var(--text-main)]">{latencyMs === null ? 'ناموجود' : `${latencyMs} ms`}</span>
               </div>
               <div>
-                <span className="text-[var(--text-muted)] block">پکت‌لاس:</span>
-                <span className={`font-mono font-bold ${packetLoss > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                  {packetLoss}%
+                <span className="text-[var(--text-muted)] block">نرخ درخواست ناموفق:</span>
+                <span className={`font-mono font-bold ${requestFailureRate === null || requestFailureRate > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                  {requestFailureRate === null ? 'داده کافی نیست' : `${requestFailureRate}% · ${sampleCount} نمونه`}
                 </span>
               </div>
               <div>

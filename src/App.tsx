@@ -31,6 +31,8 @@ import { GordiyehLoader } from './components/GordiyehLoader';
 import type { ThemeConfig } from './components/VisualThemeModal';
 import { SiteConfig, loadSiteConfig, saveSiteConfig, mergeSiteConfig, syncSiteConfigToServer } from './utils/cmsStore';
 
+import { AdminAccessGate } from './components/admin/AdminAccessGate';
+
 const DailyBriefing = React.lazy(() => import('./components/DailyBriefing').then(m => ({ default: m.DailyBriefing })));
 const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
 const SupportCenterView = React.lazy(() => import('./components/admin/SupportCenterView').then(m => ({ default: m.SupportCenterView })));
@@ -104,26 +106,83 @@ export default function App() {
 
   // Supervisor Tab State & RBAC Session Info
   const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+  type AdminAuthStatus = 'idle' | 'loading' | 'authenticated' | 'unauthenticated' | 'error';
   const [adminMe, setAdminMe] = useState<{
     actor: { username: string; displayName: string; role: string };
     isSuperAdmin: boolean;
     permissions: string[];
+    permissionDetails: Record<string, { level: string; actions: string[] }>;
   } | null>(null);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>(
+    navInit.initialView === 'SUPERVISOR' ? 'loading' : 'idle'
+  );
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+
+  const refreshAdminSession = useCallback(async (): Promise<boolean> => {
+    setAdminAuthStatus('loading');
+    setAdminAuthError(null);
+    setAdminMe(null);
+    try {
+      const response = await fetch('/api/v1/admin/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (response.status === 401 || response.status === 403) {
+        setAdminAuthStatus('unauthenticated');
+        return false;
+      }
+      if (!response.ok) {
+        throw new Error(`وضعیت سرور: ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data?.actor || !Array.isArray(data.permissions)) {
+        throw new Error('پاسخ هویت مدیریتی ناقص یا نامعتبر است.');
+      }
+      setAdminMe({
+        actor: data.actor,
+        isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
+        permissions: data.permissions,
+        permissionDetails: data.permissionDetails && typeof data.permissionDetails === 'object' ? data.permissionDetails : {},
+      });
+      setAdminAuthStatus('authenticated');
+      return true;
+    } catch (error) {
+      setAdminMe(null);
+      setAdminAuthStatus('error');
+      setAdminAuthError(
+        error instanceof Error
+          ? `دریافت هویت مدیر از سرور ناموفق بود: ${error.message}`
+          : 'دریافت هویت مدیر از سرور ناموفق بود.'
+      );
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (currentView === 'SUPERVISOR') {
+      void refreshAdminSession();
+    } else {
+      setAdminMe(null);
+      setAdminAuthError(null);
+      setAdminAuthStatus('idle');
+    }
+  }, [currentView, refreshAdminSession]);
 
   const canAccessAdminTab = useCallback(
     (tabId: string): boolean => {
+      if (adminAuthStatus !== 'authenticated' || !adminMe) return false;
       if (tabId === 'settings') return true;
-      if (!adminMe) return true; // loading
       if (adminMe.isSuperAdmin || adminMe.actor?.role === 'SUPER_ADMIN') return true;
-      const set = new Set(adminMe.permissions || []);
-      const hasAny = (...keys: string[]) => keys.some((k) => set.has(k));
+      const permissions = new Set(adminMe.permissions);
+      const hasAny = (...keys: string[]) => keys.some((key) => permissions.has(key));
       switch (tabId) {
         case 'briefing':
           return hasAny('dashboard.briefing');
         case 'cms':
         case 'cms_dashboard':
-        case 'site_texts':
           return hasAny('cms.content', 'cms.design');
+        case 'site_texts':
         case 'cms_posts':
         case 'cms_pages':
         case 'cms_media':
@@ -144,11 +203,16 @@ export default function App() {
             'orders.state_manage',
             'orders.notifications',
             'orders.payments_refunds',
-            'orders.manager_approve'
+            'orders.manager_approve',
+            'catalog.manage'
           );
         case 'support_center':
           return hasAny('support.manage', 'support.configure', 'support.owner_approve');
         case 'approvals':
+          return ['catalog.manage', 'orders.manager_approve'].some((key) => {
+            const grant = adminMe.permissionDetails?.[key];
+            return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('APPROVE'));
+          });
         case 'manual_tasks':
         case 'catalog':
         case 'watchlist':
@@ -165,33 +229,14 @@ export default function App() {
         case 'security':
           return hasAny('settings.system');
         default:
-          return true;
+          return false;
       }
     },
-    [adminMe]
+    [adminAuthStatus, adminMe]
   );
 
   useEffect(() => {
-    if (currentView !== 'SUPERVISOR') return;
-    let cancelled = false;
-    fetch('/api/v1/admin/me', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.actor) return;
-        setAdminMe({
-          actor: data.actor,
-          isSuperAdmin: Boolean(data.isSuperAdmin || data.actor.role === 'SUPER_ADMIN'),
-          permissions: Array.isArray(data.permissions) ? data.permissions : [],
-        });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [currentView]);
-
-  useEffect(() => {
-    if (!adminMe || adminMe.isSuperAdmin) return;
+    if (adminAuthStatus !== 'authenticated' || !adminMe) return;
     if (activeTab === 'briefing' && !canAccessAdminTab('briefing')) {
       const candidateTabs = [
         'support_center',
@@ -210,7 +255,7 @@ export default function App() {
       const next = candidateTabs.find((t) => canAccessAdminTab(t)) || 'settings';
       setActiveTab(next);
     }
-  }, [adminMe, activeTab, canAccessAdminTab]);
+  }, [adminAuthStatus, adminMe, activeTab, canAccessAdminTab]);
 
   const [cmsCreateTrigger, setCmsCreateTrigger] = useState<{ kind: 'article' | 'page'; seq: number }>({
     kind: 'article',
@@ -243,8 +288,6 @@ export default function App() {
 
   const [currency, setCurrency] = useState<Currency>('TOMAN');
   const [marketMode, setMarketMode] = useState<MarketMode>('IRAN');
-  const [autopilotActive, setAutopilotActive] = useState<boolean>(true);
-
   // Iran Network Resilience Mode: 'GLOBAL' | 'INTRANET' | 'AIRGAP_OFFLINE'
   const [networkMode, setNetworkMode] = useState<NetworkResilienceMode>(() => {
     if (typeof window !== 'undefined') {
@@ -430,8 +473,10 @@ export default function App() {
   const [suppliers, setSuppliers] = useState<Supplier[]>(INITIAL_SUPPLIERS);
   const [rules, setRules] = useState<BusinessRule[]>(INITIAL_RULES);
   const [automationMatrix, setAutomationMatrix] = useState<AutomationMatrix>(INITIAL_AUTOMATION_MATRIX);
+  const [automationMatrixStatus, setAutomationMatrixStatus] = useState<{ state: 'idle' | 'saving' | 'saved' | 'error'; message: string }>({ state: 'idle', message: '' });
   const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
   const [decisionLogs, setDecisionLogs] = useState<DecisionLog[]>(INITIAL_DECISION_LOGS);
+  const [approvalActionFeedback, setApprovalActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
   const [summary, setSummary] = useState<StoreFinancialSummary>(INITIAL_FINANCIAL_SUMMARY);
 
@@ -613,220 +658,324 @@ export default function App() {
     }
   };
 
-  // Approval Queue Actions with SQLite Persistence
-  const handleApprove = (id: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
+  const hasGrantAction = (keys: string[], action: 'VIEW' | 'EDIT' | 'APPROVE'): boolean => {
+    if (!adminMe) return false;
+    if (adminMe.isSuperAdmin || adminMe.actor.role === 'SUPER_ADMIN') return true;
+    return keys.some((key) => {
+      const grant = adminMe.permissionDetails?.[key];
+      return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes(action));
+    });
+  };
+  const canApproveApprovals = hasGrantAction(['catalog.manage', 'orders.manager_approve'], 'APPROVE');
+  const canEditRules = hasGrantAction(['rules.automation'], 'EDIT');
+  const canRememberApprovalRules = canApproveApprovals && canEditRules;
 
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: item.reason })
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res?.updatedProduct) {
-          setProducts((prev) =>
-            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
-          );
-        }
-        refreshBootstrapData();
-      })
-      .catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `تأیید اقدام برای: ${item.productTitle}`,
-      decisionTaken: item.proposedValue,
-      reason: item.reason,
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Human Supervisor Approval Override',
-      status: 'APPROVED_BY_OPERATOR',
-      outcome: `تأیید شد و اقدام '${item.actionType}' با موفقیت اعمال شد.`,
-      operatorNote: 'دستور تأیید صادر شد.',
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
+  const reportApprovalError = (message: string) => {
+    setApprovalActionFeedback({ ok: false, text: message });
   };
 
-  const handleReject = (id: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
-
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'REJECTED', reason: 'رد شده توسط ناظر' })
-    }).catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `رد اقدام برای: ${item.productTitle}`,
-      decisionTaken: 'لغو و بایگانی اقدام پیشنهادی',
-      reason: 'ناظر به دلیل ریسک بالا یا عدم تطابق با اولویت‌های روز دستور رد صادر کرد.',
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Supervisor Reject Policy',
-      status: 'REJECTED_BY_OPERATOR',
-      outcome: 'اقدام پیشنهادی لغو شد و وضعیت قبلی کالا یا سفارش تثبیت شد.',
-      operatorNote: 'اقدام رد شد.',
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
-  };
-
-  const handleEditAndApprove = (id: string, newProposedValue: string) => {
-    const item = approvals.find(a => a.id === id);
-    if (!item) return;
-
-    setApprovals(prev => prev.filter(a => a.id !== id));
-    fetch(`/api/approvals/${id}`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: `تعدیل شد به: ${newProposedValue}` })
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (res?.updatedProduct) {
-          setProducts((prev) =>
-            prev.map((p) => (p.id === res.updatedProduct.id ? res.updatedProduct : p))
-          );
-        }
-        refreshBootstrapData();
-      })
-      .catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `ویرایش و اجرای اقدام برای: ${item.productTitle}`,
-      decisionTaken: `مقدار تعدیل شده: ${newProposedValue}`,
-      reason: item.reason,
-      evidence: item.evidence,
-      ruleMatched: item.ruleRefId || 'Supervisor Custom Adjusted Value',
-      status: 'APPROVED_BY_OPERATOR',
-      outcome: 'پارامترهای جدید طبق نظر ناظر وارد چرخه اتوماسیون شد.',
-      operatorNote: `مقدار به '${newProposedValue}' تغییر یافت و تأیید شد.`,
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
-  };
-
-  // Crucial User Requirement: "Approve & Remember This Rule"
-  const handleApproveAndRememberRule = (
-    approvalItem: ApprovalItem,
-    newRuleName: string,
-    newThreshold: number
-  ) => {
-    setApprovals(prev => prev.filter(a => a.id !== approvalItem.id));
-    fetch(`/api/approvals/${approvalItem.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reason: `یادگیری قانون جدید: ${newRuleName}` })
-    }).catch(() => {});
-
-    const newRule: BusinessRule = {
-      id: `rule_dynamic_${Date.now()}`,
-      name: newRuleName,
-      nameFa: newRuleName,
-      category: approvalItem.category === 'AI_STRATEGY' ? 'RISK' : approvalItem.category,
-      conditionDescription: `این قانون بر اساس تأیید ناظر برای '${approvalItem.productTitle}' ساخته شد تا موارد مشابه بدون توقف اجرا شوند.`,
-      thresholdValue: newThreshold,
-      thresholdUnit: approvalItem.category === 'ORDERS' ? 'تومان' : '%',
-      action: 'AUTO_APPLY',
-      actionFa: 'اجرای خودکار اتوپایلوت',
-      isEnabled: true,
-      isSystemCore: false,
-    };
-
-    const updatedRules = [newRule, ...rules];
-    setRules(updatedRules);
-    fetch('/api/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rules: updatedRules })
-    }).catch(() => {});
-
-    const newLog: DecisionLog = {
-      id: `log_${Date.now()}`,
-      timestamp: 'هم‌اکنون',
-      eventTrigger: `تأیید اقدام و یادگیری قانون دائمی جدید (Approve & Remember)`,
-      decisionTaken: `ثبت قانون: ${newRuleName} با آستانه ${newThreshold}`,
-      reason: `ناظر این الگو را به عنوان رفتار استاندارد سیستم تأیید کرد.`,
-      evidence: approvalItem.evidence,
-      ruleMatched: newRule.nameFa,
-      status: 'RULE_CREATED',
-      outcome: `قانون به Rule Engine اضافه شد؛ از این پس اقدامات مشابه تا سقف ${newThreshold} به صورت Autopilot اجرا خواهند شد.`,
-      operatorNote: `قانون '${newRuleName}' به طور دائم ذخیره شد.`,
-    };
-
-    setDecisionLogs(prev => [newLog, ...prev]);
-  };
-
-  // Rule Engine Handlers with SQLite Persistence
-  const handleUpdateRuleThreshold = (ruleId: string, newThreshold: number) => {
-    setRules(prev => prev.map(r => r.id === ruleId ? { ...r, thresholdValue: newThreshold } : r));
-    fetch(`/api/rules/${ruleId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ thresholdValue: newThreshold })
-    }).catch(() => {});
-
-    const targetRule = rules.find(r => r.id === ruleId);
-    if (targetRule) {
-      const newLog: DecisionLog = {
-        id: `log_${Date.now()}`,
-        timestamp: 'هم‌اکنون',
-        eventTrigger: `تغییر آستانه قانون: ${targetRule.nameFa}`,
-        decisionTaken: `تغییر آستانه از ${targetRule.thresholdValue} به ${newThreshold}`,
-        reason: 'تعدیل سیاست‌های عملیاتی توسط ناظر سیستم',
-        evidence: ['درخواست مستقیم از پنل Rule Engine'],
-        ruleMatched: targetRule.nameFa,
-        status: 'RULE_CREATED',
-        outcome: `آستانه جدید بلافاصله در کل چرخه اتوپایلوت اعمال شد.`,
-      };
-      setDecisionLogs(prev => [newLog, ...prev]);
+  // Approval actions only update the UI after the protected API confirms persistence.
+  const handleApprove = async (id: string): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) {
+      reportApprovalError('برای تأیید یا رد، مجوز catalog.manage یا orders.manager_approve با سطح APPROVE لازم است.');
+      return false;
+    }
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item) return false;
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED', reason: item.reason }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'سرور تأیید این اقدام را ثبت نکرد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      if (result.updatedProduct) {
+        setProducts((previous) => previous.map((product) =>
+          product.id === result.updatedProduct.id ? result.updatedProduct : product
+        ));
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای تأیید اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
     }
   };
 
-  const handleToggleRule = (ruleId: string) => {
-    const target = rules.find(r => r.id === ruleId);
-    const newStatus = target ? !target.isEnabled : true;
-    setRules(prev => prev.map(r => r.id === ruleId ? { ...r, isEnabled: newStatus } : r));
-    fetch(`/api/rules/${ruleId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isEnabled: newStatus })
-    }).catch(() => {});
+  const handleReject = async (id: string): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) {
+      reportApprovalError('برای تأیید یا رد، مجوز catalog.manage یا orders.manager_approve با سطح APPROVE لازم است.');
+      return false;
+    }
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item) return false;
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'REJECTED', reason: 'رد شده توسط ناظر' }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'سرور رد این اقدام را ثبت نکرد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای رد اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
+    }
   };
 
-  const handleUpdateAutomationMatrix = (module: keyof AutomationMatrix, level: AutomationLevel) => {
+  const handleEditAndApprove = async (
+    id: string,
+    values: { proposedRetailPrice: number; proposedAdBudgetDaily: number }
+  ): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canApproveApprovals) return false;
+    const item = approvals.find((approval) => approval.id === id);
+    if (!item?.payload || item.payload.kind !== 'PRICE_AND_AD_SURGE') {
+      reportApprovalError('ویرایش ساختاریافته فقط برای پیشنهادهای قیمت و بودجه تبلیغاتی پشتیبانی می‌شود.');
+      return false;
+    }
+    if (
+      !Number.isFinite(values.proposedRetailPrice) ||
+      values.proposedRetailPrice < 10000 ||
+      !Number.isFinite(values.proposedAdBudgetDaily) ||
+      values.proposedAdBudgetDaily < 0
+    ) {
+      reportApprovalError('قیمت باید حداقل ۱۰٬۰۰۰ تومان و بودجه تبلیغات باید عددی نامنفی باشد.');
+      return false;
+    }
+    try {
+      const response = await fetch(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'APPROVED',
+          reason: 'مقادیر قیمت و بودجه پس از ویرایش ناظر تأیید شد.',
+          payloadOverride: {
+            proposedRetailPrice: values.proposedRetailPrice,
+            proposedAdBudgetDaily: values.proposedAdBudgetDaily,
+          },
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result?.success !== true || !result?.item) {
+        reportApprovalError(result?.error || 'ویرایش و تأیید در سرور ثبت نشد؛ مورد در صف باقی ماند.');
+        return false;
+      }
+      if (result.updatedProduct) {
+        setProducts((previous) => previous.map((product) =>
+          product.id === result.updatedProduct.id ? result.updatedProduct : product
+        ));
+      }
+      setApprovals((previous) => previous.filter((approval) => approval.id !== id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      reportApprovalError('ارتباط با سرور برای ویرایش و تأیید اقدام برقرار نشد؛ مورد در صف باقی ماند.');
+      return false;
+    }
+  };
+
+  const handleApproveAndRememberRule = async (
+    approvalItem: ApprovalItem,
+    newRuleName: string,
+    newThreshold: number
+  ): Promise<boolean> => {
+    setApprovalActionFeedback(null);
+    if (!canRememberApprovalRules) {
+      reportApprovalError('برای ذخیره سیاست، علاوه بر APPROVE به مجوز rules.automation / EDIT نیز نیاز است.');
+      return false;
+    }
+    if (!newRuleName.trim() || !Number.isFinite(newThreshold) || newThreshold < 0) {
+      reportApprovalError('نام و آستانه سیاست معتبر نیست.');
+      return false;
+    }
+    const ruleId = `rule_review_${approvalItem.id}`;
+    const newRule: BusinessRule = {
+      id: ruleId,
+      name: newRuleName.trim(),
+      nameFa: newRuleName.trim(),
+      category: approvalItem.category === 'AI_STRATEGY' ? 'RISK' : approvalItem.category,
+      conditionDescription: `پیش‌نویس غیرفعال برای «${approvalItem.productTitle}». موتور اجرای قوانین به این سیاست متصل نیست؛ این رکورد فعلاً هیچ تغییری در رفتار آینده سیستم ایجاد نمی‌کند.`,
+      thresholdValue: newThreshold,
+      thresholdUnit: approvalItem.category === 'ORDERS' ? 'تومان' : '%',
+      action: 'APPROVAL_QUEUE',
+      actionFa: 'پیش‌نویس سیاست ارجاع انسانی (غیرفعال)',
+      isEnabled: false,
+      isSystemCore: false,
+    };
+    // Stable ID makes a retry idempotent and avoids duplicate rules.
+    const updatedRules = [newRule, ...rules.filter((rule) => rule.id !== ruleId)];
+    let persistedRules: BusinessRule[] | null = null;
+
+    try {
+      const rulesResponse = await fetch('/api/rules', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules: updatedRules }),
+      });
+      const rulesResult = await rulesResponse.json().catch(() => ({}));
+      if (!rulesResponse.ok || rulesResult?.success !== true || !Array.isArray(rulesResult.rules)) {
+        reportApprovalError(rulesResult?.error || 'ذخیره سیاست جدید در سرور تأیید نشد؛ مورد اصلی تأیید نشده باقی ماند.');
+        return false;
+      }
+      persistedRules = rulesResult.rules as BusinessRule[];
+      setRules(persistedRules);
+
+      const approvalResponse = await fetch(`/api/approvals/${encodeURIComponent(approvalItem.id)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'APPROVED',
+          reason: `پیش‌نویس غیرفعال سیاست «${newRuleName.trim()}» ذخیره شد؛ تصمیم فعلی نیز برای تأیید ارسال شد.`,
+        }),
+      });
+      const approvalResult = await approvalResponse.json().catch(() => ({}));
+      if (!approvalResponse.ok || approvalResult?.success !== true || !approvalResult?.item) {
+        // Keep the safe, human-review policy. Never overwrite the full rules
+        // collection with a stale snapshot to "roll back" a partial success.
+        reportApprovalError('پیش‌نویس غیرفعال سیاست ذخیره شد، اما تعیین تکلیف مورد جاری از سرور تأیید نشد. پیش‌نویس باقی مانده و وضعیت صف تازه‌سازی شد.');
+        refreshBootstrapData();
+        return false;
+      }
+
+      setApprovals((previous) => previous.filter((approval) => approval.id !== approvalItem.id));
+      refreshBootstrapData();
+      return true;
+    } catch {
+      if (persistedRules) setRules(persistedRules);
+      reportApprovalError('ارتباط با سرور هنگام ذخیره سیاست یا تأیید مورد قطع شد؛ وضعیت نهایی از سرور تازه‌سازی می‌شود.');
+      refreshBootstrapData();
+      return false;
+    }
+  };
+
+  // Rule Engine Handlers with SQLite Persistence
+  const handleUpdateRuleThreshold = async (ruleId: string, newThreshold: number): Promise<boolean> => {
+    if (!canEditRules) return false;
+    const targetRule = rules.find((rule) => rule.id === ruleId);
+    if (!targetRule || !Number.isFinite(newThreshold)) return false;
+    try {
+      const response = await fetch(`/api/rules/${encodeURIComponent(ruleId)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ thresholdValue: newThreshold }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) return false;
+      setRules((previous) =>
+        previous.map((rule) => rule.id === ruleId ? { ...rule, thresholdValue: newThreshold } : rule)
+      );
+      const newLog: DecisionLog = {
+        id: `log_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        eventTrigger: `تغییر آستانه قانون: ${targetRule.nameFa}`,
+        decisionTaken: `تغییر آستانه از ${targetRule.thresholdValue} به ${newThreshold}`,
+        reason: 'تعدیل پیکربندی عملیاتی توسط ناظر سیستم',
+        evidence: ['درخواست مستقیم از پنل قوانین'],
+        ruleMatched: targetRule.nameFa,
+        status: 'RULE_CREATED',
+        outcome: 'مقدار جدید در پیکربندی سرور ذخیره شد؛ اجرای خودکار این قانون در نسخه فعلی متصل نیست.',
+      };
+      setDecisionLogs((previous) => [newLog, ...previous]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleToggleRule = async (ruleId: string): Promise<boolean> => {
+    if (!canEditRules) return false;
+    const target = rules.find((rule) => rule.id === ruleId);
+    if (!target) return false;
+    const newStatus = !target.isEnabled;
+    try {
+      const response = await fetch(`/api/rules/${encodeURIComponent(ruleId)}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isEnabled: newStatus }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) return false;
+      setRules((previous) =>
+        previous.map((rule) => rule.id === ruleId ? { ...rule, isEnabled: newStatus } : rule)
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleUpdateAutomationMatrix = async (
+    module: keyof AutomationMatrix,
+    level: AutomationLevel
+  ): Promise<boolean> => {
+    if (!canEditRules) return false;
     const updated = { ...automationMatrix, [module]: level };
-    setAutomationMatrix(updated);
-    fetch('/api/automation-matrix', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    }).catch(() => {});
+    setAutomationMatrixStatus({ state: 'saving', message: 'در حال ذخیره سیاست در سرور…' });
+    try {
+      const response = await fetch('/api/automation-matrix', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) {
+        throw new Error(data?.error || 'ذخیره ماتریس سیاست‌ها ناموفق بود.');
+      }
+      setAutomationMatrix(data.matrix || updated);
+      setAutomationMatrixStatus({ state: 'saved', message: 'پیکربندی با موفقیت در سرور ذخیره شد؛ این نسخه موتور اجرایی خودکار متصل ندارد.' });
+      return true;
+    } catch (error) {
+      setAutomationMatrixStatus({
+        state: 'error',
+        message: error instanceof Error ? error.message : 'ذخیره ماتریس ناموفق بود.',
+      });
+      return false;
+    }
   };
 
-  const handleAddNewRule = (newRuleData: Omit<BusinessRule, 'id'>) => {
+  const handleAddNewRule = async (newRuleData: Omit<BusinessRule, 'id'>): Promise<boolean> => {
+    if (!canEditRules) return false;
     const created: BusinessRule = {
       ...newRuleData,
       id: `rule_custom_${Date.now()}`,
     };
     const updated = [created, ...rules];
-    setRules(updated);
-    fetch('/api/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rules: updated })
-    }).catch(() => {});
+    try {
+      const response = await fetch('/api/rules', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules: updated }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) return false;
+      setRules(Array.isArray(data.rules) ? data.rules : updated);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   // Catalog & Supplier Switching Handlers with SQLite Persistence
@@ -1060,6 +1209,7 @@ export default function App() {
 
       {/* Supervisor Navigation Header & WordPress Admin Shell vs Full Storefront */}
       {currentView === 'SUPERVISOR' ? (
+        adminAuthStatus === 'authenticated' && adminMe ? (
         <Navigation
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -1073,8 +1223,6 @@ export default function App() {
           onToggleCurrency={() => setCurrency(prev => prev === 'TOMAN' ? 'USD' : 'TOMAN')}
           marketMode={marketMode}
           onToggleMarketMode={() => setMarketMode(prev => prev === 'IRAN' ? 'GLOBAL' : 'IRAN')}
-          autopilotActive={autopilotActive}
-          onToggleAutopilot={() => setAutopilotActive(prev => !prev)}
           onOpenThemeModal={() => setIsThemeModalOpen(true)}
           onOpenSiteEditor={() => {
             setSiteConfig(loadSiteConfig());
@@ -1083,9 +1231,10 @@ export default function App() {
           onQuickCreateDocument={handleQuickCreateDocument}
           adminRole={adminMe?.actor?.role || null}
           adminPermissions={adminMe?.permissions || null}
+          adminPermissionDetails={adminMe?.permissionDetails || {}}
         >
-          <main className="flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
-            {adminMe && !canAccessAdminTab(activeTab) ? (
+          <main id="admin-main-content" tabIndex={-1} className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
+            {!canAccessAdminTab(activeTab) ? (
               <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">
                 <div className="text-sm font-black text-amber-700 dark:text-amber-300">
                   دسترسی شما به این بخش محدود شده است
@@ -1134,19 +1283,26 @@ export default function App() {
               )}
 
               {activeTab === 'approvals' && (
+                <>
+                {approvalActionFeedback && <div role={approvalActionFeedback.ok ? 'status' : 'alert'} className={`mb-3 rounded-xl border p-3 text-xs ${approvalActionFeedback.ok ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800' : 'border-rose-500/35 bg-rose-500/10 text-rose-700'}`}>{approvalActionFeedback.text}</div>}
                 <ApprovalQueueView
                   approvals={approvals}
+                  canApprove={canApproveApprovals}
+                  canRememberRules={canRememberApprovalRules}
                   onApprove={handleApprove}
                   onReject={handleReject}
                   onEditAndApprove={handleEditAndApprove}
                   onApproveAndRememberRule={handleApproveAndRememberRule}
                 />
+                </>
               )}
 
               {activeTab === 'rules' && (
                 <RuleEngineView
                   rules={rules}
                   automationMatrix={automationMatrix}
+                  automationMatrixStatus={automationMatrixStatus}
+                  canEdit={canEditRules}
                   onUpdateRuleThreshold={handleUpdateRuleThreshold}
                   onToggleRule={handleToggleRule}
                   onUpdateAutomationMatrix={handleUpdateAutomationMatrix}
@@ -1283,6 +1439,14 @@ export default function App() {
             )}
           </main>
         </Navigation>
+        ) : (
+          <AdminAccessGate
+            status={adminAuthStatus}
+            message={adminAuthError}
+            onRetry={() => void refreshAdminSession()}
+            onAuthenticated={refreshAdminSession}
+          />
+        )
       ) : (
         <main className="flex-1 w-full p-0 max-w-full">
           <StorefrontView
@@ -1303,7 +1467,7 @@ export default function App() {
       )}
 
       {/* Branded Initial Transition Loader (smoothly fades as soon as bootstrap settles, or stays open in preview mode) */}
-      {(isInitialBootLoading || isLoaderPreview) && (
+      {((isInitialBootLoading && currentView !== 'SUPERVISOR') || isLoaderPreview) && (
         <>
           <GordiyehLoader variant="fullscreen" />
           {isLoaderPreview && (

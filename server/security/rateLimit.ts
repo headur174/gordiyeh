@@ -15,6 +15,8 @@ const LIMITS: readonly Limit[] = [
   { id: "ai", method: "POST", pattern: /^\/(support\/chat|companion\/recommend)$/i, max: 40, windowMs: TEN_MIN },
   { id: "a11y-tts", method: "POST", pattern: /^\/a11y\/tts$/i, max: 60, windowMs: TEN_MIN },
   { id: "discover-media", method: "POST", pattern: /^\/products\/[^/]+\/discover-media$/i, max: 20, windowMs: TEN_MIN },
+  { id: "tapin-checkout-options", method: "POST", pattern: /^\/shipping\/tapin\/checkout-options$/i, max: 12, windowMs: TEN_MIN },
+  { id: "tapin-checkout-quote", method: "POST", pattern: /^\/shipping\/tapin\/checkout-quote$/i, max: 6, windowMs: TEN_MIN },
   { id: "orders", method: "POST", pattern: /^\/orders$/i, max: 20, windowMs: TEN_MIN },
   { id: "pay-init", method: "POST", pattern: /^\/payment\/initiate$/i, max: 20, windowMs: TEN_MIN },
   { id: "pay-verify", method: "POST", pattern: /^\/payment\/verify$/i, max: 30, windowMs: TEN_MIN },

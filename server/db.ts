@@ -4,6 +4,8 @@ import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
+import { ensureShippingSchema } from "./services/shippingDomainService";
+import { settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "./services/customerCommerceService";
 import {
   AccessActionType,
   AccessLevel,
@@ -248,6 +250,18 @@ function initSchema() {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS customer_sessions (
+      session_id_hash TEXT PRIMARY KEY,
+      phone_blind_index TEXT NOT NULL,
+      user_agent_hash TEXT NOT NULL DEFAULT '',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_sessions_phone ON customer_sessions(phone_blind_index, revoked_at, expires_at);
 
     /* SMS OTP Verification Challenges (Hashed OTP Only, Zero-Plaintext) */
     CREATE TABLE IF NOT EXISTS otp_verifications (
@@ -791,6 +805,9 @@ function initSchema() {
   } catch {
     // Safe non-fatal migration guard
   }
+
+  // Additive local shipment domain; orders remain the system of record if a carrier is unavailable.
+  ensureShippingSchema(db);
 
   // Ensure Phase 4 payment & stock recovery schema migrations are present on existing DBs
   ensurePaymentSchema(db);
@@ -1423,7 +1440,10 @@ export const CommerceDB = {
    * ALL COMMIT ATOMICALLY TOGETHER.
    * On ANY failure, full ROLLBACK is executed.
    */
-  createOrderIdempotent(order: any): { order: any; reused: boolean } {
+  createOrderIdempotent(
+    order: any,
+    beforeCommit?: (persistedOrder: any) => void
+  ): { order: any; reused: boolean } {
     const createdIso = order.createdAtIso || new Date().toISOString();
     order.createdAtIso = createdIso;
     const cleanIdempotencyKey =
@@ -1661,6 +1681,8 @@ export const CommerceDB = {
         );
       }
 
+      // Let domain services add encrypted order-bound snapshots inside this same transaction.
+      beforeCommit?.(order);
       db.exec("COMMIT;");
       return { order, reused: false };
     } catch (err: any) {
@@ -1839,24 +1861,57 @@ export const CommerceDB = {
     outcomeReason?: string,
     payloadOverride?: { proposedRetailPrice?: number; proposedAdBudgetDaily?: number }
   ): { item: ApprovalItem | null; updatedProduct: CanonicalProduct | null } {
-    const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
-    if (!row) return { item: null, updatedProduct: null };
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
+      if (!row) {
+        db.exec("COMMIT");
+        return { item: null, updatedProduct: null };
+      }
 
-    const item: ApprovalItem = JSON.parse(row.data);
-    item.status = status;
+      const item: ApprovalItem = JSON.parse(row.data);
+      if (item.status !== "PENDING") {
+        throw new Error("APPROVAL_ALREADY_FINALIZED");
+      }
+      if (payloadOverride) {
+        const hasPrice = payloadOverride.proposedRetailPrice !== undefined;
+        const hasBudget = payloadOverride.proposedAdBudgetDaily !== undefined;
+        if (!hasPrice && !hasBudget) throw new Error("INVALID_APPROVAL_OVERRIDE");
+        if (
+          hasPrice &&
+          (!Number.isSafeInteger(payloadOverride.proposedRetailPrice) || Number(payloadOverride.proposedRetailPrice) < 10000)
+        ) {
+          throw new Error("INVALID_APPROVAL_PRICE");
+        }
+        if (
+          hasBudget &&
+          (!Number.isSafeInteger(payloadOverride.proposedAdBudgetDaily) || Number(payloadOverride.proposedAdBudgetDaily) < 0)
+        ) {
+          throw new Error("INVALID_APPROVAL_AD_BUDGET");
+        }
+        if (item.payload?.kind !== "PRICE_AND_AD_SURGE") {
+          throw new Error("APPROVAL_OVERRIDE_NOT_SUPPORTED");
+        }
+      }
 
-    let updatedProduct: CanonicalProduct | null = null;
-    if (status === "APPROVED" && item.payload?.kind === "PRICE_AND_AD_SURGE") {
-      const existingProd = this.getProductById(item.payload.productId);
-      if (existingProd) {
-        const nextPrice = Math.max(
-          10000,
-          Math.round(Number(payloadOverride?.proposedRetailPrice || item.payload.proposedRetailPrice || existingProd.retailPrice))
-        );
-        const nextAd = Math.max(
-          0,
-          Math.round(Number(payloadOverride?.proposedAdBudgetDaily ?? item.payload.proposedAdBudgetDaily ?? existingProd.adBudgetDaily ?? 0))
-        );
+      let updatedProduct: CanonicalProduct | null = null;
+      if (status === "APPROVED" && item.payload?.kind === "PRICE_AND_AD_SURGE") {
+        const existingProd = this.getProductById(item.payload.productId);
+        if (!existingProd) throw new Error("APPROVAL_PRODUCT_MISSING");
+
+        const requestedPrice = payloadOverride?.proposedRetailPrice ??
+          Number(item.payload.proposedRetailPrice ?? existingProd.retailPrice);
+        const requestedAd = payloadOverride?.proposedAdBudgetDaily ??
+          Number(item.payload.proposedAdBudgetDaily ?? existingProd.adBudgetDaily ?? 0);
+        if (!Number.isFinite(requestedPrice) || !Number.isSafeInteger(Math.round(requestedPrice)) || requestedPrice < 10000) {
+          throw new Error("INVALID_APPROVAL_PRICE");
+        }
+        if (!Number.isFinite(requestedAd) || !Number.isSafeInteger(Math.round(requestedAd)) || requestedAd < 0) {
+          throw new Error("INVALID_APPROVAL_AD_BUDGET");
+        }
+
+        const nextPrice = Math.round(requestedPrice);
+        const nextAd = Math.round(requestedAd);
         item.payload.proposedRetailPrice = nextPrice;
         item.payload.proposedAdBudgetDaily = nextAd;
         const nextProd: CanonicalProduct = {
@@ -1868,34 +1923,48 @@ export const CommerceDB = {
         this.saveProduct(nextProd);
         updatedProduct = nextProd;
       }
+
+      item.status = status;
+      const updateResult = db.prepare(
+        `UPDATE approvals SET status = ?, data = ? WHERE id = ? AND status = 'PENDING'`
+      ).run(status, JSON.stringify(item), id);
+      if (Number(updateResult.changes) !== 1) {
+        throw new Error("APPROVAL_ALREADY_FINALIZED");
+      }
+
+      const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      this.addDecisionLog({
+        id: logId,
+        timestamp: "هم‌اکنون",
+        eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
+        decisionTaken:
+          status === "APPROVED"
+            ? updatedProduct
+              ? `تأیید و اعمال روی کالا: قیمت ${updatedProduct.retailPrice.toLocaleString()} تومان | بودجه تبلیغ ${(updatedProduct.adBudgetDaily || 0).toLocaleString()} تومان`
+              : "تأیید اقدام توسط ناظر (Approved)"
+            : "رد اقدام توسط ناظر (Rejected)",
+        reason: outcomeReason || item.reason,
+        evidence: item.evidence || [],
+        ruleMatched: item.ruleRefId || "Human Supervisor Approval",
+        status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR",
+        outcome:
+          status === "APPROVED"
+            ? updatedProduct
+              ? "تغییر قیمت و بودجه تبلیغ پس از تأیید انسانی در کاتالوگ ذخیره شد."
+              : "اقدام تأیید شد."
+            : "پیشنهاد افزایش رد شد و مقادیر فعلی دست‌نخورده باقی ماند.",
+      });
+
+      db.exec("COMMIT");
+      return { item, updatedProduct };
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // Preserve the original failure; SQLite may already have rolled back.
+      }
+      throw error;
     }
-
-    db.prepare(`UPDATE approvals SET status = ?, data = ? WHERE id = ?`).run(status, JSON.stringify(item), id);
-
-    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    this.addDecisionLog({
-      id: logId,
-      timestamp: "هم‌اکنون",
-      eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
-      decisionTaken:
-        status === "APPROVED"
-          ? updatedProduct
-            ? `تأیید و اعمال روی کالا: قیمت ${updatedProduct.retailPrice.toLocaleString()} تومان | بودجه تبلیغ ${(updatedProduct.adBudgetDaily || 0).toLocaleString()} تومان`
-            : "تأیید اقدام توسط ناظر (Approved)"
-          : "رد اقدام توسط ناظر (Rejected)",
-      reason: outcomeReason || item.reason,
-      evidence: item.evidence || [],
-      ruleMatched: item.ruleRefId || "Human Supervisor Approval",
-      status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR",
-      outcome:
-        status === "APPROVED"
-          ? updatedProduct
-            ? "تغییر قیمت و بودجه تبلیغ پس از تأیید انسانی در کاتالوگ ذخیره شد."
-            : "اقدام تأیید شد."
-          : "پیشنهاد افزایش رد شد و مقادیر فعلی دست‌نخورده باقی ماند.",
-    });
-
-    return { item, updatedProduct };
   },
 
   // Site Config & CMS
@@ -3414,6 +3483,17 @@ export const CommerceDB = {
       const hydrated = { ...current, status: row.status || current.status };
       const outcome = updater(hydrated);
       const nextStatus = outcome.status || outcome.order.status || row.status;
+      if (outcome.releaseStock && nextStatus === "CANCELLED") {
+        const successfulPayment = db.prepare(
+          "SELECT id FROM payment_transactions WHERE order_id = ? AND status = 'SUCCESS' LIMIT 1"
+        ).get(row.id);
+        if (successfulPayment) {
+          const err = new Error("سفارشی که پرداخت موفق دارد از مسیر لغو مستقیم قابل لغو نیست؛ ابتدا بازپرداخت را اجرا کنید.");
+          (err as any).statusCode = 409;
+          (err as any).code = "PAID_ORDER_REQUIRES_REFUND";
+          throw err;
+        }
+      }
       outcome.order.status = nextStatus;
 
       if (outcome.releaseStock && Number(row.stock_released || 0) === 0) {
@@ -3429,6 +3509,17 @@ export const CommerceDB = {
             db.prepare("UPDATE kv_store SET value = ? WHERE key = 'financial_summary'").run(JSON.stringify(summary));
           }
         }
+      }
+
+      if (outcome.releaseStock && (row.status === "PENDING_PAYMENT" || row.status === "HIGH_RISK_HOLD")) {
+        const now = new Date().toISOString();
+        db.prepare(`
+          UPDATE payment_transactions
+          SET status = 'FAILED', error_message = COALESCE(error_message, ?), updated_at = ?
+          WHERE order_id = ? AND status = 'INITIATED'
+        `).run("Order cancelled by an authorized operator", now, row.id);
+        settleWalletReservationInTransaction(db, row.id, "RELEASE");
+        settleCouponReservationInTransaction(db, row.id, "RELEASED");
       }
 
       const encrypted = CryptoVault.encryptJson(outcome.order);
@@ -4898,6 +4989,68 @@ export const CommerceDB = {
     };
   },
 
+  assessCustomerLoginRisk(input: { phone: string; userAgent?: string; ipHash?: string }) {
+    const phoneBlind = CryptoVault.blindIndex(input.phone.trim());
+    const userAgentHash = input.userAgent ? CryptoVault.blindIndex(input.userAgent).slice(0, 32) : "";
+    const now = Date.now();
+    const rows = db.prepare(`
+      SELECT user_agent_hash, ip_hash, created_at
+      FROM customer_sessions
+      WHERE phone_blind_index = ? AND created_at >= ?
+      ORDER BY created_at DESC
+      LIMIT 30
+    `).all(phoneBlind, new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString()) as Array<{ user_agent_hash: string; ip_hash: string; created_at: string }>;
+    const isNewDevice = Boolean(userAgentHash) && !rows.some((row) => row.user_agent_hash === userAgentHash);
+    const isNewIp = Boolean(input.ipHash) && rows.length > 0 && !rows.some((row) => row.ip_hash === input.ipHash);
+    const recentSessionCount = rows.filter((row) => now - new Date(row.created_at).getTime() <= 10 * 60 * 1000).length;
+    return { isNewDevice, isNewIp, recentSessionCount, suspicious: isNewDevice && isNewIp && recentSessionCount >= 2 };
+  },
+
+  createCustomerSession(input: { phone: string; sessionId: string; userAgent?: string; ipHash?: string; expiresAt: string }) {
+    const now = new Date().toISOString();
+    db.prepare("DELETE FROM customer_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)").run(now, new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString());
+    const phoneBlind = CryptoVault.blindIndex(input.phone.trim());
+    const sessionHash = CryptoVault.blindIndex(`customer-session:${input.sessionId}`);
+    db.prepare(`
+      INSERT INTO customer_sessions (session_id_hash, phone_blind_index, user_agent_hash, ip_hash, created_at, last_seen_at, expires_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+    `).run(sessionHash, phoneBlind, input.userAgent ? CryptoVault.blindIndex(input.userAgent).slice(0, 32) : "", input.ipHash || "", now, now, input.expiresAt);
+    return { createdAt: now, expiresAt: input.expiresAt };
+  },
+
+  isCustomerSessionActive(sessionId: string, phone: string): boolean {
+    if (!sessionId || !phone) return false;
+    const row = db.prepare(`
+      SELECT s.expires_at, s.revoked_at, a.is_verified
+      FROM customer_sessions s
+      JOIN customer_accounts a ON a.phone_blind_index = s.phone_blind_index
+      WHERE s.session_id_hash = ? AND s.phone_blind_index = ?
+      LIMIT 1
+    `).get(CryptoVault.blindIndex(`customer-session:${sessionId}`), CryptoVault.blindIndex(phone.trim())) as any;
+    return Boolean(row && !row.revoked_at && row.is_verified && new Date(row.expires_at).getTime() > Date.now());
+  },
+
+  revokeCustomerSession(sessionId: string, phone: string): boolean {
+    if (!sessionId || !phone) return false;
+    const result = db.prepare(`
+      UPDATE customer_sessions SET revoked_at = ?
+      WHERE session_id_hash = ? AND phone_blind_index = ? AND revoked_at IS NULL
+    `).run(new Date().toISOString(), CryptoVault.blindIndex(`customer-session:${sessionId}`), CryptoVault.blindIndex(phone.trim()));
+    return Number(result.changes) > 0;
+  },
+
+  revokeAllCustomerSessions(phone: string): number {
+    const result = db.prepare(`
+      UPDATE customer_sessions SET revoked_at = ?
+      WHERE phone_blind_index = ? AND revoked_at IS NULL
+    `).run(new Date().toISOString(), CryptoVault.blindIndex(phone.trim()));
+    return Number(result.changes || 0);
+  },
+
+  hasMarketingSmsConsent(phone: string): boolean {
+    return this.getCustomerConsentsByPhone(phone).marketingSms === true;
+  },
+
   getCustomerConsentsByPhone(phone: string) {
     const phoneBlind = CryptoVault.blindIndex(phone.trim());
     const rows = db.prepare(`
@@ -5507,6 +5660,13 @@ export const CommerceDB = {
       VALUES (?, ?, ?, ?, ?, 'WAITING', ?)
     `).run(id, input.productId, input.productTitle, input.contact, input.note || "", now);
     return { id, productId: input.productId, productTitle: input.productTitle, contact: input.contact, createdAt: now };
+  },
+
+  updateProductStockAlertStatus(id: string, status: string) {
+    const allowed = new Set(["WAITING", "NOTIFIED", "MANUAL_REQUIRED", "FAILED"]);
+    if (!allowed.has(status)) throw new Error("Invalid stock alert status");
+    const result = db.prepare("UPDATE product_stock_alerts SET status = ? WHERE id = ?").run(status, id);
+    return Number(result.changes || 0) > 0;
   },
 
   listProductStockAlerts(productId?: string) {

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bell,
+  CheckCheck,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -17,6 +19,8 @@ import {
   ShieldCheck,
   Truck,
   XCircle,
+  Wallet,
+  Tag,
 } from 'lucide-react';
 import {
   AdminOperationLogRecord,
@@ -24,12 +28,17 @@ import {
   OrderNotificationRecord,
   RefundRequestRecord,
 } from '../../types';
+import { ShippingOriginsManager } from './ShippingOriginsManager';
+import { ShippingShipmentsManager } from './ShippingShipmentsManager';
 
-type SubTab = 'orders' | 'notifications' | 'refunds' | 'audit';
+type SubTab = 'orders' | 'shipping' | 'notifications' | 'refunds' | 'customer_commerce' | 'audit';
 
 export const HybridOperationsView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('orders');
   const [loading, setLoading] = useState(true);
+  const [accessLoadState, setAccessLoadState] = useState<'loading' | 'ready' | 'unauthorized' | 'error'>('loading');
+  const [accessLoadError, setAccessLoadError] = useState<string | null>(null);
+  const [dataLoadWarning, setDataLoadWarning] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<HybridCapabilityRow[]>([]);
   const [gatewayReadiness, setGatewayReadiness] = useState<{
     liveGatewayReady?: boolean;
@@ -49,7 +58,39 @@ export const HybridOperationsView: React.FC = () => {
   } | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
+  const [adminInbox, setAdminInbox] = useState<any[]>([]);
+  const [adminInboxUnread, setAdminInboxUnread] = useState(0);
+  const [adminInboxLoading, setAdminInboxLoading] = useState(false);
   const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
+  const [customerCoupons, setCustomerCoupons] = useState<any[]>([]);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [couponForm, setCouponForm] = useState({
+    code: "",
+    title: "",
+    discountType: "PERCENTAGE" as "PERCENTAGE" | "FIXED" | "FREE_SHIPPING",
+    discountValue: "10",
+    minimumSubtotal: "0",
+    maxDiscountAmount: "",
+    totalUsageLimit: "",
+    perCustomerLimit: "",
+    startsAt: "",
+    endsAt: "",
+    includedProductsCsv: "",
+    excludedProductsCsv: "",
+    includedCategoriesCsv: "",
+    excludedCategoriesCsv: "",
+    firstOrderOnly: false,
+  });
+  const [walletLookupPhone, setWalletLookupPhone] = useState("");
+  const [adminWallet, setAdminWallet] = useState<any | null>(null);
+  const [walletAdjustment, setWalletAdjustment] = useState({
+    direction: "CREDIT" as "CREDIT" | "DEBIT",
+    amount: "",
+    reason: "",
+  });
+  const [walletIdempotencyKey, setWalletIdempotencyKey] = useState(
+    () => `admin-wallet-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const [selectedOrderKey, setSelectedOrderKey] = useState<string>('');
   const [orderDetails, setOrderDetails] = useState<{
@@ -110,44 +151,199 @@ export const HybridOperationsView: React.FC = () => {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setAccessLoadState('loading');
+    setAccessLoadError(null);
+    setDataLoadWarning(null);
     try {
-      const [statusRes, ordersRes, notifRes, refundRes] = await Promise.all([
-        fetch('/api/v1/admin/hybrid-operations/status', { credentials: 'include' }),
-        fetch('/api/v1/orders', { credentials: 'include' }),
-        fetch('/api/v1/admin/notifications', { credentials: 'include' }),
-        fetch('/api/v1/admin/refund-requests', { credentials: 'include' }),
-      ]);
-
-      const [statusJson, ordersJson, notifJson, refundJson] = await Promise.all([
-        statusRes.json().catch(() => ({})),
-        ordersRes.json().catch(() => ({})),
-        notifRes.json().catch(() => ({})),
-        refundRes.json().catch(() => ({})),
-      ]);
-
-      if (statusJson?.success) {
-        setCapabilities(statusJson.capabilities || []);
-        setGatewayReadiness(statusJson.gatewayReadiness || null);
-        setCounts(statusJson.counts || {});
-        setRecentOps(statusJson.recentOperations || []);
-        setCurrentActor(statusJson.currentActor || null);
+      const statusRes = await fetch('/api/v1/admin/hybrid-operations/status', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (statusRes.status === 401 || statusRes.status === 403) {
+        setCurrentActor(null);
+        setOrders([]);
+        setNotifications([]);
+        setRefunds([]);
+        setCustomerCoupons([]);
+        setAdminWallet(null);
+        setOrderDetails(null);
+        setAccessLoadState('unauthorized');
+        setAccessLoadError('نشست مدیریت معتبر نیست یا مجوز مشاهده عملیات سفارش تأیید نشد.');
+        return;
       }
-      if (ordersJson?.success && Array.isArray(ordersJson.orders)) {
-        setOrders(ordersJson.orders);
-        if (!selectedOrderKey && ordersJson.orders.length > 0) {
-          setSelectedOrderKey(ordersJson.orders[0].orderNumber || ordersJson.orders[0].id);
+      if (!statusRes.ok) {
+        throw new Error(`دریافت وضعیت دسترسی ناموفق بود (HTTP ${statusRes.status}).`);
+      }
+
+      const statusJson = await statusRes.json().catch(() => null);
+      const actor = statusJson?.currentActor;
+      if (!statusJson?.success || !actor?.role || !actor?.username) {
+        throw new Error('پاسخ سرور فاقد اطلاعات معتبر اپراتور و دسترسی است.');
+      }
+
+      setCurrentActor(actor);
+      setCapabilities(Array.isArray(statusJson.capabilities) ? statusJson.capabilities : []);
+      setGatewayReadiness(statusJson.gatewayReadiness || null);
+      setCounts(statusJson.counts || {});
+      setRecentOps(Array.isArray(statusJson.recentOperations) ? statusJson.recentOperations : []);
+      const isSuperAdmin = actor.role === 'SUPER_ADMIN';
+      const hasView = (keys: string[]) => {
+        if (isSuperAdmin) return true;
+        const details = actor.permissionDetails;
+        if (details && typeof details === 'object') {
+          return keys.some((key) => {
+            const grant = details[key];
+            return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('VIEW'));
+          });
         }
+        const legacy = Array.isArray(actor.permissions) ? actor.permissions : [];
+        return keys.some((key) => legacy.includes(key));
+      };
+
+      const shouldLoadOrders = hasView(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve']);
+      const shouldLoadNotifications = hasView(['orders.notifications']);
+      const shouldLoadRefunds = hasView(['orders.payments_refunds']);
+
+      const [ordersRes, notifRes, refundRes] = await Promise.all([
+        shouldLoadOrders
+          ? fetch('/api/v1/orders', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        shouldLoadNotifications
+          ? fetch('/api/v1/admin/notifications', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        shouldLoadRefunds
+          ? fetch('/api/v1/admin/refund-requests', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
+
+      const warnings: string[] = [];
+      const readCollection = async <T,>(
+        response: Response | null,
+        key: string,
+        field: string
+      ): Promise<T[]> => {
+        if (!response) return [];
+        if (response.status === 401 || response.status === 403) {
+          warnings.push(`مجوز دریافت ${key} از سرور رد شد.`);
+          return [];
+        }
+        if (!response.ok) {
+          warnings.push(`دریافت ${key} ناموفق بود (HTTP ${response.status}).`);
+          return [];
+        }
+        const json = await response.json().catch(() => null);
+        const collection = json?.[field];
+        if (!json?.success || !Array.isArray(collection)) {
+          warnings.push(`ساختار دادهٔ ${key} از سرور معتبر نیست.`);
+          return [];
+        }
+        return collection as T[];
+      };
+
+      const [nextOrders, nextNotifications, nextRefunds] = await Promise.all([
+        readCollection<any>(ordersRes, 'سفارش‌ها', 'orders'),
+        readCollection<OrderNotificationRecord>(notifRes, 'اعلان‌ها', 'notifications'),
+        readCollection<RefundRequestRecord>(refundRes, 'درخواست‌های بازپرداخت', 'refundRequests'),
+      ]);
+      setOrders(nextOrders);
+      setNotifications(nextNotifications);
+      setRefunds(nextRefunds);
+      if (hasView(['catalog.manage'])) {
+        try {
+          const couponsRes = await fetch('/api/v1/admin/customer-commerce/coupons', {
+            credentials: 'include',
+            cache: 'no-store',
+          });
+          const couponsJson = await couponsRes.json().catch(() => ({}));
+          if (couponsRes.ok && couponsJson?.success && Array.isArray(couponsJson.coupons)) {
+            setCustomerCoupons(couponsJson.coupons);
+          } else {
+            setCustomerCoupons([]);
+          }
+        } catch {
+          setCustomerCoupons([]);
+        }
+      } else {
+        setCustomerCoupons([]);
       }
-      if (notifJson?.success && Array.isArray(notifJson.notifications)) {
-        setNotifications(notifJson.notifications);
+      if (shouldLoadOrders && !selectedOrderKey && nextOrders.length > 0) {
+        setSelectedOrderKey(nextOrders[0].orderNumber || nextOrders[0].id);
       }
-      if (refundJson?.success && Array.isArray(refundJson.refundRequests)) {
-        setRefunds(refundJson.refundRequests);
-      }
+      setDataLoadWarning(warnings.length > 0 ? warnings.join(' ') : null);
+      setAccessLoadState('ready');
+    } catch (error) {
+      setCurrentActor(null);
+      setOrders([]);
+      setNotifications([]);
+      setRefunds([]);
+      setOrderDetails(null);
+      setAccessLoadState('error');
+      setAccessLoadError(
+        error instanceof Error ? error.message : 'بارگذاری اطلاعات و دسترسی‌ها ناموفق بود.'
+      );
     } finally {
       setLoading(false);
     }
   }, [selectedOrderKey]);
+
+  const loadAdminInbox = useCallback(async () => {
+    setAdminInboxLoading(true);
+    try {
+      const response = await fetch('/api/v1/admin/inbox?limit=50', { credentials: 'include' });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data?.success) {
+        setAdminInbox(Array.isArray(data.items) ? data.items : []);
+        setAdminInboxUnread(Math.max(0, Number(data.unreadCount || 0)));
+      }
+    } catch {
+      // Preserve the last successfully loaded inbox when the network is unavailable.
+    } finally {
+      setAdminInboxLoading(false);
+    }
+  }, []);
+
+  const markAdminInboxRead = async (id: string) => {
+    setBusyKey(`inbox-read-${id}`);
+    try {
+      const response = await fetch(`/api/v1/admin/inbox/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || 'ثبت وضعیت خوانده‌شدن اعلان ناموفق بود.' });
+        return;
+      }
+      setAdminInbox((items) => items.map((item) => item.id === id ? { ...item, isRead: true, readAt: new Date().toISOString() } : item));
+      setAdminInboxUnread((count) => Math.max(0, count - 1));
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با صندوق اعلان‌ها برقرار نشد.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const markAllAdminInboxRead = async () => {
+    setBusyKey('inbox-read-all');
+    try {
+      const response = await fetch('/api/v1/admin/inbox/read-all', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || 'خوانده‌شدن همه اعلان‌ها ثبت نشد.' });
+        return;
+      }
+      setAdminInbox((items) => items.map((item) => ({ ...item, isRead: true, readAt: new Date().toISOString() })));
+      setAdminInboxUnread(0);
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با صندوق اعلان‌ها برقرار نشد.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const loadOrderDetails = useCallback(async (orderKey: string) => {
     if (!orderKey) {
@@ -158,6 +354,7 @@ export const HybridOperationsView: React.FC = () => {
     try {
       const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderKey)}/details`, {
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json?.success && json?.order) {
@@ -175,6 +372,9 @@ export const HybridOperationsView: React.FC = () => {
         if (json.order.carrierName) setCarrierName(json.order.carrierName);
         setSupplierRef(json.order.supplierReference || '');
       }
+    } catch {
+      setOrderDetails(null);
+      setFeedback({ ok: false, text: 'جزئیات سفارش دریافت نشد؛ اطلاعات قبلی برای جلوگیری از نمایش دادهٔ کهنه پاک شد.' });
     } finally {
       setDetailsLoading(false);
     }
@@ -190,6 +390,13 @@ export const HybridOperationsView: React.FC = () => {
     }
   }, [selectedOrderKey, loadOrderDetails]);
 
+  useEffect(() => {
+    if (subTab !== 'notifications') return;
+    void loadAdminInbox();
+    const timer = window.setInterval(() => void loadAdminInbox(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [subTab, loadAdminInbox]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     if (!q) return orders;
@@ -204,39 +411,50 @@ export const HybridOperationsView: React.FC = () => {
 
   const canDo = useCallback(
     (keys: string | string[], action: 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE' = 'VIEW'): boolean => {
-      if (!currentActor) return true; // loading
+      if (accessLoadState !== 'ready' || !currentActor) return false;
       if (currentActor.role === 'SUPER_ADMIN') return true;
       const list = Array.isArray(keys) ? keys : [keys];
       const details = currentActor.permissionDetails;
-      if (details) {
-        return list.some((k) => {
-          const d = details[k];
-          return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(action));
+      if (details && typeof details === 'object') {
+        return list.some((key) => {
+          const grant = details[key];
+          return Boolean(
+            grant &&
+            grant.level !== 'NONE' &&
+            Array.isArray(grant.actions) &&
+            grant.actions.includes(action)
+          );
         });
       }
-      const perms = currentActor.permissions || [];
-      return list.some((k) => perms.includes(k));
+      // Legacy permission lists can confirm visibility only, never mutations.
+      return action === 'VIEW' && list.some((key) => (currentActor.permissions || []).includes(key));
     },
-    [currentActor]
+    [accessLoadState, currentActor]
   );
 
   const visibleSubTabs = useMemo(() => {
     const allTabs: Array<{ id: SubTab; label: string; icon: any }> = [
-      { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
-      { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
+      { id: 'orders', label: 'سفارش‌ها، پرداخت و تأمین', icon: Package },
+      { id: 'shipping', label: 'مبدأها و اتصالات ارسال', icon: Truck },
+      { id: 'notifications', label: `اعلان‌ها و پیامک (${adminInboxUnread > 0 ? adminInboxUnread + ' خوانده‌نشده' : notifications.length})`, icon: Bell },
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
+      { id: 'customer_commerce', label: 'کیف پول و کدهای تخفیف', icon: Wallet },
       { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
     ];
-    if (!currentActor || currentActor.role === 'SUPER_ADMIN') return allTabs;
+    if (accessLoadState !== 'ready' || !currentActor) return [];
+    if (currentActor.role === 'SUPER_ADMIN') return allTabs;
     return allTabs.filter((t) => {
       if (t.id === 'orders') {
         return canDo(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve'], 'VIEW');
       }
+      if (t.id === 'shipping') return canDo('orders.operations', 'VIEW');
       if (t.id === 'notifications') return canDo('orders.notifications', 'VIEW');
       if (t.id === 'refunds') return canDo('orders.payments_refunds', 'VIEW');
-      return true;
+      if (t.id === 'customer_commerce') return canDo(['catalog.manage', 'orders.payments_refunds'], 'VIEW');
+      if (t.id === 'audit') return canDo(['orders.operations', 'orders.state_manage', 'orders.notifications', 'orders.payments_refunds'], 'VIEW');
+      return false;
     });
-  }, [currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
+  }, [accessLoadState, currentActor, canDo, notifications.length, adminInboxUnread, refunds.length, recentOps.length, customerCoupons.length]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
@@ -250,12 +468,95 @@ export const HybridOperationsView: React.FC = () => {
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const runAction = async (key: string, url: string, body: Record<string, any>, successMsg: string) => {
+  const loadAdminWallet = async () => {
+    const phone = walletLookupPhone.trim();
+    if (!phone) {
+      setFeedback({ ok: false, text: "شماره موبایل مشتری را وارد کنید." });
+      return;
+    }
+    setBusyKey("wallet-lookup");
+    setFeedback(null);
+    try {
+      const response = await fetch("/api/v1/admin/customer-commerce/wallet/lookup", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || "دریافت کیف پول مشتری ناموفق بود." });
+        setAdminWallet(null);
+        return;
+      }
+      setAdminWallet(data.wallet);
+      setFeedback({ ok: true, text: "اطلاعات کیف پول دریافت شد." });
+    } catch {
+      setFeedback({ ok: false, text: "ارتباط با سرویس کیف پول برقرار نشد." });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCouponStatus = async (coupon: any) => {
+    setBusyKey(`coupon-${coupon.id}`);
+    setFeedback(null);
+    try {
+      const response = await fetch(`/api/v1/admin/customer-commerce/coupons/${encodeURIComponent(coupon.id)}/status`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !coupon.enabled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || "تغییر وضعیت کد تخفیف ناموفق بود." });
+        return;
+      }
+      setCustomerCoupons((current) => current.map((item) => item.id === coupon.id ? data.coupon : item));
+      setFeedback({ ok: true, text: coupon.enabled ? "کد تخفیف غیرفعال شد." : "کد تخفیف فعال شد." });
+    } catch {
+      setFeedback({ ok: false, text: "ارتباط با سرویس کد تخفیف برقرار نشد." });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCustomerWalletAdjustment = async () => {
+    if (!walletLookupPhone.trim() || !walletAdjustment.amount || !walletAdjustment.reason.trim()) {
+      setFeedback({ ok: false, text: "شماره مشتری، مبلغ و دلیل اصلاح کیف پول الزامی است." });
+      return;
+    }
+    const ok = await runAction(
+      "wallet-adjustment",
+      "/api/v1/admin/customer-commerce/wallet/adjust",
+      {
+        phone: walletLookupPhone.trim(),
+        direction: walletAdjustment.direction,
+        amount: Number(walletAdjustment.amount),
+        reason: walletAdjustment.reason.trim(),
+        idempotencyKey: walletIdempotencyKey,
+      },
+      "تراکنش اصلاحی کیف پول ثبت شد."
+    );
+    if (ok) {
+      setWalletIdempotencyKey(`admin-wallet-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      await loadAdminWallet();
+    }
+  };
+
+  const runAction = async (
+    key: string,
+    url: string,
+    body: Record<string, any>,
+    successMsg: string,
+    method: "POST" | "PATCH" = "POST"
+  ) => {
     setBusyKey(key);
     setFeedback(null);
     try {
       const res = await fetch(url, {
-        method: 'POST',
+        method,
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -278,6 +579,35 @@ export const HybridOperationsView: React.FC = () => {
       setBusyKey(null);
     }
   };
+
+  if (accessLoadState !== 'ready' || !currentActor) {
+    return (
+      <div className="min-h-[55vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            {accessLoadState === 'loading' ? <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-text)]" /> : <AlertTriangle className="w-5 h-5 text-amber-600" />}
+            <h2 className="text-sm font-black text-[var(--text-main)]">
+              {accessLoadState === 'loading' ? 'در حال تأیید دسترسی عملیات فروش…' : accessLoadState === 'unauthorized' ? 'دسترسی تأیید نشد' : 'بارگذاری مرکز عملیات ناموفق بود'}
+            </h2>
+          </div>
+          <p role={accessLoadState === 'loading' ? 'status' : 'alert'} className="text-xs leading-6 text-[var(--text-muted)]">
+            {accessLoadState === 'loading'
+              ? 'تا زمان دریافت هویت و مجوز معتبر از سرور، سفارش‌ها و دکمه‌های عملیاتی نمایش داده نمی‌شوند.'
+              : accessLoadError || 'اطلاعات هویت اپراتور قابل تأیید نیست.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            disabled={loading}
+            className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            تلاش مجدد برای دریافت دسترسی
+          </button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 text-[var(--text-main)] font-sans text-right">
@@ -316,6 +646,12 @@ export const HybridOperationsView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {dataLoadWarning && (
+        <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">
+          بخشی از داده‌ها در دسترس نیست: {dataLoadWarning}
+        </div>
+      )}
 
       {/* Phase 8 Operational Capability Matrix */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3">
@@ -972,6 +1308,77 @@ export const HybridOperationsView: React.FC = () => {
       {/* TAB 2: HYBRID NOTIFICATIONS */}
       {subTab === 'notifications' && (
         <div className="space-y-4">
+          <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[var(--accent-primary)]" />
+                <h3 className="text-sm font-black">صندوق دائمی اعلان‌های مدیریتی</h3>
+                <span className="rounded-full bg-[var(--bg-card)] border border-[var(--border-color)] px-2 py-0.5 text-[10px] font-bold">
+                  {adminInboxUnread.toLocaleString('fa-IR')} خوانده‌نشده
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadAdminInbox()}
+                  disabled={adminInboxLoading}
+                  className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-1"><RefreshCw className={`w-3 h-3 ${adminInboxLoading ? 'animate-spin' : ''}`} /> تازه‌سازی</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void markAllAdminInboxRead()}
+                  disabled={adminInboxUnread === 0 || busyKey === 'inbox-read-all' || !canDo('orders.notifications', 'EDIT')}
+                  className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-1"><CheckCheck className="w-3 h-3" /> خواندن همه</span>
+                </button>
+              </div>
+            </div>
+            {adminInbox.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-color)] p-7 text-center text-xs text-[var(--text-muted)]">
+                {adminInboxLoading ? 'در حال دریافت اعلان‌ها...' : 'اعلان مدیریتی ثبت‌شده‌ای برای نقش شما وجود ندارد.'}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {adminInbox.map((item) => (
+                  <article
+                    key={item.id}
+                    className={`rounded-xl border p-3 space-y-2 ${item.isRead ? 'border-[var(--border-color)] bg-[var(--bg-main)]' : 'border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/5'}`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-xs">{item.title}</span>
+                          <span className="rounded-md border border-[var(--border-color)] px-1.5 py-0.5 text-[9px]">{item.eventKey}</span>
+                          <span className="rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 text-[9px]">{item.severity}</span>
+                          {!item.isRead && <span className="text-[9px] font-black text-[var(--accent-primary)]">جدید</span>}
+                        </div>
+                        <p className="text-xs leading-6 text-[var(--text-secondary)]">{item.message}</p>
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--text-muted)]">
+                          <span>{new Date(item.createdAt).toLocaleString('fa-IR')}</span>
+                          {item.entityId && <span className="font-mono" dir="ltr">{item.entityId}</span>}
+                          <span>ایجادکننده: {item.createdBy}</span>
+                        </div>
+                      </div>
+                      {!item.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => void markAdminInboxRead(item.id)}
+                          disabled={busyKey === `inbox-read-${item.id}` || !canDo('orders.notifications', 'EDIT')}
+                          className="min-h-9 rounded-lg border border-[var(--border-color)] px-2.5 py-1.5 text-[10px] font-bold disabled:opacity-50"
+                        >
+                          <span className="inline-flex items-center gap-1"><Check className="w-3 h-3" /> خواندم</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
           {/* Manual / Custom Send Composer */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
             <div className="flex items-center gap-2 font-black">
@@ -1062,17 +1469,17 @@ export const HybridOperationsView: React.FC = () => {
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                          n.status === 'SENT' || n.status === 'MANUALLY_SENT'
+                          n.status === 'SENT' || n.status === 'MANUALLY_SENT' || n.status === 'READ'
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}
                       >
-                        {n.status}
+                        {n.channel === 'ADMIN_PANEL' ? (n.status === 'READ' ? 'خوانده‌شده' : 'اعلان جدید') : n.status}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 font-mono text-[11px]">
-                      <span>{n.recipientPhone || n.recipientMasked}</span>
-                      {n.recipientPhone && (
+                      {n.channel === 'ADMIN_PANEL' ? <span className="font-sans text-[var(--text-muted)]">اعلان داخلی پنل</span> : <span>{n.recipientPhone || n.recipientMasked}</span>}
+                      {n.channel !== 'ADMIN_PANEL' && n.recipientPhone && (
                         <button
                           type="button"
                           onClick={() => handleCopy(`ph_${n.id}`, n.recipientPhone!)}
@@ -1101,7 +1508,12 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="text-[11px] text-amber-700 dark:text-amber-300">{n.errorMessage}</div>
                   )}
 
-                  {(n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
+                  {n.channel === 'ADMIN_PANEL' && n.status === 'UNREAD' && (
+                    <div className="flex justify-end">
+                      <button type="button" disabled={!canDo('orders.notifications', 'EDIT') || busyKey === ('read_' + n.id)} onClick={() => void runAction('read_' + n.id, '/api/v1/admin/notifications/' + encodeURIComponent(n.id) + '/read', {}, 'اعلان به‌عنوان خوانده‌شده ثبت شد.')} className="min-h-10 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] font-semibold cursor-pointer disabled:opacity-50">علامت‌گذاری به‌عنوان خوانده‌شده</button>
+                    </div>
+                  )}
+                  {n.channel !== 'ADMIN_PANEL' && (n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
@@ -1377,6 +1789,392 @@ export const HybridOperationsView: React.FC = () => {
                 );
               })
             )}
+          </div>
+        </div>
+      )}
+
+      {/* SHIPPING ORIGINS AND SHIPMENT MANAGEMENT */}
+      {subTab === 'shipping' && (
+        <div className="space-y-5">
+          {canDo('orders.operations', 'VIEW') && <ShippingOriginsManager />}
+          {canDo('orders.operations', 'VIEW') && <ShippingShipmentsManager />}
+        </div>
+      )}
+
+      {/* CUSTOMER WALLET & COUPON MANAGEMENT */}
+      {subTab === 'customer_commerce' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-[var(--text-secondary)]">
+            شارژ عمومی کیف پول فعال نیست. این بخش فقط برای مشاهده سوابق و ثبت اعتبار جبرانی/اصلاحیِ مجاز با ثبت نام اپراتور و دلیل است؛ از کیف پول برای دریافت پول یا فروش اعتبار استفاده نکنید.
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <Wallet className="w-4 h-4 text-[var(--accent-primary)]" />
+                <h3>جست‌وجو و اصلاح کیف پول مشتری</h3>
+              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void loadAdminWallet();
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
+                <input
+                  value={walletLookupPhone}
+                  onChange={(event) => setWalletLookupPhone(event.target.value)}
+                  inputMode="tel"
+                  dir="ltr"
+                  placeholder="09xxxxxxxxx"
+                  aria-label="شماره موبایل مشتری"
+                  className="flex-1 min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={busyKey === "wallet-lookup"}
+                  className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-4 py-2 text-xs font-bold disabled:opacity-50"
+                >
+                  {busyKey === "wallet-lookup" ? "در حال جست‌وجو..." : "مشاهده کیف پول"}
+                </button>
+              </form>
+
+              {adminWallet && (
+                <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3 space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="text-[11px] text-[var(--text-muted)]">موجودی قابل استفاده</div>
+                      <div className="text-lg font-black tabular-nums">{Number(adminWallet.availableBalance || 0).toLocaleString("fa-IR")} تومان</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[var(--text-muted)]">اعتبار رزروشده</div>
+                      <div className="text-lg font-black tabular-nums">{Number(adminWallet.reservedBalance || 0).toLocaleString("fa-IR")} تومان</div>
+                    </div>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-auto">
+                    {adminWallet.history?.length ? adminWallet.history.map((entry: any) => (
+                      <div key={entry.id} className="flex justify-between gap-3 border-t border-[var(--border-color)] pt-2 text-[11px]">
+                        <div className="min-w-0">
+                          <div className="font-bold">{entry.description}</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">{entry.actor} · {new Date(entry.createdAt).toLocaleString("fa-IR")}</div>
+                        </div>
+                        <div className="font-bold whitespace-nowrap tabular-nums">
+                          {entry.type === "CREDIT" || entry.type === "RELEASE" ? "+" : entry.type === "DEBIT" || entry.type === "RESERVE" ? "−" : ""}
+                          {Number(entry.amount).toLocaleString("fa-IR")} تومان
+                        </div>
+                      </div>
+                    )) : <div className="text-xs text-[var(--text-muted)]">تراکنشی ثبت نشده است.</div>}
+                  </div>
+                </div>
+              )}
+
+              <div className="border-t border-[var(--border-color)] pt-3 space-y-2">
+                <div className="text-xs font-black">ثبت اصلاح/اعتبار مجاز</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={walletAdjustment.direction}
+                    onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, direction: event.target.value as "CREDIT" | "DEBIT" }))}
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  >
+                    <option value="CREDIT">افزایش اعتبار (با دلیل)</option>
+                    <option value="DEBIT">کاهش اعتبار (با دلیل)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={walletAdjustment.amount}
+                    onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, amount: event.target.value }))}
+                    placeholder="مبلغ به تومان"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <textarea
+                  value={walletAdjustment.reason}
+                  onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, reason: event.target.value }))}
+                  placeholder="دلیل قابل حسابرسی (مثلاً جبران خطای سفارش)"
+                  rows={2}
+                  className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={busyKey === "wallet-adjustment" || !canDo("orders.payments_refunds", "APPROVE")}
+                  onClick={() => void handleCustomerWalletAdjustment()}
+                  className="rounded-xl bg-[var(--accent-primary)] text-white px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                >
+                  ثبت تراکنش اصلاحی
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <Tag className="w-4 h-4 text-[var(--accent-primary)]" />
+                <h3>ساخت کد تخفیف</h3>
+              </div>
+              <form
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (!couponForm.code.trim() || !couponForm.title.trim()) {
+                    setFeedback({ ok: false, text: "کد و عنوان تخفیف الزامی است." });
+                    return;
+                  }
+                  const ok = await runAction(
+                    editingCouponId ? "update-coupon" : "create-coupon",
+                    editingCouponId
+                      ? `/api/v1/admin/customer-commerce/coupons/${encodeURIComponent(editingCouponId)}`
+                      : "/api/v1/admin/customer-commerce/coupons",
+                    {
+                      ...couponForm,
+                      discountValue: Number(couponForm.discountValue || 0),
+                      minimumSubtotal: Number(couponForm.minimumSubtotal || 0),
+                      maxDiscountAmount: couponForm.maxDiscountAmount ? Number(couponForm.maxDiscountAmount) : null,
+                      totalUsageLimit: couponForm.totalUsageLimit ? Number(couponForm.totalUsageLimit) : null,
+                      perCustomerLimit: couponForm.perCustomerLimit ? Number(couponForm.perCustomerLimit) : null,
+                      startsAt: couponForm.startsAt || null,
+                      endsAt: couponForm.endsAt || null,
+                      includedProducts: couponForm.includedProductsCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      excludedProducts: couponForm.excludedProductsCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      includedCategories: couponForm.includedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                      excludedCategories: couponForm.excludedCategoriesCsv.split(",").map((value) => value.trim()).filter(Boolean),
+                    },
+                    editingCouponId ? "کد تخفیف ویرایش شد." : "کد تخفیف ساخته شد.",
+                    editingCouponId ? "PATCH" : "POST"
+                  );
+                  if (ok) {
+                    setEditingCouponId(null);
+                    setCouponForm({
+                      code: "", title: "", discountType: "PERCENTAGE", discountValue: "10",
+                      minimumSubtotal: "0", maxDiscountAmount: "", totalUsageLimit: "",
+                      perCustomerLimit: "", startsAt: "", endsAt: "",
+                      includedProductsCsv: "", excludedProductsCsv: "",
+                      includedCategoriesCsv: "", excludedCategoriesCsv: "",
+                      firstOrderOnly: false,
+                    });
+                  }
+                }}
+                className="space-y-2"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={couponForm.code}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, code: event.target.value.toUpperCase() }))}
+                    placeholder="CODE"
+                    dir="ltr"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.title}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, title: event.target.value }))}
+                    placeholder="عنوان کمپین"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={couponForm.discountType}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, discountType: event.target.value as any }))}
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  >
+                    <option value="PERCENTAGE">درصدی</option>
+                    <option value="FIXED">مبلغ ثابت</option>
+                    <option value="FREE_SHIPPING">ارسال رایگان</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={couponForm.discountValue}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, discountValue: event.target.value }))}
+                    disabled={couponForm.discountType === "FREE_SHIPPING"}
+                    placeholder="مقدار تخفیف"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs disabled:opacity-50"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    value={couponForm.minimumSubtotal}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, minimumSubtotal: event.target.value }))}
+                    placeholder="حداقل سبد (تومان)"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={couponForm.maxDiscountAmount}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, maxDiscountAmount: event.target.value }))}
+                    placeholder="سقف تخفیف (اختیاری)"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={couponForm.totalUsageLimit}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, totalUsageLimit: event.target.value }))}
+                    placeholder="سقف کل استفاده (اختیاری)"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    value={couponForm.perCustomerLimit}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, perCustomerLimit: event.target.value }))}
+                    placeholder="سقف استفاده هر مشتری"
+                    className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="space-y-2 rounded-xl border border-[var(--border-color)] p-3">
+                  <div className="text-[11px] font-bold text-[var(--text-secondary)]">زمان‌بندی کمپین (اختیاری)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="space-y-1 text-[10px] text-[var(--text-muted)]">
+                      <span>شروع</span>
+                      <input
+                        type="datetime-local"
+                        value={couponForm.startsAt}
+                        onChange={(event) => setCouponForm((prev) => ({ ...prev, startsAt: event.target.value }))}
+                        className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[10px] text-[var(--text-muted)]">
+                      <span>پایان</span>
+                      <input
+                        type="datetime-local"
+                        value={couponForm.endsAt}
+                        onChange={(event) => setCouponForm((prev) => ({ ...prev, endsAt: event.target.value }))}
+                        className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                      />
+                    </label>
+                  </div>
+                  <div className="text-[11px] font-bold text-[var(--text-secondary)] pt-1">محدوده کالا و دسته (اختیاری؛ شناسه‌ها با ویرگول جدا شوند)</div>
+                  <input
+                    value={couponForm.includedProductsCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, includedProductsCsv: event.target.value }))}
+                    placeholder="فقط این شناسه کالاها: product-id-1, product-id-2"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.excludedProductsCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedProductsCsv: event.target.value }))}
+                    placeholder="استثنای کالاها: product-id-3, product-id-4"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.includedCategoriesCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, includedCategoriesCsv: event.target.value }))}
+                    placeholder="فقط دسته‌های مجاز: category-id-1, category-id-2"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={couponForm.excludedCategoriesCsv}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedCategoriesCsv: event.target.value }))}
+                    placeholder="استثنای دسته‌ها: category-id-3, category-id-4"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={couponForm.firstOrderOnly}
+                    onChange={(event) => setCouponForm((prev) => ({ ...prev, firstOrderOnly: event.target.checked }))}
+                  />
+                  فقط سفارش اول مشتری
+                </label>
+                <button
+                  type="submit"
+                  disabled={busyKey === "create-coupon" || !canDo("catalog.manage", "EDIT")}
+                  className="rounded-xl bg-[var(--accent-primary)] text-white px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                >
+                  {editingCouponId ? "ذخیره تغییرات کد تخفیف" : "ساخت کد تخفیف"}
+                </button>
+                {editingCouponId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCouponId(null);
+                      setCouponForm({
+                        code: "", title: "", discountType: "PERCENTAGE", discountValue: "10",
+                        minimumSubtotal: "0", maxDiscountAmount: "", totalUsageLimit: "",
+                        perCustomerLimit: "", startsAt: "", endsAt: "",
+                        includedProductsCsv: "", excludedProductsCsv: "",
+                        includedCategoriesCsv: "", excludedCategoriesCsv: "",
+                        firstOrderOnly: false,
+                      });
+                    }}
+                    className="mr-2 rounded-xl border border-[var(--border-color)] px-4 py-2.5 text-xs font-bold"
+                  >
+                    لغو ویرایش
+                  </button>
+                )}
+              </form>
+
+              <div className="border-t border-[var(--border-color)] pt-3 space-y-2">
+                <div className="text-xs font-black">کدهای ثبت‌شده ({customerCoupons.length})</div>
+                {customerCoupons.length === 0 ? (
+                  <div className="text-xs text-[var(--text-muted)]">هنوز کدی ثبت نشده است.</div>
+                ) : customerCoupons.map((coupon) => (
+                  <div key={coupon.id} className="rounded-xl border border-[var(--border-color)] p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-black text-xs">{coupon.code} — {coupon.title}</div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {coupon.discountType === "PERCENTAGE" ? `${coupon.discountValue}٪` : coupon.discountType === "FIXED" ? `${Number(coupon.discountValue).toLocaleString("fa-IR")} تومان` : "ارسال رایگان"}
+                        {" · "}
+                        استفاده: {coupon.usageCount}{coupon.totalUsageLimit ? ` / ${coupon.totalUsageLimit}` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canDo("catalog.manage", "EDIT")}
+                      onClick={() => {
+                        const toLocalInput = (value: string | null) => {
+                          if (!value) return "";
+                          const date = new Date(value);
+                          if (Number.isNaN(date.getTime())) return "";
+                          return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                        };
+                        setEditingCouponId(coupon.id);
+                        setCouponForm({
+                          code: coupon.code || "",
+                          title: coupon.title || "",
+                          discountType: coupon.discountType,
+                          discountValue: String(coupon.discountValue ?? 0),
+                          minimumSubtotal: String(coupon.minimumSubtotal ?? 0),
+                          maxDiscountAmount: coupon.maxDiscountAmount == null ? "" : String(coupon.maxDiscountAmount),
+                          totalUsageLimit: coupon.totalUsageLimit == null ? "" : String(coupon.totalUsageLimit),
+                          perCustomerLimit: coupon.perCustomerLimit == null ? "" : String(coupon.perCustomerLimit),
+                          startsAt: toLocalInput(coupon.startsAt),
+                          endsAt: toLocalInput(coupon.endsAt),
+                          includedProductsCsv: (coupon.includedProducts || []).join(", "),
+                          excludedProductsCsv: (coupon.excludedProducts || []).join(", "),
+                          includedCategoriesCsv: (coupon.includedCategories || []).join(", "),
+                          excludedCategoriesCsv: (coupon.excludedCategories || []).join(", "),
+                          firstOrderOnly: coupon.firstOrderOnly === true,
+                        });
+                        setFeedback({ ok: true, text: `ویرایش کد ${coupon.code} در فرم بالا آماده شد.` });
+                      }}
+                      className="rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-[11px] font-bold"
+                    >
+                      ویرایش
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyKey === `coupon-${coupon.id}` || !canDo("catalog.manage", "EDIT")}
+                      onClick={() => void handleCouponStatus(coupon)}
+                      className="rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-[11px] font-bold disabled:opacity-50"
+                    >
+                      {coupon.enabled ? "غیرفعال‌کردن" : "فعال‌کردن"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
         </div>
       )}

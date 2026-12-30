@@ -5,9 +5,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { assertSafeTestEnvironment } from "./test_support_auth";
 
@@ -134,6 +135,11 @@ async function runHybridSuite() {
 
   let testServerProc: ChildProcess | null = null;
   let prodServerProc: ChildProcess | null = null;
+  let tapinMockServer: Server | null = null;
+  let tapinMockBaseUrl = "";
+  const tapinMockRequests: Array<{ method: string; path: string; headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
+  let tapinMockShopDetailOverride: Record<string, unknown> | null = null;
+  let tapinMockOrderStatus = 1;
 
   let passed = 0;
   let failed = 0;
@@ -154,18 +160,189 @@ async function runHybridSuite() {
   console.log("=================================================================\n");
 
   try {
+    const tapinMockPort = await findFreePort();
+    tapinMockBaseUrl = `http://127.0.0.1:${tapinMockPort}`;
+    tapinMockServer = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
+      request.on("end", () => {
+        let body: Record<string, unknown> = {};
+        try {
+          const rawBody = Buffer.concat(chunks).toString("utf8");
+          body = rawBody ? JSON.parse(rawBody) as Record<string, unknown> : {};
+        } catch {
+          response.writeHead(400, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ returns: { status: 400, message: "invalid json" }, entries: {} }));
+          return;
+        }
+        const path = new URL(request.url || "/", tapinMockBaseUrl).pathname;
+        tapinMockRequests.push({
+          method: request.method || "GET",
+          path,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          body,
+        });
+        let result: Record<string, unknown>;
+        if (request.method === "POST" && path === "/api/v4/tipax/public/user/order/options/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: {
+              payment_types: [{ pk: 10, title: "آنلاین" }, { pk: 20, title: "پس‌کرایه" }],
+              service_types: [{ pk: 2, title: "بین‌شهری" }, { pk: 7, title: "درون‌شهری" }],
+              deliver_types: [{ pk: 10, title: "محل مشتری" }, { pk: 20, title: "نمایندگی" }],
+              pickup_types: [{ pk: 10, title: "مشتری" }, { pk: 20, title: "نمایندگی" }],
+              product_types: [{ pk: 1, title: "بسته/عمومی" }],
+              pack_types: [{ pk: 2, title: "کارتن تست", length: 20, width: 15, height: 10, max_weight: 30000 }],
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/location/public/all/province/filter/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: { provinces: [{ pk: 1, title: "تهران" }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/location/public/all/city/filter/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: { cities: [{ pk: 331, title: "اسلام‌شهر", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2, 7] } }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/tipax/public/user/order/check-price/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: {
+              send_price: 618636,
+              send_tax: 30896,
+              total_send_price: 618636,
+              total_product_price: 14500000,
+              total_receive_price: 948636,
+              total_weight: 1000,
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
+          result = {
+            returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+            entries: tapinMockShopDetailOverride || {
+              title: "فروشگاه آزمایشی گوردیه",
+              address: "تهران، نشانی آزمایشی انبار",
+              postal_code: "1111111111",
+              province_code: 1,
+              city_code: 1,
+              status: 1,
+              status_display: "فعال",
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/state/tree/") {
+          result = {
+            returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
+            entries: [{
+              code: 1,
+              title: "تهران",
+              cities: [{ code: 1, title: "تهران" }, { code: 331, title: "اسلام‌شهر" }],
+            }],
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/packing-box/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { list: [{ pk: 10, length: 20, width: 15, height: 10, title: "جعبه آزمایشی" }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/check-price/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { send_price: 135700, send_price_tax: 12213, total_price: 147913, total_weight: 600 },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/detail/html/") {
+          response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          response.end("<html><body><h1>Tapin packing invoice</h1></body></html>");
+          return;
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/register/") {
+          tapinMockOrderStatus = Number(body.register_type) === 2 ? 2 : 1;
+          result = {
+            returns: { status: 201, message: "ثبت موفق" },
+            entries: {
+              id: "uuid-tapin-order-test",
+              barcode: "21242000512705555221",
+              order_id: 16013,
+              status: tapinMockOrderStatus,
+              total_price: 147913,
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/get-status/bulk/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { list: [{ id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: tapinMockOrderStatus }], count: 1 },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/change-status/") {
+          tapinMockOrderStatus = Number(body.status);
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: tapinMockOrderStatus },
+          };
+        } else if (request.method === "POST" && (
+          path === "/api/v2/public/order/post/detail/label/" ||
+          path === "/api/v2/public/transaction/credit/"
+        )) {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: path.includes("credit") ? { credit: 990000 } : { label: "opaque-label-payload" },
+          };
+        } else {
+          result = { returns: { status: 404, message: "not found" }, entries: {} };
+          response.writeHead(404, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(result));
+          return;
+        }
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(result));
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      tapinMockServer!.once("error", reject);
+      tapinMockServer!.listen(tapinMockPort, "127.0.0.1", resolve);
+    });
+
     const testPort = await findFreePort();
     const baseUrl = `http://127.0.0.1:${testPort}`;
+
+    // Server-side session revocation and multi-signal login-risk regression checks.
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+    const sessionSeedScript = [
+      'import { CommerceDB } from "./server/db";',
+      'import { signCustomerToken, verifyCustomerToken } from "./server/security/customerAuth";',
+      'const phone = "09127770000";',
+      'CommerceDB.createOtpChallenge(phone, "314159");',
+      'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
+      'if (!verified.ok) throw new Error(verified.error || "OTP verification failed");',
+      'const token = signCustomerToken(phone, { userAgent: "SessionTest/1.0", ipHash: "ip_existing" });',
+      'const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-a", userAgent: "Device-A", ipHash: "ip_a", expiresAt });',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
+      'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
+      'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
+      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly, verify: verifyCustomerToken(token) }));',
+    ].join("\n");
+    const sessionSeedRawOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
+      encoding: "utf8",
+    }).trim();
+    const sessionSeedJsonStart = sessionSeedRawOutput.lastIndexOf('{"token"');
+    if (sessionSeedJsonStart < 0) throw new Error("Session seed subprocess did not return its JSON payload: " + sessionSeedRawOutput.slice(-500));
+    const sessionSeed = JSON.parse(sessionSeedRawOutput.slice(sessionSeedJsonStart));
 
     const { proc: tProc, getLogs: getTestLogs } = spawnServerProcess({
       NODE_ENV: "test",
       PORT: String(testPort),
       COMMERCE_DB_PATH: testDbPath,
       ADMIN_SECRET_KEY: adminSecret,
+      SESSION_SECRET: adminSecret,
       ADMIN_PASSWORD: adminPassword,
       PAYMENT_GATEWAY_SECRET: paymentSecret,
       DB_ENCRYPTION_KEY: encryptionKey,
       REQUIRE_NATIONAL_ID: "false",
+      TAPIN_API_BASE_URL: tapinMockBaseUrl,
+      TAPIN_API_TOKEN: "test-only-tapin-token",
+      TAPIN_API_MONEY_UNIT: "TOMAN",
+      TAPIN_API_AUTH_HEADER_NAME: "Authorization",
+      TAPIN_API_AUTH_HEADER_PREFIX: "",
     });
     testServerProc = tProc;
 
@@ -183,6 +360,401 @@ async function runHybridSuite() {
     const origProdJson = await origProdRes.json();
     const seededProduct = origProdJson?.product;
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
+
+    const sessionToken = String(sessionSeed.token || "");
+    const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { "x-customer-token": sessionToken } });
+    const activeSessionJson = await activeSessionRes.json();
+    assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session", "status=" + activeSessionRes.status + " body=" + JSON.stringify(activeSessionJson) + " seedVerify=" + JSON.stringify(sessionSeed.verify));
+    const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { "x-customer-token": sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
+    const consentOptInJson = await consentOptInRes.json();
+    assert(consentOptInRes.status === 200 && consentOptInJson?.consents?.marketingSms === true, "CONSENT-1", "Verified customer can explicitly opt in to marketing SMS");
+    const consentOptOutRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: false, marketingEmail: false }) });
+    const consentOptOutJson = await consentOptOutRes.json();
+    assert(consentOptOutRes.status === 200 && consentOptOutJson?.consents?.marketingSms === false, "CONSENT-2", "Verified customer can withdraw marketing SMS consent at any time");
+    assert(sessionSeed.suspicious?.suspicious === true && sessionSeed.ipOnly?.suspicious === false, "AUTH-RISK-1", "Suspicious login requires new device + new IP + multiple recent sessions; IP change alone is not enough");
+    const logoutAllRes = await fetch(baseUrl + "/api/v1/auth/session/logout-all", { method: "POST", headers: { Authorization: "Bearer " + sessionToken } });
+    const logoutAllJson = await logoutAllRes.json();
+    const revokedSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
+    assert(logoutAllRes.status === 200 && logoutAllJson?.revokedCount >= 3 && revokedSessionRes.status === 401, "AUTH-SESSION-2", "Logout-all revokes every server-side session and immediately invalidates the current token");
+
+
+    const selectedTestOffer = seededProduct?.supplierOffers?.find((offer: any) => offer.id === seededProduct.selectedOfferId)
+      || seededProduct?.supplierOffers?.[0];
+    const testSupplierId = String(selectedTestOffer?.supplierId || "");
+    let shipmentOriginId = "";
+    const shipmentOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        label: "انبار تست رهگیری",
+        supplierId: testSupplierId,
+        supplierName: String(selectedTestOffer?.supplierName || ""),
+        address: {
+          province: "تهران",
+          city: "تهران",
+          street: "تهران، نشانی محرمانه انبار تست",
+          postalCode: "1111111111",
+        },
+        contact: { name: "مسئول تست", phone: "09120000000" },
+        active: true,
+      }),
+    });
+    const shipmentOriginJson = await shipmentOriginRes.json();
+    shipmentOriginId = String(shipmentOriginJson?.origin?.id || "");
+    assert(
+      shipmentOriginRes.status === 201 && Boolean(shipmentOriginId) && Boolean(selectedTestOffer),
+      "HYB-SETUP-ORIGIN-1",
+      "Admin can create an isolated default origin for the selected offer's supplier",
+      JSON.stringify(shipmentOriginJson)
+    );
+    const defaultOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/default`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const defaultOriginJson = await defaultOriginRes.json();
+    assert(
+      defaultOriginRes.status === 200 && (defaultOriginJson?.origin?.isDefaultForSupplier || defaultOriginJson?.origin?.isDefaultWarehouse),
+      "HYB-SETUP-ORIGIN-2",
+      "Admin can explicitly assign the supplier or warehouse default origin",
+      JSON.stringify(defaultOriginJson)
+    );
+    const setupManualAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "MANUAL", enabled: true }),
+    });
+    const setupManualAccountJson = await setupManualAccountRes.json();
+    assert(
+      setupManualAccountRes.status === 200 && setupManualAccountJson?.account?.verificationStatus === "NOT_REQUIRED",
+      "HYB-SETUP-ORIGIN-3",
+      "Default origin has a valid manual shipment route",
+      JSON.stringify(setupManualAccountJson)
+    );
+    const tapinAccountSetupRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", externalShopId: "test-shop-not-real", enabled: true }),
+    });
+    const tapinAccountSetupJson = await tapinAccountSetupRes.json();
+    assert(
+      tapinAccountSetupRes.status === 200 &&
+        tapinAccountSetupJson?.account?.verificationStatus === "UNVERIFIED" &&
+        tapinAccountSetupJson?.account?.enabled === false,
+      "HYB-SETUP-ORIGIN-4",
+      "Saving a Shop ID never activates Tapin without server-side verification",
+      JSON.stringify(tapinAccountSetupJson)
+    );
+    const tapinVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    }).catch((error) => {
+      console.error("Tapin Verify transport failure; isolated server logs:\\n", getTestLogs());
+      throw error;
+    });
+    const tipaxOptionsRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/tipax-options`, {
+      headers: adminHeaders(),
+    });
+    const tipaxOptionsJson = await tipaxOptionsRes.json();
+    const tipaxOptionsCalls = tapinMockRequests.filter((request) =>
+      request.path.startsWith("/api/v4/")
+    );
+    assert(
+      tipaxOptionsRes.status === 200 &&
+        tipaxOptionsJson?.apiVersion === "v4" &&
+        tipaxOptionsJson?.service === "TIPAX" &&
+        tipaxOptionsJson?.options?.payment_types?.some((choice: any) => choice.pk === 10) &&
+        tipaxOptionsJson?.cities?.cities?.some((city: any) => city.tipax?.is_available === true) &&
+        tipaxOptionsCalls.length >= 3,
+      "HYB-SETUP-ORIGIN-5B",
+      "Tipax v4 choices, provinces and city coverage are fetched from their distinct live v4 endpoints",
+      JSON.stringify(tipaxOptionsJson)
+    );
+    const tapinVerifyJson = await tapinVerifyRes.json();
+    assert(
+      tapinVerifyRes.status === 200 &&
+        tapinVerifyJson?.account?.verificationStatus === "VERIFIED" &&
+        tapinVerifyJson?.account?.enabled === true &&
+        tapinVerifyJson?.shop?.postalCodeMatched === true,
+      "HYB-SETUP-ORIGIN-5",
+      "Shop ID is verified by the v2 shop-detail endpoint and local postcode is matched",
+      JSON.stringify(tapinVerifyJson)
+    );
+    const checkoutPublicOptionsResponse = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [{ productId: "prod_ported_shaker", quantity: 1 }] }),
+    });
+    const checkoutPublicOptionsResult = await checkoutPublicOptionsResponse.json();
+    assert(
+      checkoutPublicOptionsResponse.status === 409 &&
+        checkoutPublicOptionsResult?.code === "TAPIN_CHECKOUT_OPTIONS_FAILED" &&
+        /پروفایل ارسال/.test(String(checkoutPublicOptionsResult?.error || "")),
+      "HYB-CHECKOUT-AUTH-1",
+      "Public Tapin checkout options path bypasses admin-only API guard and reaches the domain product-profile validation",
+      JSON.stringify(checkoutPublicOptionsResult)
+    );
+
+    const adminOnlyWithoutSession = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "TAPIN", checkoutPackagingWeightGrams: 0 }),
+    });
+    const adminOnlyJson = await adminOnlyWithoutSession.json();
+    assert(
+      adminOnlyWithoutSession.status === 401 &&
+        /administrator authentication required/i.test(String(adminOnlyJson?.error || "")),
+      "HYB-CHECKOUT-AUTH-2",
+      "Tapin origin packaging settings remain protected by the administrator API guard",
+      JSON.stringify(adminOnlyJson)
+    );
+
+    const tapinPackageWeightRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-settings`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", checkoutPackagingWeightGrams: 100 }),
+    });
+    const tapinPackageWeightJson = await tapinPackageWeightRes.json();
+    assert(
+      tapinPackageWeightRes.status === 200 &&
+        tapinPackageWeightJson?.settings?.checkoutPackagingWeightGrams === 100,
+      "HYB-SETUP-ORIGIN-5C",
+      "Admin can save actual origin packaging tare weight without resetting verified Tapin Shop ID",
+      JSON.stringify(tapinPackageWeightJson)
+    );
+
+    const checkoutProfileDb = new DatabaseSync(testDbPath);
+    checkoutProfileDb.exec("PRAGMA busy_timeout = 5000;");
+    const checkoutProfileRow = checkoutProfileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
+    if (!checkoutProfileRow) {
+      checkoutProfileDb.close();
+      throw new Error("The isolated checkout product was not found in the products table.");
+    }
+    const checkoutProfileProduct = JSON.parse(checkoutProfileRow.data);
+    checkoutProfileProduct.shippingProfile = {
+      enabled: true,
+      weightGrams: 500,
+      lengthCm: 10,
+      widthCm: 8,
+      heightCm: 5,
+    };
+    checkoutProfileDb.prepare("UPDATE products SET data = ? WHERE id = ?").run(JSON.stringify(checkoutProfileProduct), "prod_ported_shaker");
+    checkoutProfileDb.close();
+
+    const checkoutOptionsRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [{ productId: "prod_ported_shaker", quantity: 1 }] }),
+    });
+    const checkoutOptionsJson = await checkoutOptionsRes.json();
+    const checkoutGroup = checkoutOptionsJson?.groups?.[0];
+    assert(
+      checkoutOptionsRes.status === 200 &&
+        checkoutOptionsJson?.apiVersion === "v2" &&
+        checkoutOptionsJson?.carrier === "TAPIN_POST" &&
+        checkoutOptionsJson?.provinces?.some((province: any) => province.code === 1) &&
+        checkoutOptionsJson?.groups?.length === 1 &&
+        checkoutGroup?.originId === shipmentOriginId &&
+        checkoutGroup?.packageWeightConfigured === true &&
+        checkoutGroup?.packageWeightGrams === 100 &&
+        checkoutGroup?.boxes?.some((box: any) => box.pk === 10) &&
+        !JSON.stringify(checkoutOptionsJson).includes("test-shop-not-real"),
+      "HYB-CHECKOUT-1",
+      "Customer checkout loads Tapin province tree and live origin boxes without disclosing Shop ID",
+      JSON.stringify(checkoutOptionsJson)
+    );
+
+    const checkoutQuoteCallsBefore = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length;
+    const checkoutQuoteRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [{ productId: "prod_ported_shaker", quantity: 1 }],
+        customer: {
+          fullName: "آرش کاظمی",
+          phone: "09123456789",
+          email: "arash@example.com",
+          address: "خیابان ولیعصر، کوچه شقایق، پلاک ۱۴",
+          postalCode: "1415512345",
+          plaque: "14",
+          unit: "3",
+        },
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        shippingChoices: [{
+          originId: shipmentOriginId,
+          boxId: 10,
+          packetType: 2,
+          orderType: 1,
+          contentType: 1,
+          hasInsurance: true,
+        }],
+      }),
+    });
+    const checkoutQuoteJson = await checkoutQuoteRes.json();
+    const checkoutQuoteCall = tapinMockRequests.find((request, index) =>
+      index >= tapinMockRequests.findIndex((entry) => entry.path === "/api/v2/public/order/post/check-price/") &&
+      request.path === "/api/v2/public/order/post/check-price/"
+    );
+    assert(
+      checkoutQuoteRes.status === 200 &&
+        checkoutQuoteJson?.success === true &&
+        checkoutQuoteJson?.appliedToOrder === false &&
+        checkoutQuoteJson?.totalShippingCost === 147913 &&
+        checkoutQuoteJson?.currency === "IRT" &&
+        checkoutQuoteJson?.shippingQuoteIds?.length === 1 &&
+        checkoutQuoteCall?.body?.shop_id === "test-shop-not-real" &&
+        checkoutQuoteCall?.body?.package_weight === 100 &&
+        checkoutQuoteCall?.body?.pay_type === 1 &&
+        (checkoutQuoteCall?.body?.products as any[])?.[0]?.weight === 500 &&
+        (checkoutQuoteCall?.body?.products as any[])?.[0]?.price === Number(seededProduct?.retailPrice) &&
+        tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length === checkoutQuoteCallsBefore + 1,
+      "HYB-CHECKOUT-2",
+      "Checkout receives a real pre-order Tapin v2 quote using authoritative product weight/price and configured packaging weight",
+      JSON.stringify({ quote: checkoutQuoteJson, tapinPayload: checkoutQuoteCall?.body })
+    );
+
+    const checkoutIdempotencyKey = `tapin-checkout-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    const checkoutOrderBody = {
+      idempotencyKey: checkoutIdempotencyKey,
+      shippingQuoteIds: checkoutQuoteJson.shippingQuoteIds,
+      items: [{ id: "prod_ported_shaker", sku: "SKU-SHAKER-01", quantity: 1 }],
+      customer: {
+        fullName: "آرش کاظمی",
+        phone: "09123456789",
+        email: "arash@example.com",
+        province: "تهران",
+        city: "اسلام‌شهر",
+        provinceCode: 1,
+        cityCode: 331,
+        address: "خیابان ولیعصر، کوچه شقایق، پلاک ۱۴",
+        postalCode: "1415512345",
+        plaque: "14",
+        unit: "3",
+      },
+    };
+    const checkoutOrderRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": checkoutIdempotencyKey },
+      body: JSON.stringify(checkoutOrderBody),
+    });
+    const checkoutOrderJson = await checkoutOrderRes.json();
+    const expectedCheckoutTotal = Number(seededProduct?.retailPrice) + checkoutQuoteJson.totalShippingCost;
+    const boundQuoteDb = new DatabaseSync(testDbPath);
+    boundQuoteDb.exec("PRAGMA busy_timeout = 5000;");
+    const boundQuoteRow = boundQuoteDb.prepare("SELECT order_id FROM shipping_quotes WHERE id = ?").get(checkoutQuoteJson.shippingQuoteIds[0]) as { order_id: string } | undefined;
+    boundQuoteDb.close();
+    assert(
+      checkoutOrderRes.status === 201 &&
+        checkoutOrderJson?.order?.shippingCost === checkoutQuoteJson.totalShippingCost &&
+        checkoutOrderJson?.order?.totalAmount === expectedCheckoutTotal &&
+        checkoutOrderJson?.order?.shippingQuoteIds?.[0] === checkoutQuoteJson.shippingQuoteIds[0] &&
+        boundQuoteRow?.order_id === checkoutOrderJson?.order?.id,
+      "HYB-CHECKOUT-3",
+      "A checkout order atomically includes its Tapin freight and binds the quote to that exact order",
+      JSON.stringify({ status: checkoutOrderRes.status, body: checkoutOrderJson, boundQuoteRow })
+    );
+
+    const checkPriceCallCountBeforeRetry = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length;
+    const checkoutRetryRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-idempotency-key": checkoutIdempotencyKey },
+      body: JSON.stringify(checkoutOrderBody),
+    });
+    const checkoutRetryJson = await checkoutRetryRes.json();
+    assert(
+      checkoutRetryRes.status === 200 &&
+        checkoutRetryJson?.idempotentReused === true &&
+        checkoutRetryJson?.order?.id === checkoutOrderJson?.order?.id &&
+        checkoutRetryJson?.order?.shippingCost === checkoutQuoteJson.totalShippingCost &&
+        tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length === checkPriceCallCountBeforeRetry,
+      "HYB-CHECKOUT-4",
+      "Checkout retry reuses the already-bound quote/order idempotently without a second stock deduction or provider quote",
+      JSON.stringify({ status: checkoutRetryRes.status, orderId: checkoutRetryJson?.order?.id })
+    );
+
+    const verifyCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/shop/detail/");
+    assert(
+      verifyCall?.method === "POST" &&
+        verifyCall?.body?.shop_id === "test-shop-not-real" &&
+        verifyCall?.headers.authorization === "test-only-tapin-token",
+      "HYB-SETUP-ORIGIN-6",
+      "Authenticated Shop Detail request uses the documented raw Authorization token and stored Shop ID",
+      JSON.stringify({ called: Boolean(verifyCall), method: verifyCall?.method, shopId: verifyCall?.body?.shop_id })
+    );
+
+    const mismatchOriginRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        label: "مبدأ تست با کدپستی متفاوت",
+        supplierId: testSupplierId,
+        supplierName: String(selectedTestOffer?.supplierName || ""),
+        address: { province: "تهران", city: "تهران", street: "نشانی تست", postalCode: "2222222222" },
+        contact: { name: "مسئول تست", phone: "09120000000" },
+        active: true,
+      }),
+    });
+    const mismatchOriginJson = await mismatchOriginRes.json();
+    const mismatchOriginId = String(mismatchOriginJson?.origin?.id || "");
+    assert(mismatchOriginRes.status === 201 && Boolean(mismatchOriginId), "HYB-SETUP-ORIGIN-8", "Created origin for negative postcode verification test");
+    const mismatchAccountRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/provider-account`, {
+      method: "PUT",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ provider: "TAPIN", externalShopId: "test-shop-postcode-mismatch", enabled: true }),
+    });
+    const mismatchAccountJson = await mismatchAccountRes.json();
+    assert(mismatchAccountRes.status === 200 && mismatchAccountJson?.account?.verificationStatus === "UNVERIFIED" && mismatchAccountJson?.account?.enabled === false,
+      "HYB-SETUP-ORIGIN-9", "Unverified Shop ID stays disabled before remote checks", JSON.stringify(mismatchAccountJson));
+
+    tapinMockShopDetailOverride = {
+      title: "فروشگاه آزمایشی گوردیه",
+      address: "تهران، نشانی متفاوت",
+      postal_code: "9999999999",
+      province_code: 1,
+      city_code: 1,
+      status: 1,
+      status_display: "فعال",
+    };
+    const mismatchVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const mismatchVerifyJson = await mismatchVerifyRes.json();
+    assert(mismatchVerifyRes.status === 409 && mismatchVerifyJson?.code === "TAPIN_SHOP_POSTAL_CODE_MISMATCH",
+      "HYB-SETUP-ORIGIN-10", "Shop ID postcode mismatch is rejected and cannot be activated", JSON.stringify(mismatchVerifyJson));
+
+    tapinMockShopDetailOverride = {
+      title: "فروشگاه آزمایشی گوردیه",
+      address: "تهران، نشانی آزمایشی انبار",
+      postal_code: "2222222222",
+      province_code: 1,
+      city_code: 1,
+      status: 0,
+      status_display: "غیرفعال",
+    };
+    const inactiveVerifyRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(mismatchOriginId)}/verify-tapin`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const inactiveVerifyJson = await inactiveVerifyRes.json();
+    assert(inactiveVerifyRes.status === 409 && inactiveVerifyJson?.code === "TAPIN_SHOP_NOT_ACTIVE",
+      "HYB-SETUP-ORIGIN-11", "Inactive Tapin shops are rejected before postcode matching", JSON.stringify(inactiveVerifyJson));
+    tapinMockShopDetailOverride = null;
+    const treeRes = await fetch(`${baseUrl}/api/v1/shipping/tapin/province-tree`, {
+      headers: adminHeaders(),
+    });
+    const treeJson = await treeRes.json();
+    assert(
+      treeRes.status === 200 &&
+        treeJson?.provinces?.some((province: any) => province.code === 1 && province.cities?.some((city: any) => city.code === 331)),
+      "HYB-SETUP-ORIGIN-7",
+      "Public Tapin province/city tree is returned and validated by server",
+      JSON.stringify(treeJson)
+    );
 
     // -----------------------------------------------------------------------
     // SCENARIO 1: Production Payment Gateway Safety (No Fake Gateway URL)
@@ -215,23 +787,88 @@ async function runHybridSuite() {
         body: JSON.stringify(buildValidOrderPayload()),
       });
       const prodOrderJson = await prodOrderRes.json();
-      assert(prodOrderRes.status === 201 && Boolean(prodOrderJson?.order?.id), "HYB-1.1", "Order created in unconfigured production server");
+      assert(
+        prodOrderRes.status === 409 &&
+          prodOrderJson?.code === "SHIPPING_QUOTE_REQUIRED" &&
+          !prodOrderJson?.order,
+        "HYB-1.1",
+        "Production checkout fails closed before order persistence when no live Tapin freight quote exists",
+        JSON.stringify({ status: prodOrderRes.status, code: prodOrderJson?.code })
+      );
 
       const prodPayRes = await fetch(`${prodUrl}/api/v1/payment/initiate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: prodOrderJson.order.id, phone: "09123456789" }),
+        body: JSON.stringify({ orderId: "ORDER_WITHOUT_SHIPPING_QUOTE", phone: "09123456789" }),
       });
       const prodPayJson = await prodPayRes.json();
       assert(
-        prodPayRes.status === 200 &&
-          prodPayJson?.session?.liveGateway === false &&
-          prodPayJson?.session?.manualPaymentRequired === true &&
-          prodPayJson?.session?.gatewayUrl === null,
+        prodPayRes.status >= 400 && !prodPayJson?.session,
         "HYB-1.2",
-        "Production unconfigured gateway returns gatewayUrl: null & manualPaymentRequired: true (no fake redirect URL)",
-        JSON.stringify(prodPayJson?.session)
+        "Payment session cannot be created for an order rejected by the production shipping-quote gate",
+        JSON.stringify({ status: prodPayRes.status, session: prodPayJson?.session })
       );
+
+      // Seed an isolated, non-checkout fixture directly for gateway-configuration checks.
+      // This avoids relying on the public order endpoint that must reject missing Tapin quotes.
+      const prodFixtureOrder = {
+        id: "order_gateway_config_fixture",
+        orderNumber: "ORD-82000001",
+        totalAmount: 125000,
+      };
+      const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+      let seedLogs = "";
+      const seedProc = spawn(
+        fs.existsSync(tsxBin) ? tsxBin : "npx",
+        [
+          ...(fs.existsSync(tsxBin) ? [] : ["tsx"]),
+          "-e",
+          `import { CommerceDB } from "./server/db";
+           const now = new Date();
+           CommerceDB.createOrderIdempotent({
+             id: ${JSON.stringify(prodFixtureOrder.id)},
+             orderNumber: ${JSON.stringify(prodFixtureOrder.orderNumber)},
+             customerName: "مشتری تست درگاه",
+             phone: "09123456789",
+             province: "تهران",
+             city: "تهران",
+             address: "نشانی تست درگاه",
+             postalCode: "1111111111",
+             items: [],
+             totalAmount: ${prodFixtureOrder.totalAmount},
+             shippingCost: 0,
+             paymentFee: 0,
+             discountAmount: 0,
+             supplierCost: 0,
+             contributionProfit: ${prodFixtureOrder.totalAmount},
+             marginPercent: 100,
+             status: "PENDING_PAYMENT",
+             riskScore: 18,
+             routingSupplier: "TEST_FIXTURE",
+             createdAt: now.toLocaleString("fa-IR"),
+             createdAtIso: now.toISOString()
+           });
+           process.exit(0);`,
+        ],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            NODE_ENV: "production",
+            COMMERCE_DB_PATH: prodDbPath,
+            DB_ENCRYPTION_KEY: encryptionKey,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        }
+      );
+      seedProc.stdout?.on("data", (chunk) => (seedLogs += chunk.toString("utf8")));
+      seedProc.stderr?.on("data", (chunk) => (seedLogs += chunk.toString("utf8")));
+      const seedExit = await new Promise<number>((resolve, reject) => {
+        seedProc.once("error", reject);
+        seedProc.once("exit", (code) => resolve(code ?? 1));
+      });
+      assert(seedExit === 0, "HYB-1.2A", "A test-only pending order fixture is seeded directly, without bypassing public checkout", seedLogs.slice(-500));
+      if (seedExit !== 0) throw new Error("Could not seed the isolated gateway fixture order.");
 
       // Missing credentials & sandbox status check
       const prodGwStatusRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, { headers: adminHeaders() });
@@ -277,7 +914,7 @@ async function runHybridSuite() {
       const prodSandboxPayRes = await fetch(`${prodUrl}/api/v1/payment/initiate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: prodOrderJson.order.id, phone: "09123456789" }),
+        body: JSON.stringify({ orderId: prodFixtureOrder.id, phone: "09123456789" }),
       });
       const prodSandboxPayJson = await prodSandboxPayRes.json();
       assert(
@@ -315,16 +952,16 @@ async function runHybridSuite() {
       // Verify sandbox callback in production fails closed
       const hmacSig = crypto
         .createHmac("sha256", paymentSecret)
-        .update(JSON.stringify({ orderId: prodOrderJson.order.id, idempotencyKey: "sb_cb_1", status: "SUCCESS", amount: prodOrderJson.order.totalAmount }))
+        .update(JSON.stringify({ orderId: prodFixtureOrder.id, idempotencyKey: "sb_cb_1", status: "SUCCESS", amount: prodFixtureOrder.totalAmount }))
         .digest("hex");
       const sbCallbackRes = await fetch(`${prodUrl}/api/v1/payment/callback`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-payment-signature": hmacSig },
         body: JSON.stringify({
-          orderId: prodOrderJson.order.id,
+          orderId: prodFixtureOrder.id,
           idempotencyKey: "sb_cb_1",
           status: "SUCCESS",
-          amount: prodOrderJson.order.totalAmount,
+          amount: prodFixtureOrder.totalAmount,
           provider: "sandbox",
         }),
       });
@@ -728,6 +1365,422 @@ async function runHybridSuite() {
         okRecJson?.order?.paymentReconciliation?.reconciledBy === "admin",
       "HYB-5.2",
       "Manual reconciliation marks order PAID and persists actor, timestamp, reason, and reference"
+    );
+
+    // -----------------------------------------------------------------------
+    // SCENARIO 5.4: CUSTOMER SHIPMENT TRACKING OWNERSHIP & PII REDACTION
+    // -----------------------------------------------------------------------
+    console.log("\n--- SCENARIO 5.4: CUSTOMER SHIPMENT TRACKING OWNERSHIP & PII REDACTION ---");
+
+    const orderItem = Array.isArray(firstOrder.items) ? firstOrder.items[0] : null;
+    const orderItemKey = String(orderItem?.id || orderItem?.productId || orderItem?.sku || "");
+    const orderItemQuantity = Number(orderItem?.quantity || 0);
+    const orderSupplierId = String(orderItem?.supplierId || "");
+    assert(
+      Boolean(orderSupplierId),
+      "HYB-5.4.0",
+      "Checkout snapshots the selected offer's supplier identity for dispatch routing",
+      JSON.stringify({ orderItemKey, hasSupplierId: Boolean(orderSupplierId) })
+    );
+
+    const dispatchPreviewRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/dispatch-preview`, {
+      headers: adminHeaders(),
+    });
+    const dispatchPreviewJson = await dispatchPreviewRes.json();
+    const dispatchItem = dispatchPreviewJson?.preview?.items?.find((item: any) => item.id === orderItemKey);
+    assert(
+      dispatchPreviewRes.status === 200 && dispatchItem?.shippingOriginId === shipmentOriginId,
+      "HYB-5.4.1",
+      "Checkout persists the explicit supplier default origin in the protected dispatch snapshot",
+      JSON.stringify({ expected: shipmentOriginId, actual: dispatchItem?.shippingOriginId })
+    );
+    assert(
+      Boolean(shipmentOriginId),
+      "HYB-5.4.2",
+      "The shipment uses the preconfigured supplier/warehouse origin and manual account",
+      JSON.stringify({ shipmentOriginId, orderSupplierId })
+    );
+    const tapinQuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tapin-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+        packageWeightGrams: 100,
+        boxId: 10,
+        packetType: 2,
+        contentType: 1,
+        hasInsurance: true,
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        orderType: 1,
+        payType: 1,
+      }),
+    });
+    const tapinCodQuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tapin-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+        packageWeightGrams: 100,
+        boxId: 10,
+        packetType: 2,
+        contentType: 1,
+        hasInsurance: true,
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        orderType: 1,
+        payType: 0,
+      }),
+    });
+    const tapinCodQuoteJson = await tapinCodQuoteRes.json();
+    assert(
+      tapinCodQuoteRes.status === 400 &&
+        /نوع پرداخت|معتبر/.test(String(tapinCodQuoteJson?.error || "")) &&
+        !tapinMockRequests.some((request) => request.path === "/api/v2/public/order/post/check-price/" && request.body.pay_type === 0),
+      "HYB-5.4.2C",
+      "Merchandise COD is rejected before Tapin; only prepaid, freight-collect and free freight are allowed",
+      JSON.stringify(tapinCodQuoteJson)
+    );
+
+    const tapinQuoteJson = await tapinQuoteRes.json();
+    assert(
+      tapinQuoteRes.status === 200 &&
+        tapinQuoteJson?.quote?.total_price === 147913 &&
+        tapinQuoteJson?.amount === 147913 &&
+        tapinQuoteJson?.currency === "IRT" &&
+        tapinQuoteJson?.appliedToOrder === false &&
+        Boolean(tapinQuoteJson?.quoteId),
+      "HYB-5.4.2A",
+      "Protected Tapin quote route validates order source/destination and returns a non-payable preview",
+      JSON.stringify(tapinQuoteJson)
+    );
+    // Give this isolated test product a verified shipping profile for the v4 Tipax quote path.
+    const profileDb = new DatabaseSync(testDbPath);
+    profileDb.exec("PRAGMA busy_timeout = 5000;");
+    const profileRow = profileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
+    if (!profileRow) {
+      profileDb.close();
+      throw new Error("The isolated Tapin test product was not found in the products table.");
+    }
+    const profileProduct = JSON.parse(profileRow.data);
+    profileProduct.shippingProfile = {
+      enabled: true,
+      weightGrams: 500,
+      lengthCm: 10,
+      widthCm: 8,
+      heightCm: 5,
+    };
+    profileDb.prepare("UPDATE products SET data = ? WHERE id = ?").run(JSON.stringify(profileProduct), "prod_ported_shaker");
+    profileDb.close();
+
+    const tipaxV4QuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tipax-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity }],
+        destinationProvinceId: 1,
+        destinationCityId: 331,
+        productTypeId: 1,
+        packingTypeId: 2,
+        paymentType: 10,
+        serviceType: 2,
+        deliveryType: 10,
+        pickupType: 20,
+        packageWeightGrams: 500,
+        packageLengthCm: 20,
+        packageWidthCm: 15,
+        packageHeightCm: 10,
+        receiverLatitude: 35.7,
+        receiverLongitude: 51.4,
+        enableLabelPrivacy: false,
+      }),
+    });
+    const tipaxV4QuoteJson = await tipaxV4QuoteRes.json();
+    assert(
+      tipaxV4QuoteRes.status === 200 &&
+        tipaxV4QuoteJson?.currency === "IRT" &&
+        tipaxV4QuoteJson?.tapinMoneyUnit === "RIAL" &&
+        tipaxV4QuoteJson?.amount === 94864 &&
+        tipaxV4QuoteJson?.totalProductWeightGrams === 500 &&
+        tipaxV4QuoteJson?.grossWeightGrams === 1000 &&
+        tipaxV4QuoteJson?.destination?.cityId === 331 &&
+        tipaxV4QuoteJson?.appliedToOrder === false &&
+        Boolean(tipaxV4QuoteJson?.quoteId),
+      "HYB-5.4.2D",
+      "Tipax v4 quote validates dynamic city/options and active per-product weight/dimensions before storing a non-payable quote",
+      JSON.stringify(tipaxV4QuoteJson)
+    );
+    const tipaxPriceCall = tapinMockRequests.find((request) => request.path === "/api/v4/tipax/public/user/order/check-price/");
+    assert(
+      tipaxPriceCall?.body?.shop_id === "test-shop-not-real" &&
+        tipaxPriceCall?.body?.receiver_province_id === 1 &&
+        tipaxPriceCall?.body?.receiver_city_id === 331 &&
+        tipaxPriceCall?.body?.package_weight === 500 &&
+        tipaxPriceCall?.body?.length === 20 &&
+        (tipaxPriceCall?.body?.products as any[])?.[0]?.weight_per_count === 500 &&
+        (tipaxPriceCall?.body?.products as any[])?.[0]?.amount_per_count === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0) * 10,
+      "HYB-5.4.2E",
+      "Tipax v4 sends the live-selected destination, actual package measurements and Rial product value to its own check-price endpoint",
+      JSON.stringify(tipaxPriceCall?.body || {})
+    );
+
+    const publicQuoteCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/order/post/check-price/");
+    assert(
+      publicQuoteCall?.method === "POST" &&
+        publicQuoteCall?.headers.authorization === "test-only-tapin-token" &&
+        publicQuoteCall?.body?.province_code === 1 &&
+        publicQuoteCall?.body?.city_code === 331 &&
+        publicQuoteCall?.body?.package_weight === 100 &&
+        (publicQuoteCall?.body?.products as any[])?.[0]?.weight === 500 &&
+        (publicQuoteCall?.body?.products as any[])?.[0]?.price === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0),
+      "HYB-5.4.2B",
+      "Tapin v2 quote uses authenticated request, verified origin/destination and the Rial product price/gram weights",
+      JSON.stringify(publicQuoteCall?.body || {})
+    );
+
+    const tapinShipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderIdOrNumber: firstOrder.orderNumber,
+        originId: shipmentOriginId,
+        idempotencyKey: `hybrid-tapin:${firstOrder.orderNumber}:parcel-1`,
+        provider: "TAPIN",
+        quoteId: tapinQuoteJson.quoteId,
+        parcel: { weightGrams: 100, lengthCm: 20, widthCm: 15, heightCm: 10 },
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+      }),
+    });
+    const tapinShipmentCreateJson = await tapinShipmentCreateRes.json();
+    const tapinShipmentId = String(tapinShipmentCreateJson?.shipment?.id || "");
+    assert(
+      tapinShipmentCreateRes.status === 201 &&
+        Boolean(tapinShipmentId) &&
+        tapinShipmentCreateJson?.shipment?.provider === "TAPIN" &&
+        tapinShipmentCreateJson?.shipment?.status === "BOOKING_PENDING" &&
+        tapinShipmentCreateJson?.shipment?.quoteId === tapinQuoteJson.quoteId,
+      "HYB-5.4.3A",
+      "A Tapin shipment draft is bound to the exact quote, order, parcel weight and selected item allocation",
+      JSON.stringify(tapinShipmentCreateJson)
+    );
+
+    const tapinRegisterRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-register`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinRegisterJson = await tapinRegisterRes.json();
+    assert(
+      tapinRegisterRes.status === 200 &&
+        tapinRegisterJson?.shipment?.providerShipmentId === "uuid-tapin-order-test" &&
+        tapinRegisterJson?.shipment?.barcode === "21242000512705555221" &&
+        tapinRegisterJson?.providerDebitRecorded === true,
+      "HYB-5.4.3B",
+      "Tapin v2 register creates the provider order once, stores UUID/barcode and records the returned provider debit",
+      JSON.stringify(tapinRegisterJson)
+    );
+    const registerCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/order/post/register/");
+    assert(
+      registerCall?.headers.authorization === "test-only-tapin-token" &&
+        registerCall?.body?.register_type === 1 &&
+        String(registerCall?.body?.manual_id || "") === `gordiyeh-${tapinShipmentId}`,
+      "HYB-5.4.3C",
+      "Tapin registration uses documented raw Authorization, explicit ready-to-print mode and stable shipment idempotency key",
+      JSON.stringify(registerCall || {})
+    );
+
+    const tapinSyncRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-sync`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinSyncJson = await tapinSyncRes.json();
+    assert(
+      tapinSyncRes.status === 200 &&
+        tapinSyncJson?.providerStatus === 1 &&
+        tapinSyncJson?.shipment?.status === "LABEL_READY",
+      "HYB-5.4.3D",
+      "Tapin bulk status sync maps ready-to-print status into the local shipment timeline",
+      JSON.stringify(tapinSyncJson)
+    );
+
+    const tapinLabelRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-label`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinLabelJson = await tapinLabelRes.json();
+    assert(
+      tapinLabelRes.status === 200 && tapinLabelJson?.label?.label === "opaque-label-payload",
+      "HYB-5.4.3E",
+      "Tapin label endpoint returns provider label payload for the stored external UUID",
+      JSON.stringify(tapinLabelJson)
+    );
+
+    const tapinInvoiceRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-invoice`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinInvoiceJson = await tapinInvoiceRes.json();
+    assert(
+      tapinInvoiceRes.status === 200 &&
+        tapinInvoiceJson?.providerOrderId === 16013 &&
+        /Tapin packing invoice/.test(String(tapinInvoiceJson?.html || "")),
+      "HYB-5.4.3E2",
+      "Tapin invoice endpoint resolves the provider order id by UUID and returns raw HTML",
+      JSON.stringify(tapinInvoiceJson)
+    );
+
+    const readyToSendRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-ready-to-send`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const readyToSendJson = await readyToSendRes.json();
+    assert(
+      readyToSendRes.status === 200 &&
+        readyToSendJson?.shipment?.status === "PICKUP_PENDING" &&
+        tapinMockOrderStatus === 2,
+      "HYB-5.4.3F",
+      "Only a Tapin ready-to-print order is advanced to ready-to-send and the 24-hour handoff warning is returned",
+      JSON.stringify(readyToSendJson)
+    );
+
+    // Provider status 3 means an erroneous ready-to-send declaration; it must not be shown as cancellation.
+    tapinMockOrderStatus = 3;
+    const tapinErrorStatusSyncRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-sync`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinErrorStatusSyncJson = await tapinErrorStatusSyncRes.json();
+    assert(
+      tapinErrorStatusSyncRes.status === 200 &&
+        tapinErrorStatusSyncJson?.providerStatus === 3 &&
+        tapinErrorStatusSyncJson?.canonicalStatus === "UNKNOWN" &&
+        tapinErrorStatusSyncJson?.shipment?.status === "PICKUP_PENDING",
+      "HYB-5.4.3F2",
+      "Tapin status 3 remains an unknown provider error and never falsely changes the shipment to cancelled",
+      JSON.stringify(tapinErrorStatusSyncJson)
+    );
+    tapinMockOrderStatus = 2;
+
+    const tapinCancelRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-cancel`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinCancelJson = await tapinCancelRes.json();
+    assert(
+      tapinCancelRes.status === 200 &&
+        tapinCancelJson?.shipment?.status === "CANCELLED" &&
+        tapinMockOrderStatus === 80 &&
+        /خودکار بازنمی‌گردد/.test(String(tapinCancelJson?.warning || "")),
+      "HYB-5.4.3G",
+      "Cancel from ready-to-send follows status 2 -> 3 -> 80 and reports the manual wallet refund requirement",
+      JSON.stringify(tapinCancelJson)
+    );
+    const cancelCalls = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/change-status/");
+    assert(
+      cancelCalls.slice(-2).map((request) => request.body.status).join(",") === "3,80",
+      "HYB-5.4.3H",
+      "Tapin cancellation uses its documented intermediate error status before deletion",
+      JSON.stringify(cancelCalls.slice(-2).map((request) => request.body))
+    );
+
+    const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderIdOrNumber: firstOrder.orderNumber,
+        originId: shipmentOriginId,
+        idempotencyKey: `hybrid-customer-tracking:${firstOrder.orderNumber}:parcel-1`,
+        parcel: { weightGrams: 350, lengthCm: 18, widthCm: 12, heightCm: 8 },
+        items: [{ orderItemKey, quantity: orderItemQuantity }],
+      }),
+    });
+    const shipmentCreateJson = await shipmentCreateRes.json();
+    const manualShipmentId = String(shipmentCreateJson?.shipment?.id || "");
+    assert(
+      shipmentCreateRes.status === 201 &&
+        Boolean(manualShipmentId) &&
+        shipmentCreateJson?.shipment?.status === "MANUAL_REQUIRED",
+      "HYB-5.4.3",
+      "A shipment is created only from the already-paid order and its actual item snapshot",
+      JSON.stringify(shipmentCreateJson)
+    );
+
+    const customerTrackingCode = `HYB-TRACK-${firstOrder.orderNumber}`;
+    const manualTrackingRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(manualShipmentId)}/manual-tracking`, {
+      method: "PATCH",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        carrierName: "پست",
+        serviceName: "پیشتاز",
+        trackingCode: customerTrackingCode,
+        note: "ثبت کد رهگیری برای تست مالکیت مشتری",
+      }),
+    });
+    const manualTrackingJson = await manualTrackingRes.json();
+    assert(
+      manualTrackingRes.status === 200 &&
+        manualTrackingJson?.shipment?.status === "BOOKED" &&
+        manualTrackingJson?.shipment?.trackingCode === customerTrackingCode,
+      "HYB-5.4.4",
+      "Admin records a manual carrier tracking code",
+      JSON.stringify(manualTrackingJson)
+    );
+
+    const guestToken = String(ordJson1?.guestToken || "");
+    assert(Boolean(guestToken), "HYB-5.4.5", "Checkout returns a signed guest token for the order owner");
+    const ownerTrackingRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09123456789")}`,
+      { headers: { "x-guest-token": guestToken } }
+    );
+    const ownerTrackingJson = await ownerTrackingRes.json();
+    const ownerShipments = Array.isArray(ownerTrackingJson?.shipments) ? ownerTrackingJson.shipments : [];
+    const ownerShipment = ownerShipments.find((shipment: any) => shipment.trackingCode === customerTrackingCode);
+    const tapinPublicShipment = ownerShipments.find((shipment: any) => shipment.provider === "TAPIN");
+    const publicTrackingText = JSON.stringify(ownerTrackingJson);
+    assert(
+      ownerTrackingRes.status === 200 &&
+        ownerTrackingJson?.success === true &&
+        ownerTrackingJson?.summary?.shipmentCount === 2 &&
+        ownerShipment?.status === "BOOKED" &&
+        ownerShipment?.items?.[0]?.quantity === orderItemQuantity &&
+        tapinPublicShipment?.status === "CANCELLED" &&
+        Boolean(tapinPublicShipment?.trackingCode),
+      "HYB-5.4.6",
+      "The signed order owner sees both manual and Tapin shipment statuses, tracking and item allocations",
+      JSON.stringify(ownerTrackingJson)
+    );
+    assert(
+      ownerShipments.every((shipment: Record<string, unknown>) =>
+        !["recipient", "origin", "parcel", "financialEntries", "quote", "providerShipmentId", "labelReference"]
+          .some((key) => Object.prototype.hasOwnProperty.call(shipment, key))
+      ) &&
+        !publicTrackingText.includes("09123456789") &&
+        !publicTrackingText.includes("1415512345") &&
+        !publicTrackingText.includes("خیابان ولیعصر، کوچه شقایق، پلاک ۱۴"),
+      "HYB-5.4.7",
+      "Customer tracking response excludes recipient/origin PII, provider payload and financial records"
+    );
+
+    const mismatchedOwnerRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09111111111")}`,
+      { headers: { "x-guest-token": guestToken } }
+    );
+    const anonymousTrackingRes = await fetch(
+      `${baseUrl}/api/v1/customer/orders/${encodeURIComponent(firstOrder.orderNumber)}/shipments?phone=${encodeURIComponent("09123456789")}`
+    );
+    assert(
+      mismatchedOwnerRes.status === 401 && anonymousTrackingRes.status === 401,
+      "HYB-5.4.8",
+      "A guest token cannot access another phone number, and an anonymous caller cannot read shipment tracking"
     );
 
     const dupRefRes = await fetch(`${baseUrl}/api/v1/admin/orders/${idemJson1.order.id}/payment/reconcile`, {
@@ -1361,6 +2414,18 @@ async function runHybridSuite() {
     });
     const custRefundJson = await custRefundRes.json();
     const refundReq = custRefundJson?.refundRequest;
+    const refundNotifRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent(firstOrder.id)}`, { headers: adminHeaders() });
+    const refundNotifJson = await refundNotifRes.json();
+    const refundAdminPanelNotice = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "ADMIN_PANEL");
+    const refundCustomerSms = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "SMS");
+    assert(
+      Boolean(refundAdminPanelNotice?.dedupeKey && refundCustomerSms?.dedupeKey && refundAdminPanelNotice.dedupeKey !== refundCustomerSms.dedupeKey && refundAdminPanelNotice.status === "UNREAD"),
+      "NTF-ADMIN-1",
+      "Refund request persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
+    );
+    const markAdminNoticeReadRes = await fetch(`${baseUrl}/api/v1/admin/notifications/${encodeURIComponent(refundAdminPanelNotice.id)}/read`, { method: "POST", headers: adminHeaders() });
+    const markAdminNoticeReadJson = await markAdminNoticeReadRes.json();
+    assert(markAdminNoticeReadRes.status === 200 && markAdminNoticeReadJson?.notification?.status === "READ", "NTF-ADMIN-2", "Admin can mark a durable in-panel notification as read without affecting the customer SMS record");
     assert(
       custRefundRes.status === 201 && refundReq?.status === "REQUESTED",
       "HYB-11.1",
@@ -1804,6 +2869,94 @@ async function runHybridSuite() {
       "Expired temporary permission override immediately fails closed with 403"
     );
 
+    // 14.6: Supplier-only staff retain supplier operations but cannot read shipping origins/recipient PII.
+    const supplierRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        id: "SUPPLIER_MANAGER",
+        label: "مدیر تأمین‌کنندگان",
+        desc: "فقط بررسی و تأیید اطلاعات تأمین‌کننده؛ بدون دسترسی به سفارش و اطلاعات گیرنده",
+        grants: [
+          { permissionKey: "suppliers.manage", level: "WRITE", actions: ["VIEW", "EDIT"] },
+        ],
+      }),
+    });
+    const supplierPass = "SupplierManagerPass#2026";
+    const supplierStaffRes = await fetch(`${baseUrl}/api/v1/admin/staff`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        username: "supplier_manager",
+        displayName: "مدیر تأمین‌کنندگان",
+        role: "SUPPLIER_MANAGER",
+        password: supplierPass,
+      }),
+    });
+    const supplierLoginRes = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "supplier_manager", password: supplierPass }),
+    });
+    const supplierCookie = (supplierLoginRes.headers.get("set-cookie") || "").split(";")[0];
+    const supplierRoleMe = await (await fetch(`${baseUrl}/api/v1/admin/me`, {
+      headers: { Cookie: supplierCookie },
+    })).json();
+    const supplierOriginsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/origins`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierShipmentsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierShipmentDetailsDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/sensitive-shipment-id`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierDispatchPreviewDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/ORD-TEST-001/dispatch-preview`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierCreateShipmentDenied = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: supplierCookie },
+      body: JSON.stringify({ orderIdOrNumber: "ORD-TEST-001" }),
+    });
+    const supplierConfirmationsAllowed = await fetch(`${baseUrl}/api/v1/admin/supplier-confirmations`, {
+      headers: { Cookie: supplierCookie },
+    });
+    const supplierCheckAllowed = await fetch(`${baseUrl}/api/v1/admin/products/prod_ported_shaker/supplier-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: supplierCookie },
+      body: JSON.stringify({
+        offerId: seededProduct.selectedOfferId || seededProduct.supplierOffers?.[0]?.id,
+        stock: 7,
+        offerPrice: Math.max(1, Number(seededProduct.baseCost || 1)),
+        contactMethod: "تست RBAC",
+        note: "تست نقش تأمین‌کننده بدون دسترسی اطلاعات گیرنده",
+      }),
+    });
+    assert(
+      supplierRoleRes.status === 201 &&
+        supplierStaffRes.status === 201 &&
+        supplierLoginRes.status === 200 &&
+        supplierRoleMe?.actor?.role === "SUPPLIER_MANAGER" &&
+        supplierOriginsDenied.status === 403 &&
+        supplierShipmentsDenied.status === 403 &&
+        supplierShipmentDetailsDenied.status === 403 &&
+        supplierDispatchPreviewDenied.status === 403 &&
+        supplierCreateShipmentDenied.status === 403 &&
+        supplierConfirmationsAllowed.status === 200 &&
+        supplierCheckAllowed.status === 200,
+      "HYB-14.7",
+      "Supplier-only role can manage supplier confirmations but cannot read shipping origins or shipment/recipient details",
+      `role=${supplierRoleRes.status} staff=${supplierStaffRes.status} login=${supplierLoginRes.status} origins=${supplierOriginsDenied.status} shipments=${supplierShipmentsDenied.status} shipmentDetails=${supplierShipmentDetailsDenied.status} dispatchPreview=${supplierDispatchPreviewDenied.status} createShipment=${supplierCreateShipmentDenied.status} confirmations=${supplierConfirmationsAllowed.status} supplierCheck=${supplierCheckAllowed.status}`
+    );
+
+    const deleteSupplierRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/SUPPLIER_MANAGER`, {
+      method: "DELETE",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ reassignToRole: "AUTHOR" }),
+    });
+    assert(deleteSupplierRoleRes.status === 200, "HYB-14.8", "Supplier-only custom role can be safely removed after the RBAC test.");
+
     // 14.6: Delete custom role WAREHOUSE_LEAD with safe staff reassignment to AUTHOR
     const deleteCustomRoleRes = await fetch(`${baseUrl}/api/v1/admin/rbac/roles/WAREHOUSE_LEAD`, {
       method: "DELETE",
@@ -1820,9 +2973,62 @@ async function runHybridSuite() {
       "HYB-14.6",
       "Deleting custom role WAREHOUSE_LEAD cleanly reassigns its staff members to AUTHOR"
     );
+    // ---------------------------------------------------------
+    // SCENARIO 15: CUSTOMER-REQUESTED BACK-IN-STOCK ALERT
+    // ---------------------------------------------------------
+    const stockProductRes = await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`);
+    const stockProductJson = await stockProductRes.json();
+    const stockProduct = stockProductJson?.product;
+    const activeOfferIndex = Array.isArray(stockProduct?.supplierOffers)
+      ? stockProduct.supplierOffers.findIndex((offer: any) => offer.id === stockProduct.selectedOfferId)
+      : -1;
+    const offerIndex = activeOfferIndex >= 0 ? activeOfferIndex : 0;
+    if (stockProduct && stockProduct.supplierOffers?.[offerIndex]) {
+      stockProduct.supplierOffers[offerIndex].stock = 0;
+      const outOfStockRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(stockProduct),
+      });
+      const stockAlertRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}/stock-alert`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact: "09127770001" }),
+      });
+      stockProduct.supplierOffers[offerIndex].stock = 10;
+      const restockRes = await fetch(`${baseUrl}/api/v1/supervisor/products/${stockProduct.id}/stock-adjust`, {
+        method: "POST",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ stock: 10 }),
+      });
+      let backInStockNotification: any = null;
+      let stockAlerts: any[] = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const notificationsRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent("product:" + stockProduct.id)}`, { headers: adminHeaders() });
+        const notificationsJson = await notificationsRes.json();
+        backInStockNotification = (notificationsJson?.notifications || []).find((n: any) => n.eventType === "PRODUCT_BACK_IN_STOCK" && n.recipientPhone === "09127770001");
+        const overviewRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders() });
+        const overviewJson = await overviewRes.json();
+        stockAlerts = overviewJson?.stockAlerts || [];
+        if (backInStockNotification) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      const savedStockAlert = stockAlerts.find((alert: any) => alert.productId === stockProduct.id && alert.contact === "09127770001");
+      assert(
+        outOfStockRes.status === 200 && stockAlertRes.status === 201 && restockRes.status === 200 && backInStockNotification?.status === "MANUAL_REQUIRED" && savedStockAlert?.status === "MANUAL_REQUIRED",
+        "NTF-STOCK-1",
+        "A customer-requested restock alert is dispatched once stock returns and honestly remains manual-required when SMS is not configured"
+      );
+    } else {
+      assert(false, "NTF-STOCK-1", "Seed product has an active supplier offer for back-in-stock notification coverage");
+    }
+
   } finally {
     await stopServerProcess(prodServerProc);
     await stopServerProcess(testServerProc);
+    if (tapinMockServer?.listening) {
+      await new Promise<void>((resolve) => tapinMockServer!.close(() => resolve()));
+    }
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 

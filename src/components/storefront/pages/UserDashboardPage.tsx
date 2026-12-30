@@ -24,6 +24,8 @@ import {
   AlertCircle,
   Home,
   RotateCcw,
+  Heart,
+  Wallet,
 } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../../types';
 import { formatCurrency } from '../../../utils';
@@ -50,6 +52,7 @@ import {
   fetchAndMergeSessions,
   fetchCustomerTickets,
   fetchStoreFeatureSettings,
+  clearSavedSupportPhone,
   getCachedCustomerAccount,
   getCustomerAuthHeaders,
   getLocalSessionsForPhone,
@@ -61,8 +64,8 @@ import {
   processConversationalTurn,
   replyToSupportTicket,
   requestOtpCode,
+  restoreCustomerSession,
   saveSessionLocallyAndRemote,
-  setGuestPhoneToken,
   setSavedSupportPhone,
   stripChatMarkdown,
   toPersianDigits,
@@ -79,7 +82,7 @@ interface UserDashboardPageProps {
   onSelectProduct: (product: CanonicalProduct) => void;
   onAddToCart: (product: CanonicalProduct) => void;
   onBackToHome: () => void;
-  initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy';
+  initialTab?: 'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy' | 'wishlist' | 'wallet';
   siteConfig?: SiteConfig;
 }
 
@@ -98,7 +101,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const pageSubtitle = pickSiteText(dt?.pageSubtitle, defDt.pageSubtitle);
   const backToHomeLabel = pickSiteText(dt?.backToHomeLabel, defDt.backToHomeLabel);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'chats' | 'profile' | 'addresses' | 'privacy' | 'wishlist' | 'wallet'>(
     initialTab
   );
   const [orderSubFilter, setOrderSubFilter] = useState<'all' | 'processing' | 'delivered' | 'cancelled'>('all');
@@ -107,6 +110,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [featureSettings, setFeatureSettings] = useState<StoreFeatureSettings>(
     DEFAULT_STORE_FEATURE_SETTINGS
   );
+  const [wishlistItems, setWishlistItems] = useState<Array<{ productId: string; variantId?: string; createdAt?: string }>>([]);
+  const [commerceWallet, setCommerceWallet] = useState<{ availableBalance: number; reservedBalance: number; history: any[] } | null>(null);
+  const [commerceLoading, setCommerceLoading] = useState(false);
+  const [commerceError, setCommerceError] = useState<string | null>(null);
 
   // Clean up any legacy raw PII key from earlier versions
   useEffect(() => {
@@ -119,7 +126,12 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [supportPhone, setSupportPhone] = useState<string>(() => getSavedSupportPhone());
   const [supportPhoneInput, setSupportPhoneInput] = useState<string>(() => getSavedSupportPhone());
   const [supportPhoneError, setSupportPhoneError] = useState<string>('');
-  const [isEditingSupportPhone, setIsEditingSupportPhone] = useState<boolean>(false);
+  const [hasCustomerSession, setHasCustomerSession] = useState<boolean>(false);
+  const [isSessionRestoring, setIsSessionRestoring] = useState<boolean>(true);
+  const [authOtpRequested, setAuthOtpRequested] = useState<boolean>(false);
+  const [authOtpCode, setAuthOtpCode] = useState<string>('');
+  const [authOtpSending, setAuthOtpSending] = useState<boolean>(false);
+  const [authOtpVerifying, setAuthOtpVerifying] = useState<boolean>(false);
   const [customerAccount, setCustomerAccount] = useState<CustomerAccount | null>(() => {
     const p = getSavedSupportPhone();
     return p ? getCachedCustomerAccount(p) : null;
@@ -144,14 +156,6 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   });
   const [profileError, setProfileError] = useState<string>('');
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
-
-  // OTP Upgrade Flow State
-  const [otpPanelOpen, setOtpPanelOpen] = useState<boolean>(false);
-  const [otpRequested, setOtpRequested] = useState<boolean>(false);
-  const [otpCodeInput, setOtpCodeInput] = useState<string>('');
-  const [otpSending, setOtpSending] = useState<boolean>(false);
-  const [otpVerifying, setOtpVerifying] = useState<boolean>(false);
-  const [otpFeedback, setOtpFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Address Book State
   const [addresses, setAddresses] = useState<CustomerAddress[]>(() => {
@@ -182,20 +186,17 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [isChatTyping, setIsChatTyping] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string>('');
 
-  // Registration Mode & 3-Consent State
-  const [authGateMode, setAuthGateMode] = useState<'login' | 'register'>('login');
-  const [regFullName, setRegFullName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
+  // Shared phone OTP flow; marketing notifications require optional consent.
   const [regAcceptTerms, setRegAcceptTerms] = useState(false);
   const [regAcceptPrivacy, setRegAcceptPrivacy] = useState(false);
   const [regAcceptMarketing, setRegAcceptMarketing] = useState(false);
-  const [regSubmitting, setRegSubmitting] = useState(false);
 
   // Privacy Tab Consents & Ticket Deletion Request State
   const [marketingSmsConsent, setMarketingSmsConsent] = useState(false);
   const [marketingEmailConsent, setMarketingEmailConsent] = useState(false);
   const [consentsLoading, setConsentsLoading] = useState(false);
   const [consentsSaving, setConsentsSaving] = useState(false);
+  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
   const [deletionReason, setDeletionReason] = useState('');
   const [deletionSubmitting, setDeletionSubmitting] = useState(false);
   const [deletionResult, setDeletionResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -203,6 +204,40 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!supportPhone || (activeTab !== "wishlist" && activeTab !== "wallet")) return;
+    let cancelled = false;
+    const loadCustomerCommerce = async () => {
+      setCommerceLoading(true);
+      setCommerceError(null);
+      try {
+        const endpoint = activeTab === "wishlist"
+          ? "/api/v1/customer/commerce/wishlist"
+          : "/api/v1/customer/commerce/wallet";
+        const response = await fetch(endpoint, { headers: getCustomerAuthHeaders({}, supportPhone) });
+        const data = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!response.ok) {
+          setCommerceError(response.status === 401
+            ? "برای مشاهده این بخش، ابتدا با کد یک‌بارمصرف وارد حساب مشتری شوید."
+            : data?.error || "دریافت اطلاعات با خطا مواجه شد.");
+          return;
+        }
+        if (activeTab === "wishlist") {
+          setWishlistItems(Array.isArray(data?.items) ? data.items : []);
+        } else if (data?.wallet) {
+          setCommerceWallet(data.wallet);
+        }
+      } catch {
+        if (!cancelled) setCommerceError("ارتباط با سرویس حساب مشتری برقرار نشد.");
+      } finally {
+        if (!cancelled) setCommerceLoading(false);
+      }
+    };
+    void loadCustomerCommerce();
+    return () => { cancelled = true; };
+  }, [activeTab, supportPhone]);
 
   useEffect(() => {
     void fetchStoreFeatureSettings().then(setFeatureSettings);
@@ -217,6 +252,22 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     if (account.nationalId !== undefined) setNationalIdInput(account.nationalId || '');
     if (Array.isArray(account.addresses)) setAddresses(account.addresses);
   };
+
+  useEffect(() => {
+    let active = true;
+    void restoreCustomerSession().then((account) => {
+      if (!active) return;
+      if (account?.isVerified && account.phone) {
+        setHasCustomerSession(true);
+        setSupportPhone(account.phone);
+        setSupportPhoneInput(account.phone);
+        syncAccountToLocalForm(account);
+      }
+    }).finally(() => {
+      if (active) setIsSessionRestoring(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   const [customerTickets, setCustomerTickets] = useState<SupportTicketRecord[]>([]);
   const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<string, string>>({});
@@ -267,19 +318,19 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   };
 
   useEffect(() => {
-    if (supportPhone && isValidIranianPhone(supportPhone)) {
+    if (hasCustomerSession && supportPhone && isValidIranianPhone(supportPhone)) {
       void loadChatsForPhone(supportPhone);
     }
-  }, [supportPhone]);
+  }, [supportPhone, hasCustomerSession]);
 
   useEffect(() => {
     const onSync = () => {
       const saved = getSavedSupportPhone();
-      if (saved && saved !== supportPhone && !isEditingSupportPhone) {
+      if (saved && saved !== supportPhone && hasCustomerSession) {
         setSupportPhone(saved);
         setSupportPhoneInput(saved);
       }
-      if (saved) {
+      if (saved && hasCustomerSession) {
         const cachedAcc = getCachedCustomerAccount(saved);
         syncAccountToLocalForm(cachedAcc);
         const latest = getLocalSessionsForPhone(saved);
@@ -293,79 +344,83 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     };
     window.addEventListener(SUPPORT_UPDATED_EVENT, onSync);
     return () => window.removeEventListener(SUPPORT_UPDATED_EVENT, onSync);
-  }, [supportPhone, isEditingSupportPhone]);
+  }, [supportPhone, hasCustomerSession]);
 
-  const handleVerifySupportPhone = async (raw: string) => {
-    const normalized = normalizeIranianPhone(raw);
-    if (!isValidIranianPhone(normalized)) {
-      setSupportPhoneError('لطفاً شماره موبایل معتبر ۱۱ رقمی (مانند ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید.');
-      return;
-    }
-    setSupportPhoneError('');
-    setChatError('');
-    setSavedSupportPhone(normalized);
-    setSupportPhone(normalized);
-    setSupportPhoneInput(normalized);
-    setIsEditingSupportPhone(false);
-    await loadChatsForPhone(normalized);
-  };
-
-  const handleRegisterCustomer = async () => {
+  const handleRequestAccountOtp = async () => {
     const normalized = normalizeIranianPhone(supportPhoneInput);
     if (!isValidIranianPhone(normalized)) {
       setSupportPhoneError('لطفاً شماره موبایل معتبر ۱۱ رقمی (مانند ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید.');
       return;
     }
-    if (!regAcceptTerms) {
-      setSupportPhoneError('پذیرش «شرایط استفاده از خدمات گوردیه» برای ثبت‌نام الزامی است.');
+    if (!regAcceptTerms || !regAcceptPrivacy) {
+      setSupportPhoneError('برای ادامه، پذیرش شرایط استفاده و سیاست حریم خصوصی الزامی است.');
       return;
     }
-    if (!regAcceptPrivacy) {
-      setSupportPhoneError('تایید جمع‌آوری و پردازش اطلاعات ضروری مطابق «سیاست حریم خصوصی» الزامی است.');
-      return;
-    }
-    const cleanEmail = regEmail.trim();
-    if (cleanEmail && !isValidEmail(cleanEmail)) {
-      setSupportPhoneError('فرمت ایمیل واردشده معتبر نیست.');
-      return;
-    }
-
     setSupportPhoneError('');
-    setRegSubmitting(true);
+    setAuthOtpSending(true);
+    setSupportPhoneInput(normalized);
     try {
-      const res = await fetch('/api/v1/customer/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: normalized,
-          fullName: regFullName.trim(),
-          email: cleanEmail,
-          acceptTerms: regAcceptTerms,
-          acceptPrivacy: regAcceptPrivacy,
-          acceptMarketing: regAcceptMarketing,
-          acceptMarketingSms: regAcceptMarketing,
-          acceptMarketingEmail: regAcceptMarketing,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setSupportPhoneError(data?.error || 'ثبت‌نام با خطا مواجه شد.');
+      const result = await requestOtpCode(normalized);
+      if (!result.ok) {
+        setSupportPhoneError(result.error || 'ارسال کد تایید انجام نشد.');
         return;
       }
-      if (typeof data?.guestToken === 'string') {
-        setGuestPhoneToken(normalized, data.guestToken);
+      setAuthOtpRequested(true);
+      setAuthOtpCode('');
+      showToast('کد یک‌بارمصرف برای شماره شما ارسال شد.');
+    } finally {
+      setAuthOtpSending(false);
+    }
+  };
+
+  const handleVerifyAccountLogin = async () => {
+    const normalized = normalizeIranianPhone(supportPhoneInput);
+    const digits = normalizeDigits(authOtpCode).replace(/[^0-9]/g, '');
+    if (!isValidIranianPhone(normalized) || !/^[0-9]{4,8}$/.test(digits)) {
+      setSupportPhoneError('شماره موبایل یا کد یک‌بارمصرف معتبر نیست.');
+      return;
+    }
+    setSupportPhoneError('');
+    setAuthOtpVerifying(true);
+    try {
+      const result = await verifyOtpCode(normalized, digits, {
+        acceptTerms: true,
+        acceptPrivacy: true,
+        acceptMarketingSms: regAcceptMarketing,
+        acceptMarketingEmail: false,
+      });
+      if (!result.ok || !result.account) {
+        setSupportPhoneError(result.error || 'کد تایید نادرست یا منقضی شده است.');
+        return;
       }
+      setHasCustomerSession(true);
       setSavedSupportPhone(normalized);
       setSupportPhone(normalized);
       setSupportPhoneInput(normalized);
-      setIsEditingSupportPhone(false);
-      await loadChatsForPhone(normalized);
-      showToast('حساب کاربری شما با ثبت رضایت‌های قانونی ایجاد شد.');
-    } catch {
-      setSupportPhoneError('خطا در برقراری ارتباط با سرور برای ثبت‌نام.');
+      setAuthOtpRequested(false);
+      setAuthOtpCode('');
+      syncAccountToLocalForm(result.account);
+      showToast('با موفقیت وارد شدید؛ حساب جدید نیز در صورت نیاز به‌صورت خودکار ساخته شد.');
     } finally {
-      setRegSubmitting(false);
+      setAuthOtpVerifying(false);
     }
+  };
+
+  const handleLogoutCustomer = async () => {
+    try {
+      await fetch('/api/v1/auth/session/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {}
+    clearSavedSupportPhone();
+    setHasCustomerSession(false);
+    setSupportPhone('');
+    setSupportPhoneInput('');
+    setCustomerAccount(null);
+    setAuthOtpRequested(false);
+    setAuthOtpCode('');
+    setRegAcceptTerms(false);
+    setRegAcceptPrivacy(false);
+    setRegAcceptMarketing(false);
+    setSupportPhoneError('');
   };
 
   useEffect(() => {
@@ -386,6 +441,27 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
       .catch(() => {})
       .finally(() => setConsentsLoading(false));
   }, [activeTab, supportPhone]);
+
+  const handleLogoutAllDevices = async () => {
+    setLogoutAllBusy(true);
+    try {
+      const res = await fetch('/api/v1/auth/session/logout-all', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'خروج از همه دستگاه‌ها انجام نشد.');
+        return;
+      }
+      showToast('نشست‌های فعال حساب لغو شدند و از همه دستگاه‌ها خارج شدید.');
+      await handleLogoutCustomer();
+    } catch {
+      showToast('ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.');
+    } finally {
+      setLogoutAllBusy(false);
+    }
+  };
 
   const handleSaveMarketingConsents = async (nextSms: boolean, nextEmail: boolean) => {
     if (!supportPhone) return;
@@ -462,60 +538,6 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     const updated = await saveSessionLocallyAndRemote(fresh);
     setSupportSessions(updated);
     setActiveChatSessionId(fresh.id);
-  };
-
-  const handleSendOtpForAccount = async () => {
-    const targetPhone = supportPhone || '';
-    if (!isValidIranianPhone(targetPhone)) {
-      setOtpFeedback({ ok: false, text: 'ابتدا شماره موبایل معتبر خود را ثبت کنید.' });
-      return;
-    }
-    setOtpSending(true);
-    setOtpFeedback(null);
-    try {
-      const res = await requestOtpCode(targetPhone);
-      if (res.ok) {
-        setOtpRequested(true);
-        setOtpFeedback({
-          ok: true,
-          text: `کد تایید ۶ رقمی به شماره ${toPersianDigits(targetPhone)} ارسال شد.`,
-        });
-      } else {
-        setOtpFeedback({
-          ok: false,
-          text:
-            res.error ||
-            'درگاه ارسال پیامک در حال حاضر پیکربندی نشده است؛ لطفاً با پشتیبانی ۰۹۹۸۱۰۶۲۱۰ تماس بگیرید.',
-        });
-      }
-    } finally {
-      setOtpSending(false);
-    }
-  };
-
-  const handleVerifyAccountOtp = async () => {
-    const targetPhone = supportPhone || '';
-    const digits = normalizeDigits(otpCodeInput).replace(/\D/g, '');
-    if (!digits || digits.length < 4) {
-      setOtpFeedback({ ok: false, text: 'لطفاً کد تایید پیامکی دریافتی را وارد کنید.' });
-      return;
-    }
-    setOtpVerifying(true);
-    setOtpFeedback(null);
-    try {
-      const res = await verifyOtpCode(targetPhone, digits);
-      if (res.ok && res.account) {
-        syncAccountToLocalForm(res.account);
-        setOtpPanelOpen(false);
-        setOtpRequested(false);
-        setOtpCodeInput('');
-        showToast('حساب کاربری شما با موفقیت تایید شد.');
-      } else {
-        setOtpFeedback({ ok: false, text: res.error || 'کد تایید نادرست یا منقضی است.' });
-      }
-    } finally {
-      setOtpVerifying(false);
-    }
   };
 
   const handleSaveProfile = async () => {
@@ -818,6 +840,18 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     return [];
   });
 
+  const [customerShipments, setCustomerShipments] = useState<Array<{
+    shipmentId: string;
+    provider: "TAPIN" | "MANUAL";
+    carrierName: string;
+    serviceName: string;
+    status: string;
+    trackingCode: string | null;
+    items: Array<{ title: string; quantity: number }>;
+    events: Array<{ source: string; status: string; occurredAt: string }>;
+  }>>([]);
+  const [customerShipmentsLoading, setCustomerShipmentsLoading] = useState(false);
+  const [customerShipmentsError, setCustomerShipmentsError] = useState("");
   const [orderRefunds, setOrderRefunds] = useState<any[]>([]);
   const [refundReason, setRefundReason] = useState('');
   const [refundCard, setRefundCard] = useState('');
@@ -825,6 +859,46 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [retryingOrderPay, setRetryingOrderPay] = useState(false);
   const [orderActionMessage, setOrderActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const orderNumber = selectedOrderDetail?.orderNumber;
+    const phone = normalizeIranianPhone(supportPhone || "");
+    setCustomerShipments([]);
+    setCustomerShipmentsError("");
+    if (!orderNumber || !phone) {
+      setCustomerShipmentsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCustomerShipmentsLoading(true);
+    fetch(
+      `/api/v1/customer/orders/${encodeURIComponent(orderNumber)}/shipments?phone=${encodeURIComponent(phone)}`,
+      {
+        credentials: "include",
+        headers: getCustomerAuthHeaders({}, phone),
+        signal: controller.signal,
+      }
+    )
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload?.success !== true) {
+          throw new Error(payload?.error || "دریافت رهگیری مرسوله ناموفق بود.");
+        }
+        return payload;
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setCustomerShipments(Array.isArray(payload.shipments) ? payload.shipments : []);
+      })
+      .catch((error: any) => {
+        if (controller.signal.aborted || error?.name === "AbortError") return;
+        setCustomerShipmentsError(error?.message || "دریافت رهگیری مرسوله ناموفق بود.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCustomerShipmentsLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedOrderDetail?.orderNumber, supportPhone]);
 
   useEffect(() => {
     setOrderActionMessage(null);
@@ -971,214 +1045,63 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
         </div>
       )}
 
-      {/* Phone Authentication & Customer Registration Gate */}
-      {!supportPhone || !isValidIranianPhone(supportPhone) || isEditingSupportPhone ? (
-        <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-8 max-w-lg mx-auto w-full space-y-5 text-center shadow-lg my-6">
-          <div className="w-14 h-14 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
-            <Phone className="w-7 h-7" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthGateMode('login');
-                setSupportPhoneError('');
-              }}
-              className={`py-2.5 rounded-xl transition-colors cursor-pointer ${
-                authGateMode === 'login'
-                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-              }`}
-            >
-              ورود به حساب
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthGateMode('register');
-                setSupportPhoneError('');
-              }}
-              className={`py-2.5 rounded-xl transition-colors cursor-pointer ${
-                authGateMode === 'register'
-                  ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-              }`}
-            >
-              ثبت‌نام مشتری جدید
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <h1 className="text-base sm:text-lg font-bold text-[var(--text-main)]">
-              {authGateMode === 'register'
-                ? 'ایجاد حساب کاربری جدید در گُردیه'
-                : 'ورود به حساب کاربری با شماره موبایل'}
-            </h1>
-            <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
-              {authGateMode === 'register'
-                ? 'برای ثبت‌نام، شماره موبایل خود را وارد کرده و شرایط استفاده و سیاست حریم خصوصی گوردیه را مطالعه و تایید کنید.'
-                : 'برای دسترسی به سفارش‌ها، آدرس‌ها، مشخصات کاربری و تاریخچه گفتگوهای پشتیبانی، شماره موبایل خود را وارد کنید.'}
-            </p>
-          </div>
-
-          <div className="space-y-3 text-right">
-            <div>
-              <label className="text-xs font-bold text-[var(--text-main)] block mb-1.5">
-                شماره موبایل <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="tel"
-                dir="ltr"
-                value={supportPhoneInput}
-                onChange={(e) => {
-                  setSupportPhoneInput(e.target.value);
-                  if (supportPhoneError) setSupportPhoneError('');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && authGateMode === 'login') {
-                    e.preventDefault();
-                    void handleVerifySupportPhone(supportPhoneInput);
-                  }
-                }}
-                placeholder="09123456789"
-                className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
-              />
+      {/* Single-page OTP gate for both existing and new customers */}
+      {(isSessionRestoring || !hasCustomerSession || !supportPhone || !isValidIranianPhone(supportPhone)) ? (
+        isSessionRestoring ? (
+          <div className="max-w-lg mx-auto my-10 text-center text-sm text-[var(--text-muted)]">در حال بررسی نشست امن حساب کاربری…</div>
+        ) : (
+          <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl p-6 sm:p-8 max-w-lg mx-auto w-full space-y-5 text-center shadow-lg my-6">
+            <div className="w-14 h-14 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]"><Phone className="w-7 h-7" /></div>
+            <div className="space-y-1.5">
+              <h1 className="text-base sm:text-lg font-bold text-[var(--text-main)]">ورود یا ساخت حساب در گُردیه</h1>
+              <p className="text-xs text-[var(--text-muted)] leading-[1.9]">شماره موبایلت را وارد کن؛ با کد یک‌بارمصرف وارد می‌شوی و اگر حسابی نداشته باشی، پس از تایید شماره به‌صورت خودکار ساخته می‌شود.</p>
             </div>
-
-            {authGateMode === 'register' && (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-[var(--text-main)] block mb-1">
-                      نام و نام خانوادگی (اختیاری)
+            <div className="space-y-3 text-right">
+              <div>
+                <label className="text-xs font-bold text-[var(--text-main)] block mb-1.5">شماره موبایل</label>
+                <input type="tel" dir="ltr" autoComplete="tel" value={supportPhoneInput} disabled={authOtpRequested}
+                  onChange={(e) => { setSupportPhoneInput(e.target.value); setAuthOtpRequested(false); setAuthOtpCode(''); setSupportPhoneError(''); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !authOtpRequested) { e.preventDefault(); void handleRequestAccountOtp(); } }}
+                  placeholder="09123456789"
+                  className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] disabled:opacity-60 text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none" />
+              </div>
+              {!authOtpRequested ? (
+                <>
+                  <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs leading-[1.9]">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input type="checkbox" checked={regAcceptTerms} onChange={(e) => setRegAcceptTerms(e.target.checked)} className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer" />
+                      <span className="text-[var(--text-main)]">شرایط استفاده از خدمات گوردیه را مطالعه کرده‌ام و می‌پذیرم. <span className="text-rose-500 font-bold">(الزامی)</span> <a href="/page/terms" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-text)] font-bold underline">مشاهده شرایط</a></span>
                     </label>
-                    <input
-                      type="text"
-                      value={regFullName}
-                      onChange={(e) => setRegFullName(e.target.value)}
-                      placeholder="نام شما"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs text-[var(--text-main)] outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-[var(--text-main)] block mb-1">
-                      ایمیل (اختیاری)
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input type="checkbox" checked={regAcceptPrivacy} onChange={(e) => setRegAcceptPrivacy(e.target.checked)} className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer" />
+                      <span className="text-[var(--text-main)]">با پردازش اطلاعات ضروری مطابق سیاست حریم خصوصی موافقم. <span className="text-rose-500 font-bold">(الزامی)</span> <a href="/page/privacy" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-text)] font-bold underline">مشاهده سیاست حریم خصوصی</a></span>
                     </label>
-                    <input
-                      type="email"
-                      dir="ltr"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs text-[var(--text-main)] outline-none"
-                    />
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input type="checkbox" checked={regAcceptMarketing} onChange={(e) => setRegAcceptMarketing(e.target.checked)} className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer" />
+                      <span className="text-[var(--text-muted)]">مایلم پیامک‌های تبلیغاتی و پیشنهادهای گوردیه را دریافت کنم. (اختیاری)</span>
+                    </label>
                   </div>
-                </div>
-
-                {/* Exact 3 Registration Consent Checkboxes */}
-                <div className="p-3.5 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] space-y-3 text-xs leading-[1.8]">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={regAcceptTerms}
-                      onChange={(e) => {
-                        setRegAcceptTerms(e.target.checked);
-                        if (supportPhoneError) setSupportPhoneError('');
-                      }}
-                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
-                    />
-                    <span className="text-[var(--text-main)]">
-                      «شرایط استفاده از خدمات گوردیه را مطالعه کرده‌ام و می‌پذیرم.»{' '}
-                      <span className="text-rose-500 font-bold">(الزامی)</span>{' '}
-                      <a
-                        href="/page/terms"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--accent-text)] font-bold underline"
-                      >
-                        مشاهده شرایط
-                      </a>
-                    </span>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={regAcceptPrivacy}
-                      onChange={(e) => {
-                        setRegAcceptPrivacy(e.target.checked);
-                        if (supportPhoneError) setSupportPhoneError('');
-                      }}
-                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
-                    />
-                    <span className="text-[var(--text-main)]">
-                      «با جمع‌آوری و پردازش اطلاعات ضروری برای ایجاد حساب، ارائه خدمات فروشگاه، ثبت و ارسال سفارش، پرداخت، پشتیبانی و اجرای تعهدات قانونی، مطابق سیاست حریم خصوصی گوردیه موافقم.»{' '}
-                      <span className="text-rose-500 font-bold">(الزامی)</span>{' '}
-                      <a
-                        href="/page/privacy"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--accent-text)] font-bold underline"
-                      >
-                        مشاهده حریم خصوصی
-                      </a>
-                    </span>
-                  </label>
-
-                  <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-[var(--border-color)]/60">
-                    <input
-                      type="checkbox"
-                      checked={regAcceptMarketing}
-                      onChange={(e) => setRegAcceptMarketing(e.target.checked)}
-                      className="mt-1 w-4 h-4 accent-[var(--accent-primary)] shrink-0 cursor-pointer"
-                    />
-                    <span className="text-[var(--text-secondary)]">
-                      «با دریافت پیام‌ها و پیشنهادهای تبلیغاتی گوردیه از طریق پیامک و ایمیل موافقم.»{' '}
-                      <span className="text-[var(--text-muted)] text-[11px]">(اختیاری)</span>
-                    </span>
-                  </label>
-                </div>
-              </>
-            )}
-
-            {supportPhoneError && (
-              <div className="text-[11px] text-rose-500 font-bold">{supportPhoneError}</div>
-            )}
-
-            {authGateMode === 'register' ? (
-              <button
-                type="button"
-                disabled={regSubmitting}
-                onClick={() => void handleRegisterCustomer()}
-                className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
-              >
-                {regSubmitting ? 'در حال ایجاد حساب...' : 'ثبت‌نام و ایجاد حساب کاربری'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleVerifySupportPhone(supportPhoneInput)}
-                className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm"
-              >
-                ورود و مشاهده حساب کاربری
-              </button>
-            )}
-
-            {isEditingSupportPhone && supportPhone && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditingSupportPhone(false);
-                  setSupportPhoneError('');
-                }}
-                className="w-full py-2 text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-              >
-                انصراف
-              </button>
-            )}
+                  <button type="button" disabled={authOtpSending} onClick={() => void handleRequestAccountOtp()} className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm">{authOtpSending ? 'در حال ارسال کد…' : 'ارسال کد یک‌بارمصرف'}</button>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400 leading-relaxed">کد تایید ۶ رقمی برای شماره واردشده ارسال شد. اعتبار کد ۳ دقیقه است.</p>
+                  <div>
+                    <label className="text-xs font-bold text-[var(--text-main)] block mb-1.5">کد یک‌بارمصرف</label>
+                    <input type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" maxLength={8} value={authOtpCode}
+                      onChange={(e) => setAuthOtpCode(normalizeDigits(e.target.value).replace(/[^0-9]/g, '').slice(0, 8))}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleVerifyAccountLogin(); } }}
+                      placeholder="------"
+                      className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-lg font-bold tracking-[0.35em] text-center tabular-nums text-[var(--text-main)] outline-none" />
+                  </div>
+                  <button type="button" disabled={authOtpVerifying} onClick={() => void handleVerifyAccountLogin()} className="w-full py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer transition-colors shadow-sm">{authOtpVerifying ? 'در حال تایید…' : 'تایید کد و ورود'}</button>
+                  <button type="button" onClick={() => { setAuthOtpRequested(false); setAuthOtpCode(''); setSupportPhoneError(''); }} className="w-full py-2 text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer">تغییر شماره موبایل</button>
+                </>
+              )}
+              {supportPhoneError && <p role="alert" className="text-xs text-rose-500 font-semibold leading-relaxed">{supportPhoneError}</p>}
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Sticky Right Sidebar: Customer Card & Vertical Nav (Digikala RTL Profile Structure in Gordiyeh Theme) */}
@@ -1225,13 +1148,10 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsEditingSupportPhone(true);
-                      setSupportPhoneInput('');
-                    }}
+                    onClick={() => void handleLogoutCustomer()}
                     className="text-[11px] font-bold text-[var(--text-muted)] hover:text-rose-500 cursor-pointer transition-colors"
                   >
-                    تغییر شماره / خروج
+                    خروج از حساب
                   </button>
                 </div>
               </div>
@@ -1241,6 +1161,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 {[
                   { id: 'overview' as const, label: 'خلاصه فعالیت‌ها', icon: Home },
                   { id: 'orders' as const, label: 'سفارش‌های من', icon: Package, badge: orders.length },
+                  { id: 'wishlist' as const, label: 'علاقه‌مندی‌های من', icon: Heart, badge: wishlistItems.length },
+                  { id: 'wallet' as const, label: 'کیف پول', icon: Wallet },
                   { id: 'chats' as const, label: 'چت‌ها و پشتیبانی', icon: MessageSquare, badge: supportSessions.length },
                   { id: 'addresses' as const, label: 'دفترچه آدرس‌ها و کد پستی', icon: MapPin, badge: addresses.length },
                   { id: 'profile' as const, label: 'مشخصات حساب کاربری', icon: User },
@@ -1307,76 +1229,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       تکمیل مشخصات و کد ملی
                     </button>
                   )}
-                  {!customerAccount?.isVerified && (
-                    <button
-                      type="button"
-                      onClick={() => setOtpPanelOpen((prev) => !prev)}
-                      className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--accent-primary)] text-[var(--text-main)] text-xs font-bold cursor-pointer whitespace-nowrap"
-                    >
-                      تایید پیامکی شماره
-                    </button>
-                  )}
+
                 </div>
-              </div>
-            )}
-
-            {/* Inline OTP Verification Box */}
-            {otpPanelOpen && !customerAccount?.isVerified && (
-              <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 space-y-3 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-bold text-[var(--text-main)]">
-                    تایید شماره موبایل{' '}
-                    <span className="font-mono tabular-nums" dir="ltr">
-                      {toPersianDigits(supportPhone)}
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    کد پیامکی ارسال‌شده را وارد کنید.
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={otpSending}
-                    onClick={() => void handleSendOtpForAccount()}
-                    className="px-4 py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold cursor-pointer shrink-0"
-                  >
-                    {otpSending ? 'در حال ارسال...' : otpRequested ? 'ارسال مجدد کد' : 'ارسال کد پیامکی'}
-                  </button>
-
-                  {otpRequested && (
-                    <>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        maxLength={8}
-                        value={otpCodeInput}
-                        onChange={(e) => setOtpCodeInput(e.target.value)}
-                        placeholder="کد ۶ رقمی"
-                        className="sm:w-44 px-3.5 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-xs font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={otpVerifying}
-                        onClick={() => void handleVerifyAccountOtp()}
-                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
-                      >
-                        {otpVerifying ? 'در حال بررسی...' : 'تایید نهایی شماره'}
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {otpFeedback && (
-                  <div
-                    className={`text-xs font-medium ${
-                      otpFeedback.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
-                    }`}
-                  >
-                    {otpFeedback.text}
-                  </div>
-                )}
               </div>
             )}
 
@@ -1695,6 +1549,81 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 </div>
               </div>
 
+              {/* Shipment-level tracking stays separate from the order-level legacy tracking code. */}
+              <section className="space-y-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-[var(--text-main)]">مرسوله‌های این سفارش</h4>
+                  <span className="text-[10px] text-[var(--text-muted)]">رهگیری مستقل هر بسته</span>
+                </div>
+                {customerShipmentsLoading ? (
+                  <p className="text-xs text-[var(--text-muted)]">در حال دریافت آخرین وضعیت مرسوله‌ها...</p>
+                ) : customerShipmentsError ? (
+                  <p className="text-xs text-rose-600">{customerShipmentsError}</p>
+                ) : customerShipments.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)]">هنوز مرسوله مستقلی برای این سفارش ثبت نشده است.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {customerShipments.map((shipment, index) => {
+                      const statusLabels: Record<string, string> = {
+                        DRAFT: "پیش‌نویس",
+                        QUOTED: "استعلام شده",
+                        BOOKING_PENDING: "در انتظار ثبت مرسوله",
+                        BOOKED: "ثبت‌شده نزد حامل",
+                        LABEL_READY: "بارکد/لیبل آماده",
+                        PICKUP_PENDING: "در انتظار جمع‌آوری",
+                        PICKED_UP: "جمع‌آوری‌شده",
+                        IN_TRANSIT: "در مسیر",
+                        OUT_FOR_DELIVERY: "در حال توزیع",
+                        DELIVERED: "تحویل‌شده",
+                        DELIVERY_FAILED: "تلاش ناموفق برای تحویل",
+                        RETURN_INITIATED: "مرجوعی آغاز شده",
+                        RETURN_IN_TRANSIT: "در مسیر برگشت",
+                        RETURNED: "بازگشت به مبدأ",
+                        CANCEL_PENDING: "در انتظار لغو",
+                        CANCELLED: "لغوشده",
+                        FAILED: "ناموفق",
+                        MANUAL_REQUIRED: "نیازمند ثبت/بررسی دستی",
+                        UNKNOWN: "نیازمند بررسی وضعیت",
+                      };
+                      return (
+                        <div key={shipment.shipmentId} className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-main)]">بسته {index + 1}</span>
+                            <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${shipment.status === "DELIVERED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--badge-bg)] text-[var(--accent-primary)]"}`}>
+                              {statusLabels[shipment.status] || "در حال بررسی"}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                            {shipment.carrierName && <span>حامل: <strong className="text-[var(--text-main)]">{shipment.carrierName}</strong></span>}
+                            {shipment.serviceName && <span>سرویس: <strong className="text-[var(--text-main)]">{shipment.serviceName}</strong></span>}
+                            {shipment.trackingCode && <span>کد رهگیری: <strong className="font-mono text-[var(--text-main)]" dir="ltr">{shipment.trackingCode}</strong></span>}
+                          </div>
+                          {shipment.items.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {shipment.items.map((item, itemIndex) => (
+                                <span key={`${shipment.shipmentId}-${itemIndex}`} className="rounded-md bg-[var(--bg-main)] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                                  {item.title} × {item.quantity}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {shipment.events.length > 0 && (
+                            <ol className="space-y-1 border-r border-[var(--border-color)] pr-3">
+                              {shipment.events.map((event, eventIndex) => (
+                                <li key={`${shipment.shipmentId}-event-${eventIndex}`} className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                  <span className="font-semibold text-[var(--text-main)]">{statusLabels[event.status] || "به‌روزرسانی رهگیری"}</span>
+                                  <time className="text-[var(--text-muted)]" dir="ltr">{new Date(event.occurredAt).toLocaleString("fa-IR")}</time>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
               {/* Payment Retry Action if PENDING_PAYMENT */}
               {selectedOrderDetail.status === 'PENDING_PAYMENT' && (
                 <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
@@ -1805,14 +1734,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   <div>
                     <h3 className="text-sm font-bold text-[var(--text-main)]">چت‌ها و تاریخچه پشتیبانی</h3>
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      {supportPhone && !isEditingSupportPhone
+                      {hasCustomerSession && supportPhone
                         ? `متصل به شماره ${toPersianDigits(supportPhone)}`
                         : 'شماره موبایل خود را وارد کنید تا تاریخچه گفتگوها نمایش داده شود'}
                     </div>
                   </div>
                 </div>
 
-                {supportPhone && !isEditingSupportPhone && (
+                {hasCustomerSession && supportPhone && (
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -1823,16 +1752,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                       <RefreshCw className={`w-3.5 h-3.5 ${isLoadingChats ? 'animate-spin' : ''}`} />
                       <span>بروزرسانی</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSupportPhoneInput(supportPhone);
-                        setIsEditingSupportPhone(true);
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                    >
-                      تغییر شماره
-                    </button>
+
                     <button
                       type="button"
                       onClick={() => void handleStartNewPanelChat()}
@@ -1845,61 +1765,8 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                 )}
               </div>
 
-              {/* Phone Gate Inside Panel (if no verified phone yet or changing) */}
-              {!supportPhone || !isValidIranianPhone(supportPhone) || isEditingSupportPhone ? (
-                <div className="p-8 max-w-md mx-auto w-full space-y-4 text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-[var(--badge-bg)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
-                    <Phone className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-sm font-bold text-[var(--text-main)]">
-                    ورود به حساب کاربری و تاریخچه گفتگوها
-                  </h4>
-                  <p className="text-xs text-[var(--text-muted)] leading-[1.8]">
-                    با وارد کردن شماره موبایل، حساب کاربری شما ساخته یا بازیابی می‌شه و تمام گفتگوهای پشتیبانی ذخیره می‌شن.
-                  </p>
-                  <div className="space-y-2.5 text-right">
-                    <input
-                      type="tel"
-                      dir="ltr"
-                      value={supportPhoneInput}
-                      onChange={(e) => {
-                        setSupportPhoneInput(e.target.value);
-                        if (supportPhoneError) setSupportPhoneError('');
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleVerifySupportPhone(supportPhoneInput);
-                        }
-                      }}
-                      placeholder="09123456789"
-                      className="w-full px-4 py-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] focus:border-[var(--accent-primary)] text-sm font-bold text-center tabular-nums text-[var(--text-main)] outline-none"
-                    />
-                    {supportPhoneError && (
-                      <div className="text-[11px] text-rose-500 font-bold">{supportPhoneError}</div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleVerifySupportPhone(supportPhoneInput)}
-                      className="w-full py-2.5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold cursor-pointer"
-                    >
-                      نمایش تاریخچه چت‌ها
-                    </button>
-                    {isEditingSupportPhone && supportPhone && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsEditingSupportPhone(false);
-                          setSupportPhoneError('');
-                        }}
-                        className="w-full py-2 text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                      >
-                        انصراف
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : supportSessions.length === 0 ? (
+              {/* Authentication is handled once at the account level. */}
+              {supportSessions.length === 0 ? (
                 <div className="p-10 text-center space-y-3">
                   <div className="w-14 h-14 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] flex items-center justify-center mx-auto text-[var(--accent-primary)]">
                     <MessageSquare className="w-7 h-7" />
@@ -1986,7 +1853,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               )}
 
               {/* Customer Support Tickets & Owner Decisions Tracker */}
-              {supportPhone && !isEditingSupportPhone && customerTickets.length > 0 && (
+              {hasCustomerSession && supportPhone && customerTickets.length > 0 && (
                 <div className="p-5 border-t border-[var(--border-color)] bg-[var(--bg-main)]/50 space-y-3">
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-bold text-[var(--text-main)]">
@@ -2251,16 +2118,7 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                {supportPhone && !customerAccount?.isVerified && (
-                  <button
-                    type="button"
-                    onClick={() => setOtpPanelOpen(true)}
-                    className="px-4 py-2.5 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] border border-[var(--accent-primary)]/40 text-[var(--accent-primary)] text-xs font-bold cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>تایید حساب با پیامک</span>
-                  </button>
-                )}
+
 
                 <button
                   type="button"
@@ -2558,6 +2416,109 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
             </div>
           )}
 
+          {activeTab === 'wishlist' && (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-5 shadow-sm">
+              <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-color)]">
+                <Heart className="w-5 h-5 text-rose-500" />
+                <h3 className="text-sm font-bold text-[var(--text-main)]">علاقه‌مندی‌های من</h3>
+              </div>
+              {commerceLoading && <div className="text-xs text-[var(--text-muted)]">در حال دریافت فهرست...</div>}
+              {commerceError && <div role="alert" className="text-xs text-rose-600">{commerceError}</div>}
+              {!commerceLoading && !commerceError && wishlistItems.length === 0 && (
+                <div className="py-10 text-center text-sm text-[var(--text-muted)]">
+                  هنوز کالایی به علاقه‌مندی‌ها اضافه نکرده‌اید. روی نشان قلب در کارت هر محصول بزنید.
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {wishlistItems.map((item) => {
+                  const product = products.find((candidate) => candidate.id === item.productId);
+                  if (!product) {
+                    return (
+                      <div key={item.productId + (item.variantId || '')} className="rounded-2xl border border-[var(--border-color)] p-3 flex items-center justify-between gap-3">
+                        <span className="text-xs text-[var(--text-muted)]">این کالا دیگر در کاتالوگ فعال نیست.</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const response = await fetch('/api/v1/customer/commerce/wishlist/' + encodeURIComponent(item.productId), {
+                              method: 'DELETE',
+                              headers: getCustomerAuthHeaders({}, supportPhone),
+                            });
+                            if (response.ok) setWishlistItems((prev) => prev.filter((entry) => entry.productId !== item.productId));
+                          }}
+                          className="text-xs text-rose-600 font-bold"
+                        >حذف</button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={item.productId + (item.variantId || '')} className="rounded-2xl border border-[var(--border-color)] p-3 flex gap-3 items-center">
+                      <img src={product.image} alt={product.title} className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-main)]" loading="lazy" />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <button type="button" onClick={() => onSelectProduct(product)} className="text-right text-xs font-bold text-[var(--text-main)] line-clamp-2">
+                          {product.title}
+                        </button>
+                        <div className="text-xs font-bold text-[var(--accent-primary)]">{formatCurrency(product.retailPrice, currency)}</div>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button type="button" onClick={() => onAddToCart(product)} className="text-[11px] font-bold text-[var(--accent-primary)]">افزودن به سبد</button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const response = await fetch('/api/v1/customer/commerce/wishlist/' + encodeURIComponent(item.productId), {
+                                method: 'DELETE',
+                                headers: getCustomerAuthHeaders({}, supportPhone),
+                              });
+                              if (response.ok) setWishlistItems((prev) => prev.filter((entry) => entry.productId !== item.productId || entry.variantId !== item.variantId));
+                            }}
+                            className="text-[11px] font-bold text-rose-600"
+                          >حذف</button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'wallet' && (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-6 space-y-5 shadow-sm">
+              <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-color)]">
+                <Wallet className="w-5 h-5 text-[var(--accent-primary)]" />
+                <h3 className="text-sm font-bold text-[var(--text-main)]">کیف پول گُردیه</h3>
+              </div>
+              {commerceLoading && <div className="text-xs text-[var(--text-muted)]">در حال دریافت موجودی...</div>}
+              {commerceError && <div role="alert" className="text-xs text-rose-600">{commerceError}</div>}
+              {commerceWallet && !commerceError && (
+                <>
+                  <div className="rounded-2xl border border-[var(--border-color)] p-5 bg-[var(--bg-main)]">
+                    <div className="text-xs text-[var(--text-muted)]">موجودی قابل استفاده</div>
+                    <div className="text-2xl font-bold text-[var(--accent-primary)] tabular-nums mt-1">{formatCurrency(commerceWallet.availableBalance, currency)}</div>
+                    <div className="text-xs text-[var(--text-muted)] mt-3">اعتبار رزروشده برای سفارش‌های در حال پرداخت: {formatCurrency(commerceWallet.reservedBalance, currency)}</div>
+                  </div>
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[var(--text-main)]">تاریخچه تراکنش‌ها</h4>
+                    {commerceWallet.history.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-[var(--text-muted)]">هنوز تراکنشی برای کیف پول ثبت نشده است.</div>
+                    ) : commerceWallet.history.map((entry: any) => (
+                      <div key={entry.id} className="flex justify-between gap-3 border-b border-[var(--border-color)] py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--text-main)]">{entry.description}</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">{entry.createdAt ? new Date(entry.createdAt).toLocaleString('fa-IR') : ''}</div>
+                        </div>
+                        <div className={`font-bold tabular-nums whitespace-nowrap ${entry.type === 'CREDIT' || entry.type === 'RELEASE' ? 'text-emerald-600 dark:text-emerald-400' : entry.type === 'DEBIT' || entry.type === 'RESERVE' ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--text-secondary)]'}`}>
+                          {entry.type === 'CREDIT' ? 'اعتبار ' : entry.type === 'DEBIT' ? 'برداشت ' : entry.type === 'RESERVE' ? 'رزرو ' : entry.type === 'CAPTURE' ? 'مصرف ' : entry.type === 'RELEASE' ? 'آزادسازی ' : ''}
+                          {entry.type === 'CREDIT' || entry.type === 'RELEASE' ? '+' : entry.type === 'DEBIT' || entry.type === 'RESERVE' ? '−' : ''}
+                          {formatCurrency(Math.abs(Number(entry.amount)), currency)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">شارژ مستقیم کیف پول در حال حاضر فعال نیست. اعتبارهای ثبت‌شده، بازپرداخت‌ها و اصلاحات مجاز در این بخش نمایش داده می‌شوند.</p>
+                </>
+              )}
+            </div>
+          )}
+
           {/* TAB 3: PRIVACY, MARKETING CONSENTS & TICKET-BASED DELETION REQUEST */}
           {activeTab === 'privacy' && (
             <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-6 space-y-6 shadow-md">
@@ -2594,6 +2555,14 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                     سیاست کوکی‌ها
                   </a>
                 </div>
+              </div>
+
+              <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-2">
+                <div className="font-bold text-[var(--text-main)]">امنیت نشست‌های حساب</div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">اگر روی دستگاه دیگری وارد حساب شده‌اید یا دستگاهی را گم کرده‌اید، می‌توانید همه نشست‌های فعال را هم‌زمان لغو کنید. برای استفاده دوباره باید کد یک‌بارمصرف دریافت کنید.</p>
+                <button type="button" disabled={logoutAllBusy || !hasCustomerSession} onClick={() => void handleLogoutAllDevices()} className="min-h-10 px-4 py-2 rounded-xl border border-amber-600/40 text-amber-800 dark:text-amber-200 font-bold hover:bg-amber-500/10 disabled:opacity-50">
+                  {logoutAllBusy ? 'در حال خروج از دستگاه‌ها…' : 'خروج از همه دستگاه‌ها'}
+                </button>
               </div>
 
               {/* Optional Marketing Consents */}

@@ -847,6 +847,17 @@ export function adminPageGuard(req: Request, res: Response, next: NextFunction):
     setAdminSessionCookie(res, matchedActor);
     return next();
   }
+
+  // The /admin route serves only the public SPA shell. Every privileged view
+  // is gated by React session verification and every admin API is still
+  // protected by apiAccessGuard + server-side RBAC. This allows the dedicated
+  // rate-limited POST /api/v1/admin/login form to be reachable without HTTP
+  // Basic's browser-native challenge. /tasks remains Basic-protected.
+  const pagePath = (req.originalUrl || req.url).split("?")[0].replace(/\/+$/, "") || "/";
+  if (pagePath === "/admin" && (req.method === "GET" || req.method === "HEAD")) {
+    return next();
+  }
+
   if (typeof req.headers.authorization === "string") recordLoginFailure(ip);
   res.setHeader("WWW-Authenticate", 'Basic realm="Gordiyeh Admin", charset="UTF-8"');
   res.status(401).send("Authentication required.");
@@ -880,6 +891,10 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/podcast/webhooks/video"), // signature verified via HMAC / webhook secret inside handler
   rule(["GET"], "/podcast/oauth/youtube/callback"), // Google OAuth callback; verified via signed HMAC state
   rule(["GET"], `/orders/track/${SEG}`),
+  rule(["GET"], "/customer/commerce/wallet"),
+  rule(["GET", "POST"], "/customer/commerce/wishlist"),
+  rule(["DELETE"], `/customer/commerce/wishlist/${SEG}`),
+  rule(["POST"], "/customer/commerce/coupon/quote"),
   rule(["GET"], "/settings/store-features"),
   rule(["GET"], "/site-config"),
   rule(["GET"], "/documents"),
@@ -915,12 +930,18 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/privacy/cookie-consent"),
   rule(["POST"], "/auth/otp/send"),
   rule(["POST"], "/auth/otp/verify"),
+  rule(["GET"], "/auth/session"),
+  rule(["POST"], "/auth/session/logout"),
+  rule(["POST"], "/auth/session/logout-all"),
   rule(["POST"], "/newsletter/subscribe"),
   rule(["POST"], "/contact"),
   rule(["GET"], `/contact/track/${SEG}`),
   rule(["POST"], "/orders"),
+  rule(["POST"], "/shipping/tapin/checkout-options"),
+  rule(["POST"], "/shipping/tapin/checkout-quote"),
   rule(["POST"], `/orders/${SEG}/retry-payment`),
   rule(["GET", "POST"], `/customer/orders/${SEG}/refund-requests`),
+  rule(["GET"], `/customer/orders/${SEG}/shipments`), // customer/guest token ownership is verified by the route handler
   rule(["POST"], `/customer/orders/${SEG}/refund-request`),
   rule(["POST"], "/payment/initiate"),
   rule(["POST"], "/payment/verify"),   // verifies bank transaction server-to-server with gateway

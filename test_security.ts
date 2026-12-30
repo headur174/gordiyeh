@@ -65,6 +65,7 @@ async function runSecurityTests() {
     ["GET", "/api/integrations"],
     ["POST", "/api/integrations/woocommerce/config"],
     ["POST", "/api/integrations/woocommerce/sync"],
+    ["GET", "/api/v1/admin/me"],
     ["GET", "/api/v1/admin/integrations/sms"],
     ["PUT", "/api/v1/admin/integrations/sms"],
     ["POST", "/api/v1/admin/integrations/sms/test"],
@@ -168,21 +169,26 @@ async function runSecurityTests() {
   // 3. /admin and /tasks Basic auth & session cookie lifecycle
   try {
     const unauthAdmin = await fetch(`${baseUrl}/admin`);
+    const adminHtml = await unauthAdmin.text();
     check(
-      unauthAdmin.status === 401 &&
-        (unauthAdmin.headers.get("www-authenticate") || "").includes("Basic") &&
-        (unauthAdmin.headers.get("x-robots-tag") || "").includes("noindex"),
+      unauthAdmin.status === 200 &&
+        (unauthAdmin.headers.get("x-robots-tag") || "").includes("noindex") &&
+        (unauthAdmin.headers.get("www-authenticate") || "") === "" &&
+        adminHtml.includes('<div id="root"'),
       "PAGE-1",
-      "Unauthenticated GET /admin challenges with HTTP Basic & noindex"
+      "Unauthenticated GET /admin serves only the noindex SPA shell so the protected React login gate can run",
+      `status=${unauthAdmin.status}`
     );
 
     const unauthTasks = await fetch(`${baseUrl}/tasks`);
     check(unauthTasks.status === 401, "PAGE-2", "Unauthenticated GET /tasks returns 401");
 
-    const badBasic = await fetch(`${baseUrl}/admin`, {
-      headers: { Authorization: adminBasicHeader("admin", "wrong-password-123") },
+    const badLogin = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "wrong-password-123" }),
     });
-    check(badBasic.status === 401, "PAGE-3", "Invalid Basic password on /admin rejected with 401");
+    check(badLogin.status === 401, "PAGE-3", "Invalid password submitted through the dedicated admin login API is rejected with 401");
 
     if (adminPassword) {
       const okBasic = await fetch(`${baseUrl}/admin`, {
@@ -416,6 +422,22 @@ async function runSecurityTests() {
         acc?.fullName === undefined,
       "ACC-1",
       "Unauthenticated /api/v1/customer/account/identify strips email, nationalId, addresses, and fullName"
+    );
+
+    const [sessionUnauth, registrationUnauth, logoutAllUnauth] = await Promise.all([
+      fetch(`${baseUrl}/api/v1/auth/session`),
+      fetch(`${baseUrl}/api/v1/customer/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: "09120001122", acceptTerms: true, acceptPrivacy: true }),
+      }),
+      fetch(`${baseUrl}/api/v1/auth/session/logout-all`, { method: "POST" }),
+    ]);
+    check(
+      sessionUnauth.status === 401 && registrationUnauth.status === 401 && logoutAllUnauth.status === 401,
+      "ACC-2",
+      "Customer session is private, direct account registration is blocked, and logout-all requires a verified session",
+      `session=${sessionUnauth.status}, register=${registrationUnauth.status}, logoutAll=${logoutAllUnauth.status}`
     );
   } catch (err: any) {
     check(false, "PRIV", "Customer privacy regression checks", err?.message);

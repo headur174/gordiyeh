@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import { CryptoVault } from "../cryptoVault";
+import { getReservedWalletAmount, settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "../services/customerCommerceService";
 
 export type OrderStatus =
   | "PENDING_PAYMENT"
@@ -282,6 +283,8 @@ export class PaymentStateMachine {
       this.restockOrderItems(db, orderRow.id, orderRow.data);
       db.prepare(`UPDATE orders SET stock_released = 1 WHERE id = ?`).run(orderRow.id);
     }
+    settleWalletReservationInTransaction(db, orderRow.id, "RELEASE");
+    settleCouponReservationInTransaction(db, orderRow.id, "RELEASED");
 
     const sumRow = db.prepare("SELECT value FROM kv_store WHERE key = 'financial_summary'").get() as
       | { value: string }
@@ -334,6 +337,15 @@ export class PaymentStateMachine {
         throw err;
       }
 
+      const walletReservedAmount = getReservedWalletAmount(db, orderRow.id);
+      const payableAmount = Math.max(0, Number(orderRow.totalAmount || 0) - walletReservedAmount);
+      if (payableAmount <= 0) {
+        const err = new Error("این سفارش به‌طور کامل از اعتبار کیف پول رزرو شده است و نیاز به ایجاد نشست پرداخت بانکی ندارد.");
+        (err as any).statusCode = 409;
+        (err as any).code = "WALLET_SETTLEMENT_REQUIRED";
+        throw err;
+      }
+
       if (orderRow.status !== "PENDING_PAYMENT" && orderRow.status !== "HIGH_RISK_HOLD") {
         const err = new Error(`Order '${params.orderId}' cannot initiate payment from status '${orderRow.status}'`);
         (err as any).statusCode = 409;
@@ -366,7 +378,7 @@ export class PaymentStateMachine {
         const notExpired = Number.isFinite(expMs) && expMs > nowMs;
         if (
           notExpired &&
-          existingOpen.amount === orderRow.totalAmount &&
+          existingOpen.amount === payableAmount &&
           (!params.provider || existingOpen.provider === requestedProvider)
         ) {
           db.exec("COMMIT;");
@@ -398,7 +410,7 @@ export class PaymentStateMachine {
         INSERT INTO payment_transactions (
           id, order_id, idempotency_key, provider, amount, currency, status, provider_ref, expires_at, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, 'IRT', 'INITIATED', NULL, ?, ?, ?)
-      `).run(txId, orderRow.id, idempotencyKey, requestedProvider, orderRow.totalAmount, expiresAt, nowIso, nowIso);
+      `).run(txId, orderRow.id, idempotencyKey, requestedProvider, payableAmount, expiresAt, nowIso, nowIso);
 
       db.exec("COMMIT;");
 
@@ -406,7 +418,7 @@ export class PaymentStateMachine {
         transactionId: txId,
         idempotencyKey,
         orderId: orderRow.id,
-        amount: orderRow.totalAmount,
+        amount: payableAmount,
         currency: "IRT",
         gatewayUrl: `https://gateway.shaparak.ir/pay/${txId}`,
         expiresAt,
@@ -649,9 +661,17 @@ export class PaymentStateMachine {
           throw err;
         }
 
-        if (!Number.isFinite(params.amount) || params.amount <= 0 || params.amount !== orderRow.totalAmount) {
+        const walletReservedAmount = getReservedWalletAmount(db, orderRow.id);
+        const expectedExternalAmount = Math.max(0, Number(orderRow.totalAmount || 0) - walletReservedAmount);
+        const isInternalWalletSettlement = provLower === "internal_wallet" || provLower === "internal_promotion";
+        if (
+          !Number.isFinite(params.amount) ||
+          (isInternalWalletSettlement
+            ? expectedExternalAmount !== 0 || params.amount !== 0
+            : expectedExternalAmount <= 0 || params.amount !== expectedExternalAmount)
+        ) {
           const err = new Error(
-            `Payment amount mismatch: Received ${params.amount}, expected ${orderRow.totalAmount}`
+            `Payment amount mismatch: Received ${params.amount}, expected ${expectedExternalAmount}`
           );
           (err as any).statusCode = 400;
           throw err;
@@ -706,7 +726,11 @@ export class PaymentStateMachine {
           if (parsedOrder && typeof parsedOrder === "object") {
             parsedOrder.status = targetOrderStatus;
             parsedOrder.paymentReference = providerRef || txId;
-            parsedOrder.paymentMode = effectiveProvider.toLowerCase().includes("sandbox") ? "SANDBOX" : "AUTOMATIC";
+            parsedOrder.paymentMode = effectiveProvider.toLowerCase() === "internal_wallet"
+              ? "WALLET"
+              : effectiveProvider.toLowerCase() === "internal_promotion"
+              ? "PROMOTION"
+              : effectiveProvider.toLowerCase().includes("sandbox") ? "SANDBOX" : "AUTOMATIC";
             parsedOrder.requiresPaymentVerification = false;
             parsedOrder.paymentReconciliation = {
               mode: "AUTOMATIC",
@@ -718,6 +742,8 @@ export class PaymentStateMachine {
           }
         }
         db.prepare(`UPDATE orders SET status = ?, data = ? WHERE id = ?`).run(targetOrderStatus, nextDataEnc, orderRow.id);
+        settleWalletReservationInTransaction(db, orderRow.id, "CAPTURE");
+        settleCouponReservationInTransaction(db, orderRow.id, "REDEEMED");
 
         if (Number(orderRow.financial_settled || 0) === 0) {
           this.settleOrderFinancialSummary(db, orderRow, "PAID");
@@ -746,6 +772,27 @@ export class PaymentStateMachine {
         if (orderRow.status === "PENDING_PAYMENT") {
           targetOrderStatus = "CANCELLED";
           this.cancelExpiredOrderInTx(db, orderRow, "Payment failed or cancelled by customer");
+          db.prepare(`
+            INSERT INTO outbox_events (
+              id, topic, schema_version, payload, status, next_retry_at, created_at
+            ) VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
+          `).run(
+            `evt_pay_fail_${nowMs}_${crypto.randomUUID().slice(0, 6)}`,
+            "payment:failed",
+            1,
+            JSON.stringify({
+              orderId: orderRow.id,
+              orderNumber: orderRow.orderNumber,
+              amount: params.amount,
+              eventType: providerRef === "cancelled" ? "PAYMENT_CANCELLED" : "PAYMENT_FAILED",
+              status: targetOrderStatus,
+            }),
+            now,
+            now
+          );
+        } else {
+          settleWalletReservationInTransaction(db, orderRow.id, "RELEASE");
+          settleCouponReservationInTransaction(db, orderRow.id, "RELEASED");
         }
       }
 
@@ -870,6 +917,13 @@ export class PaymentStateMachine {
         throw err;
       }
 
+      const walletReservedAmount = getReservedWalletAmount(db, orderRow.id);
+      const externalAmount = Math.max(0, Number(orderRow.totalAmount || 0) - walletReservedAmount);
+      if (externalAmount <= 0) {
+        const err = new Error("کل مبلغ سفارش از کیف پول تأمین شده است و تطبیق دستی بانکی برای آن لازم نیست.");
+        (err as any).statusCode = 409;
+        throw err;
+      }
       const idempotencyKey = `manual_reconcile_${orderRow.id}_${providerRef}`;
       const txId = `tx_man_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
 
@@ -887,7 +941,7 @@ export class PaymentStateMachine {
         txId,
         orderRow.id,
         idempotencyKey,
-        orderRow.totalAmount,
+        externalAmount,
         providerRef,
         evidence ? `${reason} | ${evidence}` : reason,
         now,
@@ -918,6 +972,8 @@ export class PaymentStateMachine {
       }
 
       db.prepare(`UPDATE orders SET status = ?, data = ? WHERE id = ?`).run(nextStatus, nextDataEnc, orderRow.id);
+      settleWalletReservationInTransaction(db, orderRow.id, "CAPTURE");
+      settleCouponReservationInTransaction(db, orderRow.id, "REDEEMED");
 
       if (Number(orderRow.financial_settled || 0) === 0) {
         this.settleOrderFinancialSummary(db, orderRow, "PAID");
@@ -1039,13 +1095,54 @@ export class PaymentStateMachine {
       }
 
       const orderTotal = Math.round(Number(orderRow.totalAmount || 0));
+      const externalPaidAgg = db.prepare(`
+        SELECT COALESCE(SUM(amount), 0) AS totalPaid
+        FROM payment_transactions
+        WHERE order_id = ? AND status = 'SUCCESS'
+          AND LOWER(provider) NOT IN ('internal_wallet', 'internal_promotion')
+      `).get(orderRow.id) as { totalPaid: number };
+      const externalPaidAmount = Math.max(0, Number(externalPaidAgg?.totalPaid || 0));
       const refundedAgg = db
         .prepare(
           `SELECT COALESCE(SUM(amount), 0) as totalRefunded FROM payment_transactions WHERE order_id = ? AND status = 'REFUNDED'`
         )
         .get(orderRow.id) as { totalRefunded: number };
+      let walletAlreadyRefunded = 0;
+      let capturedWalletAmount = 0;
+      let declaredWalletAmount = 0;
+      if (orderRow.data) {
+        const parsedOrder = CryptoVault.decryptJson<any>(orderRow.data, null);
+        declaredWalletAmount = Math.max(0, Math.round(Number(parsedOrder?.walletAppliedAmount || 0)));
+      }
+      try {
+        const captured = db.prepare(`
+          SELECT amount FROM customer_wallet_reservations
+          WHERE order_id = ? AND state = 'CAPTURED' LIMIT 1
+        `).get(orderRow.id) as { amount: number } | undefined;
+        capturedWalletAmount = Math.max(0, Number(captured?.amount || 0));
+        const walletRefunded = db.prepare(`
+          SELECT COALESCE(SUM(amount), 0) AS totalRefunded
+          FROM customer_wallet_transactions
+          WHERE reference_type = 'REFUND' AND reference_id = ? AND entry_type = 'CREDIT'
+        `).get(orderRow.id) as { totalRefunded: number };
+        walletAlreadyRefunded = Math.max(0, Number(walletRefunded?.totalRefunded || 0));
+      } catch {
+        // Legacy orders without wallet funding may not have the customer-commerce schema.
+      }
+      if (declaredWalletAmount > capturedWalletAmount + walletAlreadyRefunded) {
+        const err = new Error("مبلغ مصرف‌شده از کیف پول با رزرو ثبت‌شده و سوابق بازپرداخت تطابق ندارد.");
+        (err as any).statusCode = 409;
+        (err as any).code = "WALLET_REFUND_LEDGER_MISMATCH";
+        throw err;
+      }
 
-      const remainingRefundable = Math.max(0, orderTotal - Number(refundedAgg?.totalRefunded || 0));
+      // Only real external collections and captured customer-wallet credit are refundable.
+      // Coupon discounts and free-promotion value are not money received by Gordiyeh.
+      const totalActuallyFunded = Math.min(orderTotal, externalPaidAmount + capturedWalletAmount);
+      const remainingRefundable = Math.max(
+        0,
+        totalActuallyFunded - Number(refundedAgg?.totalRefunded || 0) - walletAlreadyRefunded
+      );
       if (remainingRefundable <= 0) {
         const err = new Error("مانده قابل بازپرداخت این سفارش صفر است (قبلاً مسترد شده است).");
         (err as any).statusCode = 409;
@@ -1080,7 +1177,20 @@ export class PaymentStateMachine {
         throw err;
       }
 
-      const refundSettlementMode = isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
+      const walletRefundAmount = Math.min(requestedAmount, Math.max(0, capturedWalletAmount - walletAlreadyRefunded));
+      const externalRefundAmount = Math.min(
+        Math.max(0, requestedAmount - walletRefundAmount),
+        Math.max(0, externalPaidAmount - Number(refundedAgg?.totalRefunded || 0))
+      );
+      if (walletRefundAmount + externalRefundAmount !== requestedAmount) {
+        const err = new Error("مبلغ بازپرداخت با مبالغ واقعاً دریافت‌شده از درگاه و کیف پول تطابق ندارد.");
+        (err as any).statusCode = 409;
+        (err as any).code = "REFUND_FUNDING_MISMATCH";
+        throw err;
+      }
+      const refundSettlementMode = externalRefundAmount === 0
+        ? "WALLET_REFUND"
+        : isLiveBankPaid || params.manualRefundConfirmed ? "MANUAL_SETTLEMENT" : "SANDBOX_REFUND";
       const txId = `tx_ref_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
 
       const manualRef = typeof params.providerRef === "string" && params.providerRef.trim() ? params.providerRef.trim() : `ref_${txId}`;
@@ -1094,7 +1204,7 @@ export class PaymentStateMachine {
         orderRow.id,
         params.idempotencyKey,
         refundSettlementMode,
-        params.amount,
+        externalRefundAmount,
         manualRef,
         params.reason || "Customer refund",
         now,
@@ -1111,6 +1221,41 @@ export class PaymentStateMachine {
       }
 
       db.prepare(`UPDATE orders SET status = 'REFUNDED', data = ? WHERE id = ?`).run(nextDataEnc, orderRow.id);
+
+      // Restore only the wallet-funded portion as wallet credit; external refund remains separately recorded.
+      // Any failure is fatal to the enclosing refund transaction: never mark an order refunded
+      // while silently dropping the customer's wallet credit.
+      if (walletRefundAmount > 0) {
+        const walletReservation = db.prepare(`
+          SELECT customer_blind_index, amount FROM customer_wallet_reservations
+          WHERE order_id = ? AND state = 'CAPTURED' LIMIT 1
+        `).get(orderRow.id) as { customer_blind_index: string; amount: number } | undefined;
+        if (!walletReservation || Number(walletReservation.amount) < walletRefundAmount) {
+          const err = new Error("رزرو مصرف‌شده کیف پول برای ثبت اعتبار بازگشتی پیدا نشد یا مبلغ آن کافی نیست.");
+          (err as any).statusCode = 409;
+          (err as any).code = "WALLET_REFUND_RESERVATION_MISSING";
+          throw err;
+        }
+        const walletRefundKey = `wallet:refund:${orderRow.id}:${params.idempotencyKey}`;
+        const walletCredit = db.prepare(`
+          INSERT INTO customer_wallet_transactions
+          (id, customer_blind_index, entry_type, amount, available_delta, reserved_delta,
+           reference_type, reference_id, idempotency_key, description, actor, created_at)
+          VALUES (?, ?, 'CREDIT', ?, ?, 0, 'REFUND', ?, ?, ?, 'system', ?)
+        `).run(
+          `wtx_ref_${crypto.randomUUID()}`,
+          walletReservation.customer_blind_index,
+          walletRefundAmount,
+          walletRefundAmount,
+          orderRow.id,
+          walletRefundKey,
+          "بازگشت سهم پرداخت‌شده از کیف پول بابت مرجوعی/استرداد",
+          now
+        );
+        if (Number(walletCredit.changes) !== 1) {
+          throw new Error("ثبت اعتبار بازگشتی در دفتر کل کیف پول انجام نشد.");
+        }
+      }
 
       if (Number(orderRow.stock_released || 0) === 0) {
         this.restockOrderItems(db, orderRow.id, orderRow.data);

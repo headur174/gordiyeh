@@ -129,7 +129,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   );
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(products[0]?.id || null);
-  const [inspectorTab, setInspectorTab] = useState<'general' | 'media' | 'inventory' | 'honesty' | 'seo' | 'ai_source'>('general');
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'shipping' | 'media' | 'inventory' | 'honesty' | 'seo' | 'ai_source'>('general');
 
   // Inline repricing state
   const [isEditingPrice, setIsEditingPrice] = useState(false);
@@ -155,8 +155,14 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     aiSourceUrl: string;
     aiSourceDocumentText: string;
     aiStrictMode: boolean;
+    shippingEnabled: boolean;
+    shippingWeightGrams: string;
+    shippingLengthCm: string;
+    shippingWidthCm: string;
+    shippingHeightCm: string;
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [shippingProfileError, setShippingProfileError] = useState<string | null>(null);
   const [manualVideoInput, setManualVideoInput] = useState('');
   const [adBudgetDraft, setAdBudgetDraft] = useState<number>(500000);
   const [maxPriceCapDraft, setMaxPriceCapDraft] = useState<number>(15);
@@ -201,6 +207,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   const [newNotSuitable, setNewNotSuitable] = useState('');
   const [newSeoTitle, setNewSeoTitle] = useState('');
   const [newSeoDesc, setNewSeoDesc] = useState('');
+  const [newShippingEnabled, setNewShippingEnabled] = useState(false);
+  const [newShippingWeightGrams, setNewShippingWeightGrams] = useState('');
+  const [newShippingLengthCm, setNewShippingLengthCm] = useState('');
+  const [newShippingWidthCm, setNewShippingWidthCm] = useState('');
+  const [newShippingHeightCm, setNewShippingHeightCm] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -318,7 +329,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       aiSourceUrl: selectedProduct.aiSource?.sourceUrl || '',
       aiSourceDocumentText: selectedProduct.aiSource?.sourceDocumentText || '',
       aiStrictMode: selectedProduct.aiSource?.strictMode !== false,
+      shippingEnabled: selectedProduct.shippingProfile?.enabled === true,
+      shippingWeightGrams: selectedProduct.shippingProfile?.weightGrams != null ? String(selectedProduct.shippingProfile.weightGrams) : '',
+      shippingLengthCm: selectedProduct.shippingProfile?.lengthCm != null ? String(selectedProduct.shippingProfile.lengthCm) : '',
+      shippingWidthCm: selectedProduct.shippingProfile?.widthCm != null ? String(selectedProduct.shippingProfile.widthCm) : '',
+      shippingHeightCm: selectedProduct.shippingProfile?.heightCm != null ? String(selectedProduct.shippingProfile.heightCm) : '',
     });
+    setShippingProfileError(null);
   }, [selectedProduct?.id]);
 
   const hasActiveFilters =
@@ -439,6 +456,21 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
 
   const handleSaveWooChanges = () => {
     if (!selectedProduct || !editDraft) return;
+    const shippingValues = {
+      weightGrams: Number(editDraft.shippingWeightGrams),
+      lengthCm: Number(editDraft.shippingLengthCm),
+      widthCm: Number(editDraft.shippingWidthCm),
+      heightCm: Number(editDraft.shippingHeightCm),
+    };
+    const hasValidShippingValues = Object.values(shippingValues).every(
+      (value) => Number.isSafeInteger(value) && value > 0
+    );
+    if (editDraft.shippingEnabled && !hasValidShippingValues) {
+      setShippingProfileError('برای فعال‌کردن اطلاعات ارسال، وزن و هر سه بُعد باید عدد صحیح بزرگ‌تر از صفر باشند.');
+      setInspectorTab('shipping');
+      return;
+    }
+    setShippingProfileError(null);
     const updated: CanonicalProduct = {
       ...selectedProduct,
       title: editDraft.title.trim() || selectedProduct.title,
@@ -454,6 +486,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       image: editDraft.image.trim() || selectedProduct.image,
       gallery: editDraft.gallery.filter(Boolean),
       videoUrls: editDraft.videoUrls.filter(Boolean),
+      shippingProfile: {
+        enabled: editDraft.shippingEnabled,
+        ...(Number.isSafeInteger(shippingValues.weightGrams) && shippingValues.weightGrams > 0 ? { weightGrams: shippingValues.weightGrams } : {}),
+        ...(Number.isSafeInteger(shippingValues.lengthCm) && shippingValues.lengthCm > 0 ? { lengthCm: shippingValues.lengthCm } : {}),
+        ...(Number.isSafeInteger(shippingValues.widthCm) && shippingValues.widthCm > 0 ? { widthCm: shippingValues.widthCm } : {}),
+        ...(Number.isSafeInteger(shippingValues.heightCm) && shippingValues.heightCm > 0 ? { heightCm: shippingValues.heightCm } : {}),
+      },
       aiSource: {
         sourceMode: editDraft.aiSourceMode,
         sourceTitle: editDraft.aiSourceTitle.trim() || undefined,
@@ -465,7 +504,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       updatedAt: new Date().toISOString(),
     };
     onUpdateProduct?.(updated);
-    setSaveNotice('تغییرات، گالری تصاویر/ویدیو، منبع AI و سئوی محصول ذخیره شد.');
+    setSaveNotice('تغییرات محصول و اطلاعات فیزیکی ارسال ذخیره شد.');
     setTimeout(() => setSaveNotice(null), 3000);
   };
 
@@ -484,6 +523,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
         'قیمت خرید': p.baseCost,
         'قیمت خط‌خورده': p.originalPrice || '',
         'موجودی': activeOffer?.stock ?? 0,
+        'پروفایل ارسال فعال': p.shippingProfile?.enabled ? 'بله' : 'خیر',
+        'وزن محصول (گرم)': p.shippingProfile?.weightGrams ?? '',
+        'طول محصول (سانتی‌متر)': p.shippingProfile?.lengthCm ?? '',
+        'عرض محصول (سانتی‌متر)': p.shippingProfile?.widthCm ?? '',
+        'ارتفاع محصول (سانتی‌متر)': p.shippingProfile?.heightCm ?? '',
         'وضعیت': p.status,
         'ضمانت': p.warranty || '',
         'تصویر اصلی': p.image,
@@ -598,6 +642,16 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       setAddError('قیمت فروش و قیمت خرید باید بزرگ‌تر از صفر باشند.');
       return;
     }
+    const newShippingValues = {
+      weightGrams: Number(newShippingWeightGrams),
+      lengthCm: Number(newShippingLengthCm),
+      widthCm: Number(newShippingWidthCm),
+      heightCm: Number(newShippingHeightCm),
+    };
+    if (newShippingEnabled && !Object.values(newShippingValues).every((value) => Number.isSafeInteger(value) && value > 0)) {
+      setAddError('برای فعال‌کردن پروفایل ارسال، وزن و هر سه بُعد باید عدد صحیح بزرگ‌تر از صفر باشند.');
+      return;
+    }
 
     const id = `prod_${Date.now()}`;
     const offerId = `off_${Date.now()}`;
@@ -617,6 +671,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       image: newImage.trim() || '/assets/gordiyeh-logo.webp',
       gallery: newGallery.filter(Boolean),
       videoUrls: newVideoUrls.filter(Boolean),
+      shippingProfile: {
+        enabled: newShippingEnabled,
+        ...(Number.isSafeInteger(newShippingValues.weightGrams) && newShippingValues.weightGrams > 0 ? { weightGrams: newShippingValues.weightGrams } : {}),
+        ...(Number.isSafeInteger(newShippingValues.lengthCm) && newShippingValues.lengthCm > 0 ? { lengthCm: newShippingValues.lengthCm } : {}),
+        ...(Number.isSafeInteger(newShippingValues.widthCm) && newShippingValues.widthCm > 0 ? { widthCm: newShippingValues.widthCm } : {}),
+        ...(Number.isSafeInteger(newShippingValues.heightCm) && newShippingValues.heightCm > 0 ? { heightCm: newShippingValues.heightCm } : {}),
+      },
       retailPrice: Number(newRetailPrice),
       baseCost: Number(newBaseCost),
       targetMargin: 28,
@@ -680,6 +741,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     setNewNotSuitable('');
     setNewSeoTitle('');
     setNewSeoDesc('');
+    setNewShippingEnabled(false);
+    setNewShippingWeightGrams('');
+    setNewShippingLengthCm('');
+    setNewShippingWidthCm('');
+    setNewShippingHeightCm('');
     setSaveNotice(`محصول «${created.title}» با موفقیت به کاتالوگ ووکامرس اضافه شد.`);
     setTimeout(() => setSaveNotice(null), 3500);
   };
@@ -1177,9 +1243,10 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
               </div>
 
               {/* WooCommerce Product Data Tabs */}
-              <div className="grid grid-cols-6 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
+              <div className="grid grid-cols-7 border-b border-[var(--border-color)] bg-[var(--bg-main)] text-[11px] font-bold">
                 {[
                   { id: 'general' as const, label: 'قیمت و شرح' },
+                  { id: 'shipping' as const, label: 'اطلاعات ارسال' },
                   { id: 'media' as const, label: 'گالری و ویدیو' },
                   { id: 'inventory' as const, label: 'انبار و تأمین' },
                   { id: 'honesty' as const, label: 'صداقت' },
@@ -1442,6 +1509,77 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                       </div>
                     </div>
                   </>
+                )}
+
+                {inspectorTab === 'shipping' && editDraft && (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-bold text-[var(--text-main)]">پروفایل فیزیکی مرسوله</div>
+                          <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-6">
+                            وزن و ابعاد واقعی خود محصول را ثبت کن. خاموش‌کردن این گزینه اطلاعات را نگه می‌دارد اما از نرخ‌گیری تاپین استفاده نمی‌کند.
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editDraft.shippingEnabled}
+                            onChange={(e) => setEditDraft({ ...editDraft, shippingEnabled: e.target.checked })}
+                          />
+                          <span className="font-bold">{editDraft.shippingEnabled ? 'فعال' : 'غیرفعال'}</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="block text-[10px] text-[var(--text-muted)] mb-1">وزن محصول (گرم)</label>
+                          <input
+                            type="number" min="1" step="1" inputMode="numeric"
+                            value={editDraft.shippingWeightGrams}
+                            onChange={(e) => setEditDraft({ ...editDraft, shippingWeightGrams: e.target.value })}
+                            placeholder="مثلاً 850"
+                            className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-[var(--text-muted)] mb-1">طول (سانتی‌متر)</label>
+                          <input
+                            type="number" min="1" step="1" inputMode="numeric"
+                            value={editDraft.shippingLengthCm}
+                            onChange={(e) => setEditDraft({ ...editDraft, shippingLengthCm: e.target.value })}
+                            placeholder="طول"
+                            className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-[var(--text-muted)] mb-1">عرض (سانتی‌متر)</label>
+                          <input
+                            type="number" min="1" step="1" inputMode="numeric"
+                            value={editDraft.shippingWidthCm}
+                            onChange={(e) => setEditDraft({ ...editDraft, shippingWidthCm: e.target.value })}
+                            placeholder="عرض"
+                            className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-[var(--text-muted)] mb-1">ارتفاع (سانتی‌متر)</label>
+                          <input
+                            type="number" min="1" step="1" inputMode="numeric"
+                            value={editDraft.shippingHeightCm}
+                            onChange={(e) => setEditDraft({ ...editDraft, shippingHeightCm: e.target.value })}
+                            placeholder="ارتفاع"
+                            className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+                      {shippingProfileError && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">{shippingProfileError}</p>
+                      )}
+                      <p className="text-[10px] text-[var(--text-muted)] leading-5">
+                        این مقادیر، ابعاد محصول هستند نه ابعاد نهایی کارتن مرسوله. ابعاد بسته‌بندی باید از گزینهٔ بسته‌بندی زندهٔ شرکت حمل یا اطلاعات واقعی آماده‌سازی مرسوله گرفته شود.
+                      </p>
+                    </div>
+                  </div>
                 )}
 
                 {inspectorTab === 'media' && editDraft && (
@@ -2181,6 +2319,37 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                   placeholder="محدودیت کاربرد واقعی برای کاهش مرجوعی..."
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
                 />
+              </div>
+
+              <div className="sm:col-span-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold">اطلاعات فیزیکی ارسال</div>
+                    <p className="text-[10px] text-[var(--text-muted)] mt-1 leading-5">وزن و ابعاد واقعی خود محصول را ثبت کن؛ در صورت خاموش‌بودن، داده‌ها ذخیره می‌شوند اما در نرخ‌گیری لحاظ نمی‌شوند.</p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                    <input type="checkbox" checked={newShippingEnabled} onChange={(e) => setNewShippingEnabled(e.target.checked)} />
+                    <span className="font-bold">{newShippingEnabled ? 'فعال' : 'غیرفعال'}</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] mb-1">وزن (گرم)</label>
+                    <input type="number" min="1" step="1" value={newShippingWeightGrams} onChange={(e) => setNewShippingWeightGrams(e.target.value)} placeholder="مثلاً 850" className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] mb-1">طول (سانتی‌متر)</label>
+                    <input type="number" min="1" step="1" value={newShippingLengthCm} onChange={(e) => setNewShippingLengthCm(e.target.value)} placeholder="طول" className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] mb-1">عرض (سانتی‌متر)</label>
+                    <input type="number" min="1" step="1" value={newShippingWidthCm} onChange={(e) => setNewShippingWidthCm(e.target.value)} placeholder="عرض" className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] mb-1">ارتفاع (سانتی‌متر)</label>
+                    <input type="number" min="1" step="1" value={newShippingHeightCm} onChange={(e) => setNewShippingHeightCm(e.target.value)} placeholder="ارتفاع" className="w-full px-2.5 py-2 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono" />
+                  </div>
+                </div>
               </div>
 
               <div>
