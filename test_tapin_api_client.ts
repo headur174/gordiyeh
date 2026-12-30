@@ -36,6 +36,45 @@ const fetchMock: typeof fetch = async (input, init = {}) => {
       entries: { cities: [{ pk: 1, title: "تهران", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2] } }] },
     });
   }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.readyToSend) {
+    return jsonResponse(200, {
+      returns: { status: 21, message: "عملیات با موفقیت انجام شد" },
+      entries: { uuid: "tipax-order-uuid", status: 0 },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.cancelOrder) {
+    return jsonResponse(200, {
+      returns: { status: 21, message: "عملیات با موفقیت انجام شد" },
+      entries: { uuid: "tipax-order-uuid", status: 4 },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.statusBulk) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { list: [{ uuid: "tipax-order-uuid", manual_id: "gordiyeh-tipax-test-order", contract_code: "tipax-barcode-test", status: 50 }] },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.fullDetail) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { transactions: [
+        { transaction_for_display: "ثبت سفارش تیپاکس", amount: -618636 },
+        { transaction_for_display: "کنسل کردن سفارشات تیپاکس", amount: 618636 },
+      ], order: { uuid: "tipax-order-uuid", contract_code: "tipax-barcode-test" } },
+    });
+  }
+  if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.filterOrders) {
+    return jsonResponse(200, {
+      returns: { status: 20, message: "موفق" },
+      entries: { list: [{ uuid: "tipax-order-uuid", contract_code: "tipax-barcode-test", hash_raw: "a".repeat(64) }] },
+    });
+  }
+  if (url.pathname.startsWith("/api/v4/tipax/public/all/order/parcel/label/") && init.method === "GET") {
+    return new Response(new Uint8Array([37, 80, 68, 70]), {
+      status: 200,
+      headers: { "Content-Type": "application/pdf" },
+    });
+  }
   if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.checkPrice) {
     return jsonResponse(200, {
       returns: { status: 20, message: "موفق" },
@@ -45,7 +84,7 @@ const fetchMock: typeof fetch = async (input, init = {}) => {
   if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.registerOrder) {
     return jsonResponse(200, {
       returns: { status: 21, message: "موفق" },
-      entries: { uuid: "tipax-order-uuid", status: 0, contract_code: "tipax-barcode-test" },
+      entries: { uuid: "tipax-order-uuid", status: 50, contract_code: "tipax-barcode-test" },
     });
   }
   if (url.pathname === TAPIN_V2_ENDPOINTS.checkPrice) {
@@ -249,15 +288,26 @@ const tipaxRegistration = await client.registerTipaxOrder({
   manual_id: "gordiyeh-tipax-test-order",
 });
 assert.equal(tipaxRegistration.entries.contract_code, "tipax-barcode-test");
-await client.setTipaxOrderReadyToSend("shop-test", "tipax-order-uuid");
-await client.cancelTipaxOrder("shop-test", "tipax-order-uuid");
+const readyResponse = await client.setTipaxOrderReadyToSend("shop-test", "tipax-order-uuid");
+assert.equal(readyResponse.entries.status, 0);
+const cancelledResponse = await client.cancelTipaxOrder("shop-test", "tipax-order-uuid");
+assert.equal(cancelledResponse.entries.status, 4);
+const statusResponse = await client.getTipaxStatusBulk("shop-test", ["gordiyeh-tipax-test-order"], ["tipax-barcode-test"]);
+assert.equal((statusResponse.entries.list as any[])[0].status, 50);
+const fullDetail = await client.getTipaxFullDetail("shop-test", "tipax-order-uuid");
+assert.equal((fullDetail.entries.transactions as any[])[0].amount, -618636);
 const tipaxFiltered = await client.filterTipaxOrders({ shop_id: "shop-test", page: 1, count: 20 });
-assert.ok(tipaxFiltered.entries);
+assert.equal((tipaxFiltered.entries.list as any[])[0].hash_raw, "a".repeat(64));
+const tipaxLabel = await client.getTipaxParcelLabel("a".repeat(64));
+assert.equal(tipaxLabel.contentType, "application/pdf");
+assert.equal(tipaxLabel.base64, Buffer.from("%PDF").toString("base64"));
 
 
 // Current official v2 contract: raw token in Authorization, with no implicit JWT/Bearer prefix.
 assert.equal(new Headers(calls[0].init.headers).get("Authorization")?.startsWith("Bearer "), false);
-assert.equal(calls.every((call) => call.init.method === "POST"), true);
+assert.equal(calls.filter((call) => new URL(call.url).pathname !== TAPIN_TIPAX_V4_ENDPOINTS.parcelLabel.replace("{raw_hash}", "a".repeat(64))).every((call) => call.init.method === "POST"), true);
+const tipaxLabelCall = calls.find((call) => new URL(call.url).pathname === TAPIN_TIPAX_V4_ENDPOINTS.parcelLabel.replace("{raw_hash}", "a".repeat(64)));
+assert.equal(tipaxLabelCall?.init.method || "GET", "GET");
 
 // Missing or partial auth must fail closed before any network call.
 let networkCallsWithoutAuth = 0;
