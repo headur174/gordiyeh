@@ -215,6 +215,10 @@ async function runHybridSuite() {
             returns: { status: 200, message: "success" },
             entries: { send_price: 135700, send_price_tax: 12213, total_price: 147913, total_weight: 600 },
           };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/detail/html/") {
+          response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          response.end("<html><body><h1>Tapin packing invoice</h1></body></html>");
+          return;
         } else if (request.method === "POST" && path === "/api/v2/public/order/post/register/") {
           tapinMockOrderStatus = Number(body.register_type) === 2 ? 2 : 1;
           result = {
@@ -1185,6 +1189,21 @@ async function runHybridSuite() {
       "HYB-5.4.3E",
       "Tapin label endpoint returns provider label payload for the stored external UUID",
       JSON.stringify(tapinLabelJson)
+    );
+
+    const tapinInvoiceRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-invoice`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinInvoiceJson = await tapinInvoiceRes.json();
+    assert(
+      tapinInvoiceRes.status === 200 &&
+        tapinInvoiceJson?.providerOrderId === 16013 &&
+        /Tapin packing invoice/.test(String(tapinInvoiceJson?.html || "")),
+      "HYB-5.4.3E2",
+      "Tapin invoice endpoint resolves the provider order id by UUID and returns raw HTML",
+      JSON.stringify(tapinInvoiceJson)
     );
 
     const readyToSendRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-ready-to-send`, {
