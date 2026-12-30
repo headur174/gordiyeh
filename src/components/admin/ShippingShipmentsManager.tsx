@@ -193,6 +193,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [quoteOrderType, setQuoteOrderType] = useState("1");
   const [quotePacketType, setQuotePacketType] = useState("2");
   const [quotePayType, setQuotePayType] = useState("1");
+  const [quoteContentType, setQuoteContentType] = useState("1");
+  const [quoteTapinInsurance, setQuoteTapinInsurance] = useState("true");
   const [tapinQuote, setTapinQuote] = useState<TapinQuotePreview | null>(null);
   const [tapinLabelResult, setTapinLabelResult] = useState("");
 
@@ -412,6 +414,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
             packageWeightGrams: Number(dispatchWeight),
             boxId: Number(quoteBoxId),
             packetType: Number(quotePacketType),
+            contentType: Number(quoteContentType),
+            hasInsurance: quoteTapinInsurance === "true",
             destinationProvinceCode: Number(destinationProvinceCode),
             destinationCityCode: Number(destinationCityCode),
             orderType: Number(quoteOrderType),
@@ -659,6 +663,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                 <label><span className={labelClass}>نوع بسته‌بندی</span><select className={fieldClass} value={quotePacketType} onChange={(event) => { setTapinQuote(null); setQuotePacketType(event.target.value); }}><option value="1">پاکت (۵۰ تا ۵۰۰ گرم)</option><option value="2">بسته (۵۰ گرم تا ۳۰ کیلو)</option><option value="3">پاکت جوف (۵۰ گرم تا ۲ کیلو)</option></select></label>
                 <label><span className={labelClass}>سرویس پستی</span><select className={fieldClass} value={quoteOrderType} onChange={(event) => { setTapinQuote(null); setQuoteOrderType(event.target.value); }}><option value="1">پیشتاز</option><option value="3">ویژه</option><option value="5">اکسپرس</option></select></label>
                 <label><span className={labelClass}>نوع پرداخت تاپین</span><select className={fieldClass} value={quotePayType} onChange={(event) => { setTapinQuote(null); setQuotePayType(event.target.value); }}><option value="0">پرداخت در محل (COD)</option><option value="1">پرداخت آنلاین</option><option value="2">پس‌کرایه</option><option value="3">ارسال رایگان</option></select></label>
+                <label><span className={labelClass}>محتوای مرسوله</span><select className={fieldClass} value={quoteContentType} onChange={(event) => { setTapinQuote(null); setQuoteContentType(event.target.value); }}><option value="1">عادی</option><option value="2">شکستنی</option><option value="3">مایعات</option></select></label>
+                <label><span className={labelClass}>بیمه مرسوله</span><select className={fieldClass} value={quoteTapinInsurance} onChange={(event) => { setTapinQuote(null); setQuoteTapinInsurance(event.target.value); }}><option value="true">بیمه تاپین</option><option value="false">بیمه پست</option></select></label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => void requestTapinQuote()} disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !quoteBoxId || !destinationProvinceCode || !destinationCityCode || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-9 rounded-lg border border-sky-500/40 px-3 text-xs font-bold disabled:opacity-50">{busy === "tapin-quote" ? "در حال استعلام..." : "دریافت نرخ از تاپین"}</button>
