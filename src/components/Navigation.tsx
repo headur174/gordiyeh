@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { filterAdminNavigationItems } from '../utils/adminNavigationSearch';
 import { Currency, MarketMode, NetworkResilienceMode } from '../types';
 import { useNetworkDiagnostics } from '../hooks/useNetworkDiagnostics';
 import { GORDIYEH_BRAND } from '../gordiyehKit';
@@ -43,6 +44,7 @@ import {
   Headphones,
   Type,
   Radar,
+  Search,
 } from 'lucide-react';
 import {
   getInitialTheme,
@@ -74,6 +76,14 @@ interface NavigationProps {
   adminPermissionDetails?: Record<string, { level: string; actions: string[] }>;
   children?: React.ReactNode;
 }
+
+type AdminQuickAccessEntry = {
+  id: string;
+  label: string;
+  category: string;
+  keywords: string[];
+  onSelect: () => void;
+};
 
 interface SidebarNavItem {
   id: string;
@@ -109,6 +119,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   const [showNetworkModal, setShowNetworkModal] = useState<boolean>(false);
   const [showNewMenu, setShowNewMenu] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
+  const [adminSearchOpen, setAdminSearchOpen] = useState(false);
+  const [adminSearchQuery, setAdminSearchQuery] = useState('');
+  const [adminSearchIndex, setAdminSearchIndex] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -123,6 +136,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   const newMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileDrawerRef = useRef<HTMLElement>(null);
+  const adminSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const adminSearchInputRef = useRef<HTMLInputElement>(null);
+  const adminSearchDialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -148,6 +164,63 @@ export const Navigation: React.FC<NavigationProps> = ({
     }
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showNewMenu]);
+
+  const openAdminSearch = () => {
+    setAdminSearchQuery('');
+    setAdminSearchIndex(0);
+    setAdminSearchOpen(true);
+  };
+
+  const closeAdminSearch = () => {
+    setAdminSearchOpen(false);
+    setAdminSearchQuery('');
+    setAdminSearchIndex(0);
+  };
+
+  useEffect(() => {
+    const handleGlobalSearchShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        openAdminSearch();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalSearchShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalSearchShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!adminSearchOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    adminSearchInputRef.current?.focus();
+    const handleDialogKeys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeAdminSearch();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = adminSearchDialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      )).filter((element) => element.tabIndex >= 0);
+      if (!focusable.length) { event.preventDefault(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleDialogKeys);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleDialogKeys);
+      adminSearchButtonRef.current?.focus();
+    };
+  }, [adminSearchOpen]);
 
   const handleToggleCollapse = () => {
     setSidebarCollapsed((prev) => {
@@ -530,7 +603,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           aria-controls={item.subItems?.length ? `submenu-${item.id}` : undefined}
           onClick={() => handleSelectTab(item.id)}
           title={collapsed ? item.label : undefined}
-          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-right text-xs transition-colors cursor-pointer relative ${
+          className={`w-full min-h-11 px-3 py-2 flex items-center justify-between gap-2 text-right text-[13px] transition-colors cursor-pointer relative ${
             isActive
               ? 'bg-[var(--accent-primary)] text-[#F7F3EA] font-bold'
               : 'text-[#CFDCD4] hover:bg-white/5 hover:text-white'
@@ -568,7 +641,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   type="button"
                   aria-current={subActive ? 'page' : undefined}
                   onClick={sub.onClick}
-                  className={`w-full pr-9 pl-3 py-1.5 text-right text-[11px] block transition-colors cursor-pointer ${
+                  className={`w-full min-h-10 pr-9 pl-3 py-2 text-right text-xs block transition-colors cursor-pointer ${
                     subActive
                       ? 'text-white font-semibold'
                       : 'text-[#9EB6A9] hover:text-white'
@@ -588,34 +661,69 @@ export const Navigation: React.FC<NavigationProps> = ({
   const visibleStoreOperationsMenu = storeOperationsMenu.filter((item) => canSeeTab(item.id));
   const visibleAutomationMenu = automationAndSettingsMenu.filter((item) => canSeeTab(item.id));
 
+  const menuGroups = [
+    { label: 'فروش و عملیات', items: visibleStoreOperationsMenu },
+    { label: 'محتوا و رسانه', items: visibleWpContentMenu },
+    { label: 'اتوماسیون و تنظیمات', items: visibleAutomationMenu },
+  ];
+
+  const searchAliases: Record<string, string[]> = {
+    hybrid_ops: ['سفارش', 'ارسال', 'تاپین', 'حامل', 'مرسوله', 'رهگیری', 'مرجوعی', 'بازپرداخت', 'عملیات'],
+    support_center: ['تیکت', 'چت', 'مشتری', 'پشتیبانی'],
+    catalog: ['کالا', 'محصول', 'موجودی', 'sku', 'قیمت'],
+    suppliers: ['تأمین', 'تامین', 'تأمین‌کننده', 'تامین کننده'],
+    manual_tasks: ['صف', 'کارهای دستی', 'وظایف'],
+    approvals: ['تأیید', 'تایید', 'ناظر', 'در انتظار'],
+    settings: ['پیامک', 'قالب پیامک', 'درگاه پیامک', 'تنظیمات سیستم', 'اتصال'],
+    security: ['نقش', 'کاربر', 'مجوز', 'دسترسی', 'امنیت'],
+    finances: ['پرداخت', 'درگاه', 'تراکنش', 'بازپرداخت', 'مالی'],
+    campaigns: ['بازاریابی', 'تبلیغات'],
+    rules: ['قانون', 'اتوماسیون'],
+    podcast_hub: ['صوت', 'پادکست', 'رسانه'],
+    cms_posts: ['مقاله', 'محتوا', 'وبلاگ', 'سئو'],
+    cms_pages: ['صفحه', 'لندینگ'],
+    cms_media: ['تصویر', 'فایل', 'رسانه'],
+  };
+
+  const adminQuickAccessItems: AdminQuickAccessEntry[] = menuGroups.flatMap((group) =>
+    group.items.flatMap((item) => [
+      {
+        id: item.id,
+        label: item.label,
+        category: group.label,
+        keywords: [item.id, ...(searchAliases[item.id] || [])],
+        onSelect: () => handleSelectTab(item.id),
+      },
+      ...(item.subItems || []).map((sub) => ({
+        id: sub.id,
+        label: sub.label,
+        category: group.label + ' / ' + item.label,
+        keywords: [item.id, sub.id, ...(searchAliases[item.id] || [])],
+        onSelect: sub.onClick,
+      })),
+    ])
+  );
+
+  const adminSearchResults = filterAdminNavigationItems(adminQuickAccessItems, adminSearchQuery, 12);
+  const selectAdminSearchResult = (entry: AdminQuickAccessEntry) => {
+    entry.onSelect();
+    closeAdminSearch();
+  };
+
   const renderSidebarBody = (collapsed: boolean) => (
     <div className="flex flex-col h-full justify-between select-none">
       <nav className="py-2 space-y-0.5" aria-label="فهرست اصلی مدیریت">
-        {visibleWpContentMenu.map((item) => renderMenuItem(item, collapsed))}
-
-        {visibleStoreOperationsMenu.length > 0 && (
-          <>
-            <div className="my-2 border-t border-white/10" />
+        {menuGroups.map((group, groupIndex) => group.items.length > 0 ? (
+          <section key={group.label} aria-label={group.label}>
+            {(groupIndex > 0 || !collapsed) && <div className="my-2 border-t border-white/10" />}
             {!collapsed && (
-              <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
-                عملیات فروشگاه
-              </div>
+              <h2 className="px-3 py-2 text-xs font-bold tracking-wide text-[#B9CFC2]">
+                {group.label}
+              </h2>
             )}
-            {visibleStoreOperationsMenu.map((item) => renderMenuItem(item, collapsed))}
-          </>
-        )}
-
-        {visibleAutomationMenu.length > 0 && (
-          <>
-            <div className="my-2 border-t border-white/10" />
-            {!collapsed && (
-              <div className="px-3 py-1 text-[10px] font-semibold text-[#8CA698]">
-                قوانین و تنظیمات
-              </div>
-            )}
-            {visibleAutomationMenu.map((item) => renderMenuItem(item, collapsed))}
-          </>
-        )}
+            {group.items.map((item) => renderMenuItem(item, collapsed))}
+          </section>
+        ) : null)}
       </nav>
 
       {/* Classic WordPress Collapse Menu Control (Desktop) */}
@@ -723,6 +831,20 @@ export const Navigation: React.FC<NavigationProps> = ({
               <Store className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">مشاهده فروشگاه</span>
               <ExternalLink className="w-3 h-3 opacity-70 hidden lg:inline" />
+            </button>
+
+            <button
+              type="button"
+              ref={adminSearchButtonRef}
+              onClick={openAdminSearch}
+              aria-label="جست‌وجوی سریع مدیریت"
+              aria-keyshortcuts="Control+K Meta+K"
+              title="جست‌وجوی سریع مدیریت (Ctrl+K یا ⌘K)"
+              className="min-h-9 px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[#F2EFE7] transition-colors inline-flex items-center gap-2 shrink-0"
+            >
+              <Search className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline text-xs font-semibold">جست‌وجو</span>
+              <kbd className="hidden lg:inline rounded border border-white/20 px-1.5 py-0.5 text-[10px] text-[#C8D8CF]" dir="ltr">Ctrl K</kbd>
             </button>
 
             {/* WordPress "+ تازه" Dropdown */}
@@ -925,6 +1047,82 @@ export const Navigation: React.FC<NavigationProps> = ({
           </footer>
         </div>
       </div>
+
+      {adminSearchOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/65 px-3 pt-[12vh] pb-6 backdrop-blur-sm"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeAdminSearch(); }}
+        >
+          <div
+            ref={adminSearchDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-search-title"
+            dir="rtl"
+            className="w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl"
+          >
+            <div className="flex items-center gap-3 border-b border-[var(--border-color)] p-3 sm:p-4">
+              <Search className="h-5 w-5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <h2 id="admin-search-title" className="sr-only">جست‌وجوی سریع مدیریت</h2>
+                <input
+                  ref={adminSearchInputRef}
+                  type="search"
+                  role="combobox"
+                  aria-label="جست‌وجوی مدیریت"
+                  aria-autocomplete="list"
+                  aria-expanded="true"
+                  aria-controls="admin-search-results"
+                  aria-activedescendant={adminSearchResults[adminSearchIndex] ? 'admin-search-option-' + adminSearchIndex : undefined}
+                  value={adminSearchQuery}
+                  onChange={(event) => { setAdminSearchQuery(event.target.value); setAdminSearchIndex(0); }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      setAdminSearchIndex((index) => Math.min(index + 1, Math.max(0, adminSearchResults.length - 1)));
+                    } else if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      setAdminSearchIndex((index) => Math.max(0, index - 1));
+                    } else if (event.key === 'Enter' && adminSearchResults[adminSearchIndex]) {
+                      event.preventDefault();
+                      selectAdminSearchResult(adminSearchResults[adminSearchIndex]);
+                    }
+                  }}
+                  placeholder="نام بخش، عملیات یا تنظیمات را بنویس..."
+                  className="w-full min-h-11 border-0 bg-transparent p-0 text-sm text-[var(--text-main)] outline-none placeholder:text-[var(--text-muted)] focus:ring-0"
+                />
+              </div>
+              <button type="button" onClick={closeAdminSearch} className="min-h-10 shrink-0 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--bg-main)]" aria-label="بستن جست‌وجو">بستن</button>
+            </div>
+            <div id="admin-search-results" role="listbox" aria-label="نتایج جست‌وجوی بخش‌های قابل دسترس" className="max-h-[55vh] overflow-y-auto p-2">
+              {adminSearchResults.length ? adminSearchResults.map((entry, index) => (
+                <button
+                  key={entry.id}
+                  id={'admin-search-option-' + index}
+                  type="button"
+                  role="option"
+                  aria-selected={adminSearchIndex === index}
+                  onMouseEnter={() => setAdminSearchIndex(index)}
+                  onClick={() => selectAdminSearchResult(entry)}
+                  className={\`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-right transition-colors \${adminSearchIndex === index ? 'bg-[var(--accent-soft)] text-[var(--text-main)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-main)]'}\`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold">{entry.label}</span>
+                    <span className="mt-0.5 block truncate text-xs text-[var(--text-muted)]">{entry.category}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-[var(--text-muted)]" aria-hidden="true">باز کردن ←</span>
+                </button>
+              )) : (
+                <p role="status" className="px-3 py-8 text-center text-sm text-[var(--text-muted)]">بخشی با این عبارت پیدا نشد یا دسترسی آن برای این نقش فعال نیست.</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-color)] px-4 py-3 text-xs text-[var(--text-muted)]">
+              <span>جست‌وجو فقط بین بخش‌های مجاز برای نقش فعلی انجام می‌شود.</span>
+              <span dir="ltr">↑ ↓ · Enter · Esc</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================================================================
           3. NETWORK RESILIENCE MODAL (Rendered OUTSIDE <header>!)

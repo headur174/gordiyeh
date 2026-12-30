@@ -50,3 +50,36 @@ test("admin workspace remains locked when identity verification returns a server
   await expect(page.getByRole("navigation", { name: "فهرست اصلی مدیریت" })).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("دریافت هویت مدیر از سرور ناموفق بود");
 });
+
+
+test("admin command search opens with Ctrl+K and navigates to matching accessible section", async ({ page }) => {
+  await page.route("**/api/v1/admin/me", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        actor: { id: "qa-admin", username: "qa-admin", displayName: "مدیر آزمایشی", role: "SUPER_ADMIN" },
+        isSuperAdmin: true,
+        permissions: [],
+        permissionDetails: {},
+      }),
+    });
+  });
+
+  await page.goto("/admin");
+  const searchButton = page.getByRole("button", { name: "جست‌وجوی سریع مدیریت" });
+  await expect(searchButton).toBeVisible();
+  await page.keyboard.press("Control+k");
+
+  const searchInput = page.getByRole("combobox", { name: "جست‌وجوی مدیریت" });
+  await expect(searchInput).toBeFocused();
+  await searchInput.fill("تاپین");
+
+  const shippingResult = page.getByRole("option", { name: /عملیات سفارش هیبریدی/ });
+  await expect(shippingResult).toBeVisible();
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByRole("dialog", { name: "جست‌وجوی سریع مدیریت" })).toHaveCount(0);
+  await expect(page.locator("#tab-hybrid_ops")).toHaveAttribute("aria-current", "page");
+});
