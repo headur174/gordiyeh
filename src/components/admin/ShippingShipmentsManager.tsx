@@ -86,6 +86,11 @@ type DispatchPreview = {
     allocatedQuantity: number;
     availableQuantity: number;
     unitPrice: number;
+    shippingProfileEnabled?: boolean;
+    weightGrams?: number | null;
+    lengthCm?: number | null;
+    widthCm?: number | null;
+    heightCm?: number | null;
   }>;
 };
 
@@ -640,6 +645,10 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">تأمین‌کننده: {item.supplierName || item.supplierId || "منشأ قدیمی/نامشخص"} · SKU: {item.sku || "—"}</div>
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">مبدأ ثبت‌شده هنگام خرید: {item.shippingOriginLabel || (item.shippingOriginId ? item.shippingOriginId : "در سفارش قدیمی/بدون نگاشت ثبت نشده")}</div>
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
+                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">
+                      پروفایل ارسال محصول: {item.shippingProfileEnabled ? "فعال" : "غیرفعال/ثبت‌نشده"}
+                      {item.shippingProfileEnabled ? ` · ابعاد: ${item.lengthCm || "—"} × ${item.widthCm || "—"} × ${item.heightCm || "—"} سانتی‌متر` : ""}
+                    </div>
                   </div>
                   <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => { setTapinQuote(null); setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value })); }} /></label>
                   <label><span className={labelClass}>وزن هر واحد (گرم)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchItemWeights[item.id] || ""} disabled={item.availableQuantity <= 0} onChange={(event) => { setTapinQuote(null); setDispatchItemWeights((current) => ({ ...current, [item.id]: event.target.value })); }} /></label>
