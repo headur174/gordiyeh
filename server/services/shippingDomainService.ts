@@ -975,6 +975,18 @@ export class ShippingDomainService {
     }
     const orderItems = Array.isArray(order.items) ? order.items : [];
     if (!orderItems.length) throw new Error("اقلام سفارش برای ساخت مرسوله پیدا نشد.");
+    const productRows = this.db.prepare("SELECT id, sku, data FROM products").all() as Array<{ id: string; sku: string; data: string }>;
+    const productById = new Map<string, Record<string, any>>();
+    const productBySku = new Map<string, Record<string, any>>();
+    for (const productRow of productRows) {
+      try {
+        const product = JSON.parse(productRow.data) as Record<string, any>;
+        productById.set(String(productRow.id), product);
+        if (productRow.sku) productBySku.set(String(productRow.sku), product);
+      } catch {
+        // A malformed product snapshot is treated as missing shipping data, never guessed.
+      }
+    }
     const allocatedRows = this.db.prepare(`
       SELECT si.order_item_key AS item_key, COALESCE(SUM(si.quantity), 0) AS allocated
       FROM shipping_shipment_items si
@@ -996,8 +1008,23 @@ export class ShippingDomainService {
           throw new Error(`تعداد قلم سفارش ${itemId} نامعتبر است.`);
         }
         const alreadyAllocated = allocated.get(itemId) || 0;
+        const product = productById.get(String(item.id || item.productId || "")) ||
+          productBySku.get(String(item.sku || ""));
+        const shippingProfile = product?.shippingProfile && typeof product.shippingProfile === "object"
+          ? product.shippingProfile as Record<string, unknown>
+          : null;
+        const shippingProfileEnabled = shippingProfile?.enabled === true;
+        const profileNumber = (key: string) => {
+          const value = Number(shippingProfile?.[key]);
+          return shippingProfileEnabled && Number.isSafeInteger(value) && value > 0 ? value : null;
+        };
         return {
           id: itemId,
+          shippingProfileEnabled,
+          weightGrams: profileNumber("weightGrams"),
+          lengthCm: profileNumber("lengthCm"),
+          widthCm: profileNumber("widthCm"),
+          heightCm: profileNumber("heightCm"),
           title: String(item.title || "کالای سفارش"),
           sku: String(item.sku || ""),
           supplierId: String(item.supplierId || ""),
