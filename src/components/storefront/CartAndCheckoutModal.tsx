@@ -363,9 +363,109 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return sum + Math.max(0, orig - item.unitPrice) * item.quantity;
     }, 0);
 
-  const finalPayable = Math.max(0, rawSubtotal - discountAmount);
+  const checkoutShippingSignature = JSON.stringify({
+    cart: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, unitPrice: item.unitPrice })).sort((a, b) => a.productId.localeCompare(b.productId)),
+    customer: {
+      fullName: customerName.trim(),
+      phone: normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim(),
+      email: email.trim().toLowerCase(),
+      provinceCode: checkoutDestinationProvinceCode,
+      cityCode: checkoutDestinationCityCode,
+      address: address.trim(),
+      postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+      plaque: plaque.trim(),
+      unit: unit.trim(),
+    },
+    choices: checkoutShippingChoices,
+  });
+  const shippingQuotePending = !checkoutShippingQuote ||
+    checkoutShippingQuoteSignature !== checkoutShippingSignature ||
+    new Date(checkoutShippingQuote.expiresAt).getTime() <= Date.now();
+  const shippingCost = shippingQuotePending ? 0 : Number(checkoutShippingQuote.totalShippingCost);
+  const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingCost);
 
-  const handleProceedToPayment = () => {
+  const updateCheckoutShippingChoice = (originId: string, key: keyof CheckoutShippingChoice, value: string) => {
+    setCheckoutShippingChoices((current) => ({
+      ...current,
+      [originId]: {
+        ...(current[originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' }),
+        [key]: value,
+      },
+    }));
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+  };
+
+  const requestCheckoutShippingQuote = async () => {
+    if (!checkoutTapinOptions || !checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressError('گزینه‌های زندهٔ تاپین را دریافت کن و استان/شهر مقصد را انتخاب کن.');
+      return;
+    }
+    const choices = checkoutTapinOptions.groups.map((group) => {
+      const current = checkoutShippingChoices[group.originId];
+      return {
+        originId: group.originId,
+        boxId: Number(current?.boxId),
+        packetType: Number(current?.packetType),
+        orderType: Number(current?.orderType),
+        contentType: Number(current?.contentType),
+        hasInsurance: current?.hasInsurance === 'true' ? true : current?.hasInsurance === 'false' ? false : null,
+      };
+    });
+    if (choices.some((choice) =>
+      !Number.isSafeInteger(choice.boxId) || choice.boxId <= 0 ||
+      ![1, 2, 3].includes(choice.packetType) ||
+      ![1, 3, 5].includes(choice.orderType) ||
+      ![1, 2, 3].includes(choice.contentType) ||
+      typeof choice.hasInsurance !== 'boolean'
+    )) {
+      setAddressError('برای هر مبدأ، بسته، نوع بسته‌بندی، سرویس، محتوای مرسوله و بیمه را صریح انتخاب کن.');
+      return;
+    }
+    if (!isValidIranianPostalCode(normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''))) {
+      setAddressError('برای استعلام پست تاپین، کدپستی معتبر ۱۰ رقمی الزامی است.');
+      return;
+    }
+    setCheckoutShippingQuoteLoading(true);
+    setAddressError(null);
+    setCheckoutError(null);
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+    try {
+      const response = await fetch('/api/v1/shipping/tapin/checkout-quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+          customer: {
+            fullName: customerName.trim(),
+            phone: normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim(),
+            email: email.trim().toLowerCase() || undefined,
+            address: address.trim(),
+            postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+            plaque: plaque.trim() || undefined,
+            unit: unit.trim() || undefined,
+          },
+          destinationProvinceCode: Number(checkoutDestinationProvinceCode),
+          destinationCityCode: Number(checkoutDestinationCityCode),
+          shippingChoices: choices,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result?.success || !Array.isArray(result.shippingQuoteIds) || !result.shippingQuoteIds.length) {
+        throw new Error(result?.error || 'استعلام زنده هزینه ارسال از تاپین ناموفق بود.');
+      }
+      setCheckoutShippingQuote(result as CheckoutTapinQuote);
+      setCheckoutShippingQuoteSignature(checkoutShippingSignature);
+      setStep('payment');
+    } catch (error: any) {
+      setAddressError(error?.message || 'استعلام زنده هزینه ارسال از تاپین ناموفق بود.');
+    } finally {
+      setCheckoutShippingQuoteLoading(false);
+    }
+  };
+
+  const handleProceedToPayment = async () => {
     if (!customerName.trim() || customerName.trim().length < 2) {
       setAddressError('لطفاً نام و نام خانوادگی تحویل‌گیرنده را بنویسید.');
       return;
@@ -408,8 +508,11 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return;
     }
 
-    setAddressError('هزینه ارسال هنوز از تاپین استعلام نشده است. تا زمانی که نرخ زندهٔ حامل، بسته‌بندی و وزن مرسوله مشخص نشود، پرداخت و ثبت سفارش فعال نمی‌شود.');
-    return;
+    if (!checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressError('استان و شهر مقصد را از فهرست زندهٔ تاپین انتخاب کن.');
+      return;
+    }
+    await requestCheckoutShippingQuote();
   };
 
   const handleCompleteOrder = async () => {
