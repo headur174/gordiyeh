@@ -458,6 +458,33 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
         </button>
       </div>
 
+      {canEdit ? (
+        <div className="space-y-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-black text-[var(--text-main)]">کنترل IP اتصال تاپین در گوردیه</h4>
+              <p className="mt-1 text-[10px] leading-5 text-[var(--text-muted)]">این کلید فقط درخواست‌های خروجی گوردیه را با IP مورداعتماد تطبیق می‌دهد؛ تنظیم whitelist واقعی تاپین در پنل مدیریت توکن انجام می‌شود.</p>
+            </div>
+            <span className={tapinNetwork?.policy.enforce ? "rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300" : "rounded-full bg-[var(--bg-card)] px-2 py-1 text-[10px] font-bold text-[var(--text-muted)]"}>
+              {tapinNetwork?.policy.enforce ? "کنترل داخلی روشن" : "کنترل داخلی خاموش"}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[var(--text-muted)]">IP خروجی فعلی لیارا:</span>
+            <bdi dir="ltr" className="font-mono font-bold text-[var(--text-main)]">{tapinNetwork?.currentEgressIp || "دریافت‌نشده"}</bdi>
+            {tapinNetwork?.currentEgressIp ? <button type="button" onClick={() => void navigator.clipboard?.writeText(tapinNetwork.currentEgressIp || "")} className="rounded-lg border border-[var(--border-color)] px-2 py-1 text-[10px] font-bold">کپی IP</button> : null}
+            <button type="button" onClick={() => void load()} disabled={loading} className="rounded-lg border border-[var(--border-color)] px-2 py-1 text-[10px] font-bold">تازه‌سازی IP</button>
+          </div>
+          {tapinNetworkError ? <p role="alert" className="text-[10px] leading-5 text-rose-600">{tapinNetworkError}</p> : null}
+          {tapinNetwork?.policy.enforce && !tapinNetwork.matchesExpectedIp ? <p className="text-[10px] leading-5 text-amber-700 dark:text-amber-300">IP فعلی با IP مورداعتماد فرق دارد؛ درخواست‌های API تاپین در گوردیه متوقف می‌شوند.</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void updateTapinNetworkPolicy(true)} disabled={tapinNetworkSaving || !tapinNetwork?.currentEgressIp || tapinNetwork.policy.enforce} className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">{tapinNetworkSaving ? "در حال ذخیره..." : "روشن‌کردن کنترل IP داخلی"}</button>
+            <button type="button" onClick={() => void updateTapinNetworkPolicy(false)} disabled={tapinNetworkSaving || !tapinNetwork?.policy.enforce} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">خاموش‌کردن کنترل IP داخلی</button>
+            <a href="https://panel.tapin.ir/" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold">پنل مدیریت توکن تاپین</a>
+          </div>
+          <p className="text-[10px] leading-5 text-[var(--text-muted)]">برای فعال‌سازی محدودیت واقعی: IP بالا را در صفحه مدیریت توکن تاپین ثبت کن و گزینه «امکان استفاده فقط یک IP مشخص‌شده» را همان‌جا روشن کن. خاموش‌کردن کنترل این بخش، whitelist تاپین را خاموش نمی‌کند.</p>
+        </div>
+      ) : null}
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-6 text-rose-700 dark:text-rose-300"><AlertCircle className="mt-1 h-4 w-4 shrink-0" />{error}</div>}
       {notice && <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs leading-6 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />{notice}</div>}
 
