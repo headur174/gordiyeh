@@ -24,6 +24,18 @@ export const TAPIN_V2_ENDPOINTS = {
   shopCredit: "/api/v2/public/transaction/credit/",
 } as const;
 
+/** Tapin v4 Tipax contract. Kept separate from the v2 Post API paths and payloads. */
+export const TAPIN_TIPAX_V4_ENDPOINTS = {
+  orderOptions: "/api/v4/tipax/public/user/order/options/",
+  provinceFilter: "/api/v4/location/public/all/province/filter/",
+  cityFilter: "/api/v4/location/public/all/city/filter/",
+  checkPrice: "/api/v4/tipax/public/user/order/check-price/",
+  registerOrder: "/api/v4/tipax/public/user/order/register/",
+  readyToSend: "/api/v4/tipax/public/user/order/change-status/ready-to-send/",
+  cancelOrder: "/api/v4/tipax/public/user/order/change-status/cancel",
+  filterOrders: "/api/v4/tipax/public/user/order/filter/",
+} as const;
+
 function isAllowedTapinBaseUrl(url: URL): boolean {
   const isOfficialTapinHttps =
     url.protocol === "https:" &&
@@ -121,7 +133,7 @@ function parseEnvelope<T>(responseStatus: number, responseOk: boolean, text: str
       { httpStatus: responseStatus, providerStatus: Number.isFinite(providerStatus) ? providerStatus : null }
     );
   }
-  if (!Number.isFinite(providerStatus) || ![0, 200, 201].includes(providerStatus)) {
+  if (!Number.isFinite(providerStatus) || ![0, 20, 21, 200, 201].includes(providerStatus)) {
     throw new TapinApiError(
       providerMessage || "تاپین درخواست را نپذیرفت.",
       { httpStatus: responseStatus, providerStatus: Number.isFinite(providerStatus) ? providerStatus : null }
@@ -413,6 +425,100 @@ export class TapinApiClient {
         return { code, title, cities };
       });
     });
+  }
+
+  /** Dynamic Tipax choices; do not use these identifiers in the v2 Post API. */
+  getTipaxOrderOptions(shopId: string) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.orderOptions, { shop_id: shopId });
+  }
+
+  getTipaxProvinces() {
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.provinceFilter, {});
+  }
+
+  getTipaxCities(shopId: string) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.cityFilter, { shop_id: shopId });
+  }
+
+  checkTipaxPrice(payload: Record<string, unknown>) {
+    requireNonEmptyString(payload.shop_id, "Shop ID", 100);
+    for (const key of [
+      "receiver_province_id", "receiver_city_id", "product_type_id", "packing_type_id",
+      "payment_type", "service_type", "delivery_type", "pickup_type",
+      "length", "width", "height", "package_weight", "products",
+    ]) {
+      if (payload[key] === undefined || payload[key] === null || payload[key] === "") {
+        throw new TapinApiError(`فیلد ${key} برای استعلام قیمت تیپاکس الزامی است.`);
+      }
+    }
+    for (const key of ["receiver_province_id", "receiver_city_id", "product_type_id", "packing_type_id", "payment_type", "service_type", "delivery_type", "pickup_type", "length", "width", "height", "package_weight"]) {
+      const value = Number(payload[key]);
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new TapinApiError(`فیلد ${key} در استعلام تیپاکس باید عدد صحیح بزرگ‌تر از صفر باشد.`);
+      }
+    }
+    if (!Array.isArray(payload.products) || payload.products.length < 1 || payload.products.length > 50) {
+      throw new TapinApiError("برای استعلام تیپاکس باید بین ۱ تا ۵۰ قلم کالا ارسال شود.");
+    }
+    payload.products.forEach((value, index) => {
+      const product = asRecord(value);
+      for (const key of ["discount_per_count", "amount_per_count", "weight_per_count", "count"]) {
+        const amount = Number(product[key]);
+        if (!Number.isSafeInteger(amount) || amount < 0 || (key !== "discount_per_count" && amount === 0)) {
+          throw new TapinApiError(`فیلد ${key} در قلم ${index + 1} تیپاکس معتبر نیست.`);
+        }
+      }
+    });
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.checkPrice, payload);
+  }
+
+  registerTipaxOrder(payload: Record<string, unknown>) {
+    requireNonEmptyString(payload.shop_id, "Shop ID", 100);
+    requireNonEmptyString(payload.manual_id, "شناسه یکتای داخلی سفارش تیپاکس", 120);
+    const registerType = Number(payload.register_type);
+    if (![0, 2].includes(registerType)) throw new TapinApiError("نوع ثبت سفارش تیپاکس باید یکی از گزینه‌های مستندشده باشد.");
+    for (const key of [
+      "receiver_province_id", "receiver_city_id", "receiver_first_name", "receiver_last_name",
+      "receiver_mobile", "receiver_address", "receiver_postal_code", "product_type_id",
+      "packing_type_id", "payment_type", "service_type", "delivery_type", "pickup_type",
+      "package_weight", "receiver_lat", "receiver_long", "length", "width", "height", "products",
+    ]) {
+      if (payload[key] === undefined || payload[key] === null || payload[key] === "") {
+        throw new TapinApiError(`فیلد ${key} برای ثبت سفارش تیپاکس الزامی است.`);
+      }
+    }
+    if (typeof payload.enable_label_privacy !== "boolean") {
+      throw new TapinApiError("وضعیت خصوصی‌سازی فاکتور تیپاکس باید صریحاً مشخص شود.");
+    }
+    if (!Array.isArray(payload.products) || payload.products.length < 1 || payload.products.length > 50) {
+      throw new TapinApiError("برای ثبت سفارش تیپاکس باید بین ۱ تا ۵۰ قلم کالا ارسال شود.");
+    }
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.registerOrder, payload);
+  }
+
+  setTipaxOrderReadyToSend(shopId: string, orderUuid: string) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    requireNonEmptyString(orderUuid, "شناسه سفارش تیپاکس", 120);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.readyToSend, {
+      shop_id: shopId,
+      order_uuid: orderUuid,
+    });
+  }
+
+  cancelTipaxOrder(shopId: string, orderUuid: string) {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    requireNonEmptyString(orderUuid, "شناسه سفارش تیپاکس", 120);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.cancelOrder, {
+      shop_id: shopId,
+      order_uuid: orderUuid,
+    });
+  }
+
+  filterTipaxOrders(payload: Record<string, unknown>) {
+    requireNonEmptyString(payload.shop_id, "Shop ID", 100);
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.filterOrders, payload);
   }
 
   getPackingBoxes(shopId: string): Promise<TapinPackingBox[]> {
