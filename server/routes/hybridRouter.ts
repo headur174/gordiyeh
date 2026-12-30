@@ -39,7 +39,8 @@ import {
   getHybridCapabilitiesStatus,
 } from "../services/hybridOperationsService";
 import { sendTransactionalSms } from "../services/smsService";
-import { normalizeDigits } from "../../src/utils/iranianValidators";
+import { isValidIranianPostalCode, normalizeDigits } from "../../src/utils/iranianValidators";
+import { CryptoVault } from "../cryptoVault";
 
 export const hybridRouter = express.Router();
 export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
@@ -105,6 +106,395 @@ async function getTapinProvinceTree() {
   tapinProvinceTreeCache = { value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 };
   return value;
 }
+
+
+function checkoutShippingRecipientFingerprint(input: {
+  fullName: unknown;
+  phone: unknown;
+  address: unknown;
+  postalCode: unknown;
+  provinceCode: unknown;
+  cityCode: unknown;
+  plaque?: unknown;
+  unit?: unknown;
+}) {
+  const clean = {
+    fullName: String(input.fullName || "").trim().replace(/\\s+/g, " "),
+    phone: normalizePhoneStrict(input.phone) || "",
+    address: String(input.address || "").trim().replace(/\\s+/g, " "),
+    postalCode: normalizeDigits(String(input.postalCode || "")).replace(/\\D/g, ""),
+    provinceCode: Number(input.provinceCode),
+    cityCode: Number(input.cityCode),
+    plaque: String(input.plaque || "").trim(),
+    unit: String(input.unit || "").trim(),
+  };
+  return CryptoVault.blindIndex(JSON.stringify(clean));
+}
+
+function resolveTapinCheckoutItems(rawItems: unknown) {
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 50) {
+    throw new Error("سبد خرید برای استعلام ارسال باید بین ۱ تا ۵۰ قلم داشته باشد.");
+  }
+  const catalogPromise = commerceRepo.products.getProducts();
+  return catalogPromise.then((catalog) => {
+    const groups = new Map<string, {
+      origin: NonNullable<ReturnType<typeof shippingDomainService.getOrigin>>;
+      account: ReturnType<typeof shippingDomainService.listProviderAccounts>[number];
+      packageWeightGrams: number | null;
+      items: Array<{
+        productId: string;
+        sku: string;
+        title: string;
+        quantity: number;
+        weightGrams: number;
+        lengthCm: number;
+        widthCm: number;
+        heightCm: number;
+        unitPriceToman: number;
+      }>;
+    }>();
+    const seen = new Set<string>();
+    for (const raw of rawItems) {
+      const row = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+      const productId = String(row.productId || row.id || "").trim();
+      const quantity = Number(row.quantity);
+      if (!productId || seen.has(productId) || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100) {
+        throw new Error("شناسه محصول یا تعداد درخواستی معتبر نیست؛ اقلام تکراری یا تعداد حدسی پذیرفته نمی‌شود.");
+      }
+      seen.add(productId);
+      const product = catalog.find((item) => item.id === productId);
+      if (!product || product.status !== "PUBLISHED") {
+        throw new Error("یکی از محصولات سبد خرید منتشرشده یا در کاتالوگ موجود نیست.");
+      }
+      const offer = product.supplierOffers?.find((candidate) => candidate.id === product.selectedOfferId)
+        || product.supplierOffers?.[0];
+      if (!offer || offer.isActive === false || Number(offer.stock || 0) < quantity) {
+        throw new Error("موجودی پیشنهاد تأمین‌کننده برای یکی از محصولات سبد خرید کافی یا فعال نیست.");
+      }
+      const profile = product.shippingProfile;
+      const dimensions = [profile?.lengthCm, profile?.widthCm, profile?.heightCm].map(Number);
+      const weightGrams = Number(profile?.weightGrams);
+      if (profile?.enabled !== true ||
+          !Number.isSafeInteger(weightGrams) || weightGrams <= 0 ||
+          !dimensions.every((value) => Number.isSafeInteger(value) && value > 0)) {
+        throw new Error("پروفایل ارسال یکی از محصولات فعال یا کامل نیست؛ وزن و هر سه بُعد واقعی را در کاتالوگ ثبت کن.");
+      }
+      const supplierId = String(offer.supplierId || "").trim();
+      const origin = supplierId
+        ? shippingDomainService.getDefaultOriginForSupplier(supplierId)
+        : shippingDomainService.getDefaultWarehouseOrigin();
+      if (!origin || !origin.active) {
+        throw new Error("برای یکی از تأمین‌کنندگان سبد خرید مبدأ ارسال فعال و صریح تعیین نشده است.");
+      }
+      const account = shippingDomainService.listProviderAccounts(origin.id).find((candidate) => candidate.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED" ||
+          !account.hasVerificationReference || !account.externalShopId) {
+        throw new Error("اتصال تاپین مبدأ یکی از محصولات تأییدشده و فعال نیست.");
+      }
+      const packageWeightValue = account.settings?.checkoutPackagingWeightGrams;
+      const packageWeightGrams = packageWeightValue === undefined || packageWeightValue === null
+        ? null
+        : Number(packageWeightValue);
+      if (packageWeightGrams !== null &&
+          (!Number.isSafeInteger(packageWeightGrams) || packageWeightGrams < 0 || packageWeightGrams > 10000)) {
+        throw new Error("وزن اضافه بسته‌بندی ذخیره‌شده برای یکی از مبدأها معتبر نیست.");
+      }
+      const unitPriceToman = Number(product.retailPrice);
+      if (!Number.isSafeInteger(unitPriceToman) || unitPriceToman <= 0) {
+        throw new Error("قیمت تأییدشدهٔ یکی از محصولات برای نرخ‌گیری ارسال معتبر نیست.");
+      }
+      const existing = groups.get(origin.id) || {
+        origin,
+        account,
+        packageWeightGrams,
+        items: [],
+      };
+      if (existing.packageWeightGrams !== packageWeightGrams ||
+          existing.account.externalShopId !== account.externalShopId) {
+        throw new Error("اطلاعات اتصال یا وزن بسته‌بندی یک مبدأ در سبد خرید ناسازگار است.");
+      }
+      existing.items.push({
+        productId,
+        sku: String(product.sku || ""),
+        title: String(product.title || "").slice(0, 100),
+        quantity,
+        weightGrams,
+        lengthCm: dimensions[0],
+        widthCm: dimensions[1],
+        heightCm: dimensions[2],
+        unitPriceToman,
+      });
+      groups.set(origin.id, existing);
+    }
+    return Array.from(groups.values());
+  });
+}
+
+hybridRouter.post(
+  "/shipping/tapin/checkout-options",
+  async (req, res) => {
+    try {
+      const client = createTapinApiClientFromEnv();
+      if (!client.isConfigured) {
+        return res.status(503).json({
+          success: false,
+          code: "TAPIN_AUTH_NOT_CONFIGURED",
+          error: "اتصال امن تاپین روی سرور تنظیم نشده است.",
+        });
+      }
+      const groups = await resolveTapinCheckoutItems(req.body?.items);
+      const [provinces, groupOptions] = await Promise.all([
+        getTapinProvinceTree(),
+        Promise.all(groups.map(async (group) => {
+          const boxes = await client.getPackingBoxes(group.account.externalShopId);
+          return {
+            originId: group.origin.id,
+            originLabel: group.origin.label,
+            supplierName: group.origin.supplierName,
+            packageWeightGrams: group.packageWeightGrams,
+            packageWeightConfigured: group.packageWeightGrams !== null,
+            items: group.items.map((item) => ({
+              productId: item.productId,
+              title: item.title,
+              quantity: item.quantity,
+              weightGrams: item.weightGrams,
+              dimensionsCm: { length: item.lengthCm, width: item.widthCm, height: item.heightCm },
+            })),
+            boxes,
+          };
+        })),
+      ]);
+      return res.json({
+        success: true,
+        apiVersion: "v2",
+        carrier: "TAPIN_POST",
+        provinces,
+        groups: groupOptions,
+        quoteExpiresInSeconds: 600,
+        note: "گزینه‌های سرویس/نوع مرسوله در API پست v2 endpoint پویای order/options ندارند؛ کدهای قرارداد v2 باید صریح انتخاب شوند.",
+      });
+    } catch (error: any) {
+      const message = String(error?.message || "دریافت گزینه‌های ارسال تاپین ناموفق بود.");
+      return res.status(/پروفایل|مبدأ|تأمین‌کننده|موجودی|تعداد|قیمت|بسته‌بندی|Shop ID|اتصال تاپین/.test(message) ? 409 : 502)
+        .json({ success: false, code: "TAPIN_CHECKOUT_OPTIONS_FAILED", error: message });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/shipping/tapin/checkout-quote",
+  async (req, res) => {
+    try {
+      const moneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
+      if (moneyUnit !== "TOMAN" && moneyUnit !== "RIAL") {
+        return res.status(503).json({
+          success: false,
+          code: "TAPIN_MONEY_UNIT_UNCONFIRMED",
+          error: "واحد مبلغ API تاپین روی سرور تأیید نشده است؛ نرخ را بدون تأیید TOMAN/RIAL به پرداخت مشتری وصل نمی‌کنیم.",
+        });
+      }
+      const client = createTapinApiClientFromEnv();
+      if (!client.isConfigured) {
+        return res.status(503).json({ success: false, code: "TAPIN_AUTH_NOT_CONFIGURED", error: "اتصال امن تاپین روی سرور تنظیم نشده است." });
+      }
+      const fullName = String(req.body?.customer?.fullName || "").trim().replace(/\\s+/g, " ");
+      const nameParts = fullName.split(" ").filter(Boolean);
+      const mobile = normalizePhoneStrict(req.body?.customer?.phone);
+      const address = String(req.body?.customer?.address || "").trim().slice(0, 300);
+      const postalCode = normalizeDigits(String(req.body?.customer?.postalCode || "")).replace(/\\D/g, "");
+      const provinceCode = Number(req.body?.destinationProvinceCode);
+      const cityCode = Number(req.body?.destinationCityCode);
+      if (nameParts.length < 2 || !mobile || address.length < 5 ||
+          !isValidIranianPostalCode(postalCode) ||
+          !Number.isSafeInteger(provinceCode) || provinceCode <= 0 ||
+          !Number.isSafeInteger(cityCode) || cityCode <= 0) {
+        return res.status(400).json({
+          success: false,
+          code: "TAPIN_RECIPIENT_INVALID",
+          error: "نام و نام خانوادگی، موبایل معتبر، نشانی کامل، کدپستی ۱۰ رقمی و استان/شهر مقصد از فهرست تاپین الزامی است.",
+        });
+      }
+      const provinces = await getTapinProvinceTree();
+      const province = provinces.find((row) => row.code === provinceCode);
+      const city = province?.cities.find((row) => row.code === cityCode);
+      if (!province || !city) {
+        return res.status(409).json({ success: false, code: "TAPIN_DESTINATION_INVALID", error: "استان یا شهر مقصد در فهرست فعلی تاپین معتبر نیست." });
+      }
+      const groups = await resolveTapinCheckoutItems(req.body?.items);
+      const choiceRows = Array.isArray(req.body?.shippingChoices) ? req.body.shippingChoices as Array<Record<string, unknown>> : [];
+      if (choiceRows.length !== groups.length) {
+        return res.status(400).json({ success: false, code: "TAPIN_SHIPPING_CHOICES_INCOMPLETE", error: "برای هر مبدأ تأمین‌کننده باید دقیقاً یک بسته و مجموعه گزینه ارسال انتخاب شود." });
+      }
+      const choicesByOrigin = new Map<string, Record<string, unknown>>();
+      for (const row of choiceRows) {
+        const originId = String(row.originId || "").trim();
+        if (!originId || choicesByOrigin.has(originId)) {
+          return res.status(400).json({ success: false, error: "گزینه‌های ارسال تکراری یا بدون شناسه مبدأ هستند." });
+        }
+        choicesByOrigin.set(originId, row);
+      }
+      const recipientFingerprint = checkoutShippingRecipientFingerprint({
+        fullName,
+        phone: mobile,
+        address,
+        postalCode,
+        provinceCode,
+        cityCode,
+        plaque: req.body?.customer?.plaque,
+        unit: req.body?.customer?.unit,
+      });
+      const quoteResults = await Promise.all(groups.map(async (group) => {
+        if (group.packageWeightGrams === null) {
+          throw new Error("وزن اضافه بسته‌بندی این مبدأ هنوز توسط مدیر ثبت نشده است.");
+        }
+        const choice = choicesByOrigin.get(group.origin.id);
+        if (!choice) throw new Error("برای یکی از مبدأهای سبد خرید گزینه ارسال انتخاب نشده است.");
+        const boxId = Number(choice.boxId);
+        const packetType = Number(choice.packetType);
+        const orderType = Number(choice.orderType);
+        const contentType = Number(choice.contentType);
+        const hasInsurance = choice.hasInsurance;
+        if (!Number.isSafeInteger(boxId) || boxId <= 0 ||
+            ![1, 2, 3].includes(packetType) ||
+            ![1, 3, 5].includes(orderType) ||
+            ![1, 2, 3].includes(contentType) ||
+            typeof hasInsurance !== "boolean") {
+          throw new Error("بسته، نوع بسته‌بندی، سرویس، محتوای مرسوله یا بیمه باید صریح و مطابق قرارداد پست v2 انتخاب شوند.");
+        }
+        const boxes = await client.getPackingBoxes(group.account.externalShopId);
+        const box = boxes.find((candidate) => candidate.pk === boxId);
+        if (!box) throw new Error("بسته انتخاب‌شده دیگر در فهرست زنده تاپین موجود نیست؛ گزینه‌ها را تازه‌سازی کن.");
+        const boxVolume = box.length * box.width * box.height;
+        let totalProductWeight = 0;
+        let totalProductVolume = 0;
+        const products = group.items.map((item) => {
+          const productDimensions = [item.lengthCm, item.widthCm, item.heightCm].sort((a, b) => b - a);
+          const boxDimensions = [box.length, box.width, box.height].sort((a, b) => b - a);
+          if (productDimensions.some((value, index) => value > boxDimensions[index])) {
+            throw new Error("ابعاد یکی از محصولات در بسته انتخاب‌شده جا نمی‌گیرد.");
+          }
+          totalProductWeight += item.weightGrams * item.quantity;
+          totalProductVolume += item.lengthCm * item.widthCm * item.heightCm * item.quantity;
+          const price = moneyUnit === "RIAL" ? item.unitPriceToman * 10 : item.unitPriceToman;
+          if (!Number.isSafeInteger(price) || price <= 0) throw new Error("ارزش کالا برای API تاپین معتبر نیست.");
+          return {
+            count: item.quantity,
+            discount: 0,
+            price,
+            title: item.title,
+            weight: item.weightGrams,
+            product_id: null,
+          };
+        });
+        if (totalProductVolume > boxVolume || totalProductWeight + group.packageWeightGrams < 50 ||
+            totalProductWeight + group.packageWeightGrams > 30000) {
+          throw new Error("حجم تقریبی کالاها یا وزن کل کالا به‌همراه بسته‌بندی با محدوده بسته انتخاب‌شده سازگار نیست.");
+        }
+        const accountSettings = group.account.settings || {};
+        const fromProvince = Number(accountSettings.provinceCode);
+        const fromCity = Number(accountSettings.cityCode);
+        if (!Number.isSafeInteger(fromProvince) || fromProvince <= 0 || !Number.isSafeInteger(fromCity) || fromCity <= 0) {
+          throw new Error("کد استان/شهر مبدأ از Shop Detail تأییدشده تاپین در دسترس نیست.");
+        }
+        const payload: Record<string, unknown> = {
+          shop_id: group.account.externalShopId,
+          address,
+          city_code: cityCode,
+          province_code: provinceCode,
+          description: String(req.body?.customer?.note || "").slice(0, 250) || null,
+          email: String(req.body?.customer?.email || "").trim() || null,
+          employee_code: -1,
+          first_name: nameParts.slice(0, -1).join(" ").slice(0, 30),
+          last_name: nameParts[nameParts.length - 1].slice(0, 40),
+          mobile,
+          phone: null,
+          postal_code: postalCode,
+          pay_type: 1,
+          order_type: orderType,
+          box_id: boxId,
+          packet_type: packetType,
+          content_type: contentType,
+          has_insurance: hasInsurance,
+          non_standard_package: false,
+          pre_paid_price: 0,
+          packaging_price: 0,
+          package_weight: group.packageWeightGrams,
+          products,
+        };
+        const envelope = await client.checkPrice(payload);
+        const rawTotal = Number(envelope.entries.total_price);
+        if (!Number.isSafeInteger(rawTotal) || rawTotal < 0) {
+          throw new Error("تاپین مبلغ کل صحیح و معتبر برای نرخ‌گیری برنگرداند.");
+        }
+        const amountToman = moneyUnit === "RIAL" ? Math.ceil(rawTotal / 10) : rawTotal;
+        const stored = shippingDomainService.createQuote({
+          orderId: null,
+          originId: group.origin.id,
+          provider: "TAPIN",
+          carrierCode: "TAPIN_POST_V2",
+          carrierName: "پست تاپین",
+          serviceCode: String(orderType),
+          serviceName: orderType === 1 ? "پیشتاز" : orderType === 3 ? "ویژه" : "اکسپرس",
+          amount: amountToman,
+          currency: "IRT",
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+          request: {
+            tapin: payload,
+            gordiyeh: {
+              checkout: true,
+              originId: group.origin.id,
+              items: group.items.map((item) => ({
+                orderItemKey: item.productId,
+                quantity: item.quantity,
+                weightGrams: item.weightGrams,
+                sku: item.sku,
+              })),
+              recipientFingerprint,
+              tapinMoneyUnit: moneyUnit,
+              destinationProvinceCode: provinceCode,
+              destinationCityCode: cityCode,
+              packageWeightGrams: group.packageWeightGrams,
+              box: { pk: box.pk, length: box.length, width: box.width, height: box.height },
+            },
+          },
+          response: { ...envelope.entries, total_price_raw: rawTotal, tapin_money_unit: moneyUnit },
+        });
+        return {
+          quoteId: stored.id,
+          originId: group.origin.id,
+          originLabel: group.origin.label,
+          serviceName: stored.serviceName,
+          amount: amountToman,
+          currency: "IRT",
+          expiresAt: stored.expiresAt,
+          itemCount: group.items.length,
+          packageWeightGrams: group.packageWeightGrams,
+          totalProductWeightGrams: totalProductWeight,
+          totalWeightGrams: totalProductWeight + group.packageWeightGrams,
+        };
+      }));
+      const totalShippingCost = quoteResults.reduce((sum, quote) => sum + quote.amount, 0);
+      if (!Number.isSafeInteger(totalShippingCost)) throw new Error("جمع هزینه ارسال از محدوده عدد صحیح مجاز خارج است.");
+      const expiresAt = quoteResults.reduce((earliest, quote) =>
+        quote.expiresAt < earliest ? quote.expiresAt : earliest, quoteResults[0]?.expiresAt || new Date().toISOString());
+      return res.json({
+        success: true,
+        apiVersion: "v2",
+        quotes: quoteResults,
+        shippingQuoteIds: quoteResults.map((quote) => quote.quoteId),
+        totalShippingCost,
+        currency: "IRT",
+        expiresAt,
+        appliedToOrder: false,
+        warning: "این نرخ‌ها از API زنده تاپین دریافت شده‌اند؛ پیش از ثبت سفارش، سرور دوباره نرخ را بررسی می‌کند.",
+      });
+    } catch (error: any) {
+      const message = String(error?.message || "دریافت نرخ ارسال تاپین ناموفق بود.");
+      const status = /Shop ID|اتصال تاپین|مبدأ|پروفایل|وزن اضافه بسته‌بندی|موجودی|ابعاد|حجم|بسته‌بندی/.test(message) ? 409 : 502;
+      return res.status(status).json({ success: false, code: "TAPIN_CHECKOUT_QUOTE_FAILED", error: message });
+    }
+  }
+);
 
 function tapinStatusToShipmentStatus(rawStatus: number): import("../services/shippingDomainService").ShipmentStatus | null {
   const mapping: Record<number, import("../services/shippingDomainService").ShipmentStatus> = {
