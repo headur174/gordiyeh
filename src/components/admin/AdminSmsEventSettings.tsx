@@ -406,7 +406,7 @@ export const AdminSmsEventSettings: React.FC = () => {
                   </p>
                   {selectedEventDefinition?.marketingConsentRequired && <p role="alert" className="text-xs leading-6 font-bold text-amber-700 dark:text-amber-300">این رویداد بازاریابی است و ارسال واقعی آن باید به رضایت صریح و فعال پیامکی مشتری محدود بماند.</p>}
                 </div>
-              }
+              )}
               <div className="flex flex-wrap gap-2">
                 <button type="submit" disabled={Boolean(busy) || !templateId.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50"><Save className="h-4 w-4" /> {busy === "binding" ? "در حال ذخیره..." : "ذخیره قالب"}</button>
                 <button type="button" onClick={() => { setTemplateId(""); setParameterNames("OrderNumber, CustomerName, Amount"); setPriority("10"); setEnabled(true); }} className="min-h-10 rounded-xl border border-[var(--border-color)] px-4 text-xs font-bold">پاک‌کردن فرم</button>
