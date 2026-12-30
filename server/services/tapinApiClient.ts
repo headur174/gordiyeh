@@ -416,7 +416,7 @@ export class TapinApiClient {
 export function isTapinShopDetailActive(shop: Record<string, unknown>): boolean {
   const status = Number(shop.status);
   const display = String(shop.status_display || "")
-    .replace(/[\\u200c\\u200f\\u202a-\\u202e]/g, "")
+    .replace(/[\u200c\u200f\u202a-\u202e]/g, "")
     .trim();
   return status === 1 && display === "فعال";
 }
