@@ -265,6 +265,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [tipaxV4LabelPrivacy, setTipaxV4LabelPrivacy] = useState("");
   const [tipaxV4Quote, setTipaxV4Quote] = useState<TipaxV4QuotePreview | null>(null);
   const [tapinLabelResult, setTapinLabelResult] = useState("");
+  const [tipaxLabelFile, setTipaxLabelFile] = useState<{ base64: string; contentType: string; bytes: number } | null>(null);
   const [tapinInvoiceHtml, setTapinInvoiceHtml] = useState("");
 
   const query = useMemo(() => {
@@ -298,10 +299,6 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     deliveryTypes: rowsFromTipaxPayload(tipaxV4Options, ["deliver_types", "delivery_types", "deliveryTypes"]),
     pickupTypes: rowsFromTipaxPayload(tipaxV4Options, ["pickup_types", "pickupTypes"]),
   }), [tipaxV4Options]);
-  const selectedTipaxV4Province = useMemo(
-    () => tipaxV4ProvinceRows.find((province) => tipaxChoiceId(province) === tipaxV4ProvinceId) || null,
-    [tipaxV4ProvinceRows, tipaxV4ProvinceId]
-  );
   const availableTipaxV4Cities = useMemo(
     () => tipaxV4CityRows.filter((city) =>
       Number(city.province_pk) === Number(tipaxV4ProvinceId) && city.tipax?.is_available === true
@@ -664,7 +661,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       .map((item) => ({
         orderItemKey: item.id,
         quantity: Number(dispatchQuantities[item.id] || 0),
-        ...(tapinQuote ? { weightGrams: Number(dispatchItemWeights[item.id] || 0) } : {}),
+        ...(tapinQuote ? { weightGrams: Number(dispatchItemWeights[item.id] || 0) } : tipaxV4Quote ? { weightGrams: Number(item.weightGrams || 0) } : {}),
       }))
       .filter((item) => item.quantity > 0);
     if (!items.length) {
@@ -744,6 +741,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     setError("");
     setNotice("");
     setTapinLabelResult("");
+    setTipaxLabelFile(null);
     setTapinInvoiceHtml("");
     try {
       const result = await api<Record<string, any>>(
@@ -751,8 +749,19 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
         { method: "POST" }
       );
       if (action === "label") {
-        setTapinLabelResult(JSON.stringify(result.label ?? result, null, 2).slice(0, 12000));
-        setNotice("پاسخ API لیبل تاپین دریافت شد؛ payload خام برای بررسی در پنل نمایش داده می‌شود.");
+        const label = result.label && typeof result.label === "object" ? result.label as Record<string, any> : {};
+        if (details.carrierCode === "TIPAX_V4" && typeof label.base64 === "string" && label.base64) {
+          setTipaxLabelFile({
+            base64: label.base64,
+            contentType: String(label.contentType || "application/pdf"),
+            bytes: Number(label.bytes || 0),
+          });
+          setTapinLabelResult("");
+          setNotice("لیبل PDF تیپاکس v4 دریافت شد؛ برای ذخیره فایل از دکمهٔ دانلود استفاده کن.");
+        } else {
+          setTapinLabelResult(JSON.stringify(result.label ?? result, null, 2).slice(0, 12000));
+          setNotice("پاسخ API لیبل پست v2 دریافت شد؛ payload خام برای بررسی در پنل نمایش داده می‌شود.");
+        }
       } else if (action === "invoice") {
         setTapinInvoiceHtml(String(result.html || ""));
         setNotice("فاکتور HTML بسته‌بندی تاپین دریافت شد؛ در قاب ایزوله نمایش داده می‌شود.");
@@ -1149,9 +1158,11 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                         <button type="button" onClick={() => void runTapinAction("label")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
                           {busy === "tapin-label" ? "در حال دریافت..." : "دریافت لیبل تاپین"}
                         </button>
-                        <button type="button" onClick={() => void runTapinAction("invoice")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
-                          {busy === "tapin-invoice" ? "در حال دریافت فاکتور..." : "فاکتور چاپ بسته‌بندی"}
-                        </button>
+                        {details.carrierCode !== "TIPAX_V4" ? (
+                          <button type="button" onClick={() => void runTapinAction("invoice")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+                            {busy === "tapin-invoice" ? "در حال دریافت فاکتور..." : "فاکتور چاپ بسته‌بندی (پست v2)"}
+                          </button>
+                        ) : null}
                         {["BOOKED", "LABEL_READY", "BOOKING_PENDING", "PICKUP_PENDING"].includes(details.status) ? (
                           <button type="button" onClick={() => void runTapinAction("cancel")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-rose-500/40 px-3 text-xs font-bold text-rose-700 disabled:opacity-50 dark:text-rose-300">
                             {busy === "tapin-cancel" ? "در حال لغو..." : "لغو مرسوله در تاپین"}
@@ -1162,6 +1173,29 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                   </div>
                   {!details.providerShipmentId && !details.quoteId ? (
                     <p className="text-[10px] leading-5 text-amber-700 dark:text-amber-300">برای این پیش‌نویس Quote تاپین ثبت نشده است؛ از فرم ساخت مرسوله دوباره استعلام بگیر.</p>
+                  ) : null}
+                  {tipaxLabelFile ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3">
+                      <span className="text-[10px] text-[var(--text-muted)]">لیبل تیپاکس آماده است · {(tipaxLabelFile.bytes / 1024).toFixed(1)} KB</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const binary = window.atob(tipaxLabelFile.base64);
+                          const bytes = new Uint8Array(binary.length);
+                          for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+                          const blob = new Blob([bytes], { type: tipaxLabelFile.contentType });
+                          const url = window.URL.createObjectURL(blob);
+                          const anchor = document.createElement("a");
+                          anchor.href = url;
+                          anchor.download = `gordiyeh-tipax-${details.orderNumber}.${tipaxLabelFile.contentType.includes("pdf") ? "pdf" : "bin"}`;
+                          document.body.appendChild(anchor);
+                          anchor.click();
+                          anchor.remove();
+                          window.setTimeout(() => window.URL.revokeObjectURL(url), 30000);
+                        }}
+                        className="min-h-8 rounded-lg border border-[var(--accent-primary)] px-3 text-xs font-bold"
+                      >دانلود لیبل تیپاکس</button>
+                    </div>
                   ) : null}
                   {tapinLabelResult ? (
                     <div className="space-y-1">
