@@ -59,7 +59,8 @@ function tapinStatusToShipmentStatus(rawStatus: number): import("../services/shi
     0: "BOOKING_PENDING",
     1: "LABEL_READY",
     2: "PICKUP_PENDING",
-    3: "CANCEL_PENDING",
+    // Tapin status 3 means an error in the ready-to-send declaration, not cancellation.
+    3: "UNKNOWN",
     4: "DELIVERY_FAILED",
     5: "PICKED_UP",
     6: "DELIVERY_FAILED",
