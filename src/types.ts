@@ -159,7 +159,6 @@ export interface CanonicalProduct {
   videoUrls?: string[];
   coverFramePreset?: string;
   retailPrice: number;
-  shippingWeightGrams?: number;
   originalPrice?: number;
   discountPercent?: number;
   baseCost: number;
