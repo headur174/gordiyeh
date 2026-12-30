@@ -294,13 +294,23 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
   const [editingId, setEditingId] = useState<string | null>(null);
   const [defaultingId, setDefaultingId] = useState<string | null>(null);
   const [form, setForm] = useState<OriginForm>(emptyForm);
+  const [tapinNetwork, setTapinNetwork] = useState<{ policy: { enforce: boolean; expectedEgressIp: string }; currentEgressIp?: string; matchesExpectedIp?: boolean } | null>(null);
+  const [tapinNetworkSaving, setTapinNetworkSaving] = useState(false);
+  const [tapinNetworkError, setTapinNetworkError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const result = await requestJson<{ origins: ShippingOrigin[] }>("/api/v1/admin/shipping/origins");
+      const [result, network] = await Promise.all([
+        requestJson<{ origins: ShippingOrigin[] }>("/api/v1/admin/shipping/origins"),
+        requestJson<{ policy: { enforce: boolean; expectedEgressIp: string }; currentEgressIp?: string; matchesExpectedIp?: boolean }>("/api/v1/admin/shipping/tapin/network").catch((error: any) => {
+          setTapinNetworkError(error?.message || "IP خروجی سرور دریافت نشد.");
+          return null;
+        }),
+      ]);
       setOrigins(Array.isArray(result.origins) ? result.origins : []);
+      if (network) { setTapinNetwork(network); setTapinNetworkError(""); }
     } catch (cause: any) {
       setError(cause?.message || "دریافت مبدأهای ارسال ناموفق بود.");
     } finally {
@@ -309,6 +319,27 @@ export const ShippingOriginsManager: React.FC<{ canEdit?: boolean }> = ({ canEdi
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const updateTapinNetworkPolicy = async (enforce: boolean) => {
+    if (tapinNetworkSaving) return;
+    setTapinNetworkSaving(true);
+    setTapinNetworkError("");
+    setError("");
+    setNotice("");
+    try {
+      const result = await requestJson("/api/v1/admin/shipping/tapin/network", {
+        method: "PUT",
+        body: JSON.stringify({ enforce, expectedEgressIp: tapinNetwork?.currentEgressIp || tapinNetwork?.policy.expectedEgressIp || "" }),
+      });
+      setTapinNetwork(result as any);
+      setNotice((result as any).message || (enforce ? "کنترل IP داخلی گوردیه فعال شد." : "کنترل IP داخلی گوردیه خاموش شد."));
+    } catch (cause: any) {
+      setTapinNetworkError(cause?.message || "تغییر کنترل IP گوردیه ناموفق بود.");
+      await load();
+    } finally {
+      setTapinNetworkSaving(false);
+    }
+  };
 
   const updateField = (key: keyof OriginForm, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
