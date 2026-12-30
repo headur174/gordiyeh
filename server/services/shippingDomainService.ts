@@ -1021,6 +1021,8 @@ export class ShippingDomainService {
     idempotencyKey: string;
     parcel: Record<string, unknown>;
     items: Array<{ orderItemKey: string; quantity: number }>;
+    provider?: ShippingProvider;
+    quoteId?: string | null;
     carrierName?: string;
     serviceName?: string;
   }) {
@@ -1120,9 +1122,10 @@ export class ShippingDomainService {
       orderId: preview.orderId,
       orderNumber: preview.orderNumber,
       originId: input.originId,
-      provider: "MANUAL",
+      provider: input.provider === "TAPIN" ? "TAPIN" : "MANUAL",
+      quoteId: input.quoteId || null,
       idempotencyKey,
-      carrierName: String(input.carrierName || "").slice(0, 160),
+      carrierName: String(input.carrierName || (input.provider === "TAPIN" ? "پست از طریق تاپین" : "")).slice(0, 160),
       serviceName: String(input.serviceName || "").slice(0, 160),
       recipient,
       originSnapshot: (() => {
