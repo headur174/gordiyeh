@@ -479,16 +479,18 @@ v1Router.get("/system/database-integrity", (req, res) => {
 });
 
 // Zero-Plaintext Encryption Verification
-v1Router.get("/security/vault-status", (_req, res) => {
+v1Router.get("/security/vault-status", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     success: true,
+    verificationScope: "CONFIGURATION_METADATA_ONLY",
     encryption: {
       algorithm: "AES-256-GCM (Authenticated Encryption)",
       format: "enc:v2:<kid>:<iv>:<tag>:<ciphertext>",
       keyId: CryptoVault.getActiveKeyId(),
       keyLength: 256,
       blindIndexing: "HMAC-SHA256 Salted Blind Indexing",
-      zeroPlaintextGuaranteed: true,
+      zeroPlaintextGuaranteed: false,
       isolation: "Asynchronous Hexagonal Repository Layer (commerceRepo)",
       protectedFields: [
         "orders.customerName",
@@ -2052,27 +2054,62 @@ v1Router.put("/automation-matrix", requirePermission("rules.automation", "EDIT")
 
 v1Router.put("/approvals/:id", requirePermission(["catalog.manage", "orders.manager_approve"], "APPROVE"), async (req, res) => {
   try {
-    const status = req.body?.status === "REJECTED" ? "REJECTED" : "APPROVED";
+    const rawStatus = req.body?.status;
+    if (rawStatus !== "APPROVED" && rawStatus !== "REJECTED") {
+      return res.status(400).json({ error: "وضعیت تأیید معتبر نیست.", code: "INVALID_APPROVAL_STATUS" });
+    }
+    const status = rawStatus as "APPROVED" | "REJECTED";
     const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
-    const payloadOverride =
-      req.body?.payloadOverride && typeof req.body.payloadOverride === "object"
-        ? {
-            proposedRetailPrice: req.body.payloadOverride.proposedRetailPrice
-              ? Number(req.body.payloadOverride.proposedRetailPrice)
-              : undefined,
-            proposedAdBudgetDaily:
-              req.body.payloadOverride.proposedAdBudgetDaily !== undefined
-                ? Number(req.body.payloadOverride.proposedAdBudgetDaily)
-                : undefined,
-          }
-        : undefined;
+
+    let payloadOverride:
+      | { proposedRetailPrice?: number; proposedAdBudgetDaily?: number }
+      | undefined;
+    if (req.body?.payloadOverride !== undefined) {
+      const rawOverride = req.body.payloadOverride;
+      if (status !== "APPROVED" || !rawOverride || typeof rawOverride !== "object" || Array.isArray(rawOverride)) {
+        return res.status(400).json({ error: "مقادیر ویرایش فقط برای تأیید پیشنهاد قیمت/بودجه معتبر هستند.", code: "INVALID_APPROVAL_OVERRIDE" });
+      }
+      const hasPrice = Object.prototype.hasOwnProperty.call(rawOverride, "proposedRetailPrice");
+      const hasBudget = Object.prototype.hasOwnProperty.call(rawOverride, "proposedAdBudgetDaily");
+      if (!hasPrice && !hasBudget) {
+        return res.status(400).json({ error: "حداقل یک مقدار ویرایش‌شده لازم است.", code: "INVALID_APPROVAL_OVERRIDE" });
+      }
+      const proposedRetailPrice = hasPrice ? rawOverride.proposedRetailPrice : undefined;
+      const proposedAdBudgetDaily = hasBudget ? rawOverride.proposedAdBudgetDaily : undefined;
+      if (
+        hasPrice &&
+        (typeof proposedRetailPrice !== "number" || !Number.isSafeInteger(proposedRetailPrice) || proposedRetailPrice < 10000)
+      ) {
+        return res.status(400).json({ error: "قیمت باید عدد صحیح امن و حداقل ۱۰٬۰۰۰ تومان باشد.", code: "INVALID_APPROVAL_PRICE" });
+      }
+      if (
+        hasBudget &&
+        (typeof proposedAdBudgetDaily !== "number" || !Number.isSafeInteger(proposedAdBudgetDaily) || proposedAdBudgetDaily < 0)
+      ) {
+        return res.status(400).json({ error: "بودجه تبلیغات باید عدد صحیح امن و نامنفی باشد.", code: "INVALID_APPROVAL_AD_BUDGET" });
+      }
+      payloadOverride = { proposedRetailPrice, proposedAdBudgetDaily };
+    }
+
     const result = CommerceDB.updateApprovalStatus(req.params.id, status, reason, payloadOverride);
     if (!result.item) {
-      return res.status(404).json({ error: "آیتم تایید یافت نشد." });
+      return res.status(404).json({ error: "آیتم تأیید یافت نشد." });
     }
     res.json({ success: true, item: result.item, updatedProduct: result.updatedProduct });
   } catch (err: any) {
-    res.status(500).json({ error: "Failed to update approval" });
+    const code = String(err?.message || "");
+    if (code === "APPROVAL_ALREADY_FINALIZED" || code === "APPROVAL_PRODUCT_MISSING") {
+      return res.status(409).json({
+        error: code === "APPROVAL_ALREADY_FINALIZED"
+          ? "این مورد قبلاً تعیین تکلیف شده و دوباره قابل تغییر نیست."
+          : "کالای مرتبط با این پیشنهاد دیگر وجود ندارد؛ تأیید انجام نشد.",
+        code,
+      });
+    }
+    if (code.startsWith("INVALID_APPROVAL_") || code === "APPROVAL_OVERRIDE_NOT_SUPPORTED") {
+      return res.status(400).json({ error: "مقادیر پیشنهاد معتبر نیستند یا ویرایش برای این نوع پیشنهاد پشتیبانی نمی‌شود.", code });
+    }
+    return res.status(500).json({ error: "ثبت تصمیم تأیید ناموفق بود." });
   }
 });
 
@@ -4839,7 +4876,9 @@ v1Router.get("/admin/support/inbox", requirePermission("support.manage", "VIEW")
       status: typeof req.query.reportStatus === "string" ? req.query.reportStatus : undefined,
       severity: typeof req.query.severity === "string" ? req.query.severity : undefined,
     });
-    const ownerDecisions = CommerceDB.listOwnerDecisions();
+    const actor = getRequestAuthActor(req);
+    const canViewOwnerDecisions = actorHasPermission(actor, "support.owner_approve", "VIEW");
+    const ownerDecisions = canViewOwnerDecisions ? CommerceDB.listOwnerDecisions() : [];
     const sourcingRequests = CommerceDB.listSourcingRequests();
     const availability = CommerceDB.getLiveSupportAvailability();
     return res.json({

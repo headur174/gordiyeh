@@ -30,6 +30,9 @@ type SubTab = 'orders' | 'notifications' | 'refunds' | 'audit';
 export const HybridOperationsView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('orders');
   const [loading, setLoading] = useState(true);
+  const [accessLoadState, setAccessLoadState] = useState<'loading' | 'ready' | 'unauthorized' | 'error'>('loading');
+  const [accessLoadError, setAccessLoadError] = useState<string | null>(null);
+  const [dataLoadWarning, setDataLoadWarning] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<HybridCapabilityRow[]>([]);
   const [gatewayReadiness, setGatewayReadiness] = useState<{
     liveGatewayReady?: boolean;
@@ -110,40 +113,117 @@ export const HybridOperationsView: React.FC = () => {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setAccessLoadState('loading');
+    setAccessLoadError(null);
+    setDataLoadWarning(null);
     try {
-      const [statusRes, ordersRes, notifRes, refundRes] = await Promise.all([
-        fetch('/api/v1/admin/hybrid-operations/status', { credentials: 'include' }),
-        fetch('/api/v1/orders', { credentials: 'include' }),
-        fetch('/api/v1/admin/notifications', { credentials: 'include' }),
-        fetch('/api/v1/admin/refund-requests', { credentials: 'include' }),
-      ]);
-
-      const [statusJson, ordersJson, notifJson, refundJson] = await Promise.all([
-        statusRes.json().catch(() => ({})),
-        ordersRes.json().catch(() => ({})),
-        notifRes.json().catch(() => ({})),
-        refundRes.json().catch(() => ({})),
-      ]);
-
-      if (statusJson?.success) {
-        setCapabilities(statusJson.capabilities || []);
-        setGatewayReadiness(statusJson.gatewayReadiness || null);
-        setCounts(statusJson.counts || {});
-        setRecentOps(statusJson.recentOperations || []);
-        setCurrentActor(statusJson.currentActor || null);
+      const statusRes = await fetch('/api/v1/admin/hybrid-operations/status', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (statusRes.status === 401 || statusRes.status === 403) {
+        setCurrentActor(null);
+        setOrders([]);
+        setNotifications([]);
+        setRefunds([]);
+        setOrderDetails(null);
+        setAccessLoadState('unauthorized');
+        setAccessLoadError('نشست مدیریت معتبر نیست یا مجوز مشاهده عملیات سفارش تأیید نشد.');
+        return;
       }
-      if (ordersJson?.success && Array.isArray(ordersJson.orders)) {
-        setOrders(ordersJson.orders);
-        if (!selectedOrderKey && ordersJson.orders.length > 0) {
-          setSelectedOrderKey(ordersJson.orders[0].orderNumber || ordersJson.orders[0].id);
+      if (!statusRes.ok) {
+        throw new Error(`دریافت وضعیت دسترسی ناموفق بود (HTTP ${statusRes.status}).`);
+      }
+
+      const statusJson = await statusRes.json().catch(() => null);
+      const actor = statusJson?.currentActor;
+      if (!statusJson?.success || !actor?.role || !actor?.username) {
+        throw new Error('پاسخ سرور فاقد اطلاعات معتبر اپراتور و دسترسی است.');
+      }
+
+      setCurrentActor(actor);
+      setCapabilities(Array.isArray(statusJson.capabilities) ? statusJson.capabilities : []);
+      setGatewayReadiness(statusJson.gatewayReadiness || null);
+      setCounts(statusJson.counts || {});
+      setRecentOps(Array.isArray(statusJson.recentOperations) ? statusJson.recentOperations : []);
+      const isSuperAdmin = actor.role === 'SUPER_ADMIN';
+      const hasView = (keys: string[]) => {
+        if (isSuperAdmin) return true;
+        const details = actor.permissionDetails;
+        if (details && typeof details === 'object') {
+          return keys.some((key) => {
+            const grant = details[key];
+            return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('VIEW'));
+          });
         }
+        const legacy = Array.isArray(actor.permissions) ? actor.permissions : [];
+        return keys.some((key) => legacy.includes(key));
+      };
+
+      const shouldLoadOrders = hasView(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve']);
+      const shouldLoadNotifications = hasView(['orders.notifications']);
+      const shouldLoadRefunds = hasView(['orders.payments_refunds']);
+
+      const [ordersRes, notifRes, refundRes] = await Promise.all([
+        shouldLoadOrders
+          ? fetch('/api/v1/orders', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        shouldLoadNotifications
+          ? fetch('/api/v1/admin/notifications', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        shouldLoadRefunds
+          ? fetch('/api/v1/admin/refund-requests', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
+
+      const warnings: string[] = [];
+      const readCollection = async <T,>(
+        response: Response | null,
+        key: string,
+        field: string
+      ): Promise<T[]> => {
+        if (!response) return [];
+        if (response.status === 401 || response.status === 403) {
+          warnings.push(`مجوز دریافت ${key} از سرور رد شد.`);
+          return [];
+        }
+        if (!response.ok) {
+          warnings.push(`دریافت ${key} ناموفق بود (HTTP ${response.status}).`);
+          return [];
+        }
+        const json = await response.json().catch(() => null);
+        const collection = json?.[field];
+        if (!json?.success || !Array.isArray(collection)) {
+          warnings.push(`ساختار دادهٔ ${key} از سرور معتبر نیست.`);
+          return [];
+        }
+        return collection as T[];
+      };
+
+      const [nextOrders, nextNotifications, nextRefunds] = await Promise.all([
+        readCollection<any>(ordersRes, 'سفارش‌ها', 'orders'),
+        readCollection<OrderNotificationRecord>(notifRes, 'اعلان‌ها', 'notifications'),
+        readCollection<RefundRequestRecord>(refundRes, 'درخواست‌های بازپرداخت', 'refundRequests'),
+      ]);
+      setOrders(nextOrders);
+      setNotifications(nextNotifications);
+      setRefunds(nextRefunds);
+      if (shouldLoadOrders && !selectedOrderKey && nextOrders.length > 0) {
+        setSelectedOrderKey(nextOrders[0].orderNumber || nextOrders[0].id);
       }
-      if (notifJson?.success && Array.isArray(notifJson.notifications)) {
-        setNotifications(notifJson.notifications);
-      }
-      if (refundJson?.success && Array.isArray(refundJson.refundRequests)) {
-        setRefunds(refundJson.refundRequests);
-      }
+      setDataLoadWarning(warnings.length > 0 ? warnings.join(' ') : null);
+      setAccessLoadState('ready');
+    } catch (error) {
+      setCurrentActor(null);
+      setOrders([]);
+      setNotifications([]);
+      setRefunds([]);
+      setOrderDetails(null);
+      setAccessLoadState('error');
+      setAccessLoadError(
+        error instanceof Error ? error.message : 'بارگذاری اطلاعات و دسترسی‌ها ناموفق بود.'
+      );
     } finally {
       setLoading(false);
     }
@@ -158,6 +238,7 @@ export const HybridOperationsView: React.FC = () => {
     try {
       const res = await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderKey)}/details`, {
         credentials: 'include',
+        cache: 'no-store',
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json?.success && json?.order) {
@@ -175,6 +256,9 @@ export const HybridOperationsView: React.FC = () => {
         if (json.order.carrierName) setCarrierName(json.order.carrierName);
         setSupplierRef(json.order.supplierReference || '');
       }
+    } catch {
+      setOrderDetails(null);
+      setFeedback({ ok: false, text: 'جزئیات سفارش دریافت نشد؛ اطلاعات قبلی برای جلوگیری از نمایش دادهٔ کهنه پاک شد.' });
     } finally {
       setDetailsLoading(false);
     }
@@ -204,20 +288,25 @@ export const HybridOperationsView: React.FC = () => {
 
   const canDo = useCallback(
     (keys: string | string[], action: 'VIEW' | 'EDIT' | 'APPROVE' | 'DELETE' = 'VIEW'): boolean => {
-      if (!currentActor) return true; // loading
+      if (accessLoadState !== 'ready' || !currentActor) return false;
       if (currentActor.role === 'SUPER_ADMIN') return true;
       const list = Array.isArray(keys) ? keys : [keys];
       const details = currentActor.permissionDetails;
-      if (details) {
-        return list.some((k) => {
-          const d = details[k];
-          return Boolean(d && d.level !== 'NONE' && Array.isArray(d.actions) && d.actions.includes(action));
+      if (details && typeof details === 'object') {
+        return list.some((key) => {
+          const grant = details[key];
+          return Boolean(
+            grant &&
+            grant.level !== 'NONE' &&
+            Array.isArray(grant.actions) &&
+            grant.actions.includes(action)
+          );
         });
       }
-      const perms = currentActor.permissions || [];
-      return list.some((k) => perms.includes(k));
+      // Legacy permission lists can confirm visibility only, never mutations.
+      return action === 'VIEW' && list.some((key) => (currentActor.permissions || []).includes(key));
     },
-    [currentActor]
+    [accessLoadState, currentActor]
   );
 
   const visibleSubTabs = useMemo(() => {
@@ -227,16 +316,18 @@ export const HybridOperationsView: React.FC = () => {
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
       { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
     ];
-    if (!currentActor || currentActor.role === 'SUPER_ADMIN') return allTabs;
+    if (accessLoadState !== 'ready' || !currentActor) return [];
+    if (currentActor.role === 'SUPER_ADMIN') return allTabs;
     return allTabs.filter((t) => {
       if (t.id === 'orders') {
         return canDo(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve'], 'VIEW');
       }
       if (t.id === 'notifications') return canDo('orders.notifications', 'VIEW');
       if (t.id === 'refunds') return canDo('orders.payments_refunds', 'VIEW');
-      return true;
+      if (t.id === 'audit') return canDo(['orders.operations', 'orders.state_manage', 'orders.notifications', 'orders.payments_refunds'], 'VIEW');
+      return false;
     });
-  }, [currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
+  }, [accessLoadState, currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
@@ -279,6 +370,35 @@ export const HybridOperationsView: React.FC = () => {
     }
   };
 
+  if (accessLoadState !== 'ready' || !currentActor) {
+    return (
+      <div className="min-h-[55vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            {accessLoadState === 'loading' ? <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-text)]" /> : <AlertTriangle className="w-5 h-5 text-amber-600" />}
+            <h2 className="text-sm font-black text-[var(--text-main)]">
+              {accessLoadState === 'loading' ? 'در حال تأیید دسترسی عملیات فروش…' : accessLoadState === 'unauthorized' ? 'دسترسی تأیید نشد' : 'بارگذاری مرکز عملیات ناموفق بود'}
+            </h2>
+          </div>
+          <p role={accessLoadState === 'loading' ? 'status' : 'alert'} className="text-xs leading-6 text-[var(--text-muted)]">
+            {accessLoadState === 'loading'
+              ? 'تا زمان دریافت هویت و مجوز معتبر از سرور، سفارش‌ها و دکمه‌های عملیاتی نمایش داده نمی‌شوند.'
+              : accessLoadError || 'اطلاعات هویت اپراتور قابل تأیید نیست.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            disabled={loading}
+            className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            تلاش مجدد برای دریافت دسترسی
+          </button>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 text-[var(--text-main)] font-sans text-right">
       {/* Header */}
@@ -316,6 +436,12 @@ export const HybridOperationsView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {dataLoadWarning && (
+        <div role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">
+          بخشی از داده‌ها در دسترس نیست: {dataLoadWarning}
+        </div>
+      )}
 
       {/* Phase 8 Operational Capability Matrix */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3">

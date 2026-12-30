@@ -513,3 +513,113 @@ html[data-a11y-motion="reduced"] *::after {
 }
 
 
+
+/* ========================================================
+   Admin workspace: consistent controls, forms and data tables
+   ======================================================== */
+.admin-workspace {
+  min-width: 0;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.admin-workspace :where(section, article, form, fieldset, main) {
+  min-width: 0;
+}
+.admin-workspace :where(button, a, input, select, textarea) {
+  touch-action: manipulation;
+}
+.admin-workspace :where(button) {
+  min-height: 36px;
+}
+.admin-workspace :where(input, select, textarea) {
+  max-width: 100%;
+  border-radius: 0.7rem;
+}
+.admin-workspace :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  min-height: 40px;
+  color: var(--text-main);
+  background-color: var(--bg-main);
+  border-color: var(--border-color);
+}
+.admin-workspace :where(textarea) {
+  min-height: 6rem;
+  resize: vertical;
+}
+.admin-workspace :where(input, select, textarea)::placeholder {
+  color: var(--text-muted);
+  opacity: 0.82;
+}
+.admin-workspace :where(button:disabled, input:disabled, select:disabled, textarea:disabled) {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+.admin-workspace :where(table) {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.admin-workspace :where(th, td) {
+  padding: 0.7rem 0.8rem;
+  border-bottom: 1px solid var(--border-color);
+  text-align: right;
+  vertical-align: middle;
+}
+.admin-workspace :where(thead th) {
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  font-weight: 700;
+}
+.admin-workspace :where(pre, code) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.admin-workspace :where([role="alert"]) {
+  overflow-wrap: anywhere;
+}
+.admin-workspace :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .admin-workspace :where(th, td) {
+    padding: 0.55rem 0.6rem;
+  }
+  .admin-workspace :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    font-size: 16px;
+  }
+  .admin-workspace :where(form .grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-workspace *,
+  .admin-workspace *::before,
+  .admin-workspace *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Keyboard-only navigation entry point for the admin workspace. */
+.gordiyeh-skip-link {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-end: -10000px;
+  z-index: 10000;
+  padding: 0.7rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 2px solid var(--accent-primary);
+  font-size: 0.8rem;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.gordiyeh-skip-link:focus {
+  inset-inline-end: 0.75rem;
+  outline: 3px solid var(--accent-primary);
+  outline-offset: 3px;
+}

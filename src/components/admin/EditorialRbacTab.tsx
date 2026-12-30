@@ -149,6 +149,7 @@ export const EditorialRbacTab: React.FC = () => {
 
   const [snapshot, setSnapshot] = useState<RbacSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -188,10 +189,20 @@ export const EditorialRbacTab: React.FC = () => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setAccessError(null);
+    setActor(null);
+    setIsSuperAdmin(false);
+    setMyPermissions([]);
+    setMyPermissionDetails({});
+    setSnapshot(null);
     try {
       const meRes = await fetch('/api/v1/admin/me', { credentials: 'include' });
       const meData = await meRes.json().catch(() => null);
-      if (meRes.ok && meData?.actor) {
+      if (!meRes.ok || !meData?.actor || !Array.isArray(meData.permissions)) {
+        setAccessError('هویت یا مجوزهای فعلی از سرور قابل تأیید نیست. برای جلوگیری از نمایش وضعیت پیش‌فرض، ویرایش RBAC قفل شد.');
+        return;
+      }
+      {
         setActor(meData.actor);
         const superFlag = Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN');
         setIsSuperAdmin(superFlag);
@@ -211,9 +222,18 @@ export const EditorialRbacTab: React.FC = () => {
               staff: rbacData.staff || [],
               overrides: rbacData.overrides || [],
             });
+          } else {
+            setAccessError('هویت شما تأیید شد، اما دریافت ماتریس RBAC مجاز/موفق نبود. ابزار ویرایش نقش‌ها قفل ماند.');
           }
         }
       }
+    } catch {
+      setActor(null);
+      setIsSuperAdmin(false);
+      setMyPermissions([]);
+      setMyPermissionDetails({});
+      setSnapshot(null);
+      setAccessError('ارتباط با سرور برای تأیید هویت یا دریافت ماتریس RBAC برقرار نشد.');
     } finally {
       setLoading(false);
     }
@@ -861,6 +881,51 @@ export const EditorialRbacTab: React.FC = () => {
       </div>
     );
   };
+
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="min-h-[35vh] flex items-center justify-center gap-3 text-sm text-[var(--text-muted)]" dir="rtl">
+        <RefreshCw className="w-5 h-5 animate-spin" />
+        در حال تأیید حساب و دریافت ماتریس دسترسی…
+      </div>
+    );
+  }
+  if (!actor) {
+    return (
+      <div className="min-h-[35vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <h2 className="text-sm font-black text-[var(--text-main)]">هویت مدیر تأیید نشد</h2>
+          <p role="alert" className="text-xs leading-6 text-[var(--text-muted)]">{accessError || 'برای مشاهده و مدیریت دسترسی‌ها باید نشست معتبر داشته باشید.'}</p>
+          <form onSubmit={handleStaffSwitchLogin} className="space-y-3">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold">نام کاربری</span>
+              <input value={loginUser} onChange={(event) => setLoginUser(event.target.value)} autoComplete="username" required className="w-full min-h-11 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-sm" dir="ltr" />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold">رمز عبور</span>
+              <input type="password" value={loginPass} onChange={(event) => setLoginPass(event.target.value)} autoComplete="current-password" required className="w-full min-h-11 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-sm" dir="ltr" />
+            </label>
+            {notice && <p role="alert" className="text-xs text-rose-600">{notice.text}</p>}
+            <button type="submit" disabled={loggingIn} className="min-h-11 w-full rounded-xl bg-[var(--accent-primary)] text-white font-bold text-sm disabled:opacity-50">
+              {loggingIn ? 'در حال ورود…' : 'ورود و بارگذاری دوباره'}
+            </button>
+          </form>
+          <button type="button" onClick={() => void loadData()} className="text-xs underline underline-offset-4 font-bold">تلاش مجدد برای بررسی نشست</button>
+        </section>
+      </div>
+    );
+  }
+  if (isSuperAdmin && !snapshot) {
+    return (
+      <div className="min-h-[35vh] flex items-center justify-center p-4 text-right" dir="rtl">
+        <section className="w-full max-w-xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+          <h2 className="text-sm font-black">ماتریس دسترسی در دسترس نیست</h2>
+          <p role="alert" className="text-xs leading-6 text-[var(--text-muted)]">{accessError || 'دادهٔ معتبر RBAC از سرور دریافت نشد؛ ابزار ویرایش قفل است.'}</p>
+          <button type="button" onClick={() => void loadData()} className="min-h-10 rounded-xl px-4 py-2 bg-[var(--accent-primary)] text-white font-bold text-xs">تلاش مجدد</button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 text-xs text-right" dir="rtl">

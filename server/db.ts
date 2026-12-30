@@ -1839,24 +1839,57 @@ export const CommerceDB = {
     outcomeReason?: string,
     payloadOverride?: { proposedRetailPrice?: number; proposedAdBudgetDaily?: number }
   ): { item: ApprovalItem | null; updatedProduct: CanonicalProduct | null } {
-    const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
-    if (!row) return { item: null, updatedProduct: null };
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = db.prepare("SELECT data FROM approvals WHERE id = ?").get(id) as { data: string } | undefined;
+      if (!row) {
+        db.exec("COMMIT");
+        return { item: null, updatedProduct: null };
+      }
 
-    const item: ApprovalItem = JSON.parse(row.data);
-    item.status = status;
+      const item: ApprovalItem = JSON.parse(row.data);
+      if (item.status !== "PENDING") {
+        throw new Error("APPROVAL_ALREADY_FINALIZED");
+      }
+      if (payloadOverride) {
+        const hasPrice = payloadOverride.proposedRetailPrice !== undefined;
+        const hasBudget = payloadOverride.proposedAdBudgetDaily !== undefined;
+        if (!hasPrice && !hasBudget) throw new Error("INVALID_APPROVAL_OVERRIDE");
+        if (
+          hasPrice &&
+          (!Number.isSafeInteger(payloadOverride.proposedRetailPrice) || Number(payloadOverride.proposedRetailPrice) < 10000)
+        ) {
+          throw new Error("INVALID_APPROVAL_PRICE");
+        }
+        if (
+          hasBudget &&
+          (!Number.isSafeInteger(payloadOverride.proposedAdBudgetDaily) || Number(payloadOverride.proposedAdBudgetDaily) < 0)
+        ) {
+          throw new Error("INVALID_APPROVAL_AD_BUDGET");
+        }
+        if (item.payload?.kind !== "PRICE_AND_AD_SURGE") {
+          throw new Error("APPROVAL_OVERRIDE_NOT_SUPPORTED");
+        }
+      }
 
-    let updatedProduct: CanonicalProduct | null = null;
-    if (status === "APPROVED" && item.payload?.kind === "PRICE_AND_AD_SURGE") {
-      const existingProd = this.getProductById(item.payload.productId);
-      if (existingProd) {
-        const nextPrice = Math.max(
-          10000,
-          Math.round(Number(payloadOverride?.proposedRetailPrice || item.payload.proposedRetailPrice || existingProd.retailPrice))
-        );
-        const nextAd = Math.max(
-          0,
-          Math.round(Number(payloadOverride?.proposedAdBudgetDaily ?? item.payload.proposedAdBudgetDaily ?? existingProd.adBudgetDaily ?? 0))
-        );
+      let updatedProduct: CanonicalProduct | null = null;
+      if (status === "APPROVED" && item.payload?.kind === "PRICE_AND_AD_SURGE") {
+        const existingProd = this.getProductById(item.payload.productId);
+        if (!existingProd) throw new Error("APPROVAL_PRODUCT_MISSING");
+
+        const requestedPrice = payloadOverride?.proposedRetailPrice ??
+          Number(item.payload.proposedRetailPrice ?? existingProd.retailPrice);
+        const requestedAd = payloadOverride?.proposedAdBudgetDaily ??
+          Number(item.payload.proposedAdBudgetDaily ?? existingProd.adBudgetDaily ?? 0);
+        if (!Number.isFinite(requestedPrice) || !Number.isSafeInteger(Math.round(requestedPrice)) || requestedPrice < 10000) {
+          throw new Error("INVALID_APPROVAL_PRICE");
+        }
+        if (!Number.isFinite(requestedAd) || !Number.isSafeInteger(Math.round(requestedAd)) || requestedAd < 0) {
+          throw new Error("INVALID_APPROVAL_AD_BUDGET");
+        }
+
+        const nextPrice = Math.round(requestedPrice);
+        const nextAd = Math.round(requestedAd);
         item.payload.proposedRetailPrice = nextPrice;
         item.payload.proposedAdBudgetDaily = nextAd;
         const nextProd: CanonicalProduct = {
@@ -1868,34 +1901,48 @@ export const CommerceDB = {
         this.saveProduct(nextProd);
         updatedProduct = nextProd;
       }
+
+      item.status = status;
+      const updateResult = db.prepare(
+        `UPDATE approvals SET status = ?, data = ? WHERE id = ? AND status = 'PENDING'`
+      ).run(status, JSON.stringify(item), id);
+      if (Number(updateResult.changes) !== 1) {
+        throw new Error("APPROVAL_ALREADY_FINALIZED");
+      }
+
+      const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      this.addDecisionLog({
+        id: logId,
+        timestamp: "هم‌اکنون",
+        eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
+        decisionTaken:
+          status === "APPROVED"
+            ? updatedProduct
+              ? `تأیید و اعمال روی کالا: قیمت ${updatedProduct.retailPrice.toLocaleString()} تومان | بودجه تبلیغ ${(updatedProduct.adBudgetDaily || 0).toLocaleString()} تومان`
+              : "تأیید اقدام توسط ناظر (Approved)"
+            : "رد اقدام توسط ناظر (Rejected)",
+        reason: outcomeReason || item.reason,
+        evidence: item.evidence || [],
+        ruleMatched: item.ruleRefId || "Human Supervisor Approval",
+        status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR",
+        outcome:
+          status === "APPROVED"
+            ? updatedProduct
+              ? "تغییر قیمت و بودجه تبلیغ پس از تأیید انسانی در کاتالوگ ذخیره شد."
+              : "اقدام تأیید شد."
+            : "پیشنهاد افزایش رد شد و مقادیر فعلی دست‌نخورده باقی ماند.",
+      });
+
+      db.exec("COMMIT");
+      return { item, updatedProduct };
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // Preserve the original failure; SQLite may already have rolled back.
+      }
+      throw error;
     }
-
-    db.prepare(`UPDATE approvals SET status = ?, data = ? WHERE id = ?`).run(status, JSON.stringify(item), id);
-
-    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    this.addDecisionLog({
-      id: logId,
-      timestamp: "هم‌اکنون",
-      eventTrigger: `تعیین تکلیف ناظر بر آیتم: ${item.actionType}`,
-      decisionTaken:
-        status === "APPROVED"
-          ? updatedProduct
-            ? `تأیید و اعمال روی کالا: قیمت ${updatedProduct.retailPrice.toLocaleString()} تومان | بودجه تبلیغ ${(updatedProduct.adBudgetDaily || 0).toLocaleString()} تومان`
-            : "تأیید اقدام توسط ناظر (Approved)"
-          : "رد اقدام توسط ناظر (Rejected)",
-      reason: outcomeReason || item.reason,
-      evidence: item.evidence || [],
-      ruleMatched: item.ruleRefId || "Human Supervisor Approval",
-      status: status === "APPROVED" ? "APPROVED_BY_OPERATOR" : "REJECTED_BY_OPERATOR",
-      outcome:
-        status === "APPROVED"
-          ? updatedProduct
-            ? "تغییر قیمت و بودجه تبلیغ پس از تأیید انسانی در کاتالوگ ذخیره شد."
-            : "اقدام تأیید شد."
-          : "پیشنهاد افزایش رد شد و مقادیر فعلی دست‌نخورده باقی ماند.",
-    });
-
-    return { item, updatedProduct };
   },
 
   // Site Config & CMS

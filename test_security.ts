@@ -65,6 +65,7 @@ async function runSecurityTests() {
     ["GET", "/api/integrations"],
     ["POST", "/api/integrations/woocommerce/config"],
     ["POST", "/api/integrations/woocommerce/sync"],
+    ["GET", "/api/v1/admin/me"],
     ["GET", "/api/v1/admin/integrations/sms"],
     ["PUT", "/api/v1/admin/integrations/sms"],
     ["POST", "/api/v1/admin/integrations/sms/test"],
@@ -168,21 +169,26 @@ async function runSecurityTests() {
   // 3. /admin and /tasks Basic auth & session cookie lifecycle
   try {
     const unauthAdmin = await fetch(`${baseUrl}/admin`);
+    const adminHtml = await unauthAdmin.text();
     check(
-      unauthAdmin.status === 401 &&
-        (unauthAdmin.headers.get("www-authenticate") || "").includes("Basic") &&
-        (unauthAdmin.headers.get("x-robots-tag") || "").includes("noindex"),
+      unauthAdmin.status === 200 &&
+        (unauthAdmin.headers.get("x-robots-tag") || "").includes("noindex") &&
+        (unauthAdmin.headers.get("www-authenticate") || "") === "" &&
+        adminHtml.includes('<div id="root"'),
       "PAGE-1",
-      "Unauthenticated GET /admin challenges with HTTP Basic & noindex"
+      "Unauthenticated GET /admin serves only the noindex SPA shell so the protected React login gate can run",
+      `status=${unauthAdmin.status}`
     );
 
     const unauthTasks = await fetch(`${baseUrl}/tasks`);
     check(unauthTasks.status === 401, "PAGE-2", "Unauthenticated GET /tasks returns 401");
 
-    const badBasic = await fetch(`${baseUrl}/admin`, {
-      headers: { Authorization: adminBasicHeader("admin", "wrong-password-123") },
+    const badLogin = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "wrong-password-123" }),
     });
-    check(badBasic.status === 401, "PAGE-3", "Invalid Basic password on /admin rejected with 401");
+    check(badLogin.status === 401, "PAGE-3", "Invalid password submitted through the dedicated admin login API is rejected with 401");
 
     if (adminPassword) {
       const okBasic = await fetch(`${baseUrl}/admin`, {

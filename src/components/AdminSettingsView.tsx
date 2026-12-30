@@ -128,8 +128,14 @@ const PAYMENT_PROVIDER_OPTIONS: Array<{
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewLoader }) => {
   const [activeSettingsTab, setActiveSettingsTab] = useState<'general' | 'pronunciation' | 'rbac'>('general');
-  const [canManageSystem, setCanManageSystem] = useState<boolean>(true);
-  const [canManagePronunciation, setCanManagePronunciation] = useState<boolean>(true);
+  const [canViewSystem, setCanViewSystem] = useState<boolean>(false);
+  const [canManageSystem, setCanManageSystem] = useState<boolean>(false);
+  const [canManagePronunciation, setCanManagePronunciation] = useState<boolean>(false);
+  const [canViewSupport, setCanViewSupport] = useState<boolean>(false);
+  const [canManageSupport, setCanManageSupport] = useState<boolean>(false);
+  const [canViewNewsletter, setCanViewNewsletter] = useState<boolean>(false);
+  const [permissionsLoading, setPermissionsLoading] = useState(true);
+  const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
   const [features, setFeatures] = useState<StoreFeatureSettings>(DEFAULT_STORE_FEATURE_SETTINGS);
   const [isSavingFeatures, setIsSavingFeatures] = useState(false);
   const [featureStatus, setFeatureStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -184,93 +190,182 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   }, []);
 
   const loadAllSettings = async () => {
+    setPermissionsLoading(true);
+    setPermissionsLoadError(null);
+    setCanViewSystem(false);
+    setCanManageSystem(false);
+    setCanManagePronunciation(false);
+    setCanViewSupport(false);
+    setCanManageSupport(false);
+    setCanViewNewsletter(false);
+    setSupportTickets([]);
+    setNewsletterSubscribers([]);
+    setInboxNotice(null);
+    setAuthRequired(false);
+
     try {
-      const meRes = await fetch('/api/v1/admin/me', { credentials: 'include' });
+      const meRes = await fetch('/api/v1/admin/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
       const meData = await meRes.json().catch(() => null);
-      let allowSystem = true;
-      let allowPron = true;
-      if (meRes.ok && meData?.actor) {
-        const isSuper = Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN');
-        const perms = new Set<string>(Array.isArray(meData.permissions) ? meData.permissions : []);
-        allowSystem = isSuper || perms.has('settings.system');
-        allowPron =
-          isSuper ||
-          perms.has('settings.system') ||
-          perms.has('podcast.edit') ||
-          perms.has('podcast.produce') ||
-          perms.has('podcast.publish');
-        setCanManageSystem(allowSystem);
-        setCanManagePronunciation(allowPron);
-        if (!allowSystem) {
-          setActiveSettingsTab((prev) =>
-            prev === 'general' ? (allowPron ? 'pronunciation' : 'rbac') : prev
-          );
-        }
+      if (meRes.status === 401 || meRes.status === 403) {
+        setAuthRequired(true);
+        setActiveSettingsTab('rbac');
+        setPermissionsLoadError('نشست مدیریت معتبر نیست یا منقضی شده است. ابتدا دوباره وارد پنل شوید.');
+        return;
+      }
+      if (!meRes.ok || !meData?.actor || !Array.isArray(meData.permissions)) {
+        throw new Error('هویت یا فهرست مجوزها از سرور قابل تأیید نیست؛ تنظیمات تا دریافت پاسخ معتبر قفل ماند.');
       }
 
-      if (!allowSystem) {
-        setAuthRequired(false);
+      const isSuper = Boolean(meData.isSuperAdmin || meData.actor.role === 'SUPER_ADMIN');
+      const perms = new Set<string>(meData.permissions);
+      const settingsGrant = meData.permissionDetails?.['settings.system'];
+      const hasSettingsGrantDetails = Boolean(settingsGrant && typeof settingsGrant === 'object');
+      const allowViewSystem = isSuper || (hasSettingsGrantDetails
+        ? settingsGrant.level !== 'NONE' && Array.isArray(settingsGrant.actions) &&
+          (settingsGrant.actions.includes('VIEW') || settingsGrant.actions.includes('EDIT'))
+        : perms.has('settings.system'));
+      const allowSystem = isSuper || (hasSettingsGrantDetails &&
+        settingsGrant.level !== 'NONE' && Array.isArray(settingsGrant.actions) &&
+        settingsGrant.actions.includes('EDIT'));
+      const allowPron = isSuper || ['podcast.edit', 'podcast.produce', 'podcast.publish'].some((key) => {
+        const grant = meData.permissionDetails?.[key];
+        return Boolean(grant && grant.level !== 'NONE' && Array.isArray(grant.actions) && grant.actions.includes('EDIT'));
+      }) || (!meData.permissionDetails && (
+        perms.has('podcast.edit') || perms.has('podcast.produce') || perms.has('podcast.publish')
+      ));
+      const supportGrant = meData.permissionDetails?.['support.manage'];
+      const hasSupportGrantDetails = Boolean(supportGrant && typeof supportGrant === 'object');
+      const briefingGrant = meData.permissionDetails?.['dashboard.briefing'];
+      const allowBriefingView = isSuper || Boolean(
+        briefingGrant && briefingGrant.level !== 'NONE' &&
+        Array.isArray(briefingGrant.actions) && briefingGrant.actions.includes('VIEW')
+      ) || (!meData.permissionDetails && perms.has('dashboard.briefing'));
+      const allowSupportView = isSuper || allowViewSystem || allowBriefingView || (hasSupportGrantDetails
+        ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) &&
+          (supportGrant.actions.includes('VIEW') || supportGrant.actions.includes('EDIT'))
+        : perms.has('support.manage'));
+      const allowSupport = isSuper || allowSystem || (hasSupportGrantDetails
+        ? supportGrant.level !== 'NONE' && Array.isArray(supportGrant.actions) && supportGrant.actions.includes('EDIT')
+        : (!meData.permissionDetails && perms.has('support.manage')));
+
+      setCanViewSystem(allowViewSystem);
+      setCanManageSystem(allowSystem);
+      setCanManagePronunciation(allowPron);
+      const allowViewNewsletter = isSuper || allowViewSystem || allowBriefingView;
+      setCanViewSupport(allowSupportView);
+      setCanManageSupport(allowSupport);
+      setCanViewNewsletter(allowViewNewsletter);
+
+      const [supportTicketsRes, newsletterRes] = await Promise.all([
+        allowSupportView
+          ? fetch('/api/v1/admin/tickets', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+        allowViewNewsletter
+          ? fetch('/api/v1/admin/newsletter', { credentials: 'include', cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
+      if (supportTicketsRes?.ok) {
+        const data = await supportTicketsRes.json().catch(() => null);
+        if (Array.isArray(data?.tickets)) setSupportTickets(data.tickets);
+      } else if (allowSupportView) {
+        setPermissionsLoadError('دسترسی پشتیبانی تأیید شد، اما دریافت فهرست تیکت‌ها ناموفق بود.');
+      }
+      if (newsletterRes?.ok) {
+        const data = await newsletterRes.json().catch(() => null);
+        if (Array.isArray(data?.subscribers)) setNewsletterSubscribers(data.subscribers);
+      } else if (allowViewNewsletter) {
+        setPermissionsLoadError('دریافت مشترکان خبرنامه ناموفق بود.');
+      }
+
+      if (!allowViewSystem && !allowPron) {
+        setActiveSettingsTab(allowSupportView || allowViewNewsletter ? 'general' : 'rbac');
+        return;
+      }
+      if (!allowViewSystem) {
+        setActiveSettingsTab(allowSupportView || allowViewNewsletter ? 'general' : 'pronunciation');
         return;
       }
 
-      const [featRes, smsRes, payRes, tktRes, nlRes] = await Promise.all([
-        fetch('/api/v1/settings/store-features', { credentials: 'include' }),
-        fetch('/api/v1/admin/integrations/sms', { credentials: 'include' }),
-        fetch('/api/v1/admin/integrations/payment', { credentials: 'include' }),
-        fetch('/api/v1/admin/tickets', { credentials: 'include' }),
-        fetch('/api/v1/admin/newsletter', { credentials: 'include' }),
+      const [featRes, smsRes, payRes] = await Promise.all([
+        fetch('/api/v1/settings/store-features', { credentials: 'include', cache: 'no-store' }),
+        fetch('/api/v1/admin/integrations/sms', { credentials: 'include', cache: 'no-store' }),
+        fetch('/api/v1/admin/integrations/payment', { credentials: 'include', cache: 'no-store' }),
       ]);
-      if (smsRes.status === 401 || payRes.status === 401) {
+
+      const protectedResponses = [featRes, smsRes, payRes];
+      if (protectedResponses.some((response) => response.status === 401 || response.status === 403)) {
+        setCanViewSystem(false);
+        setCanManageSystem(false);
+        setCanManagePronunciation(false);
+        setCanViewSupport(false);
+        setCanManageSupport(false);
+        setCanViewNewsletter(false);
+        setSupportTickets([]);
+        setNewsletterSubscribers([]);
         setAuthRequired(true);
-      } else {
-        setAuthRequired(false);
+        setActiveSettingsTab('rbac');
+        setPermissionsLoadError('سرور دسترسی به یکی از تنظیمات محافظت‌شده را رد کرد؛ فرم‌های تنظیمات تا تأیید مجدد پنهان شدند.');
+        return;
       }
-      if (featRes.ok) {
-        const featData = await featRes.json();
-        if (featData?.settings) {
-          setFeatures({ ...DEFAULT_STORE_FEATURE_SETTINGS, ...featData.settings });
-        }
+      if (protectedResponses.some((response) => !response.ok)) {
+        setCanViewSystem(false);
+        setCanManageSystem(false);
+        setActiveSettingsTab('rbac');
+        throw new Error('بارگذاری کامل تنظیمات ضروری ناموفق بود. برای جلوگیری از نمایش مقادیر پیش‌فرض به‌جای تنظیمات واقعی، فرم‌ها قفل شدند.');
       }
-      if (smsRes.ok) {
-        const smsData = await smsRes.json();
-        const cfg: SmsPublicConfig | undefined = smsData?.config;
-        if (cfg) {
-          setSmsStatus(cfg);
-          setProvider(cfg.provider || 'smsir');
-          setTemplateId(cfg.templateId || '');
-          setLineNumber(cfg.lineNumber || '');
-          setParamName(cfg.paramName || 'Code');
-          setCustomUrl(cfg.customUrl || '');
-          setSmsEnabled(Boolean(cfg.enabled));
-        }
+
+      const [featData, smsData, payData] = await Promise.all([
+        featRes.json(),
+        smsRes.json(),
+        payRes.json(),
+      ]);
+      if (!featData?.settings || !smsData?.config || !payData?.config) {
+        setCanManageSystem(false);
+        setActiveSettingsTab('rbac');
+        throw new Error('ساختار پاسخ تنظیمات ناقص است؛ امکان تأیید وضعیت واقعی تنظیمات وجود ندارد.');
       }
-      if (payRes.ok) {
-        const payData = await payRes.json();
-        const pCfg: PaymentPublicConfig | undefined = payData?.config;
-        if (pCfg) {
-          setPaymentStatus(pCfg);
-          setPaymentProvider(pCfg.provider || 'zarinpal');
-          setPaymentSandbox(Boolean(pCfg.sandbox));
-          setPaymentCallbackUrl(pCfg.callbackUrl || '');
-          setPaymentEnabled(Boolean(pCfg.enabled));
-        }
-      }
-      if (tktRes.ok) {
-        const tData = await tktRes.json().catch(() => null);
-        if (Array.isArray(tData?.tickets)) {
-          setSupportTickets(tData.tickets);
-        }
-      }
-      if (nlRes.ok) {
-        const nData = await nlRes.json().catch(() => null);
-        if (Array.isArray(nData?.subscribers)) {
-          setNewsletterSubscribers(nData.subscribers);
-        }
-      }
-    } catch {}
+
+      setFeatures({ ...DEFAULT_STORE_FEATURE_SETTINGS, ...featData.settings });
+      const cfg: SmsPublicConfig = smsData.config;
+      setSmsStatus(cfg);
+      setProvider(cfg.provider || 'smsir');
+      setTemplateId(cfg.templateId || '');
+      setLineNumber(cfg.lineNumber || '');
+      setParamName(cfg.paramName || 'Code');
+      setCustomUrl(cfg.customUrl || '');
+      setSmsEnabled(Boolean(cfg.enabled));
+
+      const pCfg: PaymentPublicConfig = payData.config;
+      setPaymentStatus(pCfg);
+      setPaymentProvider(pCfg.provider || 'zarinpal');
+      setPaymentSandbox(Boolean(pCfg.sandbox));
+      setPaymentCallbackUrl(pCfg.callbackUrl || '');
+      setPaymentEnabled(Boolean(pCfg.enabled));
+
+    } catch (error) {
+      setCanViewSystem(false);
+      setCanManageSystem(false);
+      setCanManagePronunciation(false);
+      setCanViewSupport(false);
+      setCanManageSupport(false);
+      setCanViewNewsletter(false);
+      setSupportTickets([]);
+      setNewsletterSubscribers([]);
+      setActiveSettingsTab('rbac');
+      setPermissionsLoadError(
+        error instanceof Error ? error.message : 'بارگذاری هویت و تنظیمات ناموفق بود.'
+      );
+    } finally {
+      setPermissionsLoading(false);
+    }
   };
 
   const handleRefreshInbox = async () => {
+    if (!canManageSupport) { setInboxNotice({ ok: false, text: 'مجوز support.manage لازم است.' }); return; }
     setInboxLoading(true);
     setInboxNotice(null);
     try {
@@ -298,6 +393,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
     status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED',
     replyText?: string
   ) => {
+    if (!canManageSupport) { setInboxNotice({ ok: false, text: 'مجوز support.manage لازم است.' }); return; }
     setSavingTicketId(ticketId);
     setInboxNotice(null);
     try {
@@ -324,6 +420,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   };
 
   const handleSaveFeatures = async (nextFeatures: StoreFeatureSettings) => {
+    if (!canManageSystem) { setFeatureStatus({ ok: false, text: 'برای تغییر تنظیمات، مجوز settings.system / EDIT لازم است.' }); return; }
+    const previousFeatures = features;
     setFeatures(nextFeatures);
     setIsSavingFeatures(true);
     setFeatureStatus(null);
@@ -335,11 +433,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || res.status === 403) {
+        setFeatures(previousFeatures);
         setAuthRequired(true);
         setFeatureStatus({ ok: false, text: 'نشست مدیریت منقضی شده است؛ لطفاً صفحه /admin را بازگذاری و ورود کنید.' });
         return;
       }
       if (!res.ok) {
+        setFeatures(previousFeatures);
         setFeatureStatus({ ok: false, text: data?.error || 'خطا در ذخیره تنظیمات فیلدها.' });
         return;
       }
@@ -351,6 +451,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         text: 'تنظیمات فیلدهای اطلاعات کاربری و تسویه حساب بلافاصله در ویترین اعمال شد.',
       });
     } catch {
+      setFeatures(previousFeatures);
       setFeatureStatus({ ok: false, text: 'خطا در برقراری ارتباط با سرور.' });
     } finally {
       setIsSavingFeatures(false);
@@ -359,6 +460,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
   const handleSaveSmsConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSystem) { setSmsSaveFeedback({ ok: false, text: 'برای ذخیره درگاه پیامک، مجوز settings.system / EDIT لازم است.' }); return; }
     setIsSavingSms(true);
     setSmsSaveFeedback(null);
     try {
@@ -401,6 +503,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   };
 
   const handleSendTestSms = async () => {
+    if (!canManageSystem) { setTestFeedback({ ok: false, text: 'برای ارسال تست پیامک، مجوز settings.system / EDIT لازم است.' }); return; }
     const cleanPhone = normalizeIranianPhoneStrict(testPhone);
     if (!isValidIranianPhoneStrict(cleanPhone)) {
       setTestFeedback({
@@ -440,6 +543,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
   const handleSavePaymentConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSystem) { setPaymentSaveFeedback({ ok: false, text: 'برای ذخیره درگاه پرداخت، مجوز settings.system / EDIT لازم است.' }); return; }
     setIsSavingPayment(true);
     setPaymentSaveFeedback(null);
     try {
@@ -499,20 +603,18 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
         <span
           className={`px-3 py-1 rounded-full text-xs font-bold border ${
-            smsStatus?.configured
+            permissionsLoading || !canViewSystem ? 'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-color)]' : smsStatus?.configured
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
               : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
           }`}
         >
-          {smsStatus?.configured
-            ? `درگاه پیامک فعال (${smsStatus.provider})`
-            : 'درگاه پیامک هنوز متصل نشده'}
+          {permissionsLoading ? 'در حال بررسی دسترسی و اتصال…' : !canViewSystem ? 'وضعیت اتصال در دسترس نیست' : smsStatus?.configured ? `درگاه پیامک فعال (${smsStatus.provider})` : 'درگاه پیامک هنوز متصل نشده'}
         </span>
       </div>
 
       {/* Admin Settings Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-color)] pb-3">
-        {canManageSystem && (
+        {(canViewSystem || canViewSupport || canViewNewsletter) && (
           <button
             type="button"
             onClick={() => setActiveSettingsTab('general')}
@@ -523,7 +625,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>تنظیمات عمومی، درگاه‌ها و هوش مصنوعی</span>
+            {canViewSystem ? 'تنظیمات عمومی، درگاه‌ها و هوش مصنوعی' : 'صندوق پشتیبانی و خبرنامه'}
           </button>
         )}
 
@@ -556,12 +658,31 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         </button>
       </div>
 
-      {activeSettingsTab === 'pronunciation' ? (
+      {permissionsLoading ? (
+        <div role="status" aria-live="polite" className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center gap-3 text-sm">
+          <span className="w-5 h-5 rounded-full border-2 border-[var(--border-color)] border-t-[var(--accent-primary)] animate-spin" />
+          در حال تأیید هویت، نقش و مجوزهای دسترسی تنظیمات…
+        </div>
+      ) : activeSettingsTab === 'pronunciation' && canManagePronunciation ? (
         <PronunciationDictionaryTab />
-      ) : activeSettingsTab === 'rbac' ? (
-        <EditorialRbacTab />
+      ) : activeSettingsTab === 'rbac' || (!canViewSystem && !canManagePronunciation && !canViewSupport && !canViewNewsletter) ? (
+        <div className="space-y-4">
+          {permissionsLoadError && (
+            <div role="alert" className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs leading-6">
+              {permissionsLoadError}
+              {authRequired && <a href="/admin" className="underline underline-offset-4 font-bold mr-2">ورود دوباره</a>}
+              <button type="button" onClick={() => void loadAllSettings()} className="mr-3 underline underline-offset-4 font-bold">تلاش مجدد</button>
+            </div>
+          )}
+          <EditorialRbacTab />
+        </div>
       ) : (
         <>
+          {permissionsLoadError && (
+            <div role="status" className="p-3 rounded-xl border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs">
+              {permissionsLoadError}
+            </div>
+          )}
           {authRequired && (
             <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 font-medium">
@@ -577,6 +698,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </div>
           )}
 
+          {canViewSystem && !canManageSystem && <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این حساب فقط مجوز مشاهدهٔ تنظیمات را دارد؛ تمام کنترل‌های تغییر و ذخیره غیرفعال‌اند. برای ویرایش به <code>settings.system / EDIT</code> نیاز است.</div>}
+          {canViewSystem && <fieldset disabled={!canManageSystem} className="space-y-6 border-0 p-0 m-0 min-w-0">
           {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
           <MultiAiRouterPanel />
 
@@ -1171,9 +1294,18 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       {/* SECTION 5–7: MARKETPLACES (TOROB, EMALLS, DIGIKALA) & SOCIAL AUTO-PUBLISH */}
       <MarketplaceAndSocialSettings onAuthRequired={() => setAuthRequired(true)} />
 
-      {/* SECTION 8: LIVE SUPPORT TICKETS INBOX & NEWSLETTER SUBSCRIBERS */}
+          </fieldset>}
+
+        </>
+      )}
+
+      {(canViewSupport || canViewNewsletter) && (
+      <>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+      {canViewSupport && <fieldset disabled={!canManageSupport} className="lg:col-span-8 border-0 p-0 m-0 min-w-0">
+        {!canManageSupport && <div role="status" className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">این صندوق فقط‌خواندنی است؛ به‌روزرسانی تیکت و پاسخ به مشتری نیازمند <code>support.manage / EDIT</code> است.</div>}
+      {/* SECTION 8: LIVE SUPPORT TICKETS INBOX */}
+      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -1293,8 +1425,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </div>
           )}
         </div>
+      </fieldset>}
 
-        <div className="lg:col-span-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
+        {canViewNewsletter && <div className="lg:col-span-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
             <div className="flex items-center gap-2">
               <Mail className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -1325,9 +1458,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </div>
-        </>
+      </>
       )}
     </div>
   );
