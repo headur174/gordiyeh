@@ -840,6 +840,18 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
     return [];
   });
 
+  const [customerShipments, setCustomerShipments] = useState<Array<{
+    shipmentId: string;
+    provider: "TAPIN" | "MANUAL";
+    carrierName: string;
+    serviceName: string;
+    status: string;
+    trackingCode: string | null;
+    items: Array<{ title: string; quantity: number }>;
+    events: Array<{ source: string; status: string; occurredAt: string }>;
+  }>>([]);
+  const [customerShipmentsLoading, setCustomerShipmentsLoading] = useState(false);
+  const [customerShipmentsError, setCustomerShipmentsError] = useState("");
   const [orderRefunds, setOrderRefunds] = useState<any[]>([]);
   const [refundReason, setRefundReason] = useState('');
   const [refundCard, setRefundCard] = useState('');
@@ -847,6 +859,46 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [retryingOrderPay, setRetryingOrderPay] = useState(false);
   const [orderActionMessage, setOrderActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const orderNumber = selectedOrderDetail?.orderNumber;
+    const phone = normalizeIranianPhone(supportPhone || "");
+    setCustomerShipments([]);
+    setCustomerShipmentsError("");
+    if (!orderNumber || !phone) {
+      setCustomerShipmentsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCustomerShipmentsLoading(true);
+    fetch(
+      `/api/v1/customer/orders/${encodeURIComponent(orderNumber)}/shipments?phone=${encodeURIComponent(phone)}`,
+      {
+        credentials: "include",
+        headers: getCustomerAuthHeaders({}, phone),
+        signal: controller.signal,
+      }
+    )
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload?.success !== true) {
+          throw new Error(payload?.error || "دریافت رهگیری مرسوله ناموفق بود.");
+        }
+        return payload;
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setCustomerShipments(Array.isArray(payload.shipments) ? payload.shipments : []);
+      })
+      .catch((error: any) => {
+        if (controller.signal.aborted || error?.name === "AbortError") return;
+        setCustomerShipmentsError(error?.message || "دریافت رهگیری مرسوله ناموفق بود.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCustomerShipmentsLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedOrderDetail?.orderNumber, supportPhone]);
 
   useEffect(() => {
     setOrderActionMessage(null);
@@ -1496,6 +1548,81 @@ export const UserDashboardPage: React.FC<UserDashboardPageProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Shipment-level tracking stays separate from the order-level legacy tracking code. */}
+              <section className="space-y-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-[var(--text-main)]">مرسوله‌های این سفارش</h4>
+                  <span className="text-[10px] text-[var(--text-muted)]">رهگیری مستقل هر بسته</span>
+                </div>
+                {customerShipmentsLoading ? (
+                  <p className="text-xs text-[var(--text-muted)]">در حال دریافت آخرین وضعیت مرسوله‌ها...</p>
+                ) : customerShipmentsError ? (
+                  <p className="text-xs text-rose-600">{customerShipmentsError}</p>
+                ) : customerShipments.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)]">هنوز مرسوله مستقلی برای این سفارش ثبت نشده است.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {customerShipments.map((shipment, index) => {
+                      const statusLabels: Record<string, string> = {
+                        DRAFT: "پیش‌نویس",
+                        QUOTED: "استعلام شده",
+                        BOOKING_PENDING: "در انتظار ثبت مرسوله",
+                        BOOKED: "ثبت‌شده نزد حامل",
+                        LABEL_READY: "بارکد/لیبل آماده",
+                        PICKUP_PENDING: "در انتظار جمع‌آوری",
+                        PICKED_UP: "جمع‌آوری‌شده",
+                        IN_TRANSIT: "در مسیر",
+                        OUT_FOR_DELIVERY: "در حال توزیع",
+                        DELIVERED: "تحویل‌شده",
+                        DELIVERY_FAILED: "تلاش ناموفق برای تحویل",
+                        RETURN_INITIATED: "مرجوعی آغاز شده",
+                        RETURN_IN_TRANSIT: "در مسیر برگشت",
+                        RETURNED: "بازگشت به مبدأ",
+                        CANCEL_PENDING: "در انتظار لغو",
+                        CANCELLED: "لغوشده",
+                        FAILED: "ناموفق",
+                        MANUAL_REQUIRED: "نیازمند ثبت/بررسی دستی",
+                        UNKNOWN: "نیازمند بررسی وضعیت",
+                      };
+                      return (
+                        <div key={shipment.shipmentId} className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-main)]">بسته {index + 1}</span>
+                            <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${shipment.status === "DELIVERED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--badge-bg)] text-[var(--accent-primary)]"}`}>
+                              {statusLabels[shipment.status] || "در حال بررسی"}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                            {shipment.carrierName && <span>حامل: <strong className="text-[var(--text-main)]">{shipment.carrierName}</strong></span>}
+                            {shipment.serviceName && <span>سرویس: <strong className="text-[var(--text-main)]">{shipment.serviceName}</strong></span>}
+                            {shipment.trackingCode && <span>کد رهگیری: <strong className="font-mono text-[var(--text-main)]" dir="ltr">{shipment.trackingCode}</strong></span>}
+                          </div>
+                          {shipment.items.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {shipment.items.map((item, itemIndex) => (
+                                <span key={`${shipment.shipmentId}-${itemIndex}`} className="rounded-md bg-[var(--bg-main)] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                                  {item.title} × {item.quantity}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {shipment.events.length > 0 && (
+                            <ol className="space-y-1 border-r border-[var(--border-color)] pr-3">
+                              {shipment.events.map((event, eventIndex) => (
+                                <li key={`${shipment.shipmentId}-event-${eventIndex}`} className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                  <span className="font-semibold text-[var(--text-main)]">{statusLabels[event.status] || "به‌روزرسانی رهگیری"}</span>
+                                  <time className="text-[var(--text-muted)]" dir="ltr">{new Date(event.occurredAt).toLocaleString("fa-IR")}</time>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
 
               {/* Payment Retry Action if PENDING_PAYMENT */}
               {selectedOrderDetail.status === 'PENDING_PAYMENT' && (

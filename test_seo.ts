@@ -110,7 +110,20 @@ async function runSeoTests() {
     assert(resPrivacy.status === 200, 'Privacy page status is 200', `Got ${resPrivacy.status}`);
     const htmlPrivacy = await resPrivacy.text();
     assert(htmlPrivacy.includes('حریم خصوصی'), 'Privacy page contains Persian title');
-    assert(htmlPrivacy.includes('عدم ردیابی') || htmlPrivacy.includes('ردیابی'), 'Privacy page details tracking transparency');
+    const privacyBlocksStart = htmlPrivacy.indexOf('<div class="ssr-blocks">');
+    const privacyArticleEnd = htmlPrivacy.indexOf('</article>', privacyBlocksStart);
+    const privacyVisibleBody =
+      privacyBlocksStart >= 0 && privacyArticleEnd > privacyBlocksStart
+        ? htmlPrivacy.slice(privacyBlocksStart, privacyArticleEnd)
+        : '';
+    assert(
+      privacyVisibleBody.includes('شفافیت ردیابی'),
+      'Privacy SSR body includes the tracking-transparency section heading'
+    );
+    assert(
+      privacyVisibleBody.includes('رضایت صریح شما'),
+      'Privacy SSR body explains explicit consent for optional tracking'
+    );
 
     // 7. Missing Slug (404)
     console.log('\n7. Testing 404 for Unknown Slug (/category/non-existent-category)');

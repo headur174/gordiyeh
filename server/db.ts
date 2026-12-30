@@ -4,6 +4,7 @@ import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
+import { ensureShippingSchema } from "./services/shippingDomainService";
 import { settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "./services/customerCommerceService";
 import {
   AccessActionType,
@@ -805,6 +806,9 @@ function initSchema() {
     // Safe non-fatal migration guard
   }
 
+  // Additive local shipment domain; orders remain the system of record if a carrier is unavailable.
+  ensureShippingSchema(db);
+
   // Ensure Phase 4 payment & stock recovery schema migrations are present on existing DBs
   ensurePaymentSchema(db);
 }
@@ -1436,7 +1440,10 @@ export const CommerceDB = {
    * ALL COMMIT ATOMICALLY TOGETHER.
    * On ANY failure, full ROLLBACK is executed.
    */
-  createOrderIdempotent(order: any): { order: any; reused: boolean } {
+  createOrderIdempotent(
+    order: any,
+    beforeCommit?: (persistedOrder: any) => void
+  ): { order: any; reused: boolean } {
     const createdIso = order.createdAtIso || new Date().toISOString();
     order.createdAtIso = createdIso;
     const cleanIdempotencyKey =
@@ -1674,6 +1681,8 @@ export const CommerceDB = {
         );
       }
 
+      // Let domain services add encrypted order-bound snapshots inside this same transaction.
+      beforeCommit?.(order);
       db.exec("COMMIT;");
       return { order, reused: false };
     } catch (err: any) {

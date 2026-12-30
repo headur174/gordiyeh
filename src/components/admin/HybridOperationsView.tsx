@@ -28,8 +28,10 @@ import {
   OrderNotificationRecord,
   RefundRequestRecord,
 } from '../../types';
+import { ShippingOriginsManager } from './ShippingOriginsManager';
+import { ShippingShipmentsManager } from './ShippingShipmentsManager';
 
-type SubTab = 'orders' | 'notifications' | 'refunds' | 'customer_commerce' | 'audit';
+type SubTab = 'orders' | 'shipping' | 'notifications' | 'refunds' | 'customer_commerce' | 'audit';
 
 export const HybridOperationsView: React.FC = () => {
   const [subTab, setSubTab] = useState<SubTab>('orders');
@@ -432,7 +434,8 @@ export const HybridOperationsView: React.FC = () => {
 
   const visibleSubTabs = useMemo(() => {
     const allTabs: Array<{ id: SubTab; label: string; icon: any }> = [
-      { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
+      { id: 'orders', label: 'سفارش‌ها، پرداخت و تأمین', icon: Package },
+      { id: 'shipping', label: 'مبدأها و اتصالات ارسال', icon: Truck },
       { id: 'notifications', label: `اعلان‌ها و پیامک (${adminInboxUnread > 0 ? adminInboxUnread + ' خوانده‌نشده' : notifications.length})`, icon: Bell },
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
       { id: 'customer_commerce', label: 'کیف پول و کدهای تخفیف', icon: Wallet },
@@ -444,6 +447,7 @@ export const HybridOperationsView: React.FC = () => {
       if (t.id === 'orders') {
         return canDo(['orders.operations', 'orders.state_manage', 'orders.payments_refunds', 'orders.manager_approve'], 'VIEW');
       }
+      if (t.id === 'shipping') return canDo('orders.operations', 'VIEW');
       if (t.id === 'notifications') return canDo('orders.notifications', 'VIEW');
       if (t.id === 'refunds') return canDo('orders.payments_refunds', 'VIEW');
       if (t.id === 'customer_commerce') return canDo(['catalog.manage', 'orders.payments_refunds'], 'VIEW');
@@ -1786,6 +1790,14 @@ export const HybridOperationsView: React.FC = () => {
               })
             )}
           </div>
+        </div>
+      )}
+
+      {/* SHIPPING ORIGINS AND SHIPMENT MANAGEMENT */}
+      {subTab === 'shipping' && (
+        <div className="space-y-5">
+          {canDo('orders.operations', 'VIEW') && <ShippingOriginsManager />}
+          {canDo('orders.operations', 'VIEW') && <ShippingShipmentsManager />}
         </div>
       )}
 

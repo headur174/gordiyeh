@@ -16,7 +16,6 @@ import { formatCurrency } from '../../utils';
 import {
   CustomerAddress,
   DEFAULT_STORE_FEATURE_SETTINGS,
-  IRANIAN_PROVINCES,
   StoreFeatureSettings,
   containsProfanityOrAbuse,
   isValidEmail,
@@ -62,6 +61,51 @@ interface CartAndCheckoutModalProps {
 }
 
 export type CheckoutStep = 'cart' | 'address' | 'payment' | 'receipt';
+
+type CheckoutTapinOptions = {
+  provinces: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>;
+  groups: Array<{
+    originId: string;
+    originLabel: string;
+    supplierName: string;
+    packageWeightGrams: number | null;
+    packageWeightConfigured: boolean;
+    items: Array<{
+      productId: string;
+      title: string;
+      quantity: number;
+      weightGrams: number;
+      dimensionsCm: { length: number; width: number; height: number };
+    }>;
+    boxes: Array<{ pk: number; title: string; length: number; width: number; height: number }>;
+  }>;
+};
+
+type CheckoutShippingChoice = {
+  boxId: string;
+  packetType: string;
+  orderType: string;
+  contentType: string;
+  hasInsurance: string;
+};
+
+type CheckoutTapinQuote = {
+  shippingQuoteIds: string[];
+  quotes: Array<{
+    quoteId: string;
+    originId: string;
+    originLabel: string;
+    serviceName: string;
+    amount: number;
+    currency: "IRT";
+    expiresAt: string;
+    totalWeightGrams: number;
+  }>;
+  totalShippingCost: number;
+  currency: "IRT";
+  expiresAt: string;
+  appliedToOrder: false;
+};
 
 export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   isOpen,
@@ -114,6 +158,15 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const [unit, setUnit] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [needInvoice, setNeedInvoice] = useState(false);
+  const [checkoutTapinOptions, setCheckoutTapinOptions] = useState<CheckoutTapinOptions | null>(null);
+  const [checkoutTapinOptionsLoading, setCheckoutTapinOptionsLoading] = useState(false);
+  const [checkoutTapinOptionsError, setCheckoutTapinOptionsError] = useState("");
+  const [checkoutDestinationProvinceCode, setCheckoutDestinationProvinceCode] = useState("");
+  const [checkoutDestinationCityCode, setCheckoutDestinationCityCode] = useState("");
+  const [checkoutShippingChoices, setCheckoutShippingChoices] = useState<Record<string, CheckoutShippingChoice>>({});
+  const [checkoutShippingQuote, setCheckoutShippingQuote] = useState<CheckoutTapinQuote | null>(null);
+  const [checkoutShippingQuoteSignature, setCheckoutShippingQuoteSignature] = useState("");
+  const [checkoutShippingQuoteLoading, setCheckoutShippingQuoteLoading] = useState(false);
 
   // Payment choice: Standard Online Gateway only
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
@@ -131,8 +184,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       .sort()
       .join('|');
     const cleanPhoneSig = normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim();
-    return `${itemSig}#${discountAmount}#${appliedCouponCode}#${walletAmount}#${cleanPhoneSig}`;
-  }, [cart, discountAmount, appliedCouponCode, walletAmount, customerPhone]);
+    return JSON.stringify({ itemSig, discountAmount, appliedCouponCode, walletAmount, phone: cleanPhoneSig, name: customerName.trim(), province, city, provinceCode: checkoutDestinationProvinceCode, cityCode: checkoutDestinationCityCode, address: address.trim(), postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''), plaque: plaque.trim(), unit: unit.trim(), shippingChoices: checkoutShippingChoices, shippingQuoteIds: checkoutShippingQuote?.shippingQuoteIds || [] });
+  }, [cart, discountAmount, appliedCouponCode, walletAmount, customerPhone, customerName, province, city, checkoutDestinationProvinceCode, checkoutDestinationCityCode, address, postalCode, plaque, unit, checkoutShippingChoices, checkoutShippingQuote?.shippingQuoteIds]);
 
   const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
     const freshKey = () => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -208,6 +261,17 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         body: JSON.stringify({
           code,
           items: cart.map((item) => ({ id: item.product.id, quantity: item.quantity })),
+          shippingQuoteIds: checkoutShippingQuote?.shippingQuoteIds || [],
+          customer: {
+            fullName: customerName.trim(),
+            phone: cleanPhone,
+            address: address.trim(),
+            postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
+            provinceCode: Number(checkoutDestinationProvinceCode),
+            cityCode: Number(checkoutDestinationCityCode),
+            plaque: plaque.trim() || undefined,
+            unit: unit.trim() || undefined,
+          },
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -264,8 +328,59 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setPlaque(addr.plaque || '');
     setUnit(addr.unit || '');
     setPostalCode(addr.postalCode || '');
+    setCheckoutDestinationProvinceCode('');
+    setCheckoutDestinationCityCode('');
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
     setAddressError(null);
   };
+
+  const checkoutCartSelectionKey = cart
+    .map((item) => `${item.product.id}:${item.quantity}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!isOpen || step !== 'address') return;
+    let active = true;
+    setCheckoutTapinOptionsLoading(true);
+    setCheckoutTapinOptionsError('');
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+    fetch('/api/v1/shipping/tapin/checkout-options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+      }),
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload?.success) {
+          throw new Error(payload?.error || 'دریافت گزینه‌های ارسال تاپین ناموفق بود.');
+        }
+        return payload as CheckoutTapinOptions;
+      })
+      .then((payload) => {
+        if (!active) return;
+        setCheckoutTapinOptions(payload);
+        setCheckoutShippingChoices((current) => Object.fromEntries(
+          payload.groups.map((group) => [
+            group.originId,
+            current[group.originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' },
+          ])
+        ));
+      })
+      .catch((error: any) => {
+        if (!active) return;
+        setCheckoutTapinOptions(null);
+        setCheckoutTapinOptionsError(error?.message || 'اتصال به سرویس گزینه‌های ارسال برقرار نشد.');
+      })
+      .finally(() => {
+        if (active) setCheckoutTapinOptionsLoading(false);
+      });
+    return () => { active = false; };
+  }, [isOpen, step, checkoutCartSelectionKey]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -276,6 +391,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setIsSubmittingOrder(false);
       setIsSandboxReceipt(false);
       setGatewayRedirectUrl(null);
+      setCheckoutTapinOptions(null);
+      setCheckoutTapinOptionsError('');
+      setCheckoutDestinationProvinceCode('');
+      setCheckoutDestinationCityCode('');
+      setCheckoutShippingChoices({});
+      setCheckoutShippingQuote(null);
+      setCheckoutShippingQuoteSignature('');
+      setCheckoutShippingQuoteLoading(false);
       return;
     }
 
@@ -319,9 +442,6 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   // Calculations
   const rawSubtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
-  // Standard shipping fee driven by settings (free above threshold)
-  const shippingFee = rawSubtotal > 2000000 ? 0 : 45000;
-
   const totalDiscount =
     discountAmount +
     cart.reduce((sum, item) => {
@@ -329,10 +449,110 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return sum + Math.max(0, orig - item.unitPrice) * item.quantity;
     }, 0);
 
-  const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingFee);
+  const checkoutShippingSignature = JSON.stringify({
+    cart: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, unitPrice: item.unitPrice })).sort((a, b) => a.productId.localeCompare(b.productId)),
+    customer: {
+      fullName: customerName.trim(),
+      phone: normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim(),
+      email: email.trim().toLowerCase(),
+      provinceCode: checkoutDestinationProvinceCode,
+      cityCode: checkoutDestinationCityCode,
+      address: address.trim(),
+      postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
+      plaque: plaque.trim(),
+      unit: unit.trim(),
+    },
+    choices: checkoutShippingChoices,
+  });
+  const shippingQuotePending = !checkoutShippingQuote ||
+    checkoutShippingQuoteSignature !== checkoutShippingSignature ||
+    new Date(checkoutShippingQuote.expiresAt).getTime() <= Date.now();
+  const shippingCost = shippingQuotePending ? 0 : Number(checkoutShippingQuote.totalShippingCost);
+  const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingCost);
   const amountDueAfterWallet = Math.max(0, finalPayable - walletAmount);
 
-  const handleProceedToPayment = () => {
+  const updateCheckoutShippingChoice = (originId: string, key: keyof CheckoutShippingChoice, value: string) => {
+    setCheckoutShippingChoices((current) => ({
+      ...current,
+      [originId]: {
+        ...(current[originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' }),
+        [key]: value,
+      },
+    }));
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+  };
+
+  const requestCheckoutShippingQuote = async () => {
+    if (!checkoutTapinOptions || !checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressError('گزینه‌های زندهٔ تاپین را دریافت کن و استان/شهر مقصد را انتخاب کن.');
+      return;
+    }
+    const choices = checkoutTapinOptions.groups.map((group) => {
+      const current = checkoutShippingChoices[group.originId];
+      return {
+        originId: group.originId,
+        boxId: Number(current?.boxId),
+        packetType: Number(current?.packetType),
+        orderType: Number(current?.orderType),
+        contentType: Number(current?.contentType),
+        hasInsurance: current?.hasInsurance === 'true' ? true : current?.hasInsurance === 'false' ? false : null,
+      };
+    });
+    if (choices.some((choice) =>
+      !Number.isSafeInteger(choice.boxId) || choice.boxId <= 0 ||
+      ![1, 2, 3].includes(choice.packetType) ||
+      ![1, 3, 5].includes(choice.orderType) ||
+      ![1, 2, 3].includes(choice.contentType) ||
+      typeof choice.hasInsurance !== 'boolean'
+    )) {
+      setAddressError('برای هر مبدأ، بسته، نوع بسته‌بندی، سرویس، محتوای مرسوله و بیمه را صریح انتخاب کن.');
+      return;
+    }
+    if (!isValidIranianPostalCode(normalizeDigits(postalCode).replace(/[\s\-]/g, ''))) {
+      setAddressError('برای استعلام پست تاپین، کدپستی معتبر ۱۰ رقمی الزامی است.');
+      return;
+    }
+    setCheckoutShippingQuoteLoading(true);
+    setAddressError(null);
+    setCheckoutError(null);
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+    try {
+      const response = await fetch('/api/v1/shipping/tapin/checkout-quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+          customer: {
+            fullName: customerName.trim(),
+            phone: normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim(),
+            email: email.trim().toLowerCase() || undefined,
+            address: address.trim(),
+            postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
+            plaque: plaque.trim() || undefined,
+            unit: unit.trim() || undefined,
+          },
+          destinationProvinceCode: Number(checkoutDestinationProvinceCode),
+          destinationCityCode: Number(checkoutDestinationCityCode),
+          shippingChoices: choices,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result?.success || !Array.isArray(result.shippingQuoteIds) || !result.shippingQuoteIds.length) {
+        throw new Error(result?.error || 'استعلام زنده هزینه ارسال از تاپین ناموفق بود.');
+      }
+      setCheckoutShippingQuote(result as CheckoutTapinQuote);
+      setCheckoutShippingQuoteSignature(checkoutShippingSignature);
+      setStep('payment');
+    } catch (error: any) {
+      setAddressError(error?.message || 'استعلام زنده هزینه ارسال از تاپین ناموفق بود.');
+    } finally {
+      setCheckoutShippingQuoteLoading(false);
+    }
+  };
+
+  const handleProceedToPayment = async () => {
     if (!customerName.trim() || customerName.trim().length < 2) {
       setAddressError('لطفاً نام و نام خانوادگی تحویل‌گیرنده را بنویسید.');
       return;
@@ -375,12 +595,22 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return;
     }
 
-    setAddressError(null);
-    setStep('payment');
+    if (!checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressError('استان و شهر مقصد را از فهرست زندهٔ تاپین انتخاب کن.');
+      return;
+    }
+    await requestCheckoutShippingQuote();
   };
 
   const handleCompleteOrder = async () => {
     if (isSubmittingOrder) return;
+    if (shippingQuotePending) {
+      setCheckoutError('نرخ ارسال معتبر نیست یا منقضی شده است؛ لطفاً دوباره استعلام بگیر.');
+      setCheckoutShippingQuote(null);
+      setCheckoutShippingQuoteSignature('');
+      setStep('address');
+      return;
+    }
     setCheckoutError(null);
     setGatewayNoticeMsg(null);
     setIsSubmittingOrder(true);
@@ -416,6 +646,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             nationalId: cleanNationalId || undefined,
             province,
             city,
+            provinceCode: Number(checkoutDestinationProvinceCode),
+            cityCode: Number(checkoutDestinationCityCode),
             address,
             plaque: plaque || undefined,
             unit: unit || undefined,
@@ -424,6 +656,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
           discountAmount: 0,
           couponCode: appliedCouponCode || undefined,
           walletAmount,
+          shippingQuoteIds: checkoutShippingQuote?.shippingQuoteIds || [],
         }),
       });
 
@@ -431,6 +664,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       if (!orderRes.ok || !orderResp?.order) {
         if (orderRes.status === 409 && orderResp?.code === 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH') {
           rotateCheckoutIdemKey(checkoutPayloadSignature);
+        }
+        if (["SHIPPING_QUOTE_CHANGED", "SHIPPING_QUOTE_EXPIRED", "SHIPPING_QUOTE_ALREADY_USED", "TAPIN_PACKAGING_WEIGHT_CHANGED"].includes(String(orderResp?.code || ""))) {
+          setCheckoutShippingQuote(null);
+          setCheckoutShippingQuoteSignature('');
+          setStep('address');
+          setAddressError(orderResp?.error || 'نرخ ارسال نیازمند استعلام دوباره است.');
         }
         setCheckoutError(orderResp?.error || 'ثبت سفارش در سرور با خطا مواجه شد. لطفاً دوباره تلاش کنید.');
         return;
@@ -487,7 +726,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         province,
         items: requestItems,
         totalAmount: Number(persistedOrder.totalAmount ?? finalPayable),
-        shippingCost: Number(persistedOrder.shippingCost ?? shippingFee),
+        shippingCost: Number(persistedOrder.shippingCost ?? 0),
         paymentFee: 0,
         discountAmount: Number(persistedOrder.discountAmount ?? discountAmount),
         supplierCost: 0,
@@ -772,14 +1011,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     )}
 
                     <div className="flex justify-between text-[var(--text-muted)]">
-                      <span>هزینه ارسال (پیک / پست پیشتاز):</span>
+                      <span>هزینه ارسال تاپین:</span>
                       <span className="tabular-nums text-[var(--text-main)]">
-                        {shippingFee === 0 ? 'رایگان (خرید بالای ۲ میلیون تومان)' : formatCurrency(shippingFee, currency)}
+                        {checkoutShippingQuote && !shippingQuotePending ? formatCurrency(shippingCost, currency) : 'پس از استعلام آدرس مشخص می‌شود'}
                       </span>
                     </div>
 
                     <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
-                      <span className="text-xs font-bold text-[var(--text-main)]">مبلغ قابل پرداخت:</span>
+                      <span className="text-xs font-bold text-[var(--text-main)]">جمع کالاها و ارسال:</span>
                       <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
                         {formatCurrency(amountDueAfterWallet, currency)}
                       </span>
@@ -930,28 +1169,50 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[var(--text-main)]">استان:</label>
+                <label className="text-xs font-bold text-[var(--text-main)]">استان مقصد (فهرست تاپین):</label>
                 <select
-                  value={province}
-                  onChange={(e) => setProvince(e.target.value)}
-                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  value={checkoutDestinationProvinceCode}
+                  disabled={checkoutTapinOptionsLoading || !checkoutTapinOptions?.provinces?.length}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const selected = checkoutTapinOptions?.provinces.find((item) => String(item.code) === value);
+                    setCheckoutDestinationProvinceCode(value);
+                    setCheckoutDestinationCityCode('');
+                    setProvince(selected?.title || '');
+                    setCity('');
+                    setCheckoutShippingQuote(null);
+                    setCheckoutShippingQuoteSignature('');
+                  }}
+                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-50"
                 >
-                  {IRANIAN_PROVINCES.map((prov) => (
-                    <option key={prov} value={prov}>
-                      {prov}
-                    </option>
+                  <option value="">انتخاب استان از تاپین</option>
+                  {(checkoutTapinOptions?.provinces || []).map((prov) => (
+                    <option key={prov.code} value={prov.code}>{prov.title}</option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[var(--text-main)]">شهر:</label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
-                />
+                <label className="text-xs font-bold text-[var(--text-main)]">شهر مقصد (فهرست تاپین):</label>
+                <select
+                  value={checkoutDestinationCityCode}
+                  disabled={!checkoutDestinationProvinceCode}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const selectedProvince = checkoutTapinOptions?.provinces.find((item) => String(item.code) === checkoutDestinationProvinceCode);
+                    const selectedCity = selectedProvince?.cities.find((item) => String(item.code) === value);
+                    setCheckoutDestinationCityCode(value);
+                    setCity(selectedCity?.title || '');
+                    setCheckoutShippingQuote(null);
+                    setCheckoutShippingQuoteSignature('');
+                  }}
+                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">انتخاب شهر از تاپین</option>
+                  {(checkoutTapinOptions?.provinces.find((item) => String(item.code) === checkoutDestinationProvinceCode)?.cities || []).map((item) => (
+                    <option key={item.code} value={item.code}>{item.title}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-1.5">
@@ -1033,20 +1294,93 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </div>
             </div>
 
-            {/* Single Standard Shipping Method */}
-            <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-1.5">
-              <div className="flex items-center justify-between">
+            <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-[var(--accent-primary)]" />
-                  <span className="text-xs font-bold text-[var(--text-main)]">ارسال با پیک (تهران) یا پست پیشتاز (سایر شهرها)</span>
+                  <span className="text-xs font-bold text-[var(--text-main)]">پست تاپین · گزینه‌های واقعی هر مبدأ</span>
                 </div>
-                <span className="text-xs tabular-nums font-bold text-[var(--accent-primary)]">
-                  {shippingFee === 0 ? 'رایگان' : formatCurrency(shippingFee, currency)}
-                </span>
+                <span className="text-[10px] text-[var(--text-muted)]">API v2</span>
               </div>
-              <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                بسته‌بندی ضربه‌گیر و ارسال کد رهگیری بلافاصله بعد از تحویل به پیک یا پست.
-              </p>
+              {checkoutTapinOptionsLoading ? (
+                <p className="text-xs text-[var(--text-muted)]">در حال دریافت فهرست استان‌ها و بسته‌های قابل‌ارسال از تاپین…</p>
+              ) : null}
+              {checkoutTapinOptionsError ? (
+                <p role="alert" className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2 text-xs text-rose-700 dark:text-rose-300">{checkoutTapinOptionsError}</p>
+              ) : null}
+              {checkoutTapinOptions?.groups.map((group) => {
+                const choice = checkoutShippingChoices[group.originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' };
+                return (
+                  <div key={group.originId} className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-[var(--text-main)]">{group.originLabel}</div>
+                        <div className="text-[10px] text-[var(--text-muted)] mt-1">
+                          {group.supplierName || 'مبدأ ارسال'} · {group.items.length} قلم کالا · وزن کالاها: {group.items.reduce((sum, item) => sum + item.weightGrams * item.quantity, 0).toLocaleString('fa-IR')} گرم
+                        </div>
+                      </div>
+                      <span className={group.packageWeightConfigured ? "text-[10px] text-emerald-700 dark:text-emerald-300" : "text-[10px] text-rose-700 dark:text-rose-300"}>
+                        {group.packageWeightConfigured ? `وزن بسته‌بندی: ${group.packageWeightGrams} گرم` : 'وزن بسته‌بندی مبدأ ثبت نشده'}
+                      </span>
+                    </div>
+                    {!group.packageWeightConfigured ? (
+                      <p className="text-[10px] leading-5 text-rose-700 dark:text-rose-300">
+                        مدیر باید وزن خالی کارتن/پاکت این مبدأ را در تنظیمات مبدأ ارسال ثبت کند؛ نرخ‌گیری با وزن حدسی انجام نمی‌شود.
+                      </p>
+                    ) : null}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">بسته موجود در حساب تاپین</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.boxId} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'boxId', event.target.value)}>
+                          <option value="">انتخاب بسته (بدون پیش‌فرض)</option>
+                          {group.boxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} · {box.length}×{box.width}×{box.height} cm</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">نوع بسته‌بندی</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.packetType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'packetType', event.target.value)}>
+                          <option value="">انتخاب نوع بسته</option>
+                          <option value="1">پاکت</option>
+                          <option value="2">بسته</option>
+                          <option value="3">پاکت جوف</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">سرویس پستی</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.orderType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'orderType', event.target.value)}>
+                          <option value="">انتخاب سرویس</option>
+                          <option value="1">پیشتاز</option>
+                          <option value="3">ویژه</option>
+                          <option value="5">اکسپرس</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">محتوای مرسوله</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.contentType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'contentType', event.target.value)}>
+                          <option value="">انتخاب محتوای مرسوله</option>
+                          <option value="1">عادی</option>
+                          <option value="2">شکستنی</option>
+                          <option value="3">مایعات</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">بیمه مرسوله</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.hasInsurance} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'hasInsurance', event.target.value)}>
+                          <option value="">انتخاب وضعیت بیمه</option>
+                          <option value="true">بیمه تاپین</option>
+                          <option value="false">بیمه پست</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="text-[10px] leading-5 text-[var(--text-muted)]">
+                      گزینه‌های نوع سرویس، بسته و محتوا از کدهای قرارداد پست v2 هستند؛ این نسخه API جداگانهٔ order/options ندارد. هزینه کرایه نیز در این Checkout به‌صورت آنلاین و با درگاه مشتری پرداخت می‌شود.
+                    </div>
+                  </div>
+                );
+              })}
+              {checkoutTapinOptions && checkoutTapinOptions.groups.length === 0 ? (
+                <p className="text-xs text-rose-700 dark:text-rose-300">برای این سبد خرید مبدأ تأییدشدهٔ تاپین پیدا نشد.</p>
+              ) : null}
             </div>
 
             {/* Inline validation error */}
@@ -1066,10 +1400,11 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </button>
 
               <button
-                onClick={handleProceedToPayment}
+                onClick={() => void handleProceedToPayment()}
+                disabled={checkoutShippingQuoteLoading || checkoutTapinOptionsLoading}
                 className="px-6 py-2.5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
               >
-                <span>مرحله بعد: پرداخت</span>
+                <span>{checkoutShippingQuoteLoading ? 'در حال استعلام نرخ...' : 'استعلام ارسال و ادامه پرداخت'}</span>
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
@@ -1123,7 +1458,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleApplyCoupon()}
-                  disabled={!couponCode.trim()}
+                  disabled={!couponCode.trim() || shippingQuotePending}
                   className="rounded-xl px-4 py-2.5 text-xs font-bold bg-[var(--accent-primary)] text-white disabled:opacity-50"
                 >
                   بررسی و اعمال
@@ -1176,6 +1511,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               )}
             </div>
 
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-3 text-[var(--text-muted)]"><span>جمع کالاها پس از تخفیف:</span><span>{formatCurrency(rawSubtotal - discountAmount, currency)}</span></div>
+              <div className="flex justify-between gap-3 text-[var(--text-muted)]"><span>ارسال پست تاپین:</span><span>{formatCurrency(shippingCost, currency)}</span></div>
+              {checkoutShippingQuote?.quotes.map((quote) => <div key={quote.quoteId} className="flex justify-between gap-3 text-[10px] text-[var(--text-muted)]"><span>{quote.originLabel} · {quote.serviceName}</span><span>{formatCurrency(quote.amount, currency)}</span></div>)}
+              {shippingQuotePending ? <div className="text-[10px] text-rose-700 dark:text-rose-300">نرخ ارسال معتبر نیست یا منقضی شده؛ برای استعلام دوباره به مرحله آدرس برگرد.</div> : <div className="text-[10px] text-[var(--text-muted)]">اعتبار نرخ ارسال تا {new Date(checkoutShippingQuote!.expiresAt).toLocaleTimeString('fa-IR')}</div>}
+            </div>
             {/* Total payable banner */}
             <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-2xl p-4 flex items-center justify-between text-xs">
               <span className="text-[var(--text-secondary)] font-medium">مبلغ قابل پرداخت:</span>
@@ -1224,14 +1565,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
               <button
                 onClick={() => void handleCompleteOrder()}
-                disabled={isSubmittingOrder}
+                disabled={isSubmittingOrder || shippingQuotePending}
                 className="px-7 py-3 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-xs font-bold text-[#F7F3EA] shadow-sm flex items-center gap-2 transition-colors cursor-pointer tabular-nums disabled:opacity-60"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>
                   {isSubmittingOrder
                     ? 'در حال ثبت سفارش و اتصال به درگاه...'
-                    : `پرداخت و ثبت نهایی (${formatCurrency(amountDueAfterWallet, currency)})`}
+                    : shippingQuotePending ? 'استعلام ارسال لازم است' : `پرداخت و ثبت نهایی (${formatCurrency(amountDueAfterWallet, currency)})`}
                 </span>
               </button>
             </div>

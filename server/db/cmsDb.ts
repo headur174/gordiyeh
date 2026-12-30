@@ -165,6 +165,9 @@ async function seedInitialDocuments(): Promise<void> {
   const existingDocs = await listAllDocuments('all', true, { allowUnconnectedSeed: true });
   const v3CutoffIso = '2026-12-04T20:00:00.000Z';
   const now = '2026-12-04T20:05:00.000Z';
+  // Only migrate the untouched default privacy seed; CMS-edited documents have a newer version.
+  const privacySeedMigrationCutoffIso = '2026-12-04T20:05:00.000Z';
+  const privacyPolicySeedUpdatedAt = '2026-12-30T00:00:00.000Z';
 
   const initialDocs: UnifiedDocument[] = [
     // 1. Article: Mini Projector
@@ -832,13 +835,13 @@ async function seedInitialDocuments(): Promise<void> {
       slug: 'privacy',
       title: 'حریم خصوصی و امنیت اطلاعات',
       status: 'PUBLISHED',
-      version: 1,
+      version: 2,
       author: 'تیم گُردیه',
       seoTitle: 'حریم خصوصی و امنیت اطلاعات کاربران | گُردیه',
       seoDescription: 'دسته‌بندی داده‌های دریافتی، تفکیک پردازش ضروری و اختیاری، ارائه‌دهندگان خدمات و نحوه درخواست حذف سوابق از طریق تیکت پشتیبانی.',
       noindex: false,
-      updatedAt: now,
-      contentModifiedAt: now,
+      updatedAt: privacyPolicySeedUpdatedAt,
+      contentModifiedAt: privacyPolicySeedUpdatedAt,
       derivedPlainText: '',
       blocks: [
         {
@@ -877,11 +880,25 @@ async function seedInitialDocuments(): Promise<void> {
           colorToken: 'default'
         },
         {
+          id: 'blk_pr_tracking_heading',
+          schemaVersion: 1,
+          type: 'heading',
+          level: 2,
+          text: '۳. شفافیت ردیابی و فناوری‌های ذخیره‌سازی'
+        },
+        {
+          id: 'blk_pr_tracking_body',
+          schemaVersion: 1,
+          type: 'paragraph',
+          html: 'در وضعیت فعلی انتشار گُردیه، هیچ اسکریپت تحلیلی یا ردیاب تبلیغاتی شخص ثالثی به‌صورت پیش‌فرض در صفحات فروشگاه بارگذاری نمی‌شود. در صورت افزودن هرگونه ابزار تحلیلی یا تبلیغاتی در آینده، اجرای آن در کد فروشگاه منوط به ثبت رضایت صریح شما در بخش تنظیمات کوکی خواهد بود و تا پیش از موافقت شما بارگذاری یا فعال نخواهد شد. کوکی‌ها و فضای ذخیره‌سازی ضروری مرورگر برای عملکرد فروشگاه و امنیت نشست استفاده می‌شوند.',
+          colorToken: 'default'
+        },
+        {
           id: 'blk_pr5',
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۳. ارائه‌دهندگان خدمات مرتبط'
+          text: '۴. ارائه‌دهندگان خدمات مرتبط'
         },
         {
           id: 'blk_pr6',
@@ -901,7 +918,7 @@ async function seedInitialDocuments(): Promise<void> {
           schemaVersion: 1,
           type: 'heading',
           level: 2,
-          text: '۴. معیارهای نگهداری داده‌ها و درخواست حذف از طریق تیکت'
+          text: '۵. معیارهای نگهداری داده‌ها و درخواست حذف از طریق تیکت'
         },
         {
           id: 'blk_pr8',
@@ -1063,7 +1080,13 @@ async function seedInitialDocuments(): Promise<void> {
             console.warn(`[CMS:DB] Failed to insert missing seed doc ${doc.slug}:`, err);
           }
         }
-      } else if (existing.version === 1 && existing.contentModifiedAt < v3CutoffIso) {
+      } else if (
+        (existing.version === 1 && existing.contentModifiedAt < v3CutoffIso) ||
+        (doc.id === 'doc_page_privacy' &&
+          existing.version === 1 &&
+          existing.updatedAt <= privacySeedMigrationCutoffIso &&
+          existing.contentModifiedAt <= privacySeedMigrationCutoffIso)
+      ) {
         memoryDocuments.set(doc.id, doc);
         upgradedCount++;
         if (pool && isPgConnected) {
@@ -1077,21 +1100,22 @@ async function seedInitialDocuments(): Promise<void> {
           try {
             await pool.query(`
               UPDATE documents SET
-                slug = $2,
-                title = $3,
-                blocks_json = $4,
-                derived_plain_text = $5,
-                seo_title = $6,
-                seo_description = $7,
-                author = $8,
-                cover_image = $9,
-                published_at = $10,
-                updated_at = $11,
-                content_modified_at = $12,
-                meta_json = $13
+                version = $2,
+                slug = $3,
+                title = $4,
+                blocks_json = $5,
+                derived_plain_text = $6,
+                seo_title = $7,
+                seo_description = $8,
+                author = $9,
+                cover_image = $10,
+                published_at = $11,
+                updated_at = $12,
+                content_modified_at = $13,
+                meta_json = $14
               WHERE id = $1 AND version = 1;
             `, [
-              doc.id, doc.slug, doc.title, JSON.stringify(doc.blocks),
+              doc.id, doc.version, doc.slug, doc.title, JSON.stringify(doc.blocks),
               doc.derivedPlainText, doc.seoTitle, doc.seoDescription,
               doc.author, doc.coverImage || null, doc.publishedAt || null,
               doc.updatedAt, doc.contentModifiedAt, seedMetaJson
