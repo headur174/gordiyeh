@@ -1539,6 +1539,7 @@ v1Router.post("/orders", async (req, res) => {
           return res.status(503).json({ success: false, code: "TAPIN_AUTH_NOT_CONFIGURED", error: "اتصال امن تاپین روی سرور تنظیم نشده است." });
         }
         let revalidatedShippingCost = 0;
+        const seenQuoteOrigins = new Set<string>();
         for (const quote of quotes as any[]) {
           if (quote.orderId || new Date(quote.expiresAt).getTime() <= Date.now()) {
             return res.status(409).json({ success: false, code: "SHIPPING_QUOTE_EXPIRED", error: "یکی از نرخ‌های ارسال منقضی یا قبلاً استفاده شده است؛ دوباره استعلام بگیر." });
@@ -1547,6 +1548,10 @@ v1Router.post("/orders", async (req, res) => {
           const tapinPayload = quote.request?.tapin as Record<string, unknown> | undefined;
           const originId = String(meta.originId || "");
           const expected = expectedByOrigin.get(originId) || [];
+          if (seenQuoteOrigins.has(originId) || !expectedByOrigin.has(originId)) {
+            return res.status(409).json({ success: false, code: "SHIPPING_QUOTE_GROUP_MISMATCH", error: "برای هر مبدأ دقیقاً یک نرخ ارسال لازم است." });
+          }
+          seenQuoteOrigins.add(originId);
           if (!originId || quote.originId !== originId || meta.checkout !== true ||
               meta.recipientFingerprint !== recipientFingerprint ||
               Number(meta.destinationProvinceCode) !== Number(customer.provinceCode) ||
@@ -1554,7 +1559,7 @@ v1Router.post("/orders", async (req, res) => {
               String(meta.tapinMoneyUnit || "") !== moneyUnit ||
               !tapinPayload || String(tapinPayload.shop_id || "") === "" ||
               String(tapinPayload.mobile || "") !== String(meta.recipientMobile || "") ||
-              String(tapinPayload.postal_code || "") !== String(normalizeDigits(String(customer.postalCode || "")).replace(/\\D/g, "")) ||
+              String(tapinPayload.postal_code || "") !== String(normalizeDigits(String(customer.postalCode || "")).replace(/\D/g, "")) ||
               Number(tapinPayload.province_code) !== Number(customer.provinceCode) ||
               Number(tapinPayload.city_code) !== Number(customer.cityCode)) {
             return res.status(409).json({ success: false, code: "SHIPPING_QUOTE_CUSTOMER_MISMATCH", error: "مشخصات گیرنده یا مقصد با نرخ ذخیره‌شده مطابقت ندارد؛ دوباره نرخ بگیر." });
@@ -1576,7 +1581,9 @@ v1Router.post("/orders", async (req, res) => {
           }
           for (const expectedItem of expected) {
             const matched = quoteItems.find((row) => String(row.orderItemKey || "") === expectedItem.id);
-            if (!matched || Number(matched.quantity) !== expectedItem.quantity || Number(matched.weightGrams) !== expectedItem.weightGrams) {
+            if (!matched || Number(matched.quantity) !== expectedItem.quantity ||
+                Number(matched.weightGrams) !== expectedItem.weightGrams ||
+                Number(matched.unitPriceToman) !== Number(verifiedItems.find((item: any) => String(item.id) === expectedItem.id)?.unitPrice)) {
               return res.status(409).json({ success: false, code: "SHIPPING_QUOTE_ITEMS_MISMATCH", error: "تعداد یا وزن یکی از محصولات پس از استعلام تغییر کرده است؛ دوباره نرخ بگیر." });
             }
           }
