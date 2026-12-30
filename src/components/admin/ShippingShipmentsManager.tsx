@@ -891,8 +891,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               </div>
             ) : null}
             <div className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3">
-              <h5 className="text-xs font-bold text-[var(--text-main)]">استعلام رسمی و انتخاب سرویس تاپین</h5>
-              <p className="text-[10px] leading-5 text-[var(--text-muted)]">وزن کالا برای هر قلم و وزن جداگانهٔ بسته‌بندی ثبت می‌شود. ارزش کالا از snapshot قیمت سفارش گرفته می‌شود و به ریال برای تاپین ارسال می‌شود.</p>
+              <h5 className="text-xs font-bold text-[var(--text-main)]">پست تاپین · API نسخه ۲</h5>
+              <p className="text-[10px] leading-5 text-[var(--text-muted)]">این مسیر مخصوص قرارداد پست v2 است و با تیپاکس v4 ادغام نمی‌شود. فهرست استان‌ها و بسته‌ها از API گرفته می‌شود؛ نوع‌های ثابت زیر طبق قرارداد v2 هستند، چون این نسخه endpoint گزینه‌های پویای مشابه تیپاکس v4 ندارد.</p>
               {tapinTreeError ? <p role="alert" className="text-[10px] text-amber-700 dark:text-amber-300">{tapinTreeError}</p> : null}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
                 <label><span className={labelClass}>استان مقصد تاپین</span><select className={fieldClass} value={destinationProvinceCode} onChange={(event) => {
@@ -923,8 +923,123 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                 </div>
               ) : null}
             </div>
+            <div className="space-y-3 rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h5 className="text-xs font-bold text-[var(--text-main)]">تیپاکس · API نسخه ۴</h5>
+                <span className="text-[10px] text-[var(--text-muted)]">گزینه‌ها و پوشش شهر: پاسخ زندهٔ تاپین</span>
+              </div>
+              <p className="text-[10px] leading-5 text-[var(--text-muted)]">
+                استان، شهر، نوع کالا، بسته‌بندی، پرداخت، سرویس، جمع‌آوری و توزیع فقط از پاسخ زندهٔ v4 نمایش داده می‌شوند. وزن و ابعاد محصول از پروفایل کاتالوگ است؛ وزن و ابعاد بستهٔ نهایی باید جداگانه و واقعی وارد شود.
+              </p>
+              {tipaxV4OptionsError ? <p role="alert" className="rounded-lg bg-rose-500/10 p-2 text-[10px] text-rose-700 dark:text-rose-300">{tipaxV4OptionsError}</p> : null}
+              {!tipaxV4Options && !tipaxV4OptionsError ? <p className="text-[10px] text-[var(--text-muted)]">در حال دریافت فهرست زندهٔ گزینه‌ها و شهرهای تیپاکس…</p> : null}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <label>
+                  <span className={labelClass}>استان مقصد تیپاکس</span>
+                  <select className={fieldClass} value={tipaxV4ProvinceId} onChange={(event) => {
+                    setTipaxV4ProvinceId(event.target.value);
+                    setTipaxV4CityId("");
+                    setTipaxV4Quote(null);
+                  }} disabled={!tipaxV4ProvinceRows.length}>
+                    <option value="">انتخاب استان از تاپین</option>
+                    {tipaxV4ProvinceRows.map((province) => <option key={tipaxChoiceId(province)} value={tipaxChoiceId(province)}>{tipaxChoiceTitle(province)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>شهر دارای پوشش تیپاکس</span>
+                  <select className={fieldClass} value={tipaxV4CityId} onChange={(event) => { setTipaxV4CityId(event.target.value); setTipaxV4Quote(null); }} disabled={!tipaxV4ProvinceId || !availableTipaxV4Cities.length}>
+                    <option value="">انتخاب شهرِ تحت پوشش</option>
+                    {availableTipaxV4Cities.map((city) => <option key={tipaxChoiceId(city)} value={tipaxChoiceId(city)}>{tipaxChoiceTitle(city)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>نوع کالا (v4)</span>
+                  <select className={fieldClass} value={tipaxV4ProductTypeId} onChange={(event) => { setTipaxV4ProductTypeId(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب از تاپین</option>
+                    {tipaxV4Choices.productTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>نوع بسته‌بندی (v4)</span>
+                  <select className={fieldClass} value={tipaxV4PackingTypeId} onChange={(event) => { setTipaxV4PackingTypeId(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب بسته‌بندی زنده</option>
+                    {tipaxV4Choices.packingTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}{choice.max_weight ? ` · سقف ${Number(choice.max_weight).toLocaleString("fa-IR")} گرم` : ""}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>روش پرداخت</span>
+                  <select className={fieldClass} value={tipaxV4PaymentType} onChange={(event) => { setTipaxV4PaymentType(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب از پاسخ زنده</option>
+                    {tipaxV4Choices.paymentTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>نوع سرویس</span>
+                  <select className={fieldClass} value={tipaxV4ServiceType} onChange={(event) => { setTipaxV4ServiceType(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب از پاسخ زنده</option>
+                    {tipaxV4Choices.serviceTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>نوع جمع‌آوری</span>
+                  <select className={fieldClass} value={tipaxV4PickupType} onChange={(event) => { setTipaxV4PickupType(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب از پاسخ زنده</option>
+                    {tipaxV4Choices.pickupTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className={labelClass}>نوع توزیع</span>
+                  <select className={fieldClass} value={tipaxV4DeliveryType} onChange={(event) => { setTipaxV4DeliveryType(event.target.value); setTipaxV4Quote(null); }}>
+                    <option value="">انتخاب از پاسخ زنده</option>
+                    {tipaxV4Choices.deliveryTypes.map((choice) => <option key={tipaxChoiceId(choice)} value={tipaxChoiceId(choice)}>{tipaxChoiceTitle(choice)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 space-y-2">
+                <div className="text-[11px] font-bold text-[var(--text-main)]">مشخصات واقعی بستهٔ نهایی</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <label><span className={labelClass}>وزن بسته‌بندی (گرم)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={tipaxV4PackageWeight} onChange={(event) => { setTipaxV4PackageWeight(event.target.value); setTipaxV4Quote(null); }} /></label>
+                  <label><span className={labelClass}>طول بسته (cm)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={tipaxV4PackageLength} onChange={(event) => { setTipaxV4PackageLength(event.target.value); setTipaxV4Quote(null); }} /></label>
+                  <label><span className={labelClass}>عرض بسته (cm)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={tipaxV4PackageWidth} onChange={(event) => { setTipaxV4PackageWidth(event.target.value); setTipaxV4Quote(null); }} /></label>
+                  <label><span className={labelClass}>ارتفاع بسته (cm)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={tipaxV4PackageHeight} onChange={(event) => { setTipaxV4PackageHeight(event.target.value); setTipaxV4Quote(null); }} /></label>
+                </div>
+                <p className="text-[10px] leading-5 text-[var(--text-muted)]">در مستند تیپاکس عدد ۵ برای هر بُعد فقط در صورت توافق قراردادی ذکر شده است؛ گوردیه به‌صورت خودکار ۵ یا ابعاد بسته‌بندی انتخاب‌شده را جایگزین نمی‌کند.</p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 space-y-2">
+                <div className="text-[11px] font-bold text-[var(--text-main)]">اطلاعات لازم برای ثبت نهایی</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label><span className={labelClass}>عرض جغرافیایی گیرنده (Latitude)</span><input className={fieldClass} dir="ltr" type="number" step="any" value={tipaxV4ReceiverLatitude} onChange={(event) => { setTipaxV4ReceiverLatitude(event.target.value); setTipaxV4Quote(null); }} placeholder="مختصات واقعی نقشه" /></label>
+                  <label><span className={labelClass}>طول جغرافیایی گیرنده (Longitude)</span><input className={fieldClass} dir="ltr" type="number" step="any" value={tipaxV4ReceiverLongitude} onChange={(event) => { setTipaxV4ReceiverLongitude(event.target.value); setTipaxV4Quote(null); }} placeholder="مختصات واقعی نقشه" /></label>
+                  <label><span className={labelClass}>حریم خصوصی فاکتور</span><select className={fieldClass} value={tipaxV4LabelPrivacy} onChange={(event) => { setTipaxV4LabelPrivacy(event.target.value); setTipaxV4Quote(null); }}><option value="">انتخاب الزامی</option><option value="true">فاکتور خصوصی</option><option value="false">فاکتور عادی</option></select></label>
+                </div>
+                <p className="text-[10px] leading-5 text-[var(--text-muted)]">مختصات و حریم خصوصی در API ثبت سفارش لازم‌اند. مختصات باید از مشتری یا نقطهٔ واقعی روی نقشه گرفته شوند؛ مقدار مکانی پیش‌فرضی ثبت نمی‌شود.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void loadTipaxV4Options(dispatchOriginId)} disabled={busy !== "" || !dispatchOriginId} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">تازه‌سازی گزینه‌های v4</button>
+                <button type="button" onClick={() => void requestTipaxV4Quote()} disabled={
+                  busy !== "" || !dispatchOriginId || !tipaxV4Options ||
+                  !tipaxV4ProvinceId || !tipaxV4CityId || !tipaxV4ProductTypeId || !tipaxV4PackingTypeId ||
+                  !tipaxV4PaymentType || !tipaxV4ServiceType || !tipaxV4DeliveryType || !tipaxV4PickupType ||
+                  !tipaxV4PackageWeight || !tipaxV4PackageLength || !tipaxV4PackageWidth || !tipaxV4PackageHeight ||
+                  !tipaxV4ReceiverLatitude || !tipaxV4ReceiverLongitude || !tipaxV4LabelPrivacy ||
+                  !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)
+                } className="min-h-9 rounded-lg border border-violet-500/40 px-3 text-xs font-bold disabled:opacity-50">
+                  {busy === "tipax-v4-quote" ? "در حال استعلام..." : "دریافت نرخ زنده تیپاکس v4"}
+                </button>
+              </div>
+              {tipaxV4Quote ? (
+                <div role="status" className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2"><strong>نرخ نهایی تیپاکس (تومان)</strong><strong dir="ltr">{tipaxV4Quote.amount.toLocaleString("fa-IR")} تومان</strong></div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">
+                    هزینه ارسال: {Math.ceil(Number(tipaxV4Quote.quote.total_send_price || tipaxV4Quote.quote.send_price || 0) / 10).toLocaleString("fa-IR")} تومان · ارزش کالا: {Math.ceil(Number(tipaxV4Quote.quote.total_product_price || 0) / 10).toLocaleString("fa-IR")} تومان · وزن کل: {tipaxV4Quote.grossWeightGrams.toLocaleString("fa-IR")} گرم
+                  </div>
+                  <p className="mt-2 text-[10px] leading-5 text-[var(--text-muted)]">اعتبار استعلام تا {formatTime(tipaxV4Quote.expiresAt)} · نرخ هنوز به سفارش مشتری اضافه نشده و ثبت نهایی/کسر کیف پول انجام نشده است.</p>
+                  <p className="mt-1 text-[10px] leading-5 text-amber-700 dark:text-amber-300">{tipaxV4Quote.warning}</p>
+                </div>
+              ) : null}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : tapinQuote ? "ساخت پیش‌نویس مرسوله تاپین" : "ساخت مرسوله دستی"}</button>
+              <button type="submit" disabled={busy !== "" || !dispatchOriginId || !(tipaxV4Quote ? tipaxV4PackageWeight : dispatchWeight) || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : tipaxV4Quote ? "ساخت پیش‌نویس تیپاکس v4" : tapinQuote ? "ساخت پیش‌نویس پست v2 تاپین" : "ساخت مرسوله دستی"}</button>
               <button type="button" onClick={() => setDispatchPreview(null)} disabled={busy !== ""} className="min-h-10 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold">بستن پیش‌نمایش</button>
             </div>
             <p className="text-[10px] leading-5 text-[var(--text-muted)]">هر مرسوله فقط اقلام یک تأمین‌کننده و مبدأ متناظر دارد. بدون استعلام، مسیر دستی ساخته می‌شود؛ با استعلام معتبر، پیش‌نویس تاپین ساخته می‌شود و ثبت نهایی/کسر اعتبار در جزئیات مرسوله، جداگانه تأیید خواهد شد.</p>
