@@ -1278,7 +1278,7 @@ async function runHybridSuite() {
     );
     const tipaxPriceCall = tapinMockRequests.find((request) => request.path === "/api/v4/tipax/public/user/order/check-price/");
     assert(
-      tipaxPriceCall?.body?.shop_id === "shop-test-1" &&
+      tipaxPriceCall?.body?.shop_id === "test-shop-not-real" &&
         tipaxPriceCall?.body?.receiver_province_id === 1 &&
         tipaxPriceCall?.body?.receiver_city_id === 331 &&
         tipaxPriceCall?.body?.package_weight === 500 &&
