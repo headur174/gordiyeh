@@ -62,6 +62,51 @@ interface CartAndCheckoutModalProps {
 
 export type CheckoutStep = 'cart' | 'address' | 'payment' | 'receipt';
 
+type CheckoutTapinOptions = {
+  provinces: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>;
+  groups: Array<{
+    originId: string;
+    originLabel: string;
+    supplierName: string;
+    packageWeightGrams: number | null;
+    packageWeightConfigured: boolean;
+    items: Array<{
+      productId: string;
+      title: string;
+      quantity: number;
+      weightGrams: number;
+      dimensionsCm: { length: number; width: number; height: number };
+    }>;
+    boxes: Array<{ pk: number; title: string; length: number; width: number; height: number }>;
+  }>;
+};
+
+type CheckoutShippingChoice = {
+  boxId: string;
+  packetType: string;
+  orderType: string;
+  contentType: string;
+  hasInsurance: string;
+};
+
+type CheckoutTapinQuote = {
+  shippingQuoteIds: string[];
+  quotes: Array<{
+    quoteId: string;
+    originId: string;
+    originLabel: string;
+    serviceName: string;
+    amount: number;
+    currency: "IRT";
+    expiresAt: string;
+    totalWeightGrams: number;
+  }>;
+  totalShippingCost: number;
+  currency: "IRT";
+  expiresAt: string;
+  appliedToOrder: false;
+};
+
 export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   isOpen,
   onClose,
@@ -106,6 +151,15 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const [unit, setUnit] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [needInvoice, setNeedInvoice] = useState(false);
+  const [checkoutTapinOptions, setCheckoutTapinOptions] = useState<CheckoutTapinOptions | null>(null);
+  const [checkoutTapinOptionsLoading, setCheckoutTapinOptionsLoading] = useState(false);
+  const [checkoutTapinOptionsError, setCheckoutTapinOptionsError] = useState("");
+  const [checkoutDestinationProvinceCode, setCheckoutDestinationProvinceCode] = useState("");
+  const [checkoutDestinationCityCode, setCheckoutDestinationCityCode] = useState("");
+  const [checkoutShippingChoices, setCheckoutShippingChoices] = useState<Record<string, CheckoutShippingChoice>>({});
+  const [checkoutShippingQuote, setCheckoutShippingQuote] = useState<CheckoutTapinQuote | null>(null);
+  const [checkoutShippingQuoteSignature, setCheckoutShippingQuoteSignature] = useState("");
+  const [checkoutShippingQuoteLoading, setCheckoutShippingQuoteLoading] = useState(false);
 
   // Payment choice: Standard Online Gateway only
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
@@ -192,6 +246,53 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setAddressError(null);
   };
 
+  const checkoutCartSelectionKey = cart
+    .map((item) => `${item.product.id}:${item.quantity}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!isOpen || step !== 'address') return;
+    let active = true;
+    setCheckoutTapinOptionsLoading(true);
+    setCheckoutTapinOptionsError('');
+    setCheckoutShippingQuote(null);
+    setCheckoutShippingQuoteSignature('');
+    fetch('/api/v1/shipping/tapin/checkout-options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+      }),
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload?.success) {
+          throw new Error(payload?.error || 'دریافت گزینه‌های ارسال تاپین ناموفق بود.');
+        }
+        return payload as CheckoutTapinOptions;
+      })
+      .then((payload) => {
+        if (!active) return;
+        setCheckoutTapinOptions(payload);
+        setCheckoutShippingChoices((current) => Object.fromEntries(
+          payload.groups.map((group) => [
+            group.originId,
+            current[group.originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' },
+          ])
+        ));
+      })
+      .catch((error: any) => {
+        if (!active) return;
+        setCheckoutTapinOptions(null);
+        setCheckoutTapinOptionsError(error?.message || 'اتصال به سرویس گزینه‌های ارسال برقرار نشد.');
+      })
+      .finally(() => {
+        if (active) setCheckoutTapinOptionsLoading(false);
+      });
+    return () => { active = false; };
+  }, [isOpen, step, checkoutCartSelectionKey]);
+
   useEffect(() => {
     if (!isOpen) {
       setStep('cart');
@@ -201,6 +302,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setIsSubmittingOrder(false);
       setIsSandboxReceipt(false);
       setGatewayRedirectUrl(null);
+      setCheckoutTapinOptions(null);
+      setCheckoutTapinOptionsError('');
+      setCheckoutDestinationProvinceCode('');
+      setCheckoutDestinationCityCode('');
+      setCheckoutShippingChoices({});
+      setCheckoutShippingQuote(null);
+      setCheckoutShippingQuoteSignature('');
+      setCheckoutShippingQuoteLoading(false);
       return;
     }
 
