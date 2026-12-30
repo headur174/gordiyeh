@@ -90,6 +90,7 @@ Quote هر ۱۵ دقیقه منقضی می‌شود و به Snapshot سفارش�
 - POST /admin/shipping/shipments/:id/tapin-sync: وضعیت Tapin را از API گروهی می‌خواند و رخدادهای جدید را با کلید یکتا به timeline محلی می‌افزاید.
 - POST /admin/shipping/shipments/:id/tapin-ready-to-send: قبل از تغییر، وضعیت واقعی Tapin را می‌خواند و فقط اگر آماده به پرینت (۱) باشد آن را به آماده به ارسال (۲) می‌برد؛ سپس هشدار مهلت تحویل ۲۴ ساعته را ثبت می‌کند.
 - POST /admin/shipping/shipments/:id/tapin-label: درخواست لیبل با UUID خارجی.
+- POST /admin/shipping/shipments/:id/tapin-invoice: ابتدا UUID را به شناسه عددی سفارش تبدیل می‌کند، سپس فاکتور HTML بسته‌بندی را از endpoint رسمی می‌گیرد و پنل آن را در iframe ایزوله (بدون اجرای اسکریپت) نشان می‌دهد.
 - POST /admin/shipping/shipments/:id/tapin-cancel: پیش از لغو، وضعیت واقعی Tapin را می‌خواند و فقط وضعیت‌های مجاز را می‌پذیرد؛ بازپرداخت کیف پول در صورت عدم بازگشت خودکار صریحاً گزارش می‌شود.
 - GET /admin/shipping/origins/:id/tapin-credit: استعلام اعتبار کیف پول Tapin؛ این endpoint دفتر تراکنش‌ها/کسرهای کامل را ارائه نمی‌کند.
 - تست Hybrid یک HTTP mock loopback ایزوله برای Shop Detail، درخت شهر، بسته‌ها، نرخ و عملیات v2 بالا می‌آورد؛ هیچ اتصال خارجی به حساب واقعی انجام نمی‌شود. HTTP loopback فقط وقتی NODE_ENV=test است پذیرفته می‌شود؛ Production همچنان HTTPS اجباری دارد.
