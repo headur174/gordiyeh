@@ -16,7 +16,6 @@ import { formatCurrency } from '../../utils';
 import {
   CustomerAddress,
   DEFAULT_STORE_FEATURE_SETTINGS,
-  IRANIAN_PROVINCES,
   StoreFeatureSettings,
   containsProfanityOrAbuse,
   isValidEmail,
@@ -187,7 +186,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       provinceCode: checkoutDestinationProvinceCode,
       cityCode: checkoutDestinationCityCode,
       address: address.trim(),
-      postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+      postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
       plaque: plaque.trim(),
       unit: unit.trim(),
       shippingChoices: checkoutShippingChoices,
@@ -391,7 +390,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       provinceCode: checkoutDestinationProvinceCode,
       cityCode: checkoutDestinationCityCode,
       address: address.trim(),
-      postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+      postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
       plaque: plaque.trim(),
       unit: unit.trim(),
     },
@@ -441,7 +440,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setAddressError('برای هر مبدأ، بسته، نوع بسته‌بندی، سرویس، محتوای مرسوله و بیمه را صریح انتخاب کن.');
       return;
     }
-    if (!isValidIranianPostalCode(normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''))) {
+    if (!isValidIranianPostalCode(normalizeDigits(postalCode).replace(/[\s\-]/g, ''))) {
       setAddressError('برای استعلام پست تاپین، کدپستی معتبر ۱۰ رقمی الزامی است.');
       return;
     }
@@ -461,7 +460,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             phone: normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim(),
             email: email.trim().toLowerCase() || undefined,
             address: address.trim(),
-            postalCode: normalizeDigits(postalCode).replace(/[\\s\\-]/g, ''),
+            postalCode: normalizeDigits(postalCode).replace(/[\s\-]/g, ''),
             plaque: plaque.trim() || undefined,
             unit: unit.trim() || undefined,
           },
