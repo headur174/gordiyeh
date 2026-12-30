@@ -9,6 +9,7 @@ type ProviderAccount = {
   verificationStatus: "UNVERIFIED" | "VERIFIED" | "REJECTED" | "NOT_REQUIRED";
   verifiedAt?: string | null;
   verifiedBy?: string | null;
+  settings?: { provinceCode?: number | null; cityCode?: number | null; defaultBoxId?: number | null; packageWeightGrams?: number | null };
 };
 
 type ShippingOrigin = {
@@ -105,12 +106,50 @@ const ProviderAccountForm: React.FC<{
   const [verifying, setVerifying] = useState(false);
   const [checkingCredit, setCheckingCredit] = useState(false);
   const [tapinCredit, setTapinCredit] = useState<{ creditRawAmount: number; tapinMoneyUnit: "TOMAN" | "RIAL" | null; currencyConfirmed: boolean } | null>(null);
+  const [tapinBoxes, setTapinBoxes] = useState<Array<{ pk: number; title: string; length: number; width: number; height: number }>>([]);
+  const [defaultBoxId, setDefaultBoxId] = useState(String(currentTapin?.settings?.defaultBoxId || ""));
+  const [packageWeightGrams, setPackageWeightGrams] = useState(String(currentTapin?.settings?.packageWeightGrams ?? ""));
+  const [savingShippingDefaults, setSavingShippingDefaults] = useState(false);
 
   useEffect(() => {
     setShopId(currentTapin?.externalShopId || "");
     setManualEnabled(currentManual?.enabled ?? true);
+    setDefaultBoxId(String(currentTapin?.settings?.defaultBoxId || ""));
+    setPackageWeightGrams(String(currentTapin?.settings?.packageWeightGrams ?? ""));
     if (currentTapin) setProvider("TAPIN");
-  }, [currentTapin?.externalShopId, currentManual?.enabled]);
+  }, [currentTapin?.externalShopId, currentManual?.enabled, currentTapin?.settings?.defaultBoxId, currentTapin?.settings?.packageWeightGrams]);
+
+  useEffect(() => {
+    if (!currentTapin?.enabled || currentTapin.verificationStatus !== "VERIFIED") {
+      setTapinBoxes([]);
+      return;
+    }
+    let cancelled = false;
+    requestJson<{ boxes: Array<{ pk: number; title: string; length: number; width: number; height: number }> }>(
+      `/api/v1/admin/shipping/origins/${encodeURIComponent(origin.id)}/tapin-packing-boxes`
+    ).then((result) => {
+      if (!cancelled) setTapinBoxes(Array.isArray(result.boxes) ? result.boxes : []);
+    }).catch(() => {
+      if (!cancelled) setTapinBoxes([]);
+    });
+    return () => { cancelled = true; };
+  }, [origin.id, currentTapin?.enabled, currentTapin?.verificationStatus]);
+
+  const saveTapinDefaults = async () => {
+    if (!currentTapin?.enabled || currentTapin.verificationStatus !== "VERIFIED") return;
+    setSavingShippingDefaults(true);
+    try {
+      await requestJson(`/api/v1/admin/shipping/origins/${encodeURIComponent(origin.id)}/provider-settings`, {
+        method: "PUT",
+        body: JSON.stringify({ provider: "TAPIN", defaultBoxId: Number(defaultBoxId), packageWeightGrams: Number(packageWeightGrams) }),
+      });
+      onSaved();
+    } catch (error: any) {
+      onError(error?.message || "ذخیره تنظیمات بسته‌بندی تاپین ناموفق بود.");
+    } finally {
+      setSavingShippingDefaults(false);
+    }
+  };
 
   const verifyTapin = async () => {
     if (!currentTapin || shopId.trim() !== currentTapin.externalShopId) return;
