@@ -1065,28 +1065,50 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[var(--text-main)]">استان:</label>
+                <label className="text-xs font-bold text-[var(--text-main)]">استان مقصد (فهرست تاپین):</label>
                 <select
-                  value={province}
-                  onChange={(e) => setProvince(e.target.value)}
-                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  value={checkoutDestinationProvinceCode}
+                  disabled={checkoutTapinOptionsLoading || !checkoutTapinOptions?.provinces?.length}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const selected = checkoutTapinOptions?.provinces.find((item) => String(item.code) === value);
+                    setCheckoutDestinationProvinceCode(value);
+                    setCheckoutDestinationCityCode('');
+                    setProvince(selected?.title || '');
+                    setCity('');
+                    setCheckoutShippingQuote(null);
+                    setCheckoutShippingQuoteSignature('');
+                  }}
+                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-50"
                 >
-                  {IRANIAN_PROVINCES.map((prov) => (
-                    <option key={prov} value={prov}>
-                      {prov}
-                    </option>
+                  <option value="">انتخاب استان از تاپین</option>
+                  {(checkoutTapinOptions?.provinces || []).map((prov) => (
+                    <option key={prov.code} value={prov.code}>{prov.title}</option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[var(--text-main)]">شهر:</label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
-                />
+                <label className="text-xs font-bold text-[var(--text-main)]">شهر مقصد (فهرست تاپین):</label>
+                <select
+                  value={checkoutDestinationCityCode}
+                  disabled={!checkoutDestinationProvinceCode}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const selectedProvince = checkoutTapinOptions?.provinces.find((item) => String(item.code) === checkoutDestinationProvinceCode);
+                    const selectedCity = selectedProvince?.cities.find((item) => String(item.code) === value);
+                    setCheckoutDestinationCityCode(value);
+                    setCity(selectedCity?.title || '');
+                    setCheckoutShippingQuote(null);
+                    setCheckoutShippingQuoteSignature('');
+                  }}
+                  className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">انتخاب شهر از تاپین</option>
+                  {(checkoutTapinOptions?.provinces.find((item) => String(item.code) === checkoutDestinationProvinceCode)?.cities || []).map((item) => (
+                    <option key={item.code} value={item.code}>{item.title}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-1.5">
@@ -1168,18 +1190,93 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </div>
             </div>
 
-            {/* Carrier and freight are determined from a real Tapin quote, not local defaults. */}
-            <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-1.5">
+            <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-[var(--accent-primary)]" />
-                  <span className="text-xs font-bold text-[var(--text-main)]">انتخاب حامل بر اساس پوشش واقعی مقصد</span>
+                  <span className="text-xs font-bold text-[var(--text-main)]">پست تاپین · گزینه‌های واقعی هر مبدأ</span>
                 </div>
-                <span className="text-xs font-bold text-amber-700 dark:text-amber-300">در انتظار استعلام تاپین</span>
+                <span className="text-[10px] text-[var(--text-muted)]">API v2</span>
               </div>
-              <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                حامل، سرویس و هزینه ارسال باید از پاسخ زندهٔ تاپین مشخص شود. تا دریافت نرخ معتبر، پرداخت فعال نیست.
-              </p>
+              {checkoutTapinOptionsLoading ? (
+                <p className="text-xs text-[var(--text-muted)]">در حال دریافت فهرست استان‌ها و بسته‌های قابل‌ارسال از تاپین…</p>
+              ) : null}
+              {checkoutTapinOptionsError ? (
+                <p role="alert" className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2 text-xs text-rose-700 dark:text-rose-300">{checkoutTapinOptionsError}</p>
+              ) : null}
+              {checkoutTapinOptions?.groups.map((group) => {
+                const choice = checkoutShippingChoices[group.originId] || { boxId: '', packetType: '', orderType: '', contentType: '', hasInsurance: '' };
+                return (
+                  <div key={group.originId} className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-[var(--text-main)]">{group.originLabel}</div>
+                        <div className="text-[10px] text-[var(--text-muted)] mt-1">
+                          {group.supplierName || 'مبدأ ارسال'} · {group.items.length} قلم کالا · وزن کالاها: {group.items.reduce((sum, item) => sum + item.weightGrams * item.quantity, 0).toLocaleString('fa-IR')} گرم
+                        </div>
+                      </div>
+                      <span className={group.packageWeightConfigured ? "text-[10px] text-emerald-700 dark:text-emerald-300" : "text-[10px] text-rose-700 dark:text-rose-300"}>
+                        {group.packageWeightConfigured ? `وزن بسته‌بندی: ${group.packageWeightGrams} گرم` : 'وزن بسته‌بندی مبدأ ثبت نشده'}
+                      </span>
+                    </div>
+                    {!group.packageWeightConfigured ? (
+                      <p className="text-[10px] leading-5 text-rose-700 dark:text-rose-300">
+                        مدیر باید وزن خالی کارتن/پاکت این مبدأ را در تنظیمات مبدأ ارسال ثبت کند؛ نرخ‌گیری با وزن حدسی انجام نمی‌شود.
+                      </p>
+                    ) : null}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">بسته موجود در حساب تاپین</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.boxId} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'boxId', event.target.value)}>
+                          <option value="">انتخاب بسته (بدون پیش‌فرض)</option>
+                          {group.boxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} · {box.length}×{box.width}×{box.height} cm</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">نوع بسته‌بندی</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.packetType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'packetType', event.target.value)}>
+                          <option value="">انتخاب نوع بسته</option>
+                          <option value="1">پاکت</option>
+                          <option value="2">بسته</option>
+                          <option value="3">پاکت جوف</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">سرویس پستی</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.orderType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'orderType', event.target.value)}>
+                          <option value="">انتخاب سرویس</option>
+                          <option value="1">پیشتاز</option>
+                          <option value="3">ویژه</option>
+                          <option value="5">اکسپرس</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">محتوای مرسوله</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.contentType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'contentType', event.target.value)}>
+                          <option value="">انتخاب محتوای مرسوله</option>
+                          <option value="1">عادی</option>
+                          <option value="2">شکستنی</option>
+                          <option value="3">مایعات</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-bold text-[var(--text-muted)]">بیمه مرسوله</span>
+                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.hasInsurance} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'hasInsurance', event.target.value)}>
+                          <option value="">انتخاب وضعیت بیمه</option>
+                          <option value="true">بیمه تاپین</option>
+                          <option value="false">بیمه پست</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="text-[10px] leading-5 text-[var(--text-muted)]">
+                      گزینه‌های نوع سرویس، بسته و محتوا از کدهای قرارداد پست v2 هستند؛ این نسخه API جداگانهٔ order/options ندارد. هزینه کرایه نیز در این Checkout به‌صورت آنلاین و با درگاه مشتری پرداخت می‌شود.
+                    </div>
+                  </div>
+                );
+              })}
+              {checkoutTapinOptions && checkoutTapinOptions.groups.length === 0 ? (
+                <p className="text-xs text-rose-700 dark:text-rose-300">برای این سبد خرید مبدأ تأییدشدهٔ تاپین پیدا نشد.</p>
+              ) : null}
             </div>
 
             {/* Inline validation error */}
