@@ -54,13 +54,16 @@ type ShipmentDetails = ShipmentRow & {
 };
 type OriginOption = { id: string; label: string; active: boolean; supplierId?: string; supplierName?: string };
 type TapinProvince = { code: number; title: string; cities: Array<{ code: number; title: string }> };
+type TapinBox = { pk: number; length: number; width: number; height: number; title: string };
 type TapinQuotePreview = {
-  quote: { send_price: number; just_send_price?: number; tax?: number; total: number };
+  quoteId: string;
+  quote: { send_price: number; send_price_tax?: number; total_price: number; total_weight: number; [key: string]: unknown };
+  amount: number;
+  currency: "IRT";
+  expiresAt: string;
+  totalWeightGrams: number;
   source: { province: string; city: string };
   destination: { province: string; city: string };
-  packageWeightGrams: number;
-  declaredGoodsValue: number;
-  currency: "TAPIN_UNSPECIFIED";
   appliedToOrder: false;
   warning: string;
 };
@@ -171,6 +174,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [dispatchLookup, setDispatchLookup] = useState("");
   const [dispatchPreview, setDispatchPreview] = useState<DispatchPreview | null>(null);
   const [dispatchQuantities, setDispatchQuantities] = useState<Record<string, string>>({});
+  const [dispatchItemWeights, setDispatchItemWeights] = useState<Record<string, string>>({});
   const [dispatchOriginId, setDispatchOriginId] = useState("");
   const [originResolutionReason, setOriginResolutionReason] = useState("");
   const [dispatchWeight, setDispatchWeight] = useState("");
@@ -180,13 +184,16 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [dispatchKey, setDispatchKey] = useState(() => crypto.randomUUID());
   const [tapinProvinces, setTapinProvinces] = useState<TapinProvince[]>([]);
   const [tapinTreeError, setTapinTreeError] = useState("");
+  const [tapinBoxes, setTapinBoxes] = useState<TapinBox[]>([]);
+  const [tapinBoxesError, setTapinBoxesError] = useState("");
   const [destinationProvinceCode, setDestinationProvinceCode] = useState("");
   const [destinationCityCode, setDestinationCityCode] = useState("");
-  const [declaredGoodsValue, setDeclaredGoodsValue] = useState("");
   const [quoteBoxId, setQuoteBoxId] = useState("");
-  const [quoteOrderType, setQuoteOrderType] = useState("0");
+  const [quoteOrderType, setQuoteOrderType] = useState("1");
+  const [quotePacketType, setQuotePacketType] = useState("2");
   const [quotePayType, setQuotePayType] = useState("1");
   const [tapinQuote, setTapinQuote] = useState<TapinQuotePreview | null>(null);
+  const [tapinLabelResult, setTapinLabelResult] = useState("");
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: "250" });
@@ -211,6 +218,28 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setTapinTreeError("");
     } catch (cause: any) {
       setTapinTreeError(cause?.message || "فهرست شهرهای تاپین در دسترس نیست.");
+    }
+  }, []);
+
+  const loadTapinBoxes = useCallback(async (originId: string) => {
+    if (!originId) {
+      setTapinBoxes([]);
+      setTapinBoxesError("");
+      setQuoteBoxId("");
+      return;
+    }
+    try {
+      const result = await api<{ boxes: TapinBox[] }>(
+        `/api/v1/admin/shipping/origins/${encodeURIComponent(originId)}/tapin-packing-boxes`
+      );
+      const boxes = Array.isArray(result.boxes) ? result.boxes : [];
+      setTapinBoxes(boxes);
+      setTapinBoxesError(boxes.length ? "" : "تاپین برای این فروشگاه بسته‌ای برنگرداند.");
+      setQuoteBoxId((current) => boxes.some((box) => String(box.pk) === current) ? current : String(boxes[0]?.pk || ""));
+    } catch (cause: any) {
+      setTapinBoxes([]);
+      setTapinBoxesError(cause?.message || "فهرست بسته‌های تاپین دریافت نشد.");
+      setQuoteBoxId("");
     }
   }, []);
 
@@ -279,6 +308,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setDispatchPreview(result.preview);
       setDispatchKey(crypto.randomUUID());
       setDispatchQuantities(Object.fromEntries(result.preview.items.map((item) => [item.id, "0"])));
+      setDispatchItemWeights(Object.fromEntries(result.preview.items.map((item: any) => [item.id, String(item.weightGrams || item.weight || "")])));
+      setTapinQuote(null);
       const activeOrigins = origins.filter((origin) => origin.active);
       if (!activeOrigins.some((origin) => origin.id === dispatchOriginId)) {
         setDispatchOriginId(activeOrigins[0]?.id || "");
@@ -340,14 +371,22 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const requestTapinQuote = async () => {
     if (!dispatchPreview || !dispatchOriginId) return;
     const items = dispatchPreview.items
-      .map((item) => ({ orderItemKey: item.id, quantity: Number(dispatchQuantities[item.id] || 0) }))
+      .map((item) => ({
+        orderItemKey: item.id,
+        quantity: Number(dispatchQuantities[item.id] || 0),
+        weightGrams: Number(dispatchItemWeights[item.id] || 0),
+      }))
       .filter((item) => item.quantity > 0);
     if (!items.length) {
       setError("برای استعلام نرخ حداقل یک قلم قابل ارسال انتخاب کن.");
       return;
     }
-    if (!dispatchWeight || !declaredGoodsValue || !quoteBoxId || !destinationProvinceCode || !destinationCityCode) {
-      setError("وزن، ارزش اظهارشده، شناسه بسته و شهر مقصد برای استعلام لازم است.");
+    if (items.some((item) => !Number.isSafeInteger(item.weightGrams) || item.weightGrams <= 0)) {
+      setError("وزن واحد هر کالای انتخاب‌شده را جداگانه و بر حسب گرم وارد کن.");
+      return;
+    }
+    if (!dispatchWeight || !quoteBoxId || !destinationProvinceCode || !destinationCityCode) {
+      setError("وزن بسته‌بندی، بسته پستی و شهر مقصد برای استعلام لازم است.");
       return;
     }
     setBusy("tapin-quote");
@@ -363,8 +402,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
             originId: dispatchOriginId,
             items,
             packageWeightGrams: Number(dispatchWeight),
-            declaredGoodsValue: Number(declaredGoodsValue),
             boxId: Number(quoteBoxId),
+            packetType: Number(quotePacketType),
             destinationProvinceCode: Number(destinationProvinceCode),
             destinationCityCode: Number(destinationCityCode),
             orderType: Number(quoteOrderType),
@@ -373,9 +412,9 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
         }
       );
       setTapinQuote(result);
-      setNotice("پیش‌نمایش نرخ تاپین دریافت شد؛ به دلیل نامشخص‌بودن واحد پول، این عدد در مبلغ سفارش یا پرداخت اعمال نشده است.");
+      setNotice("نرخ واقعی تاپین دریافت و برای ۱۵ دقیقه ذخیره شد؛ برای ساخت پیش‌نویس تاپین، دکمهٔ ساخت مرسوله را بزن. هنوز مبلغی به پرداخت مشتری اضافه نشده است.");
     } catch (cause: any) {
-      setError(cause?.message || "دریافت پیش‌نمایش نرخ تاپین ناموفق بود.");
+      setError(cause?.message || "دریافت نرخ تاپین ناموفق بود.");
     } finally {
       setBusy("");
     }
@@ -401,6 +440,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
           orderIdOrNumber: dispatchPreview.orderId,
           originId: dispatchOriginId,
           idempotencyKey: dispatchKey,
+          provider: tapinQuote ? "TAPIN" : "MANUAL",
+          ...(tapinQuote ? { quoteId: tapinQuote.quoteId } : {}),
           items,
           parcel: {
             weightGrams: Number(dispatchWeight),
@@ -410,16 +451,21 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
           },
         }),
       });
-      setNotice("مرسوله دستی از سفارش ساخته شد؛ گیرنده و اقلام از اطلاعات معتبر همان سفارش گرفته شدند.");
+      setNotice(tapinQuote
+        ? "پیش‌نویس مرسوله تاپین ساخته شد؛ ثبت نهایی و کسر هزینه از کیف پول، با دکمهٔ جداگانه در جزئیات مرسوله انجام می‌شود."
+        : "مرسوله دستی از سفارش ساخته شد؛ گیرنده و اقلام از اطلاعات معتبر همان سفارش گرفته شدند.");
       setSelectedId(result.shipment.id);
       setDispatchPreview(null);
       setDispatchLookup("");
       setDispatchQuantities({});
+      setDispatchItemWeights({});
       setDispatchWeight("");
       setDispatchLength("");
       setDispatchWidth("");
       setDispatchHeight("");
       setTapinQuote(null);
+      setTapinBoxes([]);
+      setQuoteBoxId("");
       setDispatchKey(crypto.randomUUID());
       await load();
       await loadDetails(result.shipment.id);
@@ -488,7 +534,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
             <Truck className="h-5 w-5 text-[var(--accent-primary)]" />
             <h3 className="text-sm font-black text-[var(--text-main)]">عملیات و رهگیری مرسوله‌ها</h3>
           </div>
-          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">سوابق و timeline از دیتابیس محلی گوردیه خوانده می‌شوند؛ این نما ادعای همگام‌سازی زنده با تاپین ندارد.</p>
+          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">استعلام، ثبت بارکد، دریافت لیبل و همگام‌سازی وضعیت تاپین از API نسخه ۲ انجام می‌شود؛ تاریخچه و دفتر مالی نیز در گوردیه نگهداری می‌شوند.</p>
         </div>
         <button type="button" onClick={() => { void load(); if (selectedId) void loadDetails(selectedId); }} disabled={loading} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
           <RefreshCw className="h-3.5 w-3.5" /> تازه‌سازی
@@ -501,7 +547,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       {canEdit ? (
       <div className="space-y-3 rounded-xl border border-[var(--border-color)] p-3">
         <div>
-          <h4 className="text-xs font-black text-[var(--text-main)]">ساخت مرسوله دستی از سفارش موجود</h4>
+          <h4 className="text-xs font-black text-[var(--text-main)]">ساخت مرسوله از سفارش موجود</h4>
           <p className="mt-1 text-[10px] leading-5 text-[var(--text-muted)]">فقط سفارش پرداخت‌شده/در حال آماده‌سازی/ارسال پذیرفته می‌شود. نام، تلفن، نشانی و مشخصات کالا از خود سفارش خوانده می‌شوند؛ مقدار تخصیص‌یافته به مرسوله‌های قبلی دوباره قابل انتخاب نیست.</p>
         </div>
         <form onSubmit={loadDispatchPreview} className="flex flex-wrap items-end gap-2">
@@ -523,13 +569,14 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">مبدأ ثبت‌شده هنگام خرید: {item.shippingOriginLabel || (item.shippingOriginId ? item.shippingOriginId : "در سفارش قدیمی/بدون نگاشت ثبت نشده")}</div>
                     <div className="mt-1 text-[10px] text-[var(--text-muted)]">سفارش: {item.quantity} · تخصیص قبلی: {item.allocatedQuantity} · قابل ارسال: {item.availableQuantity}</div>
                   </div>
-                  <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
+                  <label><span className={labelClass}>تعداد این مرسوله</span><input className={fieldClass} type="number" min="0" max={item.availableQuantity} step="1" value={dispatchQuantities[item.id] || "0"} disabled={item.availableQuantity <= 0} onChange={(event) => { setTapinQuote(null); setDispatchQuantities((current) => ({ ...current, [item.id]: event.target.value })); }} /></label>
+                  <label><span className={labelClass}>وزن هر واحد (گرم)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchItemWeights[item.id] || ""} disabled={item.availableQuantity <= 0} onChange={(event) => { setTapinQuote(null); setDispatchItemWeights((current) => ({ ...current, [item.id]: event.target.value })); }} /></label>
                 </div>
               ))}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-              <label><span className={labelClass}>مبدأ فعال</span><select className={fieldClass} value={dispatchOriginId} onChange={(event) => setDispatchOriginId(event.target.value)} required><option value="">انتخاب مبدأ</option>{origins.filter((origin) => origin.active).map((origin) => <option key={origin.id} value={origin.id}>{origin.label}</option>)}</select></label>
-              <label><span className={labelClass}>وزن بسته (گرم) *</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWeight} onChange={(event) => setDispatchWeight(event.target.value)} required /></label>
+              <label><span className={labelClass}>مبدأ فعال</span><select className={fieldClass} value={dispatchOriginId} onChange={(event) => { setDispatchOriginId(event.target.value); setTapinQuote(null); void loadTapinBoxes(event.target.value); }} required><option value="">انتخاب مبدأ</option>{origins.filter((origin) => origin.active).map((origin) => <option key={origin.id} value={origin.id}>{origin.label}</option>)}</select></label>
+              <label><span className={labelClass}>وزن بسته‌بندی (گرم) *</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWeight} onChange={(event) => { setTapinQuote(null); setDispatchWeight(event.target.value); }} required /></label>
               <label><span className={labelClass}>طول (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchLength} onChange={(event) => setDispatchLength(event.target.value)} /></label>
               <label><span className={labelClass}>عرض (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchWidth} onChange={(event) => setDispatchWidth(event.target.value)} /></label>
               <label><span className={labelClass}>ارتفاع (سانتی‌متر)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={dispatchHeight} onChange={(event) => setDispatchHeight(event.target.value)} /></label>
@@ -543,8 +590,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               </div>
             ) : null}
             <div className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3">
-              <h5 className="text-xs font-bold text-[var(--text-main)]">پیش‌نمایش نرخ عمومی تاپین</h5>
-              <p className="text-[10px] leading-5 text-[var(--text-muted)]">کد مبدأ از Shop ID تأییدشده گرفته می‌شود. وزن و ارزش اظهارشده را طبق اطلاعات واقعی بسته و قرارداد واحد پول تاپین وارد کن؛ این پیش‌نمایش هنوز به پرداخت یا هزینه سفارش وصل نیست.</p>
+              <h5 className="text-xs font-bold text-[var(--text-main)]">استعلام رسمی و انتخاب سرویس تاپین</h5>
+              <p className="text-[10px] leading-5 text-[var(--text-muted)]">وزن کالا برای هر قلم و وزن جداگانهٔ بسته‌بندی ثبت می‌شود. ارزش کالا از snapshot قیمت سفارش گرفته می‌شود و به ریال برای تاپین ارسال می‌شود.</p>
               {tapinTreeError ? <p role="alert" className="text-[10px] text-amber-700 dark:text-amber-300">{tapinTreeError}</p> : null}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
                 <label><span className={labelClass}>استان مقصد تاپین</span><select className={fieldClass} value={destinationProvinceCode} onChange={(event) => {
@@ -554,27 +601,29 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                   setDestinationCityCode(nextProvince?.cities[0] ? String(nextProvince.cities[0].code) : "");
                 }}><option value="">انتخاب استان</option>{tapinProvinces.map((province) => <option key={province.code} value={province.code}>{province.title}</option>)}</select></label>
                 <label><span className={labelClass}>شهر مقصد تاپین</span><select className={fieldClass} value={destinationCityCode} onChange={(event) => setDestinationCityCode(event.target.value)} disabled={!selectedTapinProvince}><option value="">انتخاب شهر</option>{(selectedTapinProvince?.cities || []).map((city) => <option key={city.code} value={city.code}>{city.title}</option>)}</select></label>
-                <label><span className={labelClass}>ارزش اظهارشده طبق واحد تاپین</span><input className={fieldClass} dir="ltr" type="number" min="0" step="1" value={declaredGoodsValue} onChange={(event) => setDeclaredGoodsValue(event.target.value)} placeholder="عدد صحیح" /></label>
-                <label><span className={labelClass}>شناسه بسته (Box ID)</span><input className={fieldClass} dir="ltr" type="number" min="1" step="1" value={quoteBoxId} onChange={(event) => setQuoteBoxId(event.target.value)} placeholder="شناسه دریافتی از تاپین" /></label>
-                <label><span className={labelClass}>نوع سفارش تاپین</span><select className={fieldClass} value={quoteOrderType} onChange={(event) => setQuoteOrderType(event.target.value)}><option value="0">کد ۰</option><option value="1">کد ۱</option></select></label>
-                <label><span className={labelClass}>نوع پرداخت تاپین</span><select className={fieldClass} value={quotePayType} onChange={(event) => setQuotePayType(event.target.value)}><option value="0">کد ۰</option><option value="1">کد ۱</option><option value="2">کد ۲</option><option value="3">کد ۳</option></select></label>
+                <label><span className={labelClass}>بسته پستی تاپین</span><select className={fieldClass} value={quoteBoxId} onChange={(event) => { setTapinQuote(null); setQuoteBoxId(event.target.value); }} disabled={!tapinBoxes.length}><option value="">انتخاب بسته</option>{tapinBoxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} (#{box.pk})</option>)}</select></label>
+                <label><span className={labelClass}>نوع بسته‌بندی</span><select className={fieldClass} value={quotePacketType} onChange={(event) => { setTapinQuote(null); setQuotePacketType(event.target.value); }}><option value="1">پاکت (۵۰ تا ۵۰۰ گرم)</option><option value="2">بسته (۵۰ گرم تا ۳۰ کیلو)</option><option value="3">پاکت جوف (۵۰ گرم تا ۲ کیلو)</option></select></label>
+                <label><span className={labelClass}>سرویس پستی</span><select className={fieldClass} value={quoteOrderType} onChange={(event) => { setTapinQuote(null); setQuoteOrderType(event.target.value); }}><option value="1">پیشتاز</option><option value="3">ویژه</option><option value="5">اکسپرس</option></select></label>
+                <label><span className={labelClass}>نوع پرداخت تاپین</span><select className={fieldClass} value={quotePayType} onChange={(event) => { setTapinQuote(null); setQuotePayType(event.target.value); }}><option value="0">پرداخت در محل (COD)</option><option value="1">پرداخت آنلاین</option><option value="2">پس‌کرایه</option><option value="3">ارسال رایگان</option></select></label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void requestTapinQuote()} disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !declaredGoodsValue || !quoteBoxId || !destinationProvinceCode || !destinationCityCode} className="min-h-9 rounded-lg border border-sky-500/40 px-3 text-xs font-bold disabled:opacity-50">{busy === "tapin-quote" ? "در حال استعلام..." : "دریافت نرخ از تاپین"}</button>
+                <button type="button" onClick={() => void requestTapinQuote()} disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !quoteBoxId || !destinationProvinceCode || !destinationCityCode || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-9 rounded-lg border border-sky-500/40 px-3 text-xs font-bold disabled:opacity-50">{busy === "tapin-quote" ? "در حال استعلام..." : "دریافت نرخ از تاپین"}</button>
+                {tapinBoxesError ? <span role="alert" className="text-[10px] text-amber-700 dark:text-amber-300">{tapinBoxesError}</span> : null}
               </div>
               {tapinQuote ? (
                 <div role="status" className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2"><strong>نرخ برگشتی تاپین (واحد نامشخص)</strong><strong dir="ltr">{tapinQuote.quote.total.toLocaleString("fa-IR")}</strong></div>
-                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">هزینه ارسال: {tapinQuote.quote.send_price.toLocaleString("fa-IR")} · مالیات: {Number(tapinQuote.quote.tax || 0).toLocaleString("fa-IR")}</div>
-                  <p className="mt-2 text-[10px] leading-5 text-amber-700 dark:text-amber-300">{tapinQuote.warning}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2"><strong>نرخ تاپین (تومان)</strong><strong dir="ltr">{tapinQuote.amount.toLocaleString("fa-IR")} {tapinQuote.currency}</strong></div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">هزینه ارسال: {Math.ceil(Number(tapinQuote.quote.send_price || 0) / 10).toLocaleString("fa-IR")} · مالیات ارسال: {Math.ceil(Number(tapinQuote.quote.send_price_tax || 0) / 10).toLocaleString("fa-IR")} · وزن کل: {tapinQuote.totalWeightGrams.toLocaleString("fa-IR")} گرم</div>
+                  <p className="mt-2 text-[10px] leading-5 text-[var(--text-muted)]">اعتبار استعلام تا {formatTime(tapinQuote.expiresAt)} · این نرخ فقط برای مرسوله انتخاب‌شده ذخیره شده و هنوز از مشتری دریافت نمی‌شود.</p>
+                  <p className="mt-1 text-[10px] leading-5 text-amber-700 dark:text-amber-300">{tapinQuote.warning}</p>
                 </div>
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : "ساخت مرسوله دستی"}</button>
+              <button type="submit" disabled={busy !== "" || !dispatchOriginId || !dispatchWeight || !dispatchPreview.items.some((item) => Number(dispatchQuantities[item.id] || 0) > 0)} className="min-h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50">{busy === "dispatch-create" ? "در حال ساخت..." : tapinQuote ? "ساخت پیش‌نویس مرسوله تاپین" : "ساخت مرسوله دستی"}</button>
               <button type="button" onClick={() => setDispatchPreview(null)} disabled={busy !== ""} className="min-h-10 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold">بستن پیش‌نمایش</button>
             </div>
-            <p className="text-[10px] leading-5 text-[var(--text-muted)]">هر مرسوله فقط می‌تواند اقلام یک تأمین‌کننده را از مبدأ متناظر همان تأمین‌کننده داشته باشد؛ سرور این تطبیق را کنترل می‌کند. اقلام چندتأمین‌کننده را در مرسوله‌های جدا ثبت کن. این کار فقط مرسوله محلی می‌سازد و هیچ نرخ یا Booking تاپین جعل یا فراخوانی نمی‌شود.</p>
+            <p className="text-[10px] leading-5 text-[var(--text-muted)]">هر مرسوله فقط اقلام یک تأمین‌کننده و مبدأ متناظر دارد. بدون استعلام، مسیر دستی ساخته می‌شود؛ با استعلام معتبر، پیش‌نویس تاپین ساخته می‌شود و ثبت نهایی/کسر اعتبار در جزئیات مرسوله، جداگانه تأیید خواهد شد.</p>
           </form>
         ) : null}
       </div>
