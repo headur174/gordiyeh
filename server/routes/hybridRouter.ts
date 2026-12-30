@@ -2264,29 +2264,45 @@ hybridRouter.post(
           dedupeKey: `tipax-v4-ready-to-send:${shipment.providerShipmentId}`,
           providerEventId: shipment.providerShipmentId,
           rawStatus: String(returned.status ?? 0),
-          canonicalStatus: "PICKUP_PENDING",
+          canonicalStatus: "LABEL_READY",
           payload: { providerStatusBefore: providerStatus, response: returned },
           actor: getRequestAuthActor(req).username,
         });
         let providerDebitRecorded = false;
-        if (shipmentDetails?.quoteId) {
-          const quote = shippingDomainService.getQuote(shipmentDetails.quoteId);
-          const debitToman = Number(quote?.amount || 0);
-          if (quote?.carrierCode === "TIPAX_V4" && Number.isSafeInteger(debitToman) && debitToman > 0) {
-            shippingDomainService.addShipmentFinancialEntry({
-              shipmentId: shipment.id,
-              orderId: shipment.orderId,
-              entryType: "PROVIDER_DEBIT",
-              direction: "DEBIT",
-              amount: debitToman,
-              currency: "IRT",
-              externalReference: shipment.providerShipmentId,
-              idempotencyKey: `tipax-v4-provider-debit:${shipment.id}`,
-              note: "ثبت کسر هزینه تیپاکس v4 پس از انتقال موفق به آماده‌به‌ارسال؛ مبلغ از total_receive_price Quote آمده است.",
-              actor: getRequestAuthActor(req).username,
-            });
-            providerDebitRecorded = true;
+        let providerDebitToman = 0;
+        let providerDebitRawRial = 0;
+        try {
+          const fullDetail = await client.getTipaxFullDetail(account.externalShopId, shipment.providerShipmentId);
+          const transactions = Array.isArray((fullDetail.entries as any)?.transactions)
+            ? (fullDetail.entries as any).transactions as Array<Record<string, any>>
+            : [];
+          const debitRaw = transactions
+            .filter((tx) =>
+              Number(tx.amount) < 0 &&
+              /ثبت سفارش تیپاکس/i.test(String(tx.transaction_for_display || ""))
+            )
+            .reduce((sum, tx) => sum + Math.abs(Number(tx.amount)), 0);
+          if (Number.isSafeInteger(debitRaw) && debitRaw > 0) {
+            providerDebitRawRial = debitRaw;
+            providerDebitToman = Math.ceil(debitRaw / 10);
+            if (Number.isSafeInteger(providerDebitToman) && providerDebitToman > 0) {
+              shippingDomainService.addShipmentFinancialEntry({
+                shipmentId: shipment.id,
+                orderId: shipment.orderId,
+                entryType: "PROVIDER_DEBIT",
+                direction: "DEBIT",
+                amount: providerDebitToman,
+                currency: "IRT",
+                externalReference: shipment.providerShipmentId,
+                idempotencyKey: `tipax-v4-provider-debit:${shipment.id}`,
+                note: `کسر واقعی کیف پول تیپاکس v4 پس از آماده‌به‌ارسال؛ ${providerDebitRawRial} ریال طبق full-detail`,
+                actor: getRequestAuthActor(req).username,
+              });
+              providerDebitRecorded = true;
+            }
           }
+        } catch {
+          // The carrier transition succeeded; do not infer a ledger debit from the quote.
         }
         const actor = getRequestAuthActor(req);
         CommerceDB.recordAdminOperation({
@@ -2302,6 +2318,8 @@ hybridRouter.post(
             providerStatusAfter: returned.status ?? 0,
             eventInserted: event.inserted,
             providerDebitRecorded,
+            providerDebitRawRial,
+            providerDebitToman,
           },
         });
         return res.json({
@@ -2309,7 +2327,12 @@ hybridRouter.post(
           shipment: shippingDomainService.getShipment(shipment.id),
           providerStatus: returned.status ?? 0,
           providerDebitRecorded,
-          message: "تیپاکس سفارش را به آماده‌به‌ارسال منتقل کرد. تحویل مرسوله را طبق دستورالعمل تیپاکس انجام بده.",
+          providerDebitPendingReconciliation: !providerDebitRecorded,
+          providerDebitRawRial,
+          providerDebitToman,
+          message: providerDebitRecorded
+            ? "تیپاکس سفارش را آماده‌به‌ارسال کرد و کسر واقعی کیف پول از full-detail در دفتر مالی ثبت شد."
+            : "تیپاکس سفارش را آماده‌به‌ارسال کرد؛ اما تراکنش کسر کیف پول هنوز در full-detail قابل تأیید نبود و باید تطبیق مالی انجام شود.",
         });
       }
       const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
