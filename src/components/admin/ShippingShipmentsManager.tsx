@@ -61,6 +61,7 @@ type TapinQuotePreview = {
   quote: { send_price: number; send_price_tax?: number; total_price: number; total_weight: number; [key: string]: unknown };
   amount: number;
   currency: "IRT";
+  tapinMoneyUnit: "TOMAN" | "RIAL";
   expiresAt: string;
   totalWeightGrams: number;
   source: { province: string; city: string };
@@ -672,8 +673,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               </div>
               {tapinQuote ? (
                 <div role="status" className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2"><strong>نرخ تاپین (تومان)</strong><strong dir="ltr">{tapinQuote.amount.toLocaleString("fa-IR")} {tapinQuote.currency}</strong></div>
-                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">هزینه ارسال: {Math.ceil(Number(tapinQuote.quote.send_price || 0) / 10).toLocaleString("fa-IR")} · مالیات ارسال: {Math.ceil(Number(tapinQuote.quote.send_price_tax || 0) / 10).toLocaleString("fa-IR")} · وزن کل: {tapinQuote.totalWeightGrams.toLocaleString("fa-IR")} گرم</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2"><strong>نرخ تاپین (تومان)</strong><strong dir="ltr">{tapinQuote.amount.toLocaleString("fa-IR")} تومان</strong></div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">هزینه ارسال: {Math.ceil(Number(tapinQuote.quote.send_price || 0) / (tapinQuote.tapinMoneyUnit === "RIAL" ? 10 : 1)).toLocaleString("fa-IR")} · مالیات ارسال: {Math.ceil(Number(tapinQuote.quote.send_price_tax || 0) / (tapinQuote.tapinMoneyUnit === "RIAL" ? 10 : 1)).toLocaleString("fa-IR")} · وزن کل: {tapinQuote.totalWeightGrams.toLocaleString("fa-IR")} گرم</div>
                   <p className="mt-2 text-[10px] leading-5 text-[var(--text-muted)]">اعتبار استعلام تا {formatTime(tapinQuote.expiresAt)} · این نرخ فقط برای مرسوله انتخاب‌شده ذخیره شده و هنوز از مشتری دریافت نمی‌شود.</p>
                   <p className="mt-1 text-[10px] leading-5 text-amber-700 dark:text-amber-300">{tapinQuote.warning}</p>
                 </div>
