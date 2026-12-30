@@ -116,7 +116,10 @@ import {
   signPaymentVerifyToken,
   verifyGuestPhoneToken,
   verifyPaymentVerifyToken,
+  verifyCustomerToken,
+  extractPresentedCustomerToken,
 } from "../security/customerAuth";
+import { CustomerCommerceService, settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "../services/customerCommerceService";
 import { checkDbConnection } from "../db/cmsDb";
 import { getSiteUrl } from "../seoEngine";
 import { CryptoVault } from "../cryptoVault";
@@ -278,6 +281,186 @@ async function runGeminiWithTransientRetry<T>(fn: () => Promise<T>, maxRetries =
 }
 
 export const v1Router = express.Router();
+
+const customerCommerce = new CustomerCommerceService(CommerceDB.getRawDb());
+
+function requireVerifiedCommerceCustomer(
+  req: express.Request,
+  res: express.Response
+): string | null {
+  const token = extractPresentedCustomerToken(req);
+  const verified = verifyCustomerToken(token);
+  const phone = verified.valid ? normalizeSupportPhone(String(verified.phone || "")) : null;
+  if (!phone) {
+    res.status(401).json({
+      success: false,
+      code: "VERIFIED_CUSTOMER_AUTH_REQUIRED",
+      error: "برای استفاده از کیف پول، علاقه‌مندی‌ها و کدهای اختصاصی، ابتدا با کد یک‌بارمصرف وارد حساب مشتری شوید.",
+    });
+    return null;
+  }
+  return phone;
+}
+
+
+
+// ============================================================================
+// CUSTOMER COMMERCE: VERIFIED WALLET, WISHLIST & PROMOTIONS
+// ============================================================================
+v1Router.get("/customer/commerce/wallet", (req, res) => {
+  const phone = requireVerifiedCommerceCustomer(req, res);
+  if (!phone) return;
+  try {
+    return res.json({ success: true, wallet: customerCommerce.getWalletSummary(phone) });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || "خطا در دریافت کیف پول" });
+  }
+});
+
+v1Router.get("/customer/commerce/wishlist", (req, res) => {
+  const phone = requireVerifiedCommerceCustomer(req, res);
+  if (!phone) return;
+  try {
+    return res.json({ success: true, items: customerCommerce.getWishlist(phone) });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || "خطا در دریافت علاقه‌مندی‌ها" });
+  }
+});
+
+v1Router.post("/customer/commerce/wishlist", (req, res) => {
+  const phone = requireVerifiedCommerceCustomer(req, res);
+  if (!phone) return;
+  try {
+    const productId = String(req.body?.productId || "").trim();
+    const variantId = String(req.body?.variantId || "").trim();
+    const items = customerCommerce.addWishlistItem(phone, productId, variantId);
+    return res.status(201).json({ success: true, items });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در افزودن علاقه‌مندی" });
+  }
+});
+
+v1Router.delete("/customer/commerce/wishlist/:productId", (req, res) => {
+  const phone = requireVerifiedCommerceCustomer(req, res);
+  if (!phone) return;
+  try {
+    const items = customerCommerce.removeWishlistItem(phone, req.params.productId, String(req.query.variantId || ""));
+    return res.json({ success: true, items });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || "خطا در حذف علاقه‌مندی" });
+  }
+});
+
+v1Router.post("/customer/commerce/coupon/quote", async (req, res) => {
+  const phone = requireVerifiedCommerceCustomer(req, res);
+  if (!phone) return;
+  try {
+    const code = String(req.body?.code || "");
+    const requestedItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (!requestedItems.length || requestedItems.length > 50) {
+      return res.status(400).json({ success: false, code: "INVALID_CART", error: "سبد خرید برای بررسی کد تخفیف معتبر نیست." });
+    }
+    const products = await commerceRepo.products.getProducts();
+    const lines: Array<{ productId: string; categoryId?: string; quantity: number; unitPrice: number }> = [];
+    for (const requested of requestedItems) {
+      const id = String(requested?.id || requested?.productId || "").trim();
+      const product = products.find((candidate: any) => candidate.id === id);
+      if (!product || product.status === "UNPUBLISHED" || product.status === "KILL_LIST") {
+        return res.status(400).json({ success: false, code: "PRODUCT_UNAVAILABLE", error: "یکی از کالاهای سبد خرید دیگر قابل سفارش نیست." });
+      }
+      const rawQuantity = Number(requested?.quantity ?? 1);
+      if (!Number.isFinite(rawQuantity) || rawQuantity < 1 || rawQuantity > 100) {
+        return res.status(400).json({ success: false, code: "INVALID_QUANTITY", error: "تعداد یکی از کالاها معتبر نیست." });
+      }
+      lines.push({
+        productId: String(product.id),
+        categoryId: String((product as any).categoryId || product.category || ""),
+        quantity: Math.trunc(rawQuantity),
+        unitPrice: Math.max(0, Math.round(Number(product.retailPrice || 0))),
+      });
+    }
+    const subtotal = lines.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    const shippingAmount = subtotal > 2_000_000 ? 0 : 45_000;
+    const quote = customerCommerce.quoteCoupon({ code, phone, subtotal, shippingAmount, items: lines });
+    return res.json({ success: true, quote, subtotal, shippingAmount, currency: "TOMAN" });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در بررسی کد تخفیف" });
+  }
+});
+
+v1Router.post("/admin/customer-commerce/wallet/lookup", requirePermission("orders.payments_refunds", "VIEW"), (req, res) => {
+  try {
+    const phone = normalizeSupportPhone(String(req.body?.phone || ""));
+    if (!phone) return res.status(400).json({ success: false, error: "شماره موبایل معتبر نیست." });
+    return res.json({ success: true, wallet: customerCommerce.getWalletSummary(phone) });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || "خطا در دریافت کیف پول" });
+  }
+});
+
+v1Router.post("/admin/customer-commerce/wallet/adjust", requirePermission("orders.payments_refunds", "APPROVE"), (req, res) => {
+  try {
+    const phone = normalizeSupportPhone(String(req.body?.phone || ""));
+    if (!phone) return res.status(400).json({ success: false, error: "شماره موبایل معتبر نیست." });
+    const actor = getRequestAuthActor(req);
+    const result = customerCommerce.adjustWallet({
+      phone,
+      direction: String(req.body?.direction || "").toUpperCase() as "CREDIT" | "DEBIT",
+      amount: Number(req.body?.amount),
+      reason: String(req.body?.reason || ""),
+      actor: actor?.username || "admin",
+      idempotencyKey: String(req.body?.idempotencyKey || ""),
+      referenceId: String(req.body?.referenceId || ""),
+    });
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در اصلاح کیف پول" });
+  }
+});
+
+v1Router.get("/admin/customer-commerce/coupons", requirePermission("catalog.manage", "VIEW"), (_req, res) => {
+  return res.json({ success: true, coupons: customerCommerce.listCoupons() });
+});
+
+v1Router.post("/admin/customer-commerce/coupons", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const coupon = customerCommerce.createCoupon({
+      ...req.body,
+      discountType: String(req.body?.discountType || "").toUpperCase() as "PERCENTAGE" | "FIXED" | "FREE_SHIPPING",
+      actor: actor?.username || "admin",
+    });
+    return res.status(201).json({ success: true, coupon });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در ایجاد کد تخفیف" });
+  }
+});
+
+v1Router.patch("/admin/customer-commerce/coupons/:id", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const coupon = customerCommerce.updateCoupon(req.params.id, {
+      ...req.body,
+      discountType: req.body?.discountType === undefined
+        ? undefined
+        : String(req.body.discountType).toUpperCase() as "PERCENTAGE" | "FIXED" | "FREE_SHIPPING",
+      actor: actor?.username || "admin",
+    });
+    return res.json({ success: true, coupon });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در ویرایش کد تخفیف" });
+  }
+});
+
+v1Router.patch("/admin/customer-commerce/coupons/:id/status", requirePermission("catalog.manage", "EDIT"), (req, res) => {
+  try {
+    const actor = getRequestAuthActor(req);
+    const coupon = customerCommerce.setCouponEnabled(req.params.id, req.body?.enabled === true, actor?.username || "admin");
+    return res.json({ success: true, coupon });
+  } catch (error: any) {
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code, error: error?.message || "خطا در تغییر وضعیت کد تخفیف" });
+  }
+});
 
 // ============================================================================
 // 1. ARCHITECTURE CHARTER, OBSERVABILITY & SYSTEM METRICS
@@ -1370,6 +1553,11 @@ v1Router.get("/orders/track/:query", async (req, res) => {
 v1Router.post("/orders", async (req, res) => {
   try {
     const { items, customer, discountAmount = 0 } = req.body;
+    const couponCode = String(req.body?.couponCode || "").trim();
+    const rawWalletAmount = req.body?.walletAmount === undefined || req.body?.walletAmount === null || req.body?.walletAmount === "" ? 0 : Number(req.body.walletAmount);
+    if (!Number.isSafeInteger(rawWalletAmount) || rawWalletAmount < 0) {
+      return res.status(400).json({ error: "مبلغ مصرفی کیف پول باید عدد صحیح و معتبر باشد.", code: "INVALID_WALLET_AMOUNT" });
+    }
     if (!items || !items.length) {
       return res.status(400).json({ error: "سبد خرید نمی‌تواند خالی باشد." });
     }
@@ -1439,14 +1627,49 @@ v1Router.post("/orders", async (req, res) => {
         offerId: targetOfferId,
         quantity: qty,
         unitPrice,
+        categoryId: String((dbProd as any).categoryId || dbProd.category || ""),
         unitCost: targetOffer?.offerPrice || dbProd.baseCost || Math.round(unitPrice * 0.75),
       });
     }
 
     const shippingCost = totalItemsPrice > 2000000 ? 0 : 45000;
     const paymentFee = 0;
-    const verifiedDiscount = 0;
+    const normalizedCheckoutPhone = normalizeSupportPhone(String(customer.phone || ""));
+    let verifiedCustomerPhone: string | null = null;
+    if (couponCode || rawWalletAmount > 0) {
+      verifiedCustomerPhone = requireVerifiedCommerceCustomer(req, res);
+      if (!verifiedCustomerPhone) return;
+      if (!normalizedCheckoutPhone || verifiedCustomerPhone !== normalizedCheckoutPhone) {
+        return res.status(403).json({ error: "شماره حساب احراز‌شده باید با شماره تماس سفارش یکسان باشد.", code: "CHECKOUT_CUSTOMER_MISMATCH" });
+      }
+    }
+    let couponQuote: ReturnType<CustomerCommerceService["quoteCoupon"]> | null = null;
+    if (couponCode) {
+      couponQuote = customerCommerce.quoteCoupon({
+        code: couponCode,
+        phone: verifiedCustomerPhone!,
+        subtotal: totalItemsPrice,
+        shippingAmount: shippingCost,
+        items: verifiedItems.map((item) => ({
+          productId: String(item.id),
+          categoryId: String(item.categoryId || ""),
+          quantity: Number(item.quantity),
+          unitPrice: Number(item.unitPrice),
+        })),
+      });
+      if (!couponQuote.valid) {
+        return res.status(409).json({ error: couponQuote.message || "کد تخفیف برای این سفارش قابل استفاده نیست.", code: "COUPON_NOT_APPLICABLE" });
+      }
+    }
+    const verifiedDiscount = Number(couponQuote?.discountAmount || 0);
     const totalAmount = Math.max(0, totalItemsPrice + shippingCost - verifiedDiscount);
+    if (rawWalletAmount > 0) {
+      if (!verifiedCustomerPhone) return res.status(401).json({ error: "برای استفاده از کیف پول ابتدا وارد حساب شوید.", code: "VERIFIED_CUSTOMER_AUTH_REQUIRED" });
+      if (rawWalletAmount > totalAmount) return res.status(400).json({ error: "مبلغ کیف پول نمی‌تواند از مبلغ نهایی سفارش بیشتر باشد.", code: "WALLET_AMOUNT_EXCEEDS_ORDER" });
+      const wallet = customerCommerce.getWalletSummary(verifiedCustomerPhone);
+      if (rawWalletAmount > wallet.availableBalance) return res.status(409).json({ error: "موجودی قابل استفاده کیف پول برای این سفارش کافی نیست.", code: "INSUFFICIENT_WALLET_BALANCE" });
+    }
+    const walletAppliedAmount = rawWalletAmount;
     const supplierCost = verifiedItems.reduce(
       (sum: number, item: any) => sum + (item.unitCost * item.quantity),
       0
@@ -1475,6 +1698,8 @@ v1Router.post("/orders", async (req, res) => {
         .map((i) => ({ id: i.id, offerId: i.offerId || "", quantity: i.quantity }))
         .sort((a, b) => `${a.id}:${a.offerId}`.localeCompare(`${b.id}:${b.offerId}`)),
       totalAmount,
+      couponCode: couponQuote?.code || "",
+      walletAppliedAmount,
       phone: normalizeDigits(String(customer.phone)).slice(0, 25),
     });
     const idempotencyFingerprint = crypto.createHash("sha256").update(fingerprintSource).digest("hex");
@@ -1527,6 +1752,8 @@ v1Router.post("/orders", async (req, res) => {
       shippingCost,
       paymentFee,
       discountAmount: verifiedDiscount,
+      couponCode: couponQuote?.code || undefined,
+      walletAppliedAmount,
       supplierCost,
       contributionProfit,
       marginPercent: totalAmount > 0 ? (contributionProfit / totalAmount) * 100 : 0,
@@ -1544,6 +1771,71 @@ v1Router.post("/orders", async (req, res) => {
       // 1. ATOMIC PERSISTENT TRANSACTION WITH IDEMPOTENCY:
       const { order: savedOrder, reused } = CommerceDB.createOrderIdempotent(orderData);
 
+      // Reserve wallet and coupon entitlements only after the authoritative order exists.
+      try {
+        if (couponQuote?.code && verifiedCustomerPhone) {
+          customerCommerce.reserveCoupon({
+            code: couponQuote.code,
+            phone: verifiedCustomerPhone,
+            orderId: savedOrder.id,
+            idempotencyKey: ["coupon:", idempotencyKey || savedOrder.id].join(""),
+            subtotal: totalItemsPrice,
+            shippingAmount: shippingCost,
+            items: verifiedItems.map((item) => ({
+              productId: String(item.id),
+              categoryId: String(item.categoryId || ""),
+              quantity: Number(item.quantity),
+              unitPrice: Number(item.unitPrice),
+            })),
+          });
+        }
+        if (walletAppliedAmount > 0 && verifiedCustomerPhone) {
+          customerCommerce.reserveWallet({
+            phone: verifiedCustomerPhone,
+            orderId: savedOrder.id,
+            amount: walletAppliedAmount,
+            idempotencyKey: ["wallet:", idempotencyKey || savedOrder.id].join(""),
+          });
+        }
+      } catch (reservationError) {
+        const db = CommerceDB.getRawDb();
+        db.exec("BEGIN IMMEDIATE;");
+        try {
+          const orderRow = db.prepare("SELECT id, status, stock_released, data FROM orders WHERE id = ? LIMIT 1").get(savedOrder.id) as any;
+          if (orderRow && orderRow.status === "PENDING_PAYMENT") {
+            paymentStateMachine.cancelExpiredOrderInTx(db, orderRow, "Wallet/coupon reservation failed; checkout compensated");
+          } else if (orderRow && orderRow.status === "HIGH_RISK_HOLD") {
+            db.prepare("UPDATE orders SET status = 'CANCELLED' WHERE id = ? AND status = 'HIGH_RISK_HOLD'").run(savedOrder.id);
+            if (Number(orderRow.stock_released || 0) === 0) {
+              paymentStateMachine.restockOrderItems(db, savedOrder.id, orderRow.data);
+              db.prepare("UPDATE orders SET stock_released = 1 WHERE id = ?").run(savedOrder.id);
+            }
+          }
+          settleWalletReservationInTransaction(db, savedOrder.id, "RELEASE");
+          settleCouponReservationInTransaction(db, savedOrder.id, "RELEASED");
+          db.exec("COMMIT;");
+        } catch (compensationError) {
+          try { db.exec("ROLLBACK;"); } catch {}
+          console.error("[CustomerCommerce] Checkout compensation failed:", (compensationError as any)?.message || compensationError);
+        }
+        throw reservationError;
+      }
+
+      let walletSettled = false;
+      if (totalAmount - walletAppliedAmount === 0) {
+        const settlement = paymentStateMachine.processCallback({
+          orderId: savedOrder.id,
+          idempotencyKey: ["internal_settlement:", savedOrder.id].join(""),
+          status: "SUCCESS",
+          providerRef: ["internal:", savedOrder.id].join(""),
+          amount: 0,
+          provider: walletAppliedAmount > 0 ? "INTERNAL_WALLET" : "INTERNAL_PROMOTION",
+        });
+        walletSettled = settlement.success;
+      }
+      const finalSavedOrder = walletSettled
+        ? (await commerceRepo.orders.lookupOrder(savedOrder.orderNumber)) || savedOrder
+        : savedOrder;
       // Non-blocking best-seller inventory depletion check after checkout (only for newly created orders)
       if (!reused) {
         try {
@@ -1592,17 +1884,17 @@ v1Router.post("/orders", async (req, res) => {
         }
       }
 
-      const normOrderPhone = normalizeSupportPhone(savedOrder.phone);
+      const normOrderPhone = normalizeSupportPhone(finalSavedOrder.phone);
       const guestToken = normOrderPhone ? signGuestPhoneToken(normOrderPhone) : undefined;
       if (guestToken && !isAdminRequest(req)) {
         setGuestSessionCookie(res, guestToken, req);
       }
-      const paymentVerifyToken = signPaymentVerifyToken(savedOrder.orderNumber, normOrderPhone || savedOrder.phone);
+      const paymentVerifyToken = signPaymentVerifyToken(finalSavedOrder.orderNumber, normOrderPhone || finalSavedOrder.phone);
 
       const responseOrder = isAdminRequest(req)
-        ? savedOrder
+        ? finalSavedOrder
         : (() => {
-            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = savedOrder;
+            const { supplierCost: _sc, contributionProfit: _cp, marginPercent: _mp, ...rest } = finalSavedOrder;
             return {
               ...rest,
               items: Array.isArray(rest.items)
@@ -1616,8 +1908,12 @@ v1Router.post("/orders", async (req, res) => {
         idempotentReused: reused,
         order: responseOrder,
         paymentVerifyToken,
+        walletSettled,
+        walletAppliedAmount,
         ...(guestToken ? { guestToken } : {}),
-        message: reused
+        message: walletSettled
+          ? "اعتبار کیف پول/تخفیف سفارش ثبت و تسویه شد."
+          : reused
           ? "سفارش قبلی شما با همین شناسه بازیابی شد و سفارش تکراری ثبت نگردید."
           : isHighRisk
           ? "سفارش ثبت شد و به دلیل مبلغ بالا جهت بررسی امنیتی به صف تأیید ناظر ارسال شد."

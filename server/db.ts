@@ -4,6 +4,7 @@ import { CryptoVault } from "./cryptoVault";
 import { getDatabaseConfig } from "./dbConfig";
 import { OutboxProcessor } from "./core/outboxWorker";
 import { PaymentStateMachine, ensurePaymentSchema } from "./core/paymentService";
+import { settleWalletReservationInTransaction, settleCouponReservationInTransaction } from "./services/customerCommerceService";
 import {
   AccessActionType,
   AccessLevel,
@@ -3473,6 +3474,17 @@ export const CommerceDB = {
       const hydrated = { ...current, status: row.status || current.status };
       const outcome = updater(hydrated);
       const nextStatus = outcome.status || outcome.order.status || row.status;
+      if (outcome.releaseStock && nextStatus === "CANCELLED") {
+        const successfulPayment = db.prepare(
+          "SELECT id FROM payment_transactions WHERE order_id = ? AND status = 'SUCCESS' LIMIT 1"
+        ).get(row.id);
+        if (successfulPayment) {
+          const err = new Error("سفارشی که پرداخت موفق دارد از مسیر لغو مستقیم قابل لغو نیست؛ ابتدا بازپرداخت را اجرا کنید.");
+          (err as any).statusCode = 409;
+          (err as any).code = "PAID_ORDER_REQUIRES_REFUND";
+          throw err;
+        }
+      }
       outcome.order.status = nextStatus;
 
       if (outcome.releaseStock && Number(row.stock_released || 0) === 0) {
@@ -3488,6 +3500,17 @@ export const CommerceDB = {
             db.prepare("UPDATE kv_store SET value = ? WHERE key = 'financial_summary'").run(JSON.stringify(summary));
           }
         }
+      }
+
+      if (outcome.releaseStock && (row.status === "PENDING_PAYMENT" || row.status === "HIGH_RISK_HOLD")) {
+        const now = new Date().toISOString();
+        db.prepare(`
+          UPDATE payment_transactions
+          SET status = 'FAILED', error_message = COALESCE(error_message, ?), updated_at = ?
+          WHERE order_id = ? AND status = 'INITIATED'
+        `).run("Order cancelled by an authorized operator", now, row.id);
+        settleWalletReservationInTransaction(db, row.id, "RELEASE");
+        settleCouponReservationInTransaction(db, row.id, "RELEASED");
       }
 
       const encrypted = CryptoVault.encryptJson(outcome.order);

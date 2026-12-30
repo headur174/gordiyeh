@@ -413,6 +413,13 @@ hybridRouter.post(
     }
 
     if (action === "CANCEL") {
+      const paymentTransactions = CommerceDB.getPaymentTransactionsByOrder(order.id);
+      if (paymentTransactions.some((transaction) => String(transaction.status).toUpperCase() === "SUCCESS")) {
+        return res.status(409).json({
+          error: "برای سفارشی که پرداخت موفق ثبت‌شده دارد، لغو مستقیم مجاز نیست؛ ابتدا گردش کار بازپرداخت و تطبیق مالی را انجام دهید.",
+          code: "PAID_ORDER_REQUIRES_REFUND",
+        });
+      }
       if (order.status === "PAID" || order.status === "SHIPPED" || order.status === "DELIVERED" || order.status === "REFUNDED") {
         return res.status(409).json({
           error: `سفارش در وضعیت ${order.status} قابل لغو مستقیم نیست؛ در صورت نیاز از گردش کار بازپرداخت استفاده کنید.`,
@@ -556,7 +563,11 @@ hybridRouter.post(
 
     return res.status(400).json({ error: "عملیات درخواستی نامعتبر است." });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "خطا در تغییر وضعیت سفارش" });
+    const statusCode = Number(err?.statusCode) || 500;
+    return res.status(statusCode).json({
+      error: statusCode >= 400 && statusCode < 500 ? err?.message : "خطا در تغییر وضعیت سفارش",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 

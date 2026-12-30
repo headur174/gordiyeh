@@ -28,6 +28,7 @@ import {
 } from '../../utils/iranianValidators';
 import {
   fetchStoreFeatureSettings,
+  getCustomerAuthHeaders,
   getCachedCustomerAccount,
   getSavedSupportPhone,
   identifyCustomerAccount,
@@ -87,7 +88,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const clearCartLabel = pickSiteText(ck?.clearCartLabel, defCk.clearCartLabel) || 'خالی کردن سبد';
 
   const [step, setStep] = useState<CheckoutStep>('cart');
-  const [discountAmount] = useState(0);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCouponCode, setAppliedCouponCode] = useState("");
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [walletAmount, setWalletAmount] = useState(0);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
   const [featureSettings, setFeatureSettings] = useState<StoreFeatureSettings>(
     DEFAULT_STORE_FEATURE_SETTINGS
   );
@@ -123,8 +131,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       .sort()
       .join('|');
     const cleanPhoneSig = normalizeIranianPhoneStrict(customerPhone) || customerPhone.trim();
-    return `${itemSig}#${discountAmount}#${cleanPhoneSig}`;
-  }, [cart, discountAmount, customerPhone]);
+    return `${itemSig}#${discountAmount}#${appliedCouponCode}#${walletAmount}#${cleanPhoneSig}`;
+  }, [cart, discountAmount, appliedCouponCode, walletAmount, customerPhone]);
 
   const [checkoutIdemKey, setCheckoutIdemKey] = useState<string>(() => {
     const freshKey = () => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -150,6 +158,73 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       );
     } catch {}
     return next;
+  };
+
+  useEffect(() => {
+    if (!isOpen || step !== "payment" || !customerPhone) return;
+    let cancelled = false;
+    const loadWallet = async () => {
+      setWalletLoading(true);
+      setWalletError(null);
+      try {
+        const response = await fetch("/api/v1/customer/commerce/wallet", {
+          headers: getCustomerAuthHeaders({}, customerPhone),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (response.ok && data?.wallet) {
+          const balance = Math.max(0, Number(data.wallet.availableBalance || 0));
+          setWalletBalance(balance);
+          setWalletError(null);
+        } else if (response.status === 401) {
+          setWalletBalance(0);
+          setWalletAmount(0);
+          setWalletError("برای استفاده از کیف پول، ابتدا با کد یک‌بارمصرف وارد حساب شوید.");
+        } else {
+          setWalletError(data?.error || "دریافت موجودی کیف پول با خطا مواجه شد.");
+        }
+      } catch {
+        if (!cancelled) setWalletError("ارتباط با کیف پول برقرار نشد.");
+      } finally {
+        if (!cancelled) setWalletLoading(false);
+      }
+    };
+    void loadWallet();
+    return () => { cancelled = true; };
+  }, [isOpen, step, customerPhone]);
+
+  const handleApplyCoupon = async () => {
+    const code = couponCode.trim();
+    if (!code) {
+      setCouponError("کد تخفیف را وارد کنید.");
+      return;
+    }
+    const cleanPhone = normalizeIranianPhoneStrict(customerPhone) || customerPhone;
+    try {
+      setCouponError(null);
+      const response = await fetch("/api/v1/customer/commerce/coupon/quote", {
+        method: "POST",
+        headers: getCustomerAuthHeaders({ "Content-Type": "application/json" }, cleanPhone),
+        body: JSON.stringify({
+          code,
+          items: cart.map((item) => ({ id: item.product.id, quantity: item.quantity })),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.quote?.valid) {
+        setAppliedCouponCode("");
+        setDiscountAmount(0);
+        setCouponError(data?.error || data?.quote?.message || "این کد تخفیف قابل استفاده نیست.");
+        return;
+      }
+      setAppliedCouponCode(String(data.quote.code || code).toUpperCase());
+      setDiscountAmount(Math.max(0, Number(data.quote.discountAmount || 0)));
+      setCouponError(null);
+    } catch {
+      setAppliedCouponCode("");
+      setDiscountAmount(0);
+      setCouponError("بررسی کد تخفیف با خطا مواجه شد.");
+    }
   };
 
   useEffect(() => {
@@ -255,6 +330,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     }, 0);
 
   const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingFee);
+  const amountDueAfterWallet = Math.max(0, finalPayable - walletAmount);
 
   const handleProceedToPayment = () => {
     if (!customerName.trim() || customerName.trim().length < 2) {
@@ -326,10 +402,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     try {
       const orderRes = await fetch('/api/v1/orders', {
         method: 'POST',
-        headers: {
+        headers: getCustomerAuthHeaders({
           'Content-Type': 'application/json',
           'x-idempotency-key': checkoutIdemKey,
-        },
+        }, cleanPhone),
         body: JSON.stringify({
           idempotencyKey: checkoutIdemKey,
           items: requestItems,
@@ -345,7 +421,9 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             unit: unit || undefined,
             postalCode: cleanPostal || undefined,
           },
-          discountAmount,
+          discountAmount: 0,
+          couponCode: appliedCouponCode || undefined,
+          walletAmount,
         }),
       });
 
@@ -371,34 +449,35 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         } catch {}
       }
 
-      const payRes = await fetch('/api/v1/payment/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId: persistedId,
-          phone: cleanPhone,
-          email: cleanEmail || undefined,
-        }),
-      });
-      const payData = await payRes.json().catch(() => ({}));
-      if (!payRes.ok || !payData?.session) {
-        setCheckoutError(payData?.error || 'ایجاد نشست پرداخت ناموفق بود. لطفاً مجدداً اقدام کنید.');
-        return;
+      const walletSettled = orderResp.walletSettled === true;
+      let payData: any = { session: { liveGateway: false, gatewayUrl: null } };
+      if (!walletSettled) {
+        const payRes = await fetch('/api/v1/payment/initiate', {
+          method: 'POST',
+          headers: getCustomerAuthHeaders({ 'Content-Type': 'application/json' }, cleanPhone),
+          body: JSON.stringify({
+            orderId: persistedId,
+            phone: cleanPhone,
+            email: cleanEmail || undefined,
+          }),
+        });
+        payData = await payRes.json().catch(() => ({}));
+        if (!payRes.ok || !payData?.session) {
+          setCheckoutError(payData?.error || 'ایجاد نشست پرداخت ناموفق بود. لطفاً مجدداً اقدام کنید.');
+          return;
+        }
+        if (typeof payData.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
+          setGuestPhoneToken(cleanPhone, payData.guestToken);
+        }
+        const verifyTok = payData.paymentVerifyToken || payData.session?.paymentVerifyToken;
+        if (typeof verifyTok === 'string' && orderNumKey) {
+          try { sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, verifyTok); } catch {}
+        }
       }
-
-      if (typeof payData.guestToken === 'string' && isValidIranianPhoneStrict(cleanPhone)) {
-        setGuestPhoneToken(cleanPhone, payData.guestToken);
-      }
-      const verifyTok = payData.paymentVerifyToken || payData.session?.paymentVerifyToken;
-      if (typeof verifyTok === 'string' && orderNumKey) {
-        try {
-          sessionStorage.setItem(`gordiyeh_pay_verify_${orderNumKey}`, verifyTok);
-        } catch {}
-      }
-
       const isLiveGateway = Boolean(payData.session.liveGateway && payData.session.gatewayUrl);
-      const nextStatus: Order['status'] =
-        persistedOrder.status === 'HIGH_RISK_HOLD' ? 'HIGH_RISK_HOLD' : 'PENDING_PAYMENT';
+      const nextStatus: Order['status'] = walletSettled
+        ? (persistedOrder.status || 'PAID')
+        : persistedOrder.status === 'HIGH_RISK_HOLD' ? 'HIGH_RISK_HOLD' : 'PENDING_PAYMENT';
 
       const newOrder: Order = {
         id: persistedOrder.id,
@@ -410,7 +489,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         totalAmount: Number(persistedOrder.totalAmount ?? finalPayable),
         shippingCost: Number(persistedOrder.shippingCost ?? shippingFee),
         paymentFee: 0,
-        discountAmount,
+        discountAmount: Number(persistedOrder.discountAmount ?? discountAmount),
         supplierCost: 0,
         marketingAllocation: 0,
         contributionProfit: 0,
@@ -420,7 +499,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         routingSupplier: 'انبار مرکزی',
         shippingMethod: 'post',
         deliveryTimeSlot: 'morning',
-        paymentMethod: 'gateway',
+        paymentMethod: walletSettled ? 'wallet' : 'gateway',
         trackingCode: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || null,
         trackingNumber: persistedOrder.carrierTrackingCode || persistedOrder.trackingCode || undefined,
         createdAt: persistedOrder.createdAt || new Date().toISOString(),
@@ -702,7 +781,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
                       <span className="text-xs font-bold text-[var(--text-main)]">مبلغ قابل پرداخت:</span>
                       <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
-                        {formatCurrency(finalPayable, currency)}
+                        {formatCurrency(amountDueAfterWallet, currency)}
                       </span>
                     </div>
                   </div>
@@ -1025,6 +1104,78 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               <CheckCircle2 className="w-5 h-5 text-[var(--accent-primary)]" />
             </div>
 
+            <div className="rounded-2xl border border-[var(--border-color)] p-4 space-y-3">
+              <div className="text-sm font-bold text-[var(--text-main)]">کد تخفیف</div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={couponCode}
+                  onChange={(event) => {
+                    setCouponCode(event.target.value);
+                    setAppliedCouponCode("");
+                    setDiscountAmount(0);
+                    setCouponError(null);
+                  }}
+                  placeholder="کد تخفیف را وارد کنید"
+                  aria-label="کد تخفیف"
+                  className="flex-1 min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm"
+                  dir="ltr"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleApplyCoupon()}
+                  disabled={!couponCode.trim()}
+                  className="rounded-xl px-4 py-2.5 text-xs font-bold bg-[var(--accent-primary)] text-white disabled:opacity-50"
+                >
+                  بررسی و اعمال
+                </button>
+              </div>
+              {appliedCouponCode && (
+                <div className="text-xs text-emerald-700 dark:text-emerald-400">
+                  کد {appliedCouponCode} اعمال شد؛ {formatCurrency(discountAmount, currency)} تخفیف.
+                </div>
+              )}
+              {couponError && <div role="alert" className="text-xs text-rose-600">{couponError}</div>}
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-color)] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-[var(--text-main)]">کیف پول گُردیه</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {walletLoading ? "در حال دریافت موجودی..." : "موجودی قابل استفاده: " + formatCurrency(walletBalance, currency)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={walletLoading || walletBalance <= 0}
+                  onClick={() => setWalletAmount((current) => current > 0 ? 0 : Math.min(walletBalance, finalPayable))}
+                  className="rounded-xl px-3 py-2 text-xs font-bold border border-[var(--border-color)] disabled:opacity-50"
+                >
+                  {walletAmount > 0 ? "عدم استفاده" : "استفاده از کیف پول"}
+                </button>
+              </div>
+              {walletAmount > 0 && (
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--text-secondary)]">مبلغ مصرفی از کیف پول (تومان)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.min(walletBalance, finalPayable)}
+                    step={1000}
+                    value={walletAmount}
+                    onChange={(event) => setWalletAmount(Math.max(0, Math.min(Math.trunc(Number(event.target.value) || 0), walletBalance, finalPayable)))}
+                    className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm"
+                  />
+                </label>
+              )}
+              {walletError && <div role="status" className="text-xs text-[var(--text-muted)]">{walletError}</div>}
+              {walletAmount > 0 && (
+                <div className="text-xs text-[var(--text-secondary)]">
+                  مانده قابل پرداخت پس از اعتبار کیف پول: {formatCurrency(amountDueAfterWallet, currency)}
+                </div>
+              )}
+            </div>
+
             {/* Total payable banner */}
             <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-2xl p-4 flex items-center justify-between text-xs">
               <span className="text-[var(--text-secondary)] font-medium">مبلغ قابل پرداخت:</span>
@@ -1080,7 +1231,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <span>
                   {isSubmittingOrder
                     ? 'در حال ثبت سفارش و اتصال به درگاه...'
-                    : `پرداخت و ثبت نهایی (${formatCurrency(finalPayable, currency)})`}
+                    : `پرداخت و ثبت نهایی (${formatCurrency(amountDueAfterWallet, currency)})`}
                 </span>
               </button>
             </div>

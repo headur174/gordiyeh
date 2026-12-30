@@ -203,7 +203,8 @@ export default function App() {
             'orders.state_manage',
             'orders.notifications',
             'orders.payments_refunds',
-            'orders.manager_approve'
+            'orders.manager_approve',
+            'catalog.manage'
           );
         case 'support_center':
           return hasAny('support.manage', 'support.configure', 'support.owner_approve');
