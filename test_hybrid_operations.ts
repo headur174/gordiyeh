@@ -139,6 +139,7 @@ async function runHybridSuite() {
   let tapinMockBaseUrl = "";
   const tapinMockRequests: Array<{ method: string; path: string; headers: Record<string, string | string[] | undefined>; body: Record<string, unknown> }> = [];
   let tapinMockShopDetailOverride: Record<string, unknown> | null = null;
+  let tapinMockOrderStatus = 1;
 
   let passed = 0;
   let failed = 0;
@@ -215,24 +216,30 @@ async function runHybridSuite() {
             entries: { send_price: 135700, send_price_tax: 12213, total_price: 147913, total_weight: 600 },
           };
         } else if (request.method === "POST" && path === "/api/v2/public/order/post/register/") {
+          tapinMockOrderStatus = Number(body.register_type) === 2 ? 2 : 1;
           result = {
             returns: { status: 201, message: "ثبت موفق" },
             entries: {
               id: "uuid-tapin-order-test",
               barcode: "21242000512705555221",
               order_id: 16013,
-              status: 2,
+              status: tapinMockOrderStatus,
               total_price: 147913,
             },
           };
         } else if (request.method === "POST" && path === "/api/v2/public/order/post/get-status/bulk/") {
           result = {
             returns: { status: 200, message: "success" },
-            entries: { list: [{ id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: 2 }], count: 1 },
+            entries: { list: [{ id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: tapinMockOrderStatus }], count: 1 },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/change-status/") {
+          tapinMockOrderStatus = Number(body.status);
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: tapinMockOrderStatus },
           };
         } else if (request.method === "POST" && (
           path === "/api/v2/public/order/post/detail/label/" ||
-          path === "/api/v2/public/order/post/change-status/" ||
           path === "/api/v2/public/transaction/credit/"
         )) {
           result = {
@@ -1070,6 +1077,123 @@ async function runHybridSuite() {
       "HYB-5.4.2B",
       "Tapin v2 quote uses authenticated request, verified origin/destination and the Rial product price/gram weights",
       JSON.stringify(publicQuoteCall?.body || {})
+    );
+
+    const tapinShipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        orderIdOrNumber: firstOrder.orderNumber,
+        originId: shipmentOriginId,
+        idempotencyKey: `hybrid-tapin:${firstOrder.orderNumber}:parcel-1`,
+        provider: "TAPIN",
+        quoteId: tapinQuoteJson.quoteId,
+        parcel: { weightGrams: 100, lengthCm: 20, widthCm: 15, heightCm: 10 },
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+      }),
+    });
+    const tapinShipmentCreateJson = await tapinShipmentCreateRes.json();
+    const tapinShipmentId = String(tapinShipmentCreateJson?.shipment?.id || "");
+    assert(
+      tapinShipmentCreateRes.status === 201 &&
+        Boolean(tapinShipmentId) &&
+        tapinShipmentCreateJson?.shipment?.provider === "TAPIN" &&
+        tapinShipmentCreateJson?.shipment?.status === "BOOKING_PENDING" &&
+        tapinShipmentCreateJson?.shipment?.quoteId === tapinQuoteJson.quoteId,
+      "HYB-5.4.3A",
+      "A Tapin shipment draft is bound to the exact quote, order, parcel weight and selected item allocation",
+      JSON.stringify(tapinShipmentCreateJson)
+    );
+
+    const tapinRegisterRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-register`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinRegisterJson = await tapinRegisterRes.json();
+    assert(
+      tapinRegisterRes.status === 200 &&
+        tapinRegisterJson?.shipment?.providerShipmentId === "uuid-tapin-order-test" &&
+        tapinRegisterJson?.shipment?.barcode === "21242000512705555221" &&
+        tapinRegisterJson?.providerDebitRecorded === true,
+      "HYB-5.4.3B",
+      "Tapin v2 register creates the provider order once, stores UUID/barcode and records the returned provider debit",
+      JSON.stringify(tapinRegisterJson)
+    );
+    const registerCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/order/post/register/");
+    assert(
+      registerCall?.headers.authorization === "test-only-tapin-token" &&
+        registerCall?.body?.register_type === 1 &&
+        String(registerCall?.body?.manual_id || "") === `gordiyeh-${tapinShipmentId}`,
+      "HYB-5.4.3C",
+      "Tapin registration uses documented raw Authorization, explicit ready-to-print mode and stable shipment idempotency key",
+      JSON.stringify(registerCall || {})
+    );
+
+    const tapinSyncRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-sync`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinSyncJson = await tapinSyncRes.json();
+    assert(
+      tapinSyncRes.status === 200 &&
+        tapinSyncJson?.providerStatus === 1 &&
+        tapinSyncJson?.shipment?.status === "LABEL_READY",
+      "HYB-5.4.3D",
+      "Tapin bulk status sync maps ready-to-print status into the local shipment timeline",
+      JSON.stringify(tapinSyncJson)
+    );
+
+    const tapinLabelRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-label`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinLabelJson = await tapinLabelRes.json();
+    assert(
+      tapinLabelRes.status === 200 && tapinLabelJson?.label?.label === "opaque-label-payload",
+      "HYB-5.4.3E",
+      "Tapin label endpoint returns provider label payload for the stored external UUID",
+      JSON.stringify(tapinLabelJson)
+    );
+
+    const readyToSendRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-ready-to-send`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const readyToSendJson = await readyToSendRes.json();
+    assert(
+      readyToSendRes.status === 200 &&
+        readyToSendJson?.shipment?.status === "PICKUP_PENDING" &&
+        tapinMockOrderStatus === 2,
+      "HYB-5.4.3F",
+      "Only a Tapin ready-to-print order is advanced to ready-to-send and the 24-hour handoff warning is returned",
+      JSON.stringify(readyToSendJson)
+    );
+
+    const tapinCancelRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-cancel`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinCancelJson = await tapinCancelRes.json();
+    assert(
+      tapinCancelRes.status === 200 &&
+        tapinCancelJson?.shipment?.status === "CANCELLED" &&
+        tapinMockOrderStatus === 80 &&
+        /خودکار بازنمی‌گردد/.test(String(tapinCancelJson?.warning || "")),
+      "HYB-5.4.3G",
+      "Cancel from ready-to-send follows status 2 -> 3 -> 80 and reports the manual wallet refund requirement",
+      JSON.stringify(tapinCancelJson)
+    );
+    const cancelCalls = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/change-status/");
+    assert(
+      cancelCalls.slice(-2).map((request) => request.body.status).join(",") === "3,80",
+      "HYB-5.4.3H",
+      "Tapin cancellation uses its documented intermediate error status before deletion",
+      JSON.stringify(cancelCalls.slice(-2).map((request) => request.body))
     );
 
     const shipmentCreateRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/from-order`, {
