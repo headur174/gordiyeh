@@ -9,6 +9,7 @@ type ProviderAccount = {
   verificationStatus: "UNVERIFIED" | "VERIFIED" | "REJECTED" | "NOT_REQUIRED";
   verifiedAt?: string | null;
   verifiedBy?: string | null;
+  checkoutPackagingWeightGrams?: number | null;
 };
 
 type ShippingOrigin = {
@@ -100,6 +101,10 @@ const ProviderAccountForm: React.FC<{
   const currentManual = origin.providerAccounts.find((item) => item.provider === "MANUAL");
   const [provider, setProvider] = useState<"TAPIN" | "MANUAL">(currentTapin ? "TAPIN" : "MANUAL");
   const [shopId, setShopId] = useState(currentTapin?.externalShopId || "");
+  const [tapinPackagingWeight, setTapinPackagingWeight] = useState(
+    currentTapin?.checkoutPackagingWeightGrams != null ? String(currentTapin.checkoutPackagingWeightGrams) : ""
+  );
+  const [tapinWeightSaving, setTapinWeightSaving] = useState(false);
   const [manualEnabled, setManualEnabled] = useState(currentManual?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -108,6 +113,7 @@ const ProviderAccountForm: React.FC<{
 
   useEffect(() => {
     setShopId(currentTapin?.externalShopId || "");
+    setTapinPackagingWeight(currentTapin?.checkoutPackagingWeightGrams != null ? String(currentTapin.checkoutPackagingWeightGrams) : "");
     setManualEnabled(currentManual?.enabled ?? true);
     if (currentTapin) setProvider("TAPIN");
   }, [currentTapin?.externalShopId, currentManual?.enabled]);
@@ -145,6 +151,29 @@ const ProviderAccountForm: React.FC<{
     }
   };
 
+  const saveTapinPackagingWeight = async () => {
+    if (!currentTapin?.enabled || currentTapin.verificationStatus !== "VERIFIED") {
+      onError("ابتدا باید Shop ID این مبدأ در تاپین تأیید شده باشد.");
+      return;
+    }
+    const value = Number(tapinPackagingWeight);
+    if (!tapinPackagingWeight.trim() || !Number.isSafeInteger(value) || value < 0 || value > 10000) {
+      onError("وزن اضافه بسته‌بندی را به‌صورت عدد صحیح بین صفر تا ۱۰٬۰۰۰ گرم وارد کن.");
+      return;
+    }
+    setTapinWeightSaving(true);
+    try {
+      await requestJson("/api/v1/admin/shipping/origins/" + encodeURIComponent(origin.id) + "/provider-settings", {
+        method: "PUT",
+        body: JSON.stringify({ provider: "TAPIN", checkoutPackagingWeightGrams: value }),
+      });
+      onSaved();
+    } catch (error: any) {
+      onError(error?.message || "ذخیره وزن اضافه بسته‌بندی ناموفق بود.");
+    } finally {
+      setTapinWeightSaving(false);
+    }
+  };
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -193,6 +222,39 @@ const ProviderAccountForm: React.FC<{
           ? "ثبت این شناسه فقط نگاشت محلی را ذخیره می‌کند. تا وقتی API سمت سرور آن را تأیید نکرده، حساب غیرفعال می‌ماند. Token تاپین در این فرم دریافت یا ذخیره نمی‌شود."
           : "این گزینه فقط ثبت دستی شرکت حمل، بارکد و کد رهگیری را برای مدیر مجاز می‌کند؛ نرخ یا وضعیت خودکار تولید نمی‌شود."}
       </div>
+
+      {provider === "TAPIN" && currentTapin?.enabled && currentTapin.verificationStatus === "VERIFIED" ? (
+        <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 space-y-2">
+          <label className="block">
+            <span className={labelClass}>وزن اضافه بسته‌بندی برای Checkout (گرم)</span>
+            <input
+              className={fieldClass}
+              type="number"
+              min="0"
+              max="10000"
+              step="1"
+              inputMode="numeric"
+              dir="ltr"
+              value={tapinPackagingWeight}
+              onChange={(event) => setTapinPackagingWeight(event.target.value)}
+              placeholder="وزن واقعی کارتن/پاکت خالی"
+            />
+          </label>
+          <p className="text-[10px] leading-5 text-[var(--text-muted)]">
+            این مقدار فقط وزن کارتن/پاکت خالی است و به وزن کالاهای ثبت‌شده در کاتالوگ اضافه می‌شود. بدون ثبت این مقدار، نرخ‌گیری Checkout فعال نمی‌شود. صفر فقط وقتی وارد شود که واقعاً وزن بسته‌بندی جداگانه‌ای به محاسبه اضافه نمی‌کنی.
+          </p>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] text-[var(--text-muted)]">
+              {currentTapin.checkoutPackagingWeightGrams != null
+                ? "ثبت‌شده: " + currentTapin.checkoutPackagingWeightGrams.toLocaleString("fa-IR") + " گرم"
+                : "هنوز ثبت نشده"}
+            </span>
+            <button type="button" onClick={() => void saveTapinPackagingWeight()} disabled={tapinWeightSaving || !tapinPackagingWeight.trim()} className="min-h-8 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+              {tapinWeightSaving ? "در حال ذخیره..." : "ذخیره وزن بسته‌بندی"}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={saving || verifying || (provider === "TAPIN" && !shopId.trim())} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
           <Save className="h-3.5 w-3.5" /> {saving ? "در حال ذخیره..." : "ذخیره نگاشت"}
