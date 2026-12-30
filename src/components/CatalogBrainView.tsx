@@ -155,7 +155,6 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     aiSourceUrl: string;
     aiSourceDocumentText: string;
     aiStrictMode: boolean;
-    shippingWeightGrams: number;
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [manualVideoInput, setManualVideoInput] = useState('');
@@ -319,7 +318,6 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       aiSourceUrl: selectedProduct.aiSource?.sourceUrl || '',
       aiSourceDocumentText: selectedProduct.aiSource?.sourceDocumentText || '',
       aiStrictMode: selectedProduct.aiSource?.strictMode !== false,
-      shippingWeightGrams: Number(selectedProduct.shippingWeightGrams || 0),
     });
   }, [selectedProduct?.id]);
 
@@ -447,7 +445,6 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
       category: editDraft.category.trim() || selectedProduct.category,
       slug: editDraft.slug.trim() || selectedProduct.slug,
       warranty: editDraft.warranty.trim(),
-      shippingWeightGrams: Number.isSafeInteger(Number(editDraft.shippingWeightGrams)) && Number(editDraft.shippingWeightGrams) > 0 ? Math.min(30000, Number(editDraft.shippingWeightGrams)) : undefined,
       description: editDraft.description.trim(),
       suitableFor: editDraft.suitableFor.trim(),
       notSuitableFor: editDraft.notSuitableFor.trim(),
@@ -1296,13 +1293,6 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">وزن واقعی هر محصول برای ارسال (گرم)</label>
-                          <input type="number" min="1" max="30000" step="1" value={editDraft.shippingWeightGrams || ""} onChange={(e) => setEditDraft({ ...editDraft, shippingWeightGrams: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} placeholder="مثلاً ۳۵۰" className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]" />
-                          <p className="mt-1 text-[10px] leading-5 text-[var(--text-muted)]">وزن دقیق کالای بدون بسته‌بندی؛ وزن بسته جداگانه در مبدأ ارسال تنظیم می‌شود.</p>
-                        </div>
-                      </div>
                       <div>
                         <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">معرفی کوتاه محصول</label>
                         <textarea
