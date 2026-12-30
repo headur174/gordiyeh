@@ -240,7 +240,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       const boxes = Array.isArray(result.boxes) ? result.boxes : [];
       setTapinBoxes(boxes);
       setTapinBoxesError(boxes.length ? "" : "تاپین برای این فروشگاه بسته‌ای برنگرداند.");
-      setQuoteBoxId((current) => boxes.some((box) => String(box.pk) === current) ? current : String(boxes[0]?.pk || ""));
+      setQuoteBoxId("");
     } catch (cause: any) {
       setTapinBoxes([]);
       setTapinBoxesError(cause?.message || "فهرست بسته‌های تاپین دریافت نشد.");
@@ -279,7 +279,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setTrackingCode(result.shipment.trackingCode || "");
       setBarcode(result.shipment.barcode || "");
       const options = result.shipment.provider === "MANUAL" ? (MANUAL_TRANSITIONS[result.shipment.status] || []) : [];
-      setNextStatus(options[0] || "");
+      setNextStatus("");
     } catch (cause: any) {
       setError(cause?.message || "دریافت timeline مرسوله ناموفق بود.");
     } finally {
@@ -322,10 +322,19 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setDispatchQuantities(Object.fromEntries(result.preview.items.map((item) => [item.id, "0"])));
       setDispatchItemWeights(Object.fromEntries(result.preview.items.map((item: any) => [item.id, String(item.weightGrams || item.weight || "")])));
       setTapinQuote(null);
-      const activeOrigins = origins.filter((origin) => origin.active);
-      if (!activeOrigins.some((origin) => origin.id === dispatchOriginId)) {
-        setDispatchOriginId(activeOrigins[0]?.id || "");
-      }
+      setDispatchOriginId("");
+      setDispatchWeight("");
+      setDispatchLength("");
+      setDispatchWidth("");
+      setDispatchHeight("");
+      setDestinationProvinceCode("");
+      setDestinationCityCode("");
+      setQuoteBoxId("");
+      setQuoteOrderType("");
+      setQuotePacketType("");
+      setQuotePayType("");
+      setQuoteContentType("");
+      setQuoteTapinInsurance("");
     } catch (cause: any) {
       setDispatchPreview(null);
       setError(cause?.message || "دریافت سفارش برای ساخت مرسوله ناموفق بود.");
@@ -662,11 +671,11 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                   setTapinQuote(null);
                   setDestinationProvinceCode(value);
                   const nextProvince = tapinProvinces.find((province) => String(province.code) === value);
-                  setDestinationCityCode(nextProvince?.cities[0] ? String(nextProvince.cities[0].code) : "");
+                  setDestinationCityCode("");
                 }}><option value="">انتخاب استان</option>{tapinProvinces.map((province) => <option key={province.code} value={province.code}>{province.title}</option>)}</select></label>
                 <label><span className={labelClass}>شهر مقصد تاپین</span><select className={fieldClass} value={destinationCityCode} onChange={(event) => { setTapinQuote(null); setDestinationCityCode(event.target.value); }} disabled={!selectedTapinProvince}><option value="">انتخاب شهر</option>{(selectedTapinProvince?.cities || []).map((city) => <option key={city.code} value={city.code}>{city.title}</option>)}</select></label>
                 <label><span className={labelClass}>بسته پستی تاپین</span><select className={fieldClass} value={quoteBoxId} onChange={(event) => { setTapinQuote(null); setQuoteBoxId(event.target.value); }} disabled={!tapinBoxes.length}><option value="">انتخاب بسته</option>{tapinBoxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} (#{box.pk})</option>)}</select></label>
-                <label><span className={labelClass}>نوع بسته‌بندی</span><select className={fieldClass} value={quotePacketType} onChange={(event) => { setTapinQuote(null); setQuotePacketType(event.target.value); }}><option value="">انتخاب از گزینه‌های تاپین</option><option value="1">پاکت (۵۰ تا ۵۰۰ گرم)</option><option value="2">بسته (۵۰ گرم تا ۳۰ کیلو)</option><option value="3">پاکت جوف (۵۰ گرم تا ۲ کیلو)</option></select></label>
+                <label><span className={labelClass}>نوع بسته‌بندی</span><select className={fieldClass} value={quotePacketType} onChange={(event) => { setTapinQuote(null); setQuotePacketType(event.target.value); }}><option value="">انتخاب الزامی (بدون پیش‌فرض)</option><option value="1">پاکت (۵۰ تا ۵۰۰ گرم)</option><option value="2">بسته (۵۰ گرم تا ۳۰ کیلو)</option><option value="3">پاکت جوف (۵۰ گرم تا ۲ کیلو)</option></select></label>
                 <label><span className={labelClass}>سرویس پستی</span><select className={fieldClass} value={quoteOrderType} onChange={(event) => { setTapinQuote(null); setQuoteOrderType(event.target.value); }}><option value="">انتخاب از گزینه‌های تاپین</option><option value="1">پیشتاز</option><option value="3">ویژه</option><option value="5">اکسپرس</option></select></label>
                 <label><span className={labelClass}>نوع پرداخت تاپین</span><select className={fieldClass} value={quotePayType} onChange={(event) => { setTapinQuote(null); setQuotePayType(event.target.value); }}><option value="">انتخاب از گزینه‌های تاپین</option><option value="1">پرداخت آنلاین</option><option value="2">پس‌کرایهٔ هزینه ارسال</option><option value="3">ارسال رایگان</option></select></label>
                 <label><span className={labelClass}>محتوای مرسوله</span><select className={fieldClass} value={quoteContentType} onChange={(event) => { setTapinQuote(null); setQuoteContentType(event.target.value); }}><option value="">انتخاب از گزینه‌های تاپین</option><option value="1">عادی</option><option value="2">شکستنی</option><option value="3">مایعات</option></select></label>
