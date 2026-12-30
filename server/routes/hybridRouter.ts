@@ -1358,37 +1358,376 @@ hybridRouter.post(
   (req, res) => {
     try {
       const actor = getRequestAuthActor(req);
+      const provider = String(req.body?.provider || "MANUAL").toUpperCase();
+      if (provider !== "MANUAL" && provider !== "TAPIN") {
+        return res.status(400).json({ success: false, error: "سرویس‌دهنده مرسوله معتبر نیست." });
+      }
+      const originId = String(req.body?.originId || "").trim();
+      const quoteId = provider === "TAPIN" ? String(req.body?.quoteId || "").trim() : "";
+      if (provider === "TAPIN") {
+        const account = shippingDomainService.listProviderAccounts(originId).find((item) => item.provider === "TAPIN");
+        const quote = quoteId ? shippingDomainService.getQuote(quoteId) : null;
+        if (!account?.enabled || account.verificationStatus !== "VERIFIED" || !account.externalShopId) {
+          return res.status(409).json({ success: false, error: "اتصال تاپین برای مبدأ انتخاب‌شده تأیید نشده است." });
+        }
+        if (!quote || quote.provider !== "TAPIN" || quote.originId !== originId) {
+          return res.status(409).json({ success: false, error: "برای ساخت مرسوله تاپین، استعلام معتبر همان مبدأ لازم است." });
+        }
+        if (String((quote.request || {}).shop_id || "") !== account.externalShopId) {
+          return res.status(409).json({ success: false, error: "Shop ID استعلام با اتصال فعلی مبدأ مطابقت ندارد." });
+        }
+      }
       const shipment = shippingDomainService.createShipmentFromOrder({
         orderIdOrNumber: req.body?.orderIdOrNumber,
-        originId: req.body?.originId,
+        originId,
         idempotencyKey: req.body?.idempotencyKey,
         parcel: req.body?.parcel,
         items: req.body?.items,
+        provider: provider as "MANUAL" | "TAPIN",
+        quoteId: quoteId || null,
         carrierName: req.body?.carrierName,
         serviceName: req.body?.serviceName,
       });
       CommerceDB.recordAdminOperation({
-        operationType: "SHIPPING_MANUAL_SHIPMENT_CREATED_FROM_ORDER",
-        mode: "MANUAL",
+        operationType: provider === "TAPIN" ? "SHIPPING_TAPIN_SHIPMENT_DRAFT_CREATED" : "SHIPPING_MANUAL_SHIPMENT_CREATED_FROM_ORDER",
+        mode: provider === "TAPIN" ? "AUTOMATED" : "MANUAL",
         targetType: "SHIPMENT",
         targetId: shipment.id,
         actor: actor.username,
         actorRole: actor.role,
-        reason: "ساخت مرسوله دستی از سفارش موجود",
+        reason: provider === "TAPIN" ? "ساخت پیش‌نویس مرسوله متصل به استعلام تاپین؛ هنوز در تاپین ثبت نشده است" : "ساخت مرسوله دستی از سفارش موجود",
         details: {
           orderNumber: shipment.orderNumber,
           originId: shipment.originId,
           provider: shipment.provider,
           status: shipment.status,
+          quoteId: shipment.quoteId,
           itemCount: Array.isArray(req.body?.items) ? req.body.items.length : 0,
           idempotencyKey: String(req.body?.idempotencyKey || "").slice(0, 100),
         },
       });
-      return res.status(201).json({ success: true, shipment });
+      return res.status(201).json({
+        success: true,
+        shipment,
+        message: provider === "TAPIN" ? "پیش‌نویس مرسوله به استعلام تاپین متصل شد؛ برای ثبت نهایی و کسر هزینه از کیف پول، اقدام جداگانه ثبت در تاپین لازم است." : undefined,
+      });
     } catch (error: any) {
       const message = String(error?.message || "ساخت مرسوله ناموفق بود.");
-      const status = /پیدا نشد|متعلق|تعداد|تخصیص|وضعیت سفارش|قلم انتخاب‌شده|مرسوله جدید/.test(message) ? 409 : 400;
+      const status = /پیدا نشد|متعلق|تعداد|تخصیص|وضعیت سفارش|قلم انتخاب‌شده|مرسوله جدید|Quote|استعلام|تاپین|Snapshot|تأمین‌کننده/.test(message) ? 409 : 400;
       return res.status(status).json({ success: false, error: message });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-register",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    try {
+      const details = shippingDomainService.getShipmentDetails(req.params.id);
+      if (!details) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (details.provider !== "TAPIN" || !details.quoteId) {
+        return res.status(409).json({ success: false, error: "این مرسوله پیش‌نویس متصل به استعلام تاپین نیست." });
+      }
+      if (details.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "این مرسوله قبلاً در تاپین ثبت شده است؛ برای جلوگیری از ثبت مجدد، وضعیت آن را همگام کن." });
+      }
+      if (!["BOOKING_PENDING", "UNKNOWN"].includes(details.status)) {
+        return res.status(409).json({ success: false, error: "وضعیت محلی مرسوله اجازه ثبت در تاپین را نمی‌دهد." });
+      }
+      const account = shippingDomainService.listProviderAccounts(details.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED" || !account.externalShopId) {
+        return res.status(409).json({ success: false, error: "اتصال تأییدشده تاپین برای مبدأ مرسوله در دسترس نیست." });
+      }
+      const quote = shippingDomainService.getQuote(details.quoteId);
+      if (!quote || quote.provider !== "TAPIN" || quote.originId !== details.originId ||
+          new Date(quote.expiresAt).getTime() <= Date.now()) {
+        return res.status(409).json({ success: false, error: "استعلام تاپین منقضی یا نامعتبر است؛ ابتدا نرخ تازه بگیر." });
+      }
+      const requestPayload = { ...(quote.request || {}) };
+      if (String(requestPayload.shop_id || "") !== account.externalShopId) {
+        return res.status(409).json({ success: false, error: "Shop ID استعلام با حساب فعال تاپین مبدأ مطابقت ندارد." });
+      }
+      const registerEnvelope = await createTapinApiClientFromEnv().registerOrder({
+        ...requestPayload,
+        register_type: 1,
+        manual_id: `gordiyeh-${details.id}`,
+      });
+      const entries = registerEnvelope.entries as Record<string, unknown>;
+      const externalId = String(entries.id || "").trim();
+      const barcode = String(entries.barcode || "").trim();
+      const numericOrderId = Number(entries.order_id);
+      if (!externalId || !Number.isSafeInteger(numericOrderId) || numericOrderId <= 0) {
+        return res.status(502).json({
+          success: false,
+          code: "TAPIN_REGISTER_RESPONSE_INCOMPLETE",
+          error: "تاپین پاسخ ثبت را فرستاد اما شناسه یکتا یا شماره سفارش معتبر نبود؛ از manual_id ثابت برای بازیابی همان سفارش استفاده می‌شود و سفارش جدید نساز.",
+        });
+      }
+      const shipment = shippingDomainService.recordBookingResult({
+        shipmentId: details.id,
+        providerShipmentId: externalId,
+        barcode: barcode || undefined,
+        trackingCode: barcode || undefined,
+        labelReference: externalId,
+      });
+      const totalPriceRial = Number(entries.total_price);
+      let providerDebitRecorded = false;
+      if (Number.isFinite(totalPriceRial) && totalPriceRial > 0) {
+        const debitToman = Math.ceil(totalPriceRial / 10);
+        shippingDomainService.addShipmentFinancialEntry({
+          shipmentId: details.id,
+          orderId: details.orderId,
+          entryType: "PROVIDER_DEBIT",
+          direction: "DEBIT",
+          amount: debitToman,
+          currency: "IRT",
+          externalReference: externalId,
+          idempotencyKey: `tapin-provider-debit:${details.id}`,
+          note: `کسر اعتبار ثبت مرسوله در تاپین؛ مبلغ اعلامی تاپین ${totalPriceRial} ریال`,
+          actor: getRequestAuthActor(req).username,
+        });
+        providerDebitRecorded = true;
+      }
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_ORDER_REGISTERED",
+        mode: "AUTOMATED",
+        targetType: "SHIPMENT",
+        targetId: details.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "ثبت مرسوله در API نسخه ۲ تاپین با register_type=1",
+        details: {
+          providerShipmentId: externalId,
+          providerOrderId: numericOrderId,
+          barcodePresent: Boolean(barcode),
+          providerStatus: Number(entries.status),
+          providerTotalRial: Number.isFinite(totalPriceRial) ? totalPriceRial : null,
+          providerDebitRecorded,
+        },
+      });
+      return res.json({
+        success: true,
+        shipment,
+        provider: {
+          orderId: numericOrderId,
+          barcode: barcode || null,
+          status: entries.status,
+          totalPriceRial: Number.isFinite(totalPriceRial) ? totalPriceRial : null,
+        },
+        providerDebitRecorded,
+        message: providerDebitRecorded
+          ? "مرسوله در تاپین ثبت شد و بارکد دریافت گردید؛ هزینه اعلام‌شده در دفتر مالی حمل ثبت شد."
+          : "مرسوله در تاپین ثبت شد؛ مبلغ کسرشده در پاسخ ثبت نبود و تطبیق مالی باید از کیف پول تاپین بررسی شود.",
+      });
+    } catch (error: any) {
+      const message = error instanceof TapinApiError
+        ? error.message
+        : String(error?.message || "ثبت مرسوله در تاپین ناموفق بود.");
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({ success: false, error: message });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-sync",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    try {
+      const details = shippingDomainService.getShipmentDetails(req.params.id);
+      if (!details) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (details.provider !== "TAPIN" || !details.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "برای همگام‌سازی، شناسه خارجی مرسوله تاپین لازم است." });
+      }
+      const account = shippingDomainService.listProviderAccounts(details.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const envelope = await createTapinApiClientFromEnv().getBulkStatus(account.externalShopId, [{ id: details.providerShipmentId }]);
+      const entries = envelope.entries as Record<string, any>;
+      const rows = Array.isArray(entries.list) ? entries.list : [];
+      const current = rows.find((row: any) => String(row.id || "") === details.providerShipmentId) || rows[0];
+      if (!current) return res.status(502).json({ success: false, error: "تاپین برای شناسه این مرسوله وضعیت برنگرداند." });
+      const rawStatus = Number(current.status);
+      const canonicalStatus = tapinStatusToShipmentStatus(rawStatus);
+      let inserted = false;
+      let shipment = details;
+      if (canonicalStatus) {
+        const result = shippingDomainService.appendShipmentEvent({
+          shipmentId: details.id,
+          source: "TAPIN",
+          dedupeKey: `tapin-status:${details.providerShipmentId}:${rawStatus}`,
+          providerEventId: String(current.order_id || ""),
+          rawStatus: String(rawStatus),
+          canonicalStatus,
+          payload: { providerOrderId: current.order_id, barcode: String(current.barcode || "") },
+          actor: "tapin-sync",
+        });
+        inserted = result.inserted;
+        shipment = result.shipment;
+      }
+      if (current.barcode && !details.barcode) {
+        shipment = shippingDomainService.recordBookingResult({
+          shipmentId: details.id,
+          providerShipmentId: details.providerShipmentId,
+          barcode: String(current.barcode),
+          trackingCode: String(current.barcode),
+          labelReference: details.providerShipmentId,
+        });
+      }
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_STATUS_SYNCED",
+        mode: "AUTOMATED",
+        targetType: "SHIPMENT",
+        targetId: details.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "دریافت وضعیت مرسوله از Tapin v2 get-status/bulk",
+        details: { providerStatus: rawStatus, canonicalStatus, eventInserted: inserted },
+      });
+      return res.json({
+        success: true,
+        shipment: shippingDomainService.getShipment(details.id),
+        providerStatus: rawStatus,
+        canonicalStatus,
+        eventInserted: inserted,
+      });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "همگام‌سازی وضعیت تاپین ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-label",
+  requirePermission("orders.operations", "VIEW"),
+  async (req, res) => {
+    try {
+      const shipment = shippingDomainService.getShipment(req.params.id);
+      if (!shipment) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (shipment.provider !== "TAPIN" || !shipment.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "شناسه یکتای مرسوله در تاپین برای دریافت لیبل موجود نیست." });
+      }
+      const account = shippingDomainService.listProviderAccounts(shipment.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const result = await createTapinApiClientFromEnv().getLabels(account.externalShopId, [shipment.providerShipmentId]);
+      return res.json({ success: true, label: result.entries });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "دریافت لیبل از تاپین ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-cancel",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    try {
+      const shipment = shippingDomainService.getShipment(req.params.id);
+      if (!shipment) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (shipment.provider !== "TAPIN" || !shipment.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "این مرسوله شناسه خارجی فعال تاپین ندارد." });
+      }
+      const account = shippingDomainService.listProviderAccounts(shipment.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const client = createTapinApiClientFromEnv();
+      const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
+      const statusEntries = statusEnvelope.entries as Record<string, any>;
+      const statusRow = Array.isArray(statusEntries.list) ? statusEntries.list[0] : null;
+      const providerStatus = Number(statusRow?.status);
+      const providerOrderId = Number(statusRow?.order_id);
+      if (!statusRow || !Number.isSafeInteger(providerOrderId) || providerOrderId <= 0) {
+        return res.status(502).json({ success: false, error: "شناسه عددی سفارش یا وضعیت فعلی تاپین دریافت نشد." });
+      }
+      if (![0, 1].includes(providerStatus)) {
+        return res.status(409).json({
+          success: false,
+          error: "طبق قرارداد تاپین، فقط سفارش «تحت بررسی» یا «آماده به پرینت» از این مسیر قابل حذف است؛ سفارش آماده ارسال/تحویل‌شده لغو نمی‌شود.",
+          providerStatus,
+        });
+      }
+      const changed = await client.changeStatus({
+        shop_id: account.externalShopId,
+        order_id: providerOrderId,
+        status: 80,
+      });
+      const actor = getRequestAuthActor(req);
+      shippingDomainService.appendShipmentEvent({
+        shipmentId: shipment.id,
+        source: "TAPIN",
+        dedupeKey: `tapin-cancel:${shipment.providerShipmentId}:80`,
+        rawStatus: "80",
+        canonicalStatus: "CANCELLED",
+        payload: { providerOrderId, previousStatus: providerStatus, response: changed.entries },
+        actor: actor.username,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_ORDER_CANCELLED",
+        mode: "AUTOMATED",
+        targetType: "SHIPMENT",
+        targetId: shipment.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "درخواست حذف سفارش تاپین طبق وضعیت مجاز API v2",
+        details: { providerOrderId, previousStatus: providerStatus, walletRefundAutomatic: false },
+      });
+      return res.json({
+        success: true,
+        shipment: shippingDomainService.getShipment(shipment.id),
+        warning: providerStatus === 1
+          ? "سفارش تاپین حذف شد؛ طبق مستندات، هزینه کسرشده از کیف پول خودکار بازنمی‌گردد و برای استرداد باید در تاپین تیکت ثبت شود."
+          : "سفارش تاپین در وضعیت تحت بررسی حذف شد.",
+      });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "لغو سفارش تاپین ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.get(
+  "/admin/shipping/origins/:id/tapin-credit",
+  requirePermission("orders.operations", "VIEW"),
+  async (req, res) => {
+    try {
+      const origin = shippingDomainService.getOrigin(req.params.id);
+      if (!origin) return res.status(404).json({ success: false, error: "مبدأ پیدا نشد." });
+      const account = shippingDomainService.listProviderAccounts(origin.id).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const balance = await createTapinApiClientFromEnv().getShopCredit(account.externalShopId);
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_WALLET_BALANCE_CHECKED",
+        mode: "AUTOMATED",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: origin.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "دریافت اعتبار کیف پول تاپین",
+        details: { creditRial: balance.credit, creditToman: Math.floor(balance.credit / 10) },
+      });
+      return res.json({ success: true, creditRial: balance.credit, creditToman: Math.floor(balance.credit / 10) });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "دریافت اعتبار کیف پول تاپین ناموفق بود.",
+      });
     }
   }
 );
