@@ -244,8 +244,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   // Calculations
   const rawSubtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
-  // Standard shipping fee driven by settings (free above threshold)
-  const shippingFee = rawSubtotal > 2000000 ? 0 : 45000;
+  // Product subtotal only; shipping must be priced by a live Tapin quote.
+  const shippingQuotePending = true;
 
   const totalDiscount =
     discountAmount +
@@ -254,7 +254,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return sum + Math.max(0, orig - item.unitPrice) * item.quantity;
     }, 0);
 
-  const finalPayable = Math.max(0, rawSubtotal - discountAmount + shippingFee);
+  const finalPayable = Math.max(0, rawSubtotal - discountAmount);
 
   const handleProceedToPayment = () => {
     if (!customerName.trim() || customerName.trim().length < 2) {
@@ -299,12 +299,16 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       return;
     }
 
-    setAddressError(null);
-    setStep('payment');
+    setAddressError('هزینه ارسال هنوز از تاپین استعلام نشده است. تا زمانی که نرخ زندهٔ حامل، بسته‌بندی و وزن مرسوله مشخص نشود، پرداخت و ثبت سفارش فعال نمی‌شود.');
+    return;
   };
 
   const handleCompleteOrder = async () => {
     if (isSubmittingOrder) return;
+    if (shippingQuotePending) {
+      setCheckoutError('پرداخت متوقف شد: نرخ زندهٔ ارسال تاپین هنوز برای این سبد خرید ثبت نشده است.');
+      return;
+    }
     setCheckoutError(null);
     setGatewayNoticeMsg(null);
     setIsSubmittingOrder(true);
@@ -408,7 +412,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
         province,
         items: requestItems,
         totalAmount: Number(persistedOrder.totalAmount ?? finalPayable),
-        shippingCost: Number(persistedOrder.shippingCost ?? shippingFee),
+        shippingCost: Number(persistedOrder.shippingCost ?? 0),
         paymentFee: 0,
         discountAmount,
         supplierCost: 0,
@@ -693,14 +697,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     )}
 
                     <div className="flex justify-between text-[var(--text-muted)]">
-                      <span>هزینه ارسال (پیک / پست پیشتاز):</span>
-                      <span className="tabular-nums text-[var(--text-main)]">
-                        {shippingFee === 0 ? 'رایگان (خرید بالای ۲ میلیون تومان)' : formatCurrency(shippingFee, currency)}
-                      </span>
+                      <span>هزینه ارسال از تاپین:</span>
+                      <span className="tabular-nums text-amber-700 dark:text-amber-300">پس از استعلام زنده مشخص می‌شود</span>
                     </div>
 
                     <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
-                      <span className="text-xs font-bold text-[var(--text-main)]">مبلغ قابل پرداخت:</span>
+                      <span className="text-xs font-bold text-[var(--text-main)]">جمع کالاها (بدون ارسال):</span>
                       <span className="text-base font-bold text-[var(--accent-primary)] tabular-nums">
                         {formatCurrency(finalPayable, currency)}
                       </span>
