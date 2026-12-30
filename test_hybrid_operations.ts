@@ -183,7 +183,29 @@ async function runHybridSuite() {
           body,
         });
         let result: Record<string, unknown>;
-        if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
+        if (request.method === "POST" && path === "/api/v4/tipax/public/user/order/options/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: {
+              payment_types: [{ pk: 10, title: "آنلاین" }, { pk: 20, title: "پس‌کرایه" }],
+              service_types: [{ pk: 2, title: "بین‌شهری" }, { pk: 7, title: "درون‌شهری" }],
+              deliver_types: [{ pk: 10, title: "محل مشتری" }, { pk: 20, title: "نمایندگی" }],
+              pickup_types: [{ pk: 10, title: "مشتری" }, { pk: 20, title: "نمایندگی" }],
+              product_types: [{ pk: 1, title: "بسته/عمومی" }],
+              pack_types: [{ pk: 2, title: "کارتن تست", length: 20, width: 15, height: 10, max_weight: 30000 }],
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/location/public/all/province/filter/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: { provinces: [{ pk: 1, title: "تهران" }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/location/public/all/city/filter/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: { cities: [{ pk: 1, title: "تهران", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2, 7] } }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
           result = {
             returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
             entries: tapinMockShopDetailOverride || {
@@ -375,6 +397,24 @@ async function runHybridSuite() {
       console.error("Tapin Verify transport failure; isolated server logs:\\n", getTestLogs());
       throw error;
     });
+    const tipaxOptionsRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/tipax-options`, {
+      headers: adminHeaders(),
+    });
+    const tipaxOptionsJson = await tipaxOptionsRes.json();
+    const tipaxOptionsCalls = tapinMockRequests.filter((request) =>
+      request.path.startsWith("/api/v4/")
+    );
+    assert(
+      tipaxOptionsRes.status === 200 &&
+        tipaxOptionsJson?.apiVersion === "v4" &&
+        tipaxOptionsJson?.service === "TIPAX" &&
+        tipaxOptionsJson?.options?.payment_types?.some((choice: any) => choice.pk === 10) &&
+        tipaxOptionsJson?.cities?.cities?.some((city: any) => city.tipax?.is_available === true) &&
+        tipaxOptionsCalls.length >= 3,
+      "HYB-SETUP-ORIGIN-5B",
+      "Tipax v4 choices, provinces and city coverage are fetched from their distinct live v4 endpoints",
+      JSON.stringify(tipaxOptionsJson)
+    );
     const tapinVerifyJson = await tapinVerifyRes.json();
     assert(
       tapinVerifyRes.status === 200 &&
