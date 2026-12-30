@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, RefreshCw, Save, Send, ShieldCheck, Smartphone } from "lucide-react";
+import { AlertCircle, CheckCircle2, Copy, RefreshCw, Save, Search, Send, ShieldCheck, Smartphone } from "lucide-react";
 import { NOTIFICATION_EVENT_CATALOG } from "../../../server/services/notificationEventCatalog";
+import { getSmsTemplatePreset } from "../../../server/services/smsTemplatePresets";
 
 type ProviderKey = "SMS_IR" | "KAVENEGAR" | "MELIPAYAMAK" | "IPPANEL" | "CUSTOM";
 type RecipientType = "CUSTOMER" | "ADMIN";
@@ -64,10 +65,7 @@ const DEFAULT_ROLES: Array<{ key: AdminRole; label: string }> = [
   { key: "AUTHOR", label: "نویسنده" },
   { key: "SUPPORT_AGENT", label: "پشتیبان مشتریان" },
 ];
-const EVENT_OPTIONS = [
-  ...NOTIFICATION_EVENT_CATALOG.map((event) => ({ key: event.key, label: event.labelFa })),
-  { key: "REFUND_UPDATED", label: "به‌روزرسانی عودت وجه (سازگاری)" },
-];
+const EVENT_OPTIONS = NOTIFICATION_EVENT_CATALOG.map((event) => ({ key: event.key, label: event.labelFa }));
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -97,6 +95,8 @@ export const AdminSmsEventSettings: React.FC = () => {
 
   const [provider, setProvider] = useState<ProviderKey>("SMS_IR");
   const [eventKey, setEventKey] = useState("ORDER_CREATED");
+  const [eventSearch, setEventSearch] = useState("");
+  const [templateCopyStatus, setTemplateCopyStatus] = useState("");
   const [recipientType, setRecipientType] = useState<RecipientType>("CUSTOMER");
   const [templateId, setTemplateId] = useState("");
   const [parameterNames, setParameterNames] = useState("OrderNumber, CustomerName, Amount");
@@ -121,6 +121,11 @@ export const AdminSmsEventSettings: React.FC = () => {
 
   const providerDefinition = useMemo(() => PROVIDERS.find((item) => item.key === provider)!, [provider]);
   const credentialStatus = providers.find((item) => item.provider === credentialProvider);
+  const selectedEventDefinition = NOTIFICATION_EVENT_CATALOG.find((event) => event.key === eventKey);
+  const activePreset = getSmsTemplatePreset(eventKey, recipientType);
+  const filteredEventOptions = EVENT_OPTIONS.filter((event) =>
+    !eventSearch.trim() || `${event.label} ${event.key}`.toLocaleLowerCase("fa-IR").includes(eventSearch.trim().toLocaleLowerCase("fa-IR"))
+  );
 
   const load = async () => {
     setLoading(true);
@@ -150,12 +155,36 @@ export const AdminSmsEventSettings: React.FC = () => {
   const editBinding = (binding: Binding) => {
     setProvider(binding.provider);
     setEventKey(binding.eventKey);
+    setEventSearch("");
     setRecipientType(binding.recipientType);
     setTemplateId(binding.templateId);
     setParameterNames(binding.parameterNames.join(", "));
     setPriority(String(binding.priority));
     setEnabled(binding.enabled);
     setNotice(null);
+  };
+
+  const handleEventSelection = (nextEventKey: string) => {
+    const definition = NOTIFICATION_EVENT_CATALOG.find((event) => event.key === nextEventKey);
+    const nextRecipient: RecipientType = definition?.audience === "ADMIN" ? "ADMIN" : "CUSTOMER";
+    const preset = getSmsTemplatePreset(nextEventKey, nextRecipient);
+    setEventKey(nextEventKey);
+    setRecipientType(nextRecipient);
+    setTemplateCopyStatus("");
+    if (preset) {
+      setParameterNames(preset.parameterNames.join(", "));
+      setTestParameters(JSON.stringify(preset.exampleParameters, null, 2));
+    }
+  };
+
+  const copyTemplateText = async () => {
+    if (!activePreset) return;
+    try {
+      await navigator.clipboard.writeText(activePreset.templateTextFa);
+      setTemplateCopyStatus("متن آماده کپی شد.");
+    } catch {
+      setTemplateCopyStatus("کپی خودکار در این مرورگر در دسترس نیست؛ متن را دستی انتخاب و کپی کن.");
+    }
   };
 
   const saveBinding = async (event: React.FormEvent) => {
@@ -268,7 +297,7 @@ export const AdminSmsEventSettings: React.FC = () => {
       }
       const result = await api<{ result: { status: string; provider?: string; error?: string } }>("/api/v1/admin/sms/test", {
         method: "POST",
-        body: JSON.stringify({ confirm: true, eventKey, phone: testPhone, parameters }),
+        body: JSON.stringify({ confirm: true, eventKey, recipientType, phone: testPhone, parameters }),
       });
       setNotice({
         ok: true,
@@ -292,10 +321,10 @@ export const AdminSmsEventSettings: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-black text-[var(--text-main)]">قالب‌های پیامکی و گیرندگان مدیریتی</h3>
+            <h3 className="text-sm font-black text-[var(--text-main)]">قالب‌های پیامکی، متن‌های آماده و گیرندگان مدیریتی</h3>
           </div>
           <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">
-            تنظیم مستقل هر رویداد، ارائه‌دهنده، نوع گیرنده و پارامترها؛ بدون اشتراک یک Template ID بین سرویس‌های ناسازگار.
+            برای هر رویداد، متن فارسی پیشنهادی و پارامترهای نمونه آماده شده است. شناسه الگو پس از ساخت آن در پنل سرویس‌دهنده وارد می‌شود.
           </p>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading || Boolean(busy)} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
@@ -335,14 +364,46 @@ export const AdminSmsEventSettings: React.FC = () => {
             <form onSubmit={saveBinding} className="space-y-3 rounded-xl border border-[var(--border-color)] p-4">
               <h4 className="text-xs font-black text-[var(--text-main)]">۱. تنظیم قالب رویداد</h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label><span className={labelClass}>رویداد</span><select className={fieldClass} value={eventKey} onChange={(e) => setEventKey(e.target.value)}>{EVENT_OPTIONS.map((event) => <option key={event.key} value={event.key}>{event.label}</option>)}</select></label>
+                <label className="sm:col-span-2">
+                  <span className={labelClass}>جست‌وجوی رویداد</span>
+                  <span className="relative block">
+                    <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                    <input className={fieldClass + " pr-9"} type="search" value={eventSearch} onChange={(e) => setEventSearch(e.target.value)} placeholder="مثلاً پرداخت، مرجوعی، ورود، ارسال..." aria-label="جست‌وجو در رویدادهای پیامکی" />
+                  </span>
+                </label>
+                <label><span className={labelClass}>رویداد ({filteredEventOptions.length} مورد)</span><select className={fieldClass} value={eventKey} onChange={(e) => handleEventSelection(e.target.value)}>{filteredEventOptions.map((event) => <option key={event.key} value={event.key}>{event.label}</option>)}</select></label>
                 <label><span className={labelClass}>ارائه‌دهنده</span><select className={fieldClass} value={provider} onChange={(e) => setProvider(e.target.value as ProviderKey)}>{PROVIDERS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
-                <label><span className={labelClass}>گیرنده</span><select className={fieldClass} value={recipientType} onChange={(e) => setRecipientType(e.target.value as RecipientType)}><option value="CUSTOMER">مشتری</option><option value="ADMIN">مدیر / اپراتور</option></select></label>
+                <label><span className={labelClass}>گیرنده</span><select className={fieldClass} value={recipientType} onChange={(e) => setRecipientType(e.target.value as RecipientType)}>
+                  {selectedEventDefinition?.audience !== "ADMIN" && <option value="CUSTOMER">مشتری</option>}
+                  {selectedEventDefinition?.audience !== "CUSTOMER" && <option value="ADMIN">مدیر / اپراتور</option>}
+                </select></label>
                 <label><span className={labelClass}>شناسه الگو / Pattern ID</span><input className={fieldClass} value={templateId} onChange={(e) => setTemplateId(e.target.value)} placeholder="شناسه دقیق الگو در پنل سرویس" /></label>
-                <label className="sm:col-span-2"><span className={labelClass}>نام پارامترها با همان ترتیب و بزرگی حروف</span><input className={fieldClass} dir="ltr" value={parameterNames} onChange={(e) => setParameterNames(e.target.value)} placeholder="OrderNumber, CustomerName, Amount" /><span className="mt-1 block text-[10px] text-[var(--text-muted)]">نوع قالب این Provider به‌طور خودکار روی {providerDefinition.type} تنظیم می‌شود.</span></label>
+                <label className="sm:col-span-2"><span className={labelClass}>نام پارامترها با همان ترتیب و بزرگی حروف</span><input className={fieldClass} dir="ltr" value={parameterNames} onChange={(e) => setParameterNames(e.target.value)} placeholder="OrderNumber, CustomerName, Amount" /><span className="mt-1 block text-xs text-[var(--text-muted)]">پیشنهاد رویداد به‌طور خودکار پر شده؛ ترتیب نام‌ها باید با ترتیب توکن‌های سرویس‌دهنده یکسان باشد. نوع قالب این Provider: {providerDefinition.type}.</span></label>
                 <label><span className={labelClass}>اولویت (عدد کمتر = اولویت بالاتر)</span><input className={fieldClass} type="number" min="1" max="1000" value={priority} onChange={(e) => setPriority(e.target.value)} /></label>
-                <label className="flex items-center gap-2 pt-6 text-xs font-bold"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-4 w-4 accent-[var(--accent-primary)]" /> قالب فعال باشد</label>
+                <label className="flex items-center gap-2 pt-6 text-sm font-bold"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-4 w-4 accent-[var(--accent-primary)]" /> قالب فعال باشد</label>
               </div>
+              {activePreset && (
+                <div className="space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-sm font-bold text-[var(--text-main)]">متن فارسی آماده این رویداد</h5>
+                      <p className="text-xs text-[var(--text-muted)] mt-1">نسخه {recipientType === "ADMIN" ? "مدیریتی" : "مشتری"} · قابل ویرایش در پنل سرویس پیامکی</p>
+                    </div>
+                    <button type="button" onClick={() => void copyTemplateText()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold">
+                      <Copy className="h-4 w-4" /> کپی متن آماده
+                    </button>
+                  </div>
+                  <textarea className={fieldClass + " min-h-24 leading-7"} readOnly value={activePreset.templateTextFa} aria-label="متن فارسی آماده پیامک" />
+                  <div className="text-xs leading-6 text-[var(--text-secondary)]">
+                    <strong>پارامترهای پیشنهادی:</strong> <span dir="ltr" className="font-mono">{activePreset.parameterNames.join(", ")}</span>
+                  </div>
+                  {templateCopyStatus && <p role="status" aria-live="polite" className="text-xs text-[var(--text-muted)]">{templateCopyStatus}</p>}
+                  <p className="text-xs leading-6 text-[var(--text-muted)]">
+                    متن بالا باید ابتدا در پنل سرویس‌دهنده به‌عنوان الگو ثبت شود؛ سپس شناسه الگو را در این فرم وارد کن. شیوه نوشتن متغیرها در پنل هر سرویس‌دهنده ممکن است متفاوت باشد.
+                  </p>
+                  {selectedEventDefinition?.marketingConsentRequired && <p role="alert" className="text-xs leading-6 font-bold text-amber-700 dark:text-amber-300">این رویداد بازاریابی است و ارسال واقعی آن باید به رضایت صریح و فعال پیامکی مشتری محدود بماند.</p>}
+                </div>
+              }
               <div className="flex flex-wrap gap-2">
                 <button type="submit" disabled={Boolean(busy) || !templateId.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-bold text-white disabled:opacity-50"><Save className="h-4 w-4" /> {busy === "binding" ? "در حال ذخیره..." : "ذخیره قالب"}</button>
                 <button type="button" onClick={() => { setTemplateId(""); setParameterNames("OrderNumber, CustomerName, Amount"); setPriority("10"); setEnabled(true); }} className="min-h-10 rounded-xl border border-[var(--border-color)] px-4 text-xs font-bold">پاک‌کردن فرم</button>
