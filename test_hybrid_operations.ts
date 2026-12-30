@@ -653,7 +653,7 @@ async function runHybridSuite() {
         boundQuoteRow?.order_id === checkoutOrderJson?.order?.id,
       "HYB-CHECKOUT-3",
       "A checkout order atomically includes its Tapin freight and binds the quote to that exact order",
-      JSON.stringify({ status: checkoutOrderRes.status, order: checkoutOrderJson?.order, boundQuoteRow })
+      JSON.stringify({ status: checkoutOrderRes.status, body: checkoutOrderJson, boundQuoteRow })
     );
 
     const checkPriceCallCountBeforeRetry = tapinMockRequests.filter((request) => request.path === "/api/v2/public/order/post/check-price/").length;
