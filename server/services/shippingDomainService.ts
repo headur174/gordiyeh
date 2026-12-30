@@ -1093,16 +1093,19 @@ export class ShippingDomainService {
         throw new Error("مبدأ تأمین‌کننده برای قلم قدیمیِ فاقد snapshot تأمین‌کننده قابل استفاده نیست؛ ابتدا منشأ کالا را به‌صورت معتبر مشخص کنید.");
       }
     }
+    const customer = order.customer && typeof order.customer === "object"
+      ? order.customer as Record<string, unknown>
+      : {};
     const shippingAddress = order.shippingAddress && typeof order.shippingAddress === "object"
       ? order.shippingAddress
       : {};
     const recipient = {
-      name: String(order.customerName || order.fullName || order.recipientName || "").trim(),
-      phone: String(order.customerPhone || order.phone || order.mobile || "").trim(),
-      province: String(order.shippingProvince || order.province || shippingAddress.province || "").trim(),
-      city: String(order.shippingCity || order.city || shippingAddress.city || "").trim(),
-      address: String(order.shippingAddressText || order.address || shippingAddress.address || shippingAddress.street || "").trim(),
-      postalCode: String(order.shippingPostalCode || order.postalCode || shippingAddress.postalCode || "").trim(),
+      name: String(order.customerName || order.fullName || order.recipientName || customer.fullName || customer.name || "").trim(),
+      phone: String(order.customerPhone || order.phone || order.mobile || customer.phone || customer.mobile || "").trim(),
+      province: String(order.shippingProvince || order.province || shippingAddress.province || customer.province || "").trim(),
+      city: String(order.shippingCity || order.city || shippingAddress.city || customer.city || "").trim(),
+      address: String(order.shippingAddressText || order.address || shippingAddress.address || shippingAddress.street || customer.address || "").trim(),
+      postalCode: String(order.shippingPostalCode || order.postalCode || shippingAddress.postalCode || customer.postalCode || "").trim(),
     };
     requiredText(recipient.name, "نام گیرنده");
     requiredText(recipient.phone, "شماره تماس گیرنده", 40);
