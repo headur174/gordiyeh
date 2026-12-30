@@ -2701,6 +2701,7 @@ hybridRouter.post(
         });
       }
 
+      const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
       const statusEntries = statusEnvelope.entries as Record<string, any>;
       const statusRows = Array.isArray(statusEntries.list) ? statusEntries.list : [];
       const statusRow = statusRows.find((row: any) => String(row.id || "") === shipment.providerShipmentId) || statusRows[0];
