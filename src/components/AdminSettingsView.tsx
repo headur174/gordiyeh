@@ -29,7 +29,9 @@ import { toPersianDigits } from '../utils/supportChatStore';
 import { MarketplaceAndSocialSettings } from './admin/MarketplaceAndSocialSettings';
 import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
+import { AdminSmsEventSettings } from './admin/AdminSmsEventSettings';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
+import { NOTIFICATION_EVENT_CATALOG, type NotificationEventKey } from '../../server/services/notificationEventCatalog';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
 
@@ -49,6 +51,26 @@ interface AdminSettingsViewProps {
 }
 
 type SmsProviderType = 'smsir' | 'kavenegar' | 'melipayamak' | 'ippanel' | 'custom';
+type SmsTemplateEventKey = NotificationEventKey | 'REFUND_UPDATED';
+
+const SMS_EVENT_TEMPLATE_FIELDS: Array<{ key: SmsTemplateEventKey; label: string; variables: string }> = [
+  ...NOTIFICATION_EVENT_CATALOG.map((event) => ({
+    key: event.key,
+    label: event.labelFa,
+    variables: event.key === 'INVENTORY_LOW'
+      ? '#ProductName# · #Sku# · #StockQuantity#'
+      : event.key === 'PRODUCT_BACK_IN_STOCK'
+        ? '#ProductName# · #Sku#'
+        : event.key === 'ORDER_CREATED' || event.key === 'PAYMENT_CONFIRMED'
+      ? '#OrderNumber# · #CustomerName# · #Amount#'
+      : event.key === 'ORDER_SHIPPED'
+        ? '#OrderNumber# · #CustomerName# · #CarrierName# · #TrackingCode#'
+        : event.key === 'ORDER_DELIVERED'
+          ? '#OrderNumber# · #CustomerName#'
+          : '#EventLabel# · #OrderNumber# · #CustomerName# · #Amount# · #Status# · #TrackingCode#',
+  })),
+  { key: 'REFUND_UPDATED', label: 'به‌روزرسانی عودت وجه (سازگاری قدیمی)', variables: '#OrderNumber# · #CustomerName# · #RefundStatus#' },
+];
 
 interface SmsPublicConfig {
   provider: SmsProviderType;
@@ -57,7 +79,12 @@ interface SmsPublicConfig {
   hasApiKey: boolean;
   maskedApiKey: string;
   templateId: string;
+  eventTemplateIds?: Partial<Record<SmsTemplateEventKey, string>>;
+  otpConfigured?: boolean;
+  transactionalConfigured?: boolean;
   lineNumber: string;
+  adminPhone: string;
+  eventEnabled?: Partial<Record<NotificationEventKey, boolean>>;
   paramName: string;
   customUrl: string;
   source: 'env' | 'database' | 'unconfigured';
@@ -144,7 +171,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
   const [provider, setProvider] = useState<SmsProviderType>('smsir');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [templateId, setTemplateId] = useState('');
+  const [eventTemplateRows, setEventTemplateRows] = useState<Array<{ id: string; event: SmsTemplateEventKey; templateId: string }>>([]);
   const [lineNumber, setLineNumber] = useState('');
+  const [adminPhone, setAdminPhone] = useState('');
+  const [eventEnabled, setEventEnabled] = useState<Partial<Record<NotificationEventKey, boolean>>>({});
   const [paramName, setParamName] = useState('Code');
   const [customUrl, setCustomUrl] = useState('');
   const [smsEnabled, setSmsEnabled] = useState(true);
@@ -334,7 +364,12 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
       setSmsStatus(cfg);
       setProvider(cfg.provider || 'smsir');
       setTemplateId(cfg.templateId || '');
+      setEventTemplateRows(SMS_EVENT_TEMPLATE_FIELDS
+        .filter((field) => Boolean(cfg.eventTemplateIds?.[field.key]))
+        .map((field) => ({ id: field.key, event: field.key, templateId: cfg.eventTemplateIds?.[field.key] || '' })));
       setLineNumber(cfg.lineNumber || '');
+      setAdminPhone(cfg.adminPhone || '');
+      setEventEnabled(cfg.eventEnabled || {});
       setParamName(cfg.paramName || 'Code');
       setCustomUrl(cfg.customUrl || '');
       setSmsEnabled(Boolean(cfg.enabled));
@@ -460,6 +495,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
   const handleSaveSmsConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (adminPhone.trim() && !normalizeIranianPhoneStrict(adminPhone)) {
+      setSmsSaveFeedback({ ok: false, text: 'شماره موبایل مدیر معتبر نیست؛ آن را به قالب 09123456789 وارد کنید.' });
+      return;
+    }
     if (!canManageSystem) { setSmsSaveFeedback({ ok: false, text: 'برای ذخیره درگاه پیامک، مجوز settings.system / EDIT لازم است.' }); return; }
     setIsSavingSms(true);
     setSmsSaveFeedback(null);
@@ -471,7 +510,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           provider,
           apiKey: apiKeyInput.trim(),
           templateId: templateId.trim(),
+          eventTemplateIds: eventTemplateRows.reduce((acc, row) => {
+            if (row.templateId.trim()) acc[row.event] = row.templateId.trim();
+            return acc;
+          }, {} as Partial<Record<SmsTemplateEventKey, string>>),
           lineNumber: lineNumber.trim(),
+          adminPhone: normalizeIranianPhoneStrict(adminPhone) || '',
+          eventEnabled,
           paramName: paramName.trim() || 'Code',
           customUrl: customUrl.trim(),
           enabled: smsEnabled,
@@ -593,7 +638,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           </div>
           <div>
             <h2 className="text-base font-black text-[var(--text-main)]">
-              مدیریت اطلاعات کاربری و اتصال درگاه پیامک (SMS.ir)
+              مدیریت اطلاعات کاربری و تنظیمات احراز هویت پیامکی
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               کنترل روشن/خاموش فیلد کد ملی، صحت‌سنجی ایمیل و کد پستی، و تنظیم امن درگاه پیامکی احراز هویت
@@ -839,7 +884,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
         )}
       </div>
 
-      {/* SECTION 2: SMS GATEWAY INTEGRATION + STEP-BY-STEP SMS.IR GUIDE */}
+      {canManageSystem && <AdminSmsEventSettings />}
+
+      {/* SECTION 2: LEGACY SMS GATEWAY — OTP AND OPERATOR-INITIATED DIRECT MESSAGES */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Form (7 cols) */}
         <form
@@ -850,7 +897,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             <div className="flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
               <h3 className="text-sm font-bold text-[var(--text-main)]">
-                ۲. تنظیمات اتصال درگاه پیامک (SMS.ir / کاوه‌نگار / ملی‌پیامک)
+                ۲. تنظیم درگاه عمومی برای OTP و ارسال دستی
               </h3>
             </div>
 
@@ -931,7 +978,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                 <div className="space-y-1.5">
                   <label className="font-bold text-[var(--text-main)] block">
                     {provider === 'smsir'
-                      ? 'شناسه الگو (Template ID) برای ارسال سریع'
+                      ? 'شناسه الگوی کد یک‌بارمصرف (OTP)'
                       : 'نام یا شناسه پترن / الگو'}
                   </label>
                   <input
@@ -959,10 +1006,11 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="font-bold text-[var(--text-main)] block">
-                    شماره خط اختصاصی (اختیاری — برای ارسال بدون الگو)
+                  <label htmlFor="sms-line-number" className="font-bold text-[var(--text-main)] block">
+                    شماره خط اختصاصی برای ارسال دستی / مسیرهای قدیمی
                   </label>
                   <input
+                    id="sms-line-number"
                     type="text"
                     dir="ltr"
                     value={lineNumber}

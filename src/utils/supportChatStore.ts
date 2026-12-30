@@ -687,7 +687,8 @@ export async function requestOtpCode(rawPhone: string): Promise<{
 
 export async function verifyOtpCode(
   rawPhone: string,
-  rawCode: string
+  rawCode: string,
+  options?: { acceptTerms?: boolean; acceptPrivacy?: boolean; acceptMarketingSms?: boolean; acceptMarketingEmail?: boolean }
 ): Promise<{
   ok: boolean;
   account?: CustomerAccount | null;
@@ -702,7 +703,8 @@ export async function verifyOtpCode(
     const res = await fetch('/api/v1/auth/otp/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, code }),
+      credentials: 'same-origin',
+      body: JSON.stringify({ phone, code, ...(options || {}) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -719,6 +721,20 @@ export async function verifyOtpCode(
     return { ok: true, account: synced };
   } catch {
     return { ok: false, error: 'خطا در تایید کد پیامکی.' };
+  }
+}
+
+export async function restoreCustomerSession(): Promise<CustomerAccount | null> {
+  try {
+    const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data?.account?.isVerified || !data.account.phone) return null;
+    const account = saveCachedCustomerAccount(data.account);
+    setSavedSupportPhone(account.phone);
+    return account;
+  } catch {
+    return null;
   }
 }
 

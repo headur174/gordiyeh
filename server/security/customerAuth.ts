@@ -10,10 +10,21 @@ function getCustomerSigningKey(): Buffer {
   return crypto.createHmac("sha256", baseSecret).update("gordiyeh-customer-session-v1").digest();
 }
 
-export function signCustomerToken(phone: string): string {
+export function signCustomerToken(
+  phone: string,
+  metadata?: { userAgent?: string; ipHash?: string }
+): string {
   const exp = Date.now() + CUSTOMER_TTL_MS;
+  const sessionId = crypto.randomUUID();
+  CommerceDB.createCustomerSession({
+    phone,
+    sessionId,
+    userAgent: metadata?.userAgent,
+    ipHash: metadata?.ipHash,
+    expiresAt: new Date(exp).toISOString(),
+  });
   const payload = Buffer.from(
-    JSON.stringify({ phone, sub: phone, verified: true, exp }),
+    JSON.stringify({ phone, sub: phone, verified: true, exp, sid: sessionId }),
     "utf8"
   ).toString("base64url");
   const sig = crypto.createHmac("sha256", getCustomerSigningKey()).update(payload).digest("base64url");
@@ -32,7 +43,7 @@ export function extractPresentedCustomerToken(req: Request): string | null {
       return m[1].trim();
     }
   }
-  return null;
+  return readCookieValue(req, "gordiyeh_customer_session");
 }
 
 export function verifyCustomerToken(token: string | null | undefined, expectedPhone?: string): { valid: boolean; phone?: string } {
@@ -60,9 +71,23 @@ export function verifyCustomerToken(token: string | null | undefined, expectedPh
     if (expectedPhone && decoded.phone !== expectedPhone) {
       return { valid: false };
     }
+    if (typeof decoded.sid !== "string" || !CommerceDB.isCustomerSessionActive(decoded.sid, decoded.phone)) {
+      return { valid: false };
+    }
     return { valid: true, phone: decoded.phone };
   } catch {
     return { valid: false };
+  }
+}
+
+export function revokeCustomerToken(token: string | null | undefined): boolean {
+  const verified = verifyCustomerToken(token);
+  if (!verified.valid || !verified.phone || !token) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+    return typeof payload.sid === "string" && CommerceDB.revokeCustomerSession(payload.sid, verified.phone);
+  } catch {
+    return false;
   }
 }
 
@@ -201,6 +226,42 @@ export function setGuestSessionCookie(res: { setHeader: (name: string, val: stri
   } else {
     res.setHeader("Set-Cookie", nextCookie);
   }
+}
+
+export function setCustomerSessionCookie(
+  res: { setHeader: (name: string, value: string | string[]) => any; getHeader: (name: string) => any },
+  token: string,
+  req?: Request
+): void {
+  const isHttps = process.env.NODE_ENV === "production" || Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  const parts = [
+    `gordiyeh_customer_session=${encodeURIComponent(token)}`,
+    "Path=/", "HttpOnly", "SameSite=Lax",
+    `Max-Age=${Math.floor(CUSTOMER_TTL_MS / 1000)}`,
+  ];
+  if (isHttps) parts.push("Secure");
+  const cookie = parts.join("; ");
+  const previous = res.getHeader("Set-Cookie");
+  if (Array.isArray(previous)) res.setHeader("Set-Cookie", [...previous, cookie]);
+  else if (typeof previous === "string" && previous) res.setHeader("Set-Cookie", [previous, cookie]);
+  else res.setHeader("Set-Cookie", cookie);
+}
+
+export function clearCustomerSessionCookie(
+  res: { setHeader: (name: string, value: string | string[]) => any; getHeader: (name: string) => any },
+  req?: Request
+): void {
+  const isHttps = process.env.NODE_ENV === "production" || Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  const parts = [
+    "gordiyeh_customer_session=", "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+  ];
+  if (isHttps) parts.push("Secure");
+  const cookie = parts.join("; ");
+  const previous = res.getHeader("Set-Cookie");
+  if (Array.isArray(previous)) res.setHeader("Set-Cookie", [...previous, cookie]);
+  else if (typeof previous === "string" && previous) res.setHeader("Set-Cookie", [previous, cookie]);
+  else res.setHeader("Set-Cookie", cookie);
 }
 
 export function isVerifiedCustomerAuthorized(req: Request, phone: string): boolean {

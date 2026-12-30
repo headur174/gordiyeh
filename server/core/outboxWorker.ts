@@ -11,6 +11,10 @@ export type OutboxNotificationHook = (params: {
   recipientPhone?: string;
   customerName?: string;
   totalAmount?: number;
+  refundStatus?: string;
+  dedupeKeyOverride?: string;
+  carrierName?: string;
+  trackingCode?: string;
 }) => Promise<unknown>;
 
 export interface OutboxRecord {
@@ -228,6 +232,14 @@ export class OutboxProcessor {
 
       case "order:high_risk": {
         await eventBus.dispatchSync("order:high_risk", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "ORDER_REQUIRES_REVIEW",
+            totalAmount: payload.totalAmount,
+          }).catch(() => {});
+        }
         break;
       }
 
@@ -261,8 +273,61 @@ export class OutboxProcessor {
         break;
       }
 
+      case "payment:failed": {
+        await eventBus.dispatchSync("payment:failed", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          let recipientPhone = "";
+          let customerName = "";
+          try {
+            const orderRow = this.getDb().prepare("SELECT data FROM orders WHERE id = ? LIMIT 1").get(payload.orderId) as { data?: string } | undefined;
+            if (orderRow?.data) {
+              const decoded = CryptoVault.decryptJson<any>(orderRow.data, null);
+              recipientPhone = decoded?.phone || "";
+              customerName = decoded?.customerName || "";
+            }
+          } catch {
+            // Ignore isolated test schemas; the notification hook handles missing recipients.
+          }
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: payload.eventType === "PAYMENT_CANCELLED" ? "PAYMENT_CANCELLED" : "PAYMENT_FAILED",
+            recipientPhone,
+            customerName,
+            totalAmount: payload.amount,
+          }).catch(() => {});
+        }
+        break;
+      }
+
       case "order:refunded": {
         await eventBus.dispatchSync("order:refunded", payload);
+        if (this.notificationHook && payload?.orderId && payload?.orderNumber) {
+          let recipientPhone = "";
+          let customerName = "";
+          try {
+            const orderRow = this.getDb()
+              .prepare("SELECT data FROM orders WHERE id = ? LIMIT 1")
+              .get(payload.orderId) as { data?: string } | undefined;
+            if (orderRow?.data) {
+              const decoded = CryptoVault.decryptJson<any>(orderRow.data, null);
+              recipientPhone = decoded?.phone || "";
+              customerName = decoded?.customerName || "";
+            }
+          } catch {
+            // Notification is still recorded as an operational issue if the customer contact is unavailable.
+          }
+          await this.notificationHook({
+            orderId: payload.orderId,
+            orderNumber: payload.orderNumber,
+            eventType: "REFUND_EXECUTED",
+            recipientPhone,
+            customerName,
+            totalAmount: payload.refundAmount,
+            refundStatus: payload.reason || "بازپرداخت اجرا شد",
+            dedupeKeyOverride: `${payload.orderId}:REFUND_EXECUTED`,
+          }).catch(() => {});
+        }
         break;
       }
 

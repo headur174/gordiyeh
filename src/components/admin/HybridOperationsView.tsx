@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bell,
+  CheckCheck,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -52,6 +54,9 @@ export const HybridOperationsView: React.FC = () => {
   } | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<OrderNotificationRecord[]>([]);
+  const [adminInbox, setAdminInbox] = useState<any[]>([]);
+  const [adminInboxUnread, setAdminInboxUnread] = useState(0);
+  const [adminInboxLoading, setAdminInboxLoading] = useState(false);
   const [refunds, setRefunds] = useState<RefundRequestRecord[]>([]);
 
   const [selectedOrderKey, setSelectedOrderKey] = useState<string>('');
@@ -229,6 +234,64 @@ export const HybridOperationsView: React.FC = () => {
     }
   }, [selectedOrderKey]);
 
+  const loadAdminInbox = useCallback(async () => {
+    setAdminInboxLoading(true);
+    try {
+      const response = await fetch('/api/v1/admin/inbox?limit=50', { credentials: 'include' });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data?.success) {
+        setAdminInbox(Array.isArray(data.items) ? data.items : []);
+        setAdminInboxUnread(Math.max(0, Number(data.unreadCount || 0)));
+      }
+    } catch {
+      // Preserve the last successfully loaded inbox when the network is unavailable.
+    } finally {
+      setAdminInboxLoading(false);
+    }
+  }, []);
+
+  const markAdminInboxRead = async (id: string) => {
+    setBusyKey(`inbox-read-${id}`);
+    try {
+      const response = await fetch(`/api/v1/admin/inbox/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || 'ثبت وضعیت خوانده‌شدن اعلان ناموفق بود.' });
+        return;
+      }
+      setAdminInbox((items) => items.map((item) => item.id === id ? { ...item, isRead: true, readAt: new Date().toISOString() } : item));
+      setAdminInboxUnread((count) => Math.max(0, count - 1));
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با صندوق اعلان‌ها برقرار نشد.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const markAllAdminInboxRead = async () => {
+    setBusyKey('inbox-read-all');
+    try {
+      const response = await fetch('/api/v1/admin/inbox/read-all', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success) {
+        setFeedback({ ok: false, text: data?.error || 'خوانده‌شدن همه اعلان‌ها ثبت نشد.' });
+        return;
+      }
+      setAdminInbox((items) => items.map((item) => ({ ...item, isRead: true, readAt: new Date().toISOString() })));
+      setAdminInboxUnread(0);
+    } catch {
+      setFeedback({ ok: false, text: 'ارتباط با صندوق اعلان‌ها برقرار نشد.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const loadOrderDetails = useCallback(async (orderKey: string) => {
     if (!orderKey) {
       setOrderDetails(null);
@@ -274,6 +337,13 @@ export const HybridOperationsView: React.FC = () => {
     }
   }, [selectedOrderKey, loadOrderDetails]);
 
+  useEffect(() => {
+    if (subTab !== 'notifications') return;
+    void loadAdminInbox();
+    const timer = window.setInterval(() => void loadAdminInbox(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [subTab, loadAdminInbox]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     if (!q) return orders;
@@ -312,7 +382,7 @@ export const HybridOperationsView: React.FC = () => {
   const visibleSubTabs = useMemo(() => {
     const allTabs: Array<{ id: SubTab; label: string; icon: any }> = [
       { id: 'orders', label: 'سفارش‌ها، پرداخت، تامین و ارسال', icon: Package },
-      { id: 'notifications', label: `پیام‌رسانی هیبریدی (${notifications.length})`, icon: MessageSquare },
+      { id: 'notifications', label: `اعلان‌ها و پیامک (${adminInboxUnread > 0 ? adminInboxUnread + ' خوانده‌نشده' : notifications.length})`, icon: Bell },
       { id: 'refunds', label: `گردش کار بازپرداخت (${refunds.length})`, icon: RotateCcw },
       { id: 'audit', label: `گزارش ممیزی عملیات (${recentOps.length})`, icon: History },
     ];
@@ -327,7 +397,7 @@ export const HybridOperationsView: React.FC = () => {
       if (t.id === 'audit') return canDo(['orders.operations', 'orders.state_manage', 'orders.notifications', 'orders.payments_refunds'], 'VIEW');
       return false;
     });
-  }, [accessLoadState, currentActor, canDo, notifications.length, refunds.length, recentOps.length]);
+  }, [accessLoadState, currentActor, canDo, notifications.length, adminInboxUnread, refunds.length, recentOps.length]);
 
   useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
@@ -1098,6 +1168,77 @@ export const HybridOperationsView: React.FC = () => {
       {/* TAB 2: HYBRID NOTIFICATIONS */}
       {subTab === 'notifications' && (
         <div className="space-y-4">
+          <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[var(--accent-primary)]" />
+                <h3 className="text-sm font-black">صندوق دائمی اعلان‌های مدیریتی</h3>
+                <span className="rounded-full bg-[var(--bg-card)] border border-[var(--border-color)] px-2 py-0.5 text-[10px] font-bold">
+                  {adminInboxUnread.toLocaleString('fa-IR')} خوانده‌نشده
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadAdminInbox()}
+                  disabled={adminInboxLoading}
+                  className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-1"><RefreshCw className={`w-3 h-3 ${adminInboxLoading ? 'animate-spin' : ''}`} /> تازه‌سازی</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void markAllAdminInboxRead()}
+                  disabled={adminInboxUnread === 0 || busyKey === 'inbox-read-all' || !canDo('orders.notifications', 'EDIT')}
+                  className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-1"><CheckCheck className="w-3 h-3" /> خواندن همه</span>
+                </button>
+              </div>
+            </div>
+            {adminInbox.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-color)] p-7 text-center text-xs text-[var(--text-muted)]">
+                {adminInboxLoading ? 'در حال دریافت اعلان‌ها...' : 'اعلان مدیریتی ثبت‌شده‌ای برای نقش شما وجود ندارد.'}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {adminInbox.map((item) => (
+                  <article
+                    key={item.id}
+                    className={`rounded-xl border p-3 space-y-2 ${item.isRead ? 'border-[var(--border-color)] bg-[var(--bg-main)]' : 'border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/5'}`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-xs">{item.title}</span>
+                          <span className="rounded-md border border-[var(--border-color)] px-1.5 py-0.5 text-[9px]">{item.eventKey}</span>
+                          <span className="rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 text-[9px]">{item.severity}</span>
+                          {!item.isRead && <span className="text-[9px] font-black text-[var(--accent-primary)]">جدید</span>}
+                        </div>
+                        <p className="text-xs leading-6 text-[var(--text-secondary)]">{item.message}</p>
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--text-muted)]">
+                          <span>{new Date(item.createdAt).toLocaleString('fa-IR')}</span>
+                          {item.entityId && <span className="font-mono" dir="ltr">{item.entityId}</span>}
+                          <span>ایجادکننده: {item.createdBy}</span>
+                        </div>
+                      </div>
+                      {!item.isRead && (
+                        <button
+                          type="button"
+                          onClick={() => void markAdminInboxRead(item.id)}
+                          disabled={busyKey === `inbox-read-${item.id}` || !canDo('orders.notifications', 'EDIT')}
+                          className="min-h-9 rounded-lg border border-[var(--border-color)] px-2.5 py-1.5 text-[10px] font-bold disabled:opacity-50"
+                        >
+                          <span className="inline-flex items-center gap-1"><Check className="w-3 h-3" /> خواندم</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
           {/* Manual / Custom Send Composer */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3 text-xs">
             <div className="flex items-center gap-2 font-black">
@@ -1188,17 +1329,17 @@ export const HybridOperationsView: React.FC = () => {
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                          n.status === 'SENT' || n.status === 'MANUALLY_SENT'
+                          n.status === 'SENT' || n.status === 'MANUALLY_SENT' || n.status === 'READ'
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}
                       >
-                        {n.status}
+                        {n.channel === 'ADMIN_PANEL' ? (n.status === 'READ' ? 'خوانده‌شده' : 'اعلان جدید') : n.status}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 font-mono text-[11px]">
-                      <span>{n.recipientPhone || n.recipientMasked}</span>
-                      {n.recipientPhone && (
+                      {n.channel === 'ADMIN_PANEL' ? <span className="font-sans text-[var(--text-muted)]">اعلان داخلی پنل</span> : <span>{n.recipientPhone || n.recipientMasked}</span>}
+                      {n.channel !== 'ADMIN_PANEL' && n.recipientPhone && (
                         <button
                           type="button"
                           onClick={() => handleCopy(`ph_${n.id}`, n.recipientPhone!)}
@@ -1227,7 +1368,12 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="text-[11px] text-amber-700 dark:text-amber-300">{n.errorMessage}</div>
                   )}
 
-                  {(n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
+                  {n.channel === 'ADMIN_PANEL' && n.status === 'UNREAD' && (
+                    <div className="flex justify-end">
+                      <button type="button" disabled={!canDo('orders.notifications', 'EDIT') || busyKey === ('read_' + n.id)} onClick={() => void runAction('read_' + n.id, '/api/v1/admin/notifications/' + encodeURIComponent(n.id) + '/read', {}, 'اعلان به‌عنوان خوانده‌شده ثبت شد.')} className="min-h-10 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] font-semibold cursor-pointer disabled:opacity-50">علامت‌گذاری به‌عنوان خوانده‌شده</button>
+                    </div>
+                  )}
+                  {n.channel !== 'ADMIN_PANEL' && (n.status === 'FAILED' || n.status === 'MANUAL_REQUIRED') && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"

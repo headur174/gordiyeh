@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { assertSafeTestEnvironment } from "./test_support_auth";
 
@@ -157,11 +157,38 @@ async function runHybridSuite() {
     const testPort = await findFreePort();
     const baseUrl = `http://127.0.0.1:${testPort}`;
 
+    // Server-side session revocation and multi-signal login-risk regression checks.
+    const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+    const sessionSeedScript = [
+      'import { CommerceDB } from "./server/db";',
+      'import { signCustomerToken, verifyCustomerToken } from "./server/security/customerAuth";',
+      'const phone = "09127770000";',
+      'CommerceDB.createOtpChallenge(phone, "314159");',
+      'const verified = CommerceDB.verifyOtpChallenge(phone, "314159");',
+      'if (!verified.ok) throw new Error(verified.error || "OTP verification failed");',
+      'const token = signCustomerToken(phone, { userAgent: "SessionTest/1.0", ipHash: "ip_existing" });',
+      'const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-a", userAgent: "Device-A", ipHash: "ip_a", expiresAt });',
+      'CommerceDB.createCustomerSession({ phone, sessionId: "risk-old-session-b", userAgent: "Device-B", ipHash: "ip_b", expiresAt });',
+      'const suspicious = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-New", ipHash: "ip_new" });',
+      'const ipOnly = CommerceDB.assessCustomerLoginRisk({ phone, userAgent: "Device-A", ipHash: "ip_new" });',
+      'process.stdout.write(JSON.stringify({ token, suspicious, ipOnly, verify: verifyCustomerToken(token) }));',
+    ].join("\n");
+    const sessionSeedRawOutput = execFileSync(tsxBin, ["-e", sessionSeedScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_ENV: "test", COMMERCE_DB_PATH: testDbPath, DB_ENCRYPTION_KEY: encryptionKey, ADMIN_SECRET_KEY: adminSecret, SESSION_SECRET: adminSecret },
+      encoding: "utf8",
+    }).trim();
+    const sessionSeedJsonStart = sessionSeedRawOutput.lastIndexOf('{"token"');
+    if (sessionSeedJsonStart < 0) throw new Error("Session seed subprocess did not return its JSON payload: " + sessionSeedRawOutput.slice(-500));
+    const sessionSeed = JSON.parse(sessionSeedRawOutput.slice(sessionSeedJsonStart));
+
     const { proc: tProc, getLogs: getTestLogs } = spawnServerProcess({
       NODE_ENV: "test",
       PORT: String(testPort),
       COMMERCE_DB_PATH: testDbPath,
       ADMIN_SECRET_KEY: adminSecret,
+      SESSION_SECRET: adminSecret,
       ADMIN_PASSWORD: adminPassword,
       PAYMENT_GATEWAY_SECRET: paymentSecret,
       DB_ENCRYPTION_KEY: encryptionKey,
@@ -183,6 +210,22 @@ async function runHybridSuite() {
     const origProdJson = await origProdRes.json();
     const seededProduct = origProdJson?.product;
     assert(Boolean(seededProduct?.id), "SETUP-1", "Loaded seeded product prod_ported_shaker from isolated test DB");
+
+    const sessionToken = String(sessionSeed.token || "");
+    const activeSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { "x-customer-token": sessionToken } });
+    const activeSessionJson = await activeSessionRes.json();
+    assert(activeSessionRes.status === 200, "AUTH-SESSION-1", "OTP-verified customer token is backed by a revocable server-side session", "status=" + activeSessionRes.status + " body=" + JSON.stringify(activeSessionJson) + " seedVerify=" + JSON.stringify(sessionSeed.verify));
+    const consentOptInRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { "x-customer-token": sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: true, marketingEmail: false }) });
+    const consentOptInJson = await consentOptInRes.json();
+    assert(consentOptInRes.status === 200 && consentOptInJson?.consents?.marketingSms === true, "CONSENT-1", "Verified customer can explicitly opt in to marketing SMS");
+    const consentOptOutRes = await fetch(baseUrl + "/api/v1/customer/consents", { method: "PUT", headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" }, body: JSON.stringify({ phone: "09127770000", marketingSms: false, marketingEmail: false }) });
+    const consentOptOutJson = await consentOptOutRes.json();
+    assert(consentOptOutRes.status === 200 && consentOptOutJson?.consents?.marketingSms === false, "CONSENT-2", "Verified customer can withdraw marketing SMS consent at any time");
+    assert(sessionSeed.suspicious?.suspicious === true && sessionSeed.ipOnly?.suspicious === false, "AUTH-RISK-1", "Suspicious login requires new device + new IP + multiple recent sessions; IP change alone is not enough");
+    const logoutAllRes = await fetch(baseUrl + "/api/v1/auth/session/logout-all", { method: "POST", headers: { Authorization: "Bearer " + sessionToken } });
+    const logoutAllJson = await logoutAllRes.json();
+    const revokedSessionRes = await fetch(baseUrl + "/api/v1/auth/session", { headers: { Authorization: "Bearer " + sessionToken } });
+    assert(logoutAllRes.status === 200 && logoutAllJson?.revokedCount >= 3 && revokedSessionRes.status === 401, "AUTH-SESSION-2", "Logout-all revokes every server-side session and immediately invalidates the current token");
 
     // -----------------------------------------------------------------------
     // SCENARIO 1: Production Payment Gateway Safety (No Fake Gateway URL)
@@ -1361,6 +1404,18 @@ async function runHybridSuite() {
     });
     const custRefundJson = await custRefundRes.json();
     const refundReq = custRefundJson?.refundRequest;
+    const refundNotifRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent(firstOrder.id)}`, { headers: adminHeaders() });
+    const refundNotifJson = await refundNotifRes.json();
+    const refundAdminPanelNotice = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "ADMIN_PANEL");
+    const refundCustomerSms = (refundNotifJson?.notifications || []).find((n: any) => n.eventType === "REFUND_REQUESTED" && n.channel === "SMS");
+    assert(
+      Boolean(refundAdminPanelNotice?.dedupeKey && refundCustomerSms?.dedupeKey && refundAdminPanelNotice.dedupeKey !== refundCustomerSms.dedupeKey && refundAdminPanelNotice.status === "UNREAD"),
+      "NTF-ADMIN-1",
+      "Refund request persists a separate unread admin-panel notification without sharing the customer SMS dedupe key"
+    );
+    const markAdminNoticeReadRes = await fetch(`${baseUrl}/api/v1/admin/notifications/${encodeURIComponent(refundAdminPanelNotice.id)}/read`, { method: "POST", headers: adminHeaders() });
+    const markAdminNoticeReadJson = await markAdminNoticeReadRes.json();
+    assert(markAdminNoticeReadRes.status === 200 && markAdminNoticeReadJson?.notification?.status === "READ", "NTF-ADMIN-2", "Admin can mark a durable in-panel notification as read without affecting the customer SMS record");
     assert(
       custRefundRes.status === 201 && refundReq?.status === "REQUESTED",
       "HYB-11.1",
@@ -1820,6 +1875,56 @@ async function runHybridSuite() {
       "HYB-14.6",
       "Deleting custom role WAREHOUSE_LEAD cleanly reassigns its staff members to AUTHOR"
     );
+    // ---------------------------------------------------------
+    // SCENARIO 15: CUSTOMER-REQUESTED BACK-IN-STOCK ALERT
+    // ---------------------------------------------------------
+    const stockProductRes = await fetch(`${baseUrl}/api/v1/products/prod_ported_shaker`);
+    const stockProductJson = await stockProductRes.json();
+    const stockProduct = stockProductJson?.product;
+    const activeOfferIndex = Array.isArray(stockProduct?.supplierOffers)
+      ? stockProduct.supplierOffers.findIndex((offer: any) => offer.id === stockProduct.selectedOfferId)
+      : -1;
+    const offerIndex = activeOfferIndex >= 0 ? activeOfferIndex : 0;
+    if (stockProduct && stockProduct.supplierOffers?.[offerIndex]) {
+      stockProduct.supplierOffers[offerIndex].stock = 0;
+      const outOfStockRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}`, {
+        method: "PUT",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(stockProduct),
+      });
+      const stockAlertRes = await fetch(`${baseUrl}/api/v1/products/${stockProduct.id}/stock-alert`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact: "09127770001" }),
+      });
+      stockProduct.supplierOffers[offerIndex].stock = 10;
+      const restockRes = await fetch(`${baseUrl}/api/v1/supervisor/products/${stockProduct.id}/stock-adjust`, {
+        method: "POST",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ stock: 10 }),
+      });
+      let backInStockNotification: any = null;
+      let stockAlerts: any[] = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const notificationsRes = await fetch(`${baseUrl}/api/v1/admin/notifications?orderId=${encodeURIComponent("product:" + stockProduct.id)}`, { headers: adminHeaders() });
+        const notificationsJson = await notificationsRes.json();
+        backInStockNotification = (notificationsJson?.notifications || []).find((n: any) => n.eventType === "PRODUCT_BACK_IN_STOCK" && n.recipientPhone === "09127770001");
+        const overviewRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders() });
+        const overviewJson = await overviewRes.json();
+        stockAlerts = overviewJson?.stockAlerts || [];
+        if (backInStockNotification) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      const savedStockAlert = stockAlerts.find((alert: any) => alert.productId === stockProduct.id && alert.contact === "09127770001");
+      assert(
+        outOfStockRes.status === 200 && stockAlertRes.status === 201 && restockRes.status === 200 && backInStockNotification?.status === "MANUAL_REQUIRED" && savedStockAlert?.status === "MANUAL_REQUIRED",
+        "NTF-STOCK-1",
+        "A customer-requested restock alert is dispatched once stock returns and honestly remains manual-required when SMS is not configured"
+      );
+    } else {
+      assert(false, "NTF-STOCK-1", "Seed product has an active supplier offer for back-in-stock notification coverage");
+    }
+
   } finally {
     await stopServerProcess(prodServerProc);
     await stopServerProcess(testServerProc);

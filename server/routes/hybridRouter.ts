@@ -30,9 +30,16 @@ import {
   getHybridCapabilitiesStatus,
 } from "../services/hybridOperationsService";
 import { sendTransactionalSms } from "../services/smsService";
+import { getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { normalizeDigits } from "../../src/utils/iranianValidators";
+import { AdminNotificationService } from "../services/adminNotificationService";
+import { SmsEventTemplateService, type SmsProviderKey } from "../services/smsEventTemplateService";
+import { BUILTIN_ROLE_DEFINITIONS } from "../security/permissionsCatalog";
 
 export const hybridRouter = express.Router();
+
+const adminNotificationInbox = new AdminNotificationService(CommerceDB.getRawDb());
+const smsEventTemplates = new SmsEventTemplateService(CommerceDB.getRawDb());
 
 function normalizePhoneStrict(raw: unknown): string | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -58,6 +65,142 @@ function isOrderOwnerOrAdmin(req: express.Request, order: any): boolean {
   }
   return false;
 }
+
+// ============================================================================
+// DURABLE ADMIN NOTIFICATION INBOX (PER-STAFF READ STATE)
+// ============================================================================
+hybridRouter.get("/admin/inbox", requirePermission("orders.notifications", "VIEW"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const result = adminNotificationInbox.listForActor({
+      actorId: actor.username,
+      role: actor.role,
+      unreadOnly: String(req.query.unreadOnly || "") === "true",
+      limit: Number(req.query.limit) || 50,
+      before: typeof req.query.before === "string" ? req.query.before : undefined,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "دریافت صندوق اعلان‌ها ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/inbox/read-all", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const updated = adminNotificationInbox.markAllRead(actor.username, actor.role);
+    return res.json({ success: true, updated });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "ثبت وضعیت خوانده‌شدن اعلان‌ها ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/inbox/:id/read", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const updated = adminNotificationInbox.markRead(req.params.id, actor.username, actor.role);
+    if (!updated) return res.status(404).json({ success: false, error: "اعلان پیدا نشد یا برای نقش شما قابل مشاهده نیست." });
+    return res.json({ success: true, read: true });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "ثبت وضعیت اعلان ناموفق بود." });
+  }
+});
+
+// ============================================================================
+// PROVIDER-SPECIFIC SMS EVENT TEMPLATES, CREDENTIALS AND ADMIN RECIPIENTS
+// ============================================================================
+hybridRouter.get("/admin/sms/roles", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  const builtins = BUILTIN_ROLE_DEFINITIONS.map((role) => ({ key: role.id, label: role.label }));
+  const custom = CommerceDB.listCustomRoles().map((role) => ({ key: role.id, label: role.label }));
+  const roles = [...builtins, ...custom.filter((role) => !BUILTIN_ROLE_DEFINITIONS.some((item) => item.id === role.key))];
+  return res.json({ success: true, roles });
+});
+
+hybridRouter.get("/admin/sms/config", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  return res.json({
+    success: true,
+    bindings: smsEventTemplates.listBindings(),
+    providers: smsEventTemplates.listProviderCredentialStatus(),
+    adminRecipients: smsEventTemplates.listAdminRecipients(),
+  });
+});
+
+hybridRouter.get("/admin/sms/deliveries", requirePermission("settings.system", "VIEW"), (req, res) => {
+  try {
+    const limit = Number(req.query.limit) || 100;
+    return res.json({ success: true, events: smsEventTemplates.listDeliveryEvents(limit) });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error?.message || "دریافت تاریخچه پیامک ناموفق بود." });
+  }
+});
+
+hybridRouter.put("/admin/sms/templates", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const binding = smsEventTemplates.upsertBinding(req.body, actor.username);
+    return res.json({ success: true, binding });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ذخیره قالب پیامک ناموفق بود." });
+  }
+});
+
+hybridRouter.put("/admin/sms/providers/:provider/credentials", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const provider = String(req.params.provider || "").toUpperCase() as SmsProviderKey;
+    const status = smsEventTemplates.saveProviderCredentials(provider, req.body || {}, actor.username);
+    return res.json({ success: true, provider: status });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ذخیره تنظیمات سرویس‌دهنده ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/sms/recipients", requirePermission("settings.system", "EDIT"), (req, res) => {
+  const actor = getRequestAuthActor(req);
+  if (!actor) return res.status(401).json({ success: false, error: "احراز هویت مدیر الزامی است." });
+  try {
+    const recipients = smsEventTemplates.addAdminRecipient({
+      label: String(req.body?.label || ""),
+      phone: String(req.body?.phone || ""),
+      roles: Array.isArray(req.body?.roles) ? req.body.roles : [],
+    }, actor.username);
+    return res.status(201).json({ success: true, recipients });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ثبت گیرنده پیامک مدیران ناموفق بود." });
+  }
+});
+
+hybridRouter.patch("/admin/sms/recipients/:id/status", requirePermission("settings.system", "EDIT"), (req, res) => {
+  try {
+    const recipients = smsEventTemplates.setAdminRecipientEnabled(req.params.id, req.body?.enabled === true);
+    return res.json({ success: true, recipients });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "تغییر وضعیت گیرنده پیامک ناموفق بود." });
+  }
+});
+
+hybridRouter.post("/admin/sms/test", requirePermission("settings.system", "EDIT"), async (req, res) => {
+  if (req.body?.confirm !== true) {
+    return res.status(400).json({ success: false, error: "برای ارسال پیامک واقعی آزمایشی، تأیید صریح الزامی است." });
+  }
+  try {
+    const result = await smsEventTemplates.sendEvent({
+      eventKey: String(req.body?.eventKey || ""),
+      recipientType: "CUSTOMER",
+      recipient: String(req.body?.phone || ""),
+      parameters: req.body?.parameters && typeof req.body.parameters === "object" ? req.body.parameters : {},
+      dedupeKey: `manual-sms-test:${crypto.randomUUID()}`,
+    });
+    return res.status(result.success ? 200 : 502).json({ success: result.success, error: result.error, result });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error?.message || "ارسال پیامک آزمایشی ناموفق بود." });
+  }
+});
 
 // ============================================================================
 // PHASE 2: CUSTOMER PAYMENT RETRY (PRESERVES SAME ORDER ID)
@@ -300,6 +443,13 @@ hybridRouter.post(
         reason,
         details: { orderId: order.id, previousStatus: order.status },
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_CANCELLED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated });
     }
 
@@ -367,6 +517,13 @@ hybridRouter.post(
           fulfillmentApproval,
         },
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_FULFILLING",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated, fulfillmentApproval });
     }
 
@@ -387,6 +544,13 @@ hybridRouter.post(
         actorRole: actor.role,
         reason,
       });
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "ORDER_DELIVERED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
       return res.json({ success: true, order: updated });
     }
 
@@ -664,6 +828,16 @@ async function handleOrderVerifyOrManagerApprove(
       },
     });
 
+    if (status === "UNAVAILABLE" || status === "MANUAL_CONFIRMED" || status === "MANAGER_APPROVED") {
+      void dispatchHybridNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: status === "UNAVAILABLE" ? "ORDER_STOCK_UNAVAILABLE" : "ORDER_CONFIRMED",
+        recipientPhone: order.phone,
+        customerName: order.customerName,
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       order: updatedOrder,
@@ -902,6 +1076,26 @@ hybridRouter.post("/dropshipping/dispatch-slip/:orderId/tracking", requirePermis
 // ============================================================================
 // PHASE 5: HYBRID CUSTOMER NOTIFICATIONS (SMS AUTO + MANUAL COPY/CONFIRM/SEND)
 // ============================================================================
+hybridRouter.post("/admin/notifications/:id/read", requirePermission("orders.notifications", "EDIT"), (req, res) => {
+  const existing = CommerceDB.getOrderNotificationById(req.params.id, false);
+  if (!existing || existing.channel !== "ADMIN_PANEL") {
+    return res.status(404).json({ error: "اعلان پنل یافت نشد." });
+  }
+  const updated = CommerceDB.upsertOrderNotification({
+    id: existing.id,
+    dedupeKey: existing.dedupeKey,
+    orderId: existing.orderId,
+    orderNumber: existing.orderNumber,
+    eventType: existing.eventType,
+    channel: "ADMIN_PANEL",
+    mode: "AUTOMATIC",
+    messageText: existing.messageText,
+    status: "READ",
+    attemptCount: existing.attemptCount || 0,
+  });
+  return res.json({ success: true, notification: updated });
+});
+
 hybridRouter.get("/admin/notifications", requirePermission("orders.notifications", "VIEW"), (req, res) => {
   try {
     const orderId = typeof req.query.orderId === "string" ? req.query.orderId.trim() : undefined;
@@ -918,6 +1112,48 @@ hybridRouter.post("/admin/notifications/retry/:id", requirePermission("orders.no
     const existing = CommerceDB.getOrderNotificationById(req.params.id, true);
     if (!existing) {
       return res.status(404).json({ error: "رکورد پیام یافت نشد." });
+    }
+    if (existing.channel === "ADMIN_PANEL") {
+      return res.status(400).json({ error: "اعلان پنل پیامک نیست و نیازی به تلاش مجدد ارسال ندارد." });
+    }
+    if (existing.dedupeKey.endsWith(":ADMIN_SMS")) {
+      const order = CommerceDB.getOrderByIdOrNumber(existing.orderId);
+      const baseDedupeKey = existing.dedupeKey.replace(/:ADMIN_SMS$/, "");
+      const retryResult = await dispatchHybridNotification({
+        orderId: existing.orderId,
+        orderNumber: existing.orderNumber,
+        eventType: existing.eventType,
+        recipientPhone: order?.phone || "",
+        customerName: order?.customerName,
+        totalAmount: order?.totalAmount,
+        carrierName: order?.carrierName,
+        trackingCode: order?.trackingCode,
+        customMessage: existing.messageText,
+        dedupeKeyOverride: baseDedupeKey,
+        forceRetry: true,
+      });
+      const deliveries = Array.isArray(retryResult.adminSmsResults) ? retryResult.adminSmsResults : [];
+      const sent = deliveries.filter((item: any) => item.success || item.status === "ALREADY_SENT").length;
+      CommerceDB.recordAdminOperation({
+        operationType: "NOTIFICATION_RETRY",
+        mode: sent > 0 ? "AUTOMATIC" : "FALLBACK",
+        targetType: "NOTIFICATION",
+        targetId: existing.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "تلاش مجدد پیامک مدیریتی با قالب اختصاصی رویداد",
+        details: {
+          orderNumber: existing.orderNumber,
+          recipients: deliveries.length,
+          sent,
+          failed: deliveries.filter((item: any) => item.status === "FAILED").length,
+        },
+      });
+      return res.json({
+        success: sent > 0,
+        adminSmsResults: deliveries,
+        error: retryResult.error,
+      });
     }
     const order = CommerceDB.getOrderByIdOrNumber(existing.orderId);
     const phone = existing.recipientPhone || order?.phone || "";
@@ -986,6 +1222,11 @@ hybridRouter.post("/admin/notifications/:id/manual-confirm", requirePermission("
       sentAt: nowIso,
     });
 
+    if (existing.eventType === "PRODUCT_BACK_IN_STOCK") {
+      const stockAlertId = existing.dedupeKey.split(":")[0];
+      CommerceDB.updateProductStockAlertStatus(stockAlertId, "NOTIFIED");
+    }
+
     CommerceDB.recordAdminOperation({
       operationType: "NOTIFICATION_MANUAL_CONFIRM",
       mode: "MANUAL",
@@ -1018,7 +1259,9 @@ hybridRouter.post("/admin/notifications/send", requirePermission("orders.notific
     const mode = req.body?.mode === "AUTOMATIC" ? "AUTOMATIC" : "MANUAL";
     const channelRaw = String(req.body?.channel || (mode === "AUTOMATIC" ? "SMS" : "WHATSAPP")).toUpperCase();
     const channel = ["SMS", "WHATSAPP", "EITAA", "BALE", "PHONE", "MANUAL"].includes(channelRaw) ? channelRaw : "MANUAL";
-    const eventType = String(req.body?.eventType || "MANUAL_MESSAGE").trim();
+    // This endpoint is for an operator-authored message, never for a canonical order event.
+    // Canonical business events must pass through dispatchHybridNotification and their provider-specific binding.
+    const eventType = "MANUAL_MESSAGE";
     const dedupeKey = String(req.body?.dedupeKey || `${order.id}:${eventType}:${Date.now()}`).trim();
     const recipientPhone = normalizePhoneStrict(order.phone) || String(order.phone || "").trim();
 
@@ -1164,7 +1407,7 @@ hybridRouter.post("/customer/orders/:orderNumber/refund-request", async (req, re
     await dispatchHybridNotification({
       orderId: order.id,
       orderNumber: order.orderNumber,
-      eventType: "REFUND_UPDATED",
+      eventType: "REFUND_REQUESTED",
       recipientPhone: order.phone,
       customerName: order.customerName,
       refundStatus: "ثبت درخواست عودت وجه (در انتظار بررسی)",
@@ -1317,7 +1560,7 @@ hybridRouter.post("/admin/refund-requests/:id/review", requirePermission("orders
       await dispatchHybridNotification({
         orderId: order.id,
         orderNumber: order.orderNumber,
-        eventType: "REFUND_UPDATED",
+        eventType: nextStatus === "APPROVED" ? "REFUND_APPROVED" : "REFUND_REJECTED",
         recipientPhone: order.phone,
         customerName: order.customerName,
         refundStatus: nextStatus === "APPROVED" ? "تایید شده (در صف پرداخت مالی)" : "رد شده",
@@ -1414,11 +1657,11 @@ hybridRouter.post("/admin/refund-requests/:id/execute", requirePermission("order
     await dispatchHybridNotification({
       orderId: order.id,
       orderNumber: order.orderNumber,
-      eventType: "REFUND_UPDATED",
+      eventType: "REFUND_EXECUTED",
       recipientPhone: order.phone,
       customerName: order.customerName,
       refundStatus: `وجه به مبلغ ${existing.requestedAmount.toLocaleString("fa-IR")} تومان بازپرداخت شد (مرجع: ${paymentReference || result.refundTransactionId})`,
-      dedupeKeyOverride: `${order.id}:REFUND_EXECUTED_${existing.id}`,
+      dedupeKeyOverride: `${order.id}:REFUND_EXECUTED`,
     }).catch(() => {});
 
     const refreshedOrder = CommerceDB.getOrderByIdOrNumber(order.id);
@@ -1476,7 +1719,7 @@ hybridRouter.post("/admin/refund-requests/:id/verify", requirePermission("orders
       await dispatchHybridNotification({
         orderId: order.id,
         orderNumber: order.orderNumber,
-        eventType: "REFUND_UPDATED",
+        eventType: "REFUND_VERIFIED",
         recipientPhone: order.phone,
         customerName: order.customerName,
         refundStatus: "نهایی و تاییدشده در حساب مالی",

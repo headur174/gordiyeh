@@ -11,6 +11,7 @@ import { podcastsDir } from "../mediaHandler";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
 import { INITIAL_SITE_CONFIG, mergeSiteConfig } from "../../src/utils/cmsStore";
 import { hybridRouter } from "./hybridRouter";
+import { dispatchHybridNotification } from "../services/hybridOperationsService";
 import {
   MAX_SUPPORT_IMAGE_BYTES,
   REPORT_CATEGORIES,
@@ -28,6 +29,7 @@ import {
   recordPodcastApiUsage,
 } from "../services/podcastStudioService";
 import { SOURCED_SUPPLIERS_DATA } from "../data/procurementSuppliers";
+import { NOTIFICATION_EVENT_KEYS, getNotificationEventDefinition } from "../services/notificationEventCatalog";
 import { validateWebhookUrl, validateWebhookUrlAsync } from "../utils/ssrfGuard";
 import {
   buildSimilarProductAdvice,
@@ -101,10 +103,15 @@ import {
 import {
   checkPhoneAccess,
   checkCustomerMemoryAccess,
+  extractPresentedCustomerToken,
   extractPresentedGuestToken,
   isVerifiedCustomerAuthorized,
+  setCustomerSessionCookie,
+  clearCustomerSessionCookie,
   setGuestSessionCookie,
   signCustomerToken,
+  verifyCustomerToken,
+  revokeCustomerToken,
   signGuestPhoneToken,
   signPaymentVerifyToken,
   verifyGuestPhoneToken,
@@ -3631,6 +3638,10 @@ v1Router.put("/admin/integrations/payment", requirePermission("settings.system",
   }
 });
 
+v1Router.get("/admin/notifications/catalog", requirePermission("settings.system", "VIEW"), (_req, res) => {
+  return res.json({ success: true, events: NOTIFICATION_EVENT_KEYS.map((key) => getNotificationEventDefinition(key)).filter(Boolean) });
+});
+
 v1Router.get("/admin/integrations/sms", requirePermission("settings.system", "VIEW"), (_req, res) => {
   try {
     return res.json({ success: true, config: getSmsGatewayPublicStatus() });
@@ -3653,6 +3664,10 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
     const nextApiKey = keepExistingKey ? String(existing.apiKey || "") : incomingKey;
 
     const customUrl = typeof body.customUrl === "string" ? body.customUrl.trim() : String(existing.customUrl || "");
+    const requestedAdminPhone = typeof body.adminPhone === "string" ? body.adminPhone.trim() : String(existing.adminPhone || "");
+    if (requestedAdminPhone && !/^09\d{9}$/.test(requestedAdminPhone)) {
+      return res.status(400).json({ error: "شماره موبایل مدیر باید با قالب 09123456789 وارد شود." });
+    }
     if (provider === "custom" && customUrl) {
       const ssrf = validateWebhookUrl(customUrl);
       if (!ssrf.isSafe) {
@@ -3660,11 +3675,36 @@ v1Router.put("/admin/integrations/sms", requirePermission("settings.system", "ED
       }
     }
 
+    const allowedTemplateEvents = [...NOTIFICATION_EVENT_KEYS, "REFUND_UPDATED"] as const;
+    const hasEventTemplateUpdate = body.eventTemplateIds && typeof body.eventTemplateIds === "object" && !Array.isArray(body.eventTemplateIds);
+    const nextEventTemplateIds: Record<string, string> = hasEventTemplateUpdate ? {} : { ...(existing.eventTemplateIds || {}) };
+    if (body.eventTemplateIds && typeof body.eventTemplateIds === "object" && !Array.isArray(body.eventTemplateIds)) {
+      for (const eventKey of allowedTemplateEvents) {
+        if (typeof body.eventTemplateIds[eventKey] === "string") {
+          const id = body.eventTemplateIds[eventKey].trim();
+          if (id && !/^[0-9]+$/.test(id)) {
+            return res.status(400).json({ error: `شناسه الگوی ${eventKey} باید فقط عدد باشد.` });
+          }
+          nextEventTemplateIds[eventKey] = id;
+        }
+      }
+    }
+
+    const nextEventEnabled: Record<string, boolean> = { ...(existing.eventEnabled || {}) };
+    if (body.eventEnabled && typeof body.eventEnabled === "object" && !Array.isArray(body.eventEnabled)) {
+      for (const eventKey of NOTIFICATION_EVENT_KEYS) {
+        if (typeof body.eventEnabled[eventKey] === "boolean") nextEventEnabled[eventKey] = body.eventEnabled[eventKey];
+      }
+    }
+
     const updated = {
       provider,
       apiKey: nextApiKey,
       templateId: typeof body.templateId === "string" ? body.templateId.trim() : String(existing.templateId || ""),
+      eventTemplateIds: nextEventTemplateIds,
+      eventEnabled: nextEventEnabled,
       lineNumber: typeof body.lineNumber === "string" ? body.lineNumber.trim() : String(existing.lineNumber || ""),
+      adminPhone: requestedAdminPhone,
       paramName: typeof body.paramName === "string" && body.paramName.trim() ? body.paramName.trim() : String(existing.paramName || "Code"),
       customUrl,
       enabled: typeof body.enabled === "boolean" ? body.enabled : Boolean(existing.enabled ?? true),
@@ -3854,6 +3894,44 @@ v1Router.patch("/customer/account", (req, res) => {
   }
 });
 
+v1Router.get("/auth/session", (req, res) => {
+  const presented = verifyCustomerToken(extractPresentedCustomerToken(req));
+  if (!presented.valid || !presented.phone) {
+    return res.status(401).json({ success: false, error: "برای مشاهده حساب کاربری، ابتدا با کد پیامکی وارد شوید." });
+  }
+  const account = CommerceDB.getCustomerAccountByPhone(presented.phone);
+  if (!account?.isVerified) {
+    return res.status(401).json({ success: false, error: "نشست کاربری معتبر نیست؛ لطفاً دوباره وارد شوید." });
+  }
+  return res.json({ success: true, account });
+});
+
+v1Router.post("/auth/session/logout", (req, res) => {
+  revokeCustomerToken(extractPresentedCustomerToken(req));
+  clearCustomerSessionCookie(res, req);
+  return res.json({ success: true, message: "از حساب کاربری خارج شدید." });
+});
+
+v1Router.post("/auth/session/logout-all", (req, res) => {
+  const token = extractPresentedCustomerToken(req);
+  const presented = verifyCustomerToken(token);
+  if (!presented.valid || !presented.phone) {
+    clearCustomerSessionCookie(res, req);
+    return res.status(401).json({ success: false, error: "برای خروج از همه دستگاه‌ها ابتدا وارد حساب شوید." });
+  }
+  const revokedCount = CommerceDB.revokeAllCustomerSessions(presented.phone);
+  clearCustomerSessionCookie(res, req);
+  void dispatchHybridNotification({
+    orderId: "account:" + presented.phone,
+    orderNumber: "-",
+    eventType: "CUSTOMER_LOGOUT_ALL",
+    recipientPhone: presented.phone,
+    customerName: "مشتری",
+    dedupeKeyOverride: "account:" + presented.phone + ":CUSTOMER_LOGOUT_ALL:" + crypto.randomUUID(),
+  }).catch(() => {});
+  return res.json({ success: true, revokedCount, message: "از همه دستگاه‌ها خارج شدید." });
+});
+
 v1Router.post("/auth/otp/send", async (req, res) => {
   try {
     const clientIp = req.ip || req.socket.remoteAddress || "unknown";
@@ -3884,7 +3962,8 @@ v1Router.post("/auth/otp/send", async (req, res) => {
       });
     }
 
-    CommerceDB.identifyOrCreateCustomerAccount(phone);
+    // Do not create a customer account when a code is only requested.
+    // verifyOtpChallenge creates or upgrades the account after successful OTP entry.
     CommerceDB.createOtpChallenge(phone, otpCode);
 
     return res.json({
@@ -3902,16 +3981,57 @@ v1Router.post("/auth/otp/verify", (req, res) => {
   try {
     const phone = normalizeSupportPhone(req.body?.phone);
     const code = normalizeDigits(req.body?.code || "");
+    const acceptTerms = req.body?.acceptTerms === true;
+    const acceptPrivacy = req.body?.acceptPrivacy === true;
+    if (acceptTerms !== acceptPrivacy) {
+      return res.status(400).json({ success: false, error: "برای ادامه، پذیرش هم‌زمان شرایط استفاده و سیاست حریم خصوصی الزامی است." });
+    }
     if (!phone || !/^\d{4,8}$/.test(code)) {
       return res.status(400).json({ error: "شماره موبایل و کد تایید پیامکی معتبر الزامی است." });
     }
 
+    const wasVerifiedBefore = Boolean(CommerceDB.getCustomerAccountByPhone(phone)?.isVerified);
     const verification = CommerceDB.verifyOtpChallenge(phone, code);
     if (!verification.ok || !verification.account) {
       return res.status(400).json({ success: false, error: verification.error });
     }
 
-    const sessionToken = signCustomerToken(phone);
+    const userAgent = String(req.headers["user-agent"] || "").slice(0, 300);
+    const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 32);
+    const loginRisk = CommerceDB.assessCustomerLoginRisk({ phone, userAgent, ipHash });
+    const sessionToken = signCustomerToken(phone, { userAgent, ipHash });
+    setCustomerSessionCookie(res, sessionToken, req);
+    if (!wasVerifiedBefore) {
+      void dispatchHybridNotification({
+        orderId: "account:" + phone,
+        orderNumber: "-",
+        eventType: "CUSTOMER_ACCOUNT_CREATED",
+        recipientPhone: phone,
+        customerName: verification.account.preferredName || verification.account.fullName || "مشتری",
+      }).catch(() => {});
+    } else {
+      if (loginRisk.isNewDevice) {
+        void dispatchHybridNotification({ orderId: "account:" + phone, orderNumber: "-", eventType: "CUSTOMER_LOGIN_NEW_DEVICE", recipientPhone: phone, dedupeKeyOverride: "account:" + phone + ":CUSTOMER_LOGIN_NEW_DEVICE:" + crypto.randomUUID() }).catch(() => {});
+      }
+      if (loginRisk.suspicious) {
+        void dispatchHybridNotification({ orderId: "account:" + phone, orderNumber: "-", eventType: "CUSTOMER_LOGIN_SUSPICIOUS", recipientPhone: phone, dedupeKeyOverride: "account:" + phone + ":CUSTOMER_LOGIN_SUSPICIOUS:" + crypto.randomUUID() }).catch(() => {});
+      }
+    }
+
+    if (acceptTerms && acceptPrivacy) {
+      const termsDoc = CommerceDB.getLegalDocumentBySlug("terms");
+      const privacyDoc = CommerceDB.getLegalDocumentBySlug("privacy");
+      const ipHash = CryptoVault.blindIndex(req.ip || "unknown").slice(0, 16);
+      const userAgentShort = String(req.headers["user-agent"] || "").slice(0, 100);
+      CommerceDB.recordCustomerConsent({ phone, category: "TERMS_OF_USE", accepted: true, documentSlug: "terms", documentVersion: termsDoc?.version || "1.0.0", channel: "WEB", ipHash, userAgentShort });
+      CommerceDB.recordCustomerConsent({ phone, category: "PRIVACY_NECESSARY", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "WEB", ipHash, userAgentShort });
+      if (req.body?.acceptMarketingSms === true) {
+        CommerceDB.recordCustomerConsent({ phone, category: "MARKETING_SMS", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "SMS", ipHash, userAgentShort });
+      }
+      if (req.body?.acceptMarketingEmail === true) {
+        CommerceDB.recordCustomerConsent({ phone, category: "MARKETING_EMAIL", accepted: true, documentSlug: "privacy", documentVersion: privacyDoc?.version || "1.0.0", channel: "EMAIL", ipHash, userAgentShort });
+      }
+    }
 
     return res.json({
       success: true,
@@ -4071,6 +4191,19 @@ v1Router.post("/support/sessions/:id/messages", (req, res) => {
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso
     });
+
+    if (String(message.sender || "").toLowerCase() === "user") {
+      void dispatchHybridNotification({
+        orderId: sessionId,
+        orderNumber: sessionId,
+        eventType: "SUPPORT_CUSTOMER_MESSAGE",
+        recipientPhone: resolved.phone || undefined,
+        customerName: saved.customerName || "مشتری",
+        customMessage: "گُردیه | پیام جدید مشتری در گفتگوی پشتیبانی دریافت شد.",
+        dedupeKeyOverride: sessionId + ":SUPPORT_CUSTOMER_MESSAGE:" +
+          String(message.id || CryptoVault.blindIndex(String(message.text)).slice(0, 24)),
+      }).catch(() => {});
+    }
 
     return res.json({ success: true, session: saved });
   } catch (err: any) {
@@ -4446,6 +4579,15 @@ v1Router.post("/support/tickets", (req, res) => {
       contextPacket: transferredContext,
     });
 
+    void dispatchHybridNotification({
+      orderId: ticket.id,
+      orderNumber: ticket.ticketNumber,
+      eventType: "SUPPORT_TICKET_CREATED",
+      recipientPhone: resolved.phone || undefined,
+      customerName: ticket.customerName || "مشتری",
+      customMessage: "گُردیه | درخواست پشتیبانی شما با شماره " + ticket.ticketNumber + " ثبت شد.",
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       ticketNumber: ticket.ticketNumber,
@@ -4529,6 +4671,16 @@ v1Router.post("/support/tickets/:id/messages", (req, res) => {
       attachmentIds: Array.isArray(req.body?.attachmentIds) ? req.body.attachmentIds.slice(0, 5) : [],
     });
 
+    void dispatchHybridNotification({
+      orderId: ticket.id,
+      orderNumber: ticket.ticketNumber,
+      eventType: admin ? "SUPPORT_ADMIN_REPLY" : "SUPPORT_CUSTOMER_MESSAGE",
+      recipientPhone: admin ? (ticket.customerPhone || "") : undefined,
+      customerName: ticket.customerName || "مشتری",
+      customMessage: admin ? "گُردیه | پاسخ جدیدی برای تیکت " + ticket.ticketNumber + " ثبت شد." : "گُردیه | پیام جدید مشتری در تیکت " + ticket.ticketNumber + " دریافت شد.",
+      dedupeKeyOverride: ticket.id + ":" + (admin ? "SUPPORT_ADMIN_REPLY" : "SUPPORT_CUSTOMER_MESSAGE") + ":" + (msg?.id || crypto.randomUUID()),
+    }).catch(() => {});
+
     if (admin && ticket.sessionId) {
       const sess = CommerceDB.getSupportSessionById(ticket.sessionId);
       if (sess) {
@@ -4610,6 +4762,9 @@ v1Router.post("/customer/register", (req, res) => {
     const phone = normalizeSupportPhone(body.phone);
     if (!phone) {
       return res.status(400).json({ error: "شماره موبایل معتبر ۱۱ رقمی الزامی است." });
+    }
+    if (!isVerifiedCustomerAuthorized(req, phone)) {
+      return res.status(401).json({ error: "برای ایجاد حساب یا ثبت اطلاعات، ابتدا شماره موبایل را با کد یک‌بارمصرف تایید کنید.", code: "CUSTOMER_AUTH_REQUIRED" });
     }
     if (body.acceptTerms !== true) {
       return res.status(400).json({ error: "پذیرش شرایط استفاده از خدمات گوردیه برای ایجاد حساب الزامی است." });
@@ -4971,6 +5126,18 @@ v1Router.post("/admin/support/sessions/:id/reply", requirePermission("support.ma
       reason: "پاسخ کارشناس پشتیبانی به گفتگوی مشتری",
     });
 
+    if (sess.phone) {
+      void dispatchHybridNotification({
+        orderId: sessionId,
+        orderNumber: sessionId,
+        eventType: "SUPPORT_ADMIN_REPLY",
+        recipientPhone: sess.phone,
+        customerName: sess.customerName || "مشتری",
+        customMessage: "گُردیه | پاسخ جدیدی برای گفتگوی پشتیبانی شما ثبت شد.",
+        dedupeKeyOverride: sessionId + ":SUPPORT_ADMIN_REPLY:" + msgId,
+      }).catch(() => {});
+    }
+
     return res.json({ success: true, session: saved, messageItem: humanMessage });
   } catch {
     return res.status(500).json({ error: "خطا در ارسال پاسخ پشتیبانی به گفتگو" });
@@ -5044,6 +5211,28 @@ v1Router.patch("/admin/support/tickets/:id", requirePermission("support.manage",
           });
         }
       }
+    }
+
+    if (replyText) {
+      void dispatchHybridNotification({
+        orderId: existing.id,
+        orderNumber: existing.ticketNumber,
+        eventType: "SUPPORT_ADMIN_REPLY",
+        recipientPhone: existing.customerPhone || "",
+        customerName: existing.customerName || "مشتری",
+        customMessage: "گُردیه | پاسخ جدیدی برای تیکت " + existing.ticketNumber + " ثبت شد.",
+        dedupeKeyOverride: existing.id + ":SUPPORT_ADMIN_REPLY:" + crypto.randomUUID(),
+      }).catch(() => {});
+    }
+    if (body.status === "CLOSED" && existing.status !== "CLOSED") {
+      void dispatchHybridNotification({
+        orderId: existing.id,
+        orderNumber: existing.ticketNumber,
+        eventType: "SUPPORT_TICKET_CLOSED",
+        recipientPhone: existing.customerPhone || "",
+        customerName: existing.customerName || "مشتری",
+        dedupeKeyOverride: existing.id + ":SUPPORT_TICKET_CLOSED:" + crypto.randomUUID(),
+      }).catch(() => {});
     }
 
     CommerceDB.recordAdminOperation({
@@ -5565,8 +5754,39 @@ v1Router.post("/supervisor/products/:id/stock-adjust", requirePermission("catalo
     await commerceRepo.products.saveProduct(updatedProduct);
 
     const activeOffer = updatedOffers.find((o: any) => o.id === product.selectedOfferId) || updatedOffers[0];
+    const previousActiveOffer = (product.supplierOffers || []).find((o: any) => o.id === product.selectedOfferId) || (product.supplierOffers || [])[0];
+    const previousStock = Number(previousActiveOffer?.stock ?? 0);
     const fallbackOffer = updatedOffers.find((o: any) => o.id !== product.selectedOfferId && Number(o.stock || 0) > 5);
     const isBestseller = Number(product.winnerScore || 0) >= 85 || Boolean(product.isFeatured) || Number(product.totalSold30d || 0) >= 80;
+
+    if (isBestseller && previousStock > 5 && nextStock <= 5) {
+      void dispatchHybridNotification({
+        orderId: "product:" + product.id,
+        orderNumber: String(product.sku || product.id),
+        eventType: "INVENTORY_LOW",
+        productTitle: String(product.title || ""),
+        stockQuantity: nextStock,
+        customMessage: "گُردیه | موجودی کالای پرفروش «" + product.title + "» به " + nextStock + " عدد رسید؛ آستانه هشدار ۵ عدد است.",
+        dedupeKeyOverride: "product:" + product.id + ":INVENTORY_LOW:" + crypto.randomUUID(),
+      }).catch(() => {});
+    }
+    if (previousStock <= 0 && nextStock > 0) {
+      void (async () => {
+        const waitingAlerts = CommerceDB.listProductStockAlerts(product.id).filter((alert) => alert.status === "WAITING" && /^09\d{9}$/.test(alert.contact));
+        for (const alert of waitingAlerts) {
+          const result = await dispatchHybridNotification({
+            orderId: "product:" + product.id,
+            orderNumber: String(product.sku || product.id),
+            eventType: "PRODUCT_BACK_IN_STOCK",
+            recipientPhone: alert.contact,
+            productTitle: String(product.title || ""),
+            customMessage: "گُردیه | کالای «" + product.title + "» که موجودشدن آن را درخواست کرده بودید، دوباره موجود شده است.",
+            dedupeKeyOverride: alert.id + ":PRODUCT_BACK_IN_STOCK",
+          });
+          CommerceDB.updateProductStockAlertStatus(alert.id, result.notification?.status === "SENT" ? "NOTIFIED" : result.skipped ? "WAITING" : "MANUAL_REQUIRED");
+        }
+      })().catch((error) => console.warn("[StockAlert] Stock adjustment notification failed:", error?.message || error));
+    }
 
     if (isBestseller && nextStock <= 5) {
       eventBus.publish("inventory:depleted", {
@@ -6527,6 +6747,14 @@ v1Router.post("/contact", (req, res) => {
       initialMessage: message,
       senderActor: name || "مشتری",
     });
+    void dispatchHybridNotification({
+      orderId: ticket.id,
+      orderNumber: ticket.ticketNumber,
+      eventType: "SUPPORT_TICKET_CREATED",
+      recipientPhone: normalizedContactPhone,
+      customerName: name || "مشتری",
+      customMessage: "گُردیه | درخواست پشتیبانی شما با شماره تیکت " + ticket.ticketNumber + " ثبت شد.",
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
