@@ -250,6 +250,28 @@ const ProviderAccountForm: React.FC<{
       {provider === "TAPIN" && !currentTapin ? (
         <p className="text-[10px] leading-5 text-[var(--text-muted)]">پس از ذخیره Shop ID، دکمه اعتبارسنجی فعال می‌شود.</p>
       ) : null}
+      {provider === "TAPIN" && currentTapin?.enabled && currentTapin.verificationStatus === "VERIFIED" ? (
+        <div className="space-y-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3">
+          <div className="text-[11px] font-bold text-[var(--text-main)]">پیش‌فرض بسته‌بندی این مبدأ</div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label>
+              <span className={labelClass}>بسته تاپین</span>
+              <select className={fieldClass} value={defaultBoxId} onChange={(event) => setDefaultBoxId(event.target.value)}>
+                <option value="">انتخاب بسته از فهرست رسمی تاپین</option>
+                {tapinBoxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} · {box.length}×{box.width}×{box.height} · #{box.pk}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className={labelClass}>وزن بسته‌بندی (گرم)</span>
+              <input className={fieldClass} type="number" min="0" max="30000" step="1" value={packageWeightGrams} onChange={(event) => setPackageWeightGrams(event.target.value)} placeholder="مثلاً ۱۵۰" />
+            </label>
+          </div>
+          <p className="text-[10px] leading-5 text-[var(--text-muted)]">این وزن فقط وزن بسته خالی است؛ وزن واقعی هر محصول جداگانه در کاتالوگ ثبت می‌شود. بدون هر دو مقدار، نرخ Checkout تاپین محاسبه نمی‌شود.</p>
+          <button type="button" onClick={() => void saveTapinDefaults()} disabled={savingShippingDefaults || !defaultBoxId || packageWeightGrams === "" || !tapinBoxes.some((box) => String(box.pk) === defaultBoxId)} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+            {savingShippingDefaults ? "در حال ذخیره..." : "ذخیره پیش‌فرض بسته‌بندی"}
+          </button>
+        </div>
+      ) : null}
       {tapinCredit ? (
         <div role="status" className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 text-xs">
           <div className="font-bold text-[var(--text-main)]">اعتبار کیف پول از پاسخ زنده تاپین</div>
