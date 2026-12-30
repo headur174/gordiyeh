@@ -1563,6 +1563,76 @@ hybridRouter.post(
 );
 
 hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-ready-to-send",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    try {
+      const shipment = shippingDomainService.getShipment(req.params.id);
+      if (!shipment) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (shipment.provider !== "TAPIN" || !shipment.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "مرسوله ثبت‌شده در تاپین با UUID خارجی لازم است." });
+      }
+      if (shipment.status !== "LABEL_READY" && shipment.status !== "BOOKED") {
+        return res.status(409).json({ success: false, error: "برای آماده‌سازی تحویل به پست، مرسوله باید در وضعیت آماده به پرینت باشد." });
+      }
+      const account = shippingDomainService.listProviderAccounts(shipment.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const client = createTapinApiClientFromEnv();
+      const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
+      const statusEntries = statusEnvelope.entries as Record<string, any>;
+      const statusRow = Array.isArray(statusEntries.list) ? statusEntries.list.find((row: any) => String(row.id || "") === shipment.providerShipmentId) || statusEntries.list[0] : null;
+      const providerStatus = Number(statusRow?.status);
+      const providerOrderId = Number(statusRow?.order_id);
+      if (!statusRow || providerStatus !== 1 || !Number.isSafeInteger(providerOrderId) || providerOrderId <= 0) {
+        return res.status(409).json({
+          success: false,
+          error: "وضعیت واقعی سفارش در تاپین آماده به پرینت نیست؛ برای جلوگیری از تغییر نامعتبر، عملیات انجام نشد.",
+          providerStatus: Number.isFinite(providerStatus) ? providerStatus : null,
+        });
+      }
+      const changed = await client.changeStatus({
+        shop_id: account.externalShopId,
+        order_id: providerOrderId,
+        status: 2,
+      });
+      const actor = getRequestAuthActor(req);
+      const event = shippingDomainService.appendShipmentEvent({
+        shipmentId: shipment.id,
+        source: "TAPIN",
+        dedupeKey: `tapin-ready-to-send:${shipment.providerShipmentId}:2`,
+        providerEventId: String(providerOrderId),
+        rawStatus: "2",
+        canonicalStatus: "PICKUP_PENDING",
+        payload: { providerOrderId, previousStatus: providerStatus, response: changed.entries },
+        actor: actor.username,
+      });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_READY_TO_SEND",
+        mode: "AUTOMATED",
+        targetType: "SHIPMENT",
+        targetId: shipment.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "تغییر وضعیت Tapin از آماده به پرینت به آماده به ارسال",
+        details: { providerOrderId, previousStatus: providerStatus, status: 2, eventInserted: event.inserted },
+      });
+      return res.json({
+        success: true,
+        shipment: shippingDomainService.getShipment(shipment.id),
+        message: "مرسوله در تاپین آماده به ارسال شد؛ بسته باید حداکثر تا ۲۴ ساعت آینده به مأمور جمع‌آوری یا نمایندگی مجاز پست تحویل شود.",
+      });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "تغییر وضعیت تاپین به آماده ارسال ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.post(
   "/admin/shipping/shipments/:id/tapin-sync",
   requirePermission("orders.operations", "EDIT"),
   async (req, res) => {
@@ -1677,32 +1747,55 @@ hybridRouter.post(
       const client = createTapinApiClientFromEnv();
       const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
       const statusEntries = statusEnvelope.entries as Record<string, any>;
-      const statusRow = Array.isArray(statusEntries.list) ? statusEntries.list[0] : null;
-      const providerStatus = Number(statusRow?.status);
+      const statusRows = Array.isArray(statusEntries.list) ? statusEntries.list : [];
+      const statusRow = statusRows.find((row: any) => String(row.id || "") === shipment.providerShipmentId) || statusRows[0];
+      let providerStatus = Number(statusRow?.status);
       const providerOrderId = Number(statusRow?.order_id);
       if (!statusRow || !Number.isSafeInteger(providerOrderId) || providerOrderId <= 0) {
         return res.status(502).json({ success: false, error: "شناسه عددی سفارش یا وضعیت فعلی تاپین دریافت نشد." });
       }
-      if (![0, 1].includes(providerStatus)) {
+      if (![0, 1, 2, 3].includes(providerStatus)) {
         return res.status(409).json({
           success: false,
-          error: "طبق قرارداد تاپین، فقط سفارش «تحت بررسی» یا «آماده به پرینت» از این مسیر قابل حذف است؛ سفارش آماده ارسال/تحویل‌شده لغو نمی‌شود.",
+          error: "طبق قرارداد تاپین، فقط وضعیت‌های تحت بررسی، آماده به پرینت، آماده به ارسال (از مسیر وضعیت خطا) یا خطای آماده‌سازی امکان حذف دارند.",
           providerStatus,
         });
       }
-      const changed = await client.changeStatus({
+      const actor = getRequestAuthActor(req);
+      const changes: Array<{ status: number; response: unknown }> = [];
+      if (providerStatus === 2) {
+        const erroneousReady = await client.changeStatus({
+          shop_id: account.externalShopId,
+          order_id: providerOrderId,
+          status: 3,
+        });
+        changes.push({ status: 3, response: erroneousReady.entries });
+        shippingDomainService.appendShipmentEvent({
+          shipmentId: shipment.id,
+          source: "TAPIN",
+          dedupeKey: `tapin-cancel-mark-error:${shipment.providerShipmentId}:3`,
+          providerEventId: String(providerOrderId),
+          rawStatus: "3",
+          canonicalStatus: "CANCEL_PENDING",
+          payload: { providerOrderId, previousStatus: 2, response: erroneousReady.entries },
+          actor: actor.username,
+        });
+        providerStatus = 3;
+      }
+      const deleted = await client.changeStatus({
         shop_id: account.externalShopId,
         order_id: providerOrderId,
         status: 80,
       });
-      const actor = getRequestAuthActor(req);
-      shippingDomainService.appendShipmentEvent({
+      changes.push({ status: 80, response: deleted.entries });
+      const event = shippingDomainService.appendShipmentEvent({
         shipmentId: shipment.id,
         source: "TAPIN",
         dedupeKey: `tapin-cancel:${shipment.providerShipmentId}:80`,
+        providerEventId: String(providerOrderId),
         rawStatus: "80",
         canonicalStatus: "CANCELLED",
-        payload: { providerOrderId, previousStatus: providerStatus, response: changed.entries },
+        payload: { providerOrderId, previousStatus: providerStatus, responses: changes },
         actor: actor.username,
       });
       CommerceDB.recordAdminOperation({
@@ -1712,15 +1805,17 @@ hybridRouter.post(
         targetId: shipment.id,
         actor: actor.username,
         actorRole: actor.role,
-        reason: "درخواست حذف سفارش تاپین طبق وضعیت مجاز API v2",
-        details: { providerOrderId, previousStatus: providerStatus, walletRefundAutomatic: false },
+        reason: "حذف مرسوله تاپین طبق مسیرهای مجاز API v2",
+        details: { providerOrderId, previousStatus: Number(statusRow.status), steps: changes.map((item) => item.status), walletRefundAutomatic: false },
       });
+      const refundWarning = Number(statusRow.status) === 0
+        ? "سفارش در مرحله بررسی حذف شد."
+        : "سفارش تاپین حذف شد؛ طبق مستندات، هزینه ارسال کسرشده از کیف پول برای وضعیت آماده به پرینت/اشتباه در اعلام آماده به ارسال خودکار بازنمی‌گردد و باید از پشتیبانی تاپین پیگیری شود.";
       return res.json({
         success: true,
         shipment: shippingDomainService.getShipment(shipment.id),
-        warning: providerStatus === 1
-          ? "سفارش تاپین حذف شد؛ طبق مستندات، هزینه کسرشده از کیف پول خودکار بازنمی‌گردد و برای استرداد باید در تاپین تیکت ثبت شود."
-          : "سفارش تاپین در وضعیت تحت بررسی حذف شد.",
+        eventInserted: event.inserted,
+        warning: refundWarning,
       });
     } catch (error: any) {
       return res.status(error instanceof TapinApiError ? 502 : 409).json({
