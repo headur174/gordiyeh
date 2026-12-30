@@ -124,7 +124,8 @@ export const AdminSmsEventSettings: React.FC = () => {
   const selectedEventDefinition = NOTIFICATION_EVENT_CATALOG.find((event) => event.key === eventKey);
   const activePreset = getSmsTemplatePreset(eventKey, recipientType);
   const filteredEventOptions = EVENT_OPTIONS.filter((event) =>
-    !eventSearch.trim() || `${event.label} ${event.key}`.toLocaleLowerCase("fa-IR").includes(eventSearch.trim().toLocaleLowerCase("fa-IR"))
+    event.key === eventKey || !eventSearch.trim() ||
+    `${event.label} ${event.key}`.toLocaleLowerCase("fa-IR").includes(eventSearch.trim().toLocaleLowerCase("fa-IR"))
   );
 
   const load = async () => {
@@ -161,6 +162,8 @@ export const AdminSmsEventSettings: React.FC = () => {
     setParameterNames(binding.parameterNames.join(", "));
     setPriority(String(binding.priority));
     setEnabled(binding.enabled);
+    const preset = getSmsTemplatePreset(binding.eventKey, binding.recipientType);
+    if (preset) setTestParameters(JSON.stringify(preset.exampleParameters, null, 2));
     setNotice(null);
   };
 

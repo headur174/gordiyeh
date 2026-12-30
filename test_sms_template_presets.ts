@@ -8,6 +8,8 @@ for (const event of NOTIFICATION_EVENT_CATALOG) {
   const admin = getSmsTemplatePreset(event.key, "ADMIN");
   assert.ok(customer, "متن آماده مشتری برای " + event.key + " ثبت نشده است.");
   assert.ok(admin, "متن آماده مدیر برای " + event.key + " ثبت نشده است.");
+  assert.ok(customer.templateTextFa.trim().length > 20, event.key + ": متن مشتری خیلی کوتاه است.");
+  assert.ok(admin.templateTextFa.trim().length > 20, event.key + ": متن مدیریتی خیلی کوتاه است.");
   assert.ok(customer.templateTextFa.includes("فروشگاه") || customer.templateTextFa.includes("گُردیه"), event.key + ": متن فارسی آماده ناقص است.");
   assert.ok(customer.parameterNames.length > 0 && customer.parameterNames.length <= 3, event.key + ": تعداد پارامترها باید بین ۱ تا ۳ باشد.");
   assert.deepEqual(Object.keys(customer.exampleParameters), customer.parameterNames);

@@ -1104,7 +1104,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   aria-selected={adminSearchIndex === index}
                   onMouseEnter={() => setAdminSearchIndex(index)}
                   onClick={() => selectAdminSearchResult(entry)}
-                  className={\`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-right transition-colors \${adminSearchIndex === index ? 'bg-[var(--accent-soft)] text-[var(--text-main)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-main)]'}\`}
+                  className={'flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-right transition-colors ' + (adminSearchIndex === index ? 'bg-[var(--accent-soft)] text-[var(--text-main)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-main)]')}
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-bold">{entry.label}</span>
