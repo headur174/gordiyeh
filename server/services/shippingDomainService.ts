@@ -818,6 +818,33 @@ export class ShippingDomainService {
     };
   }
 
+  updateProviderAccountSettings(input: {
+    originId: string;
+    provider: "TAPIN";
+    checkoutPackagingWeightGrams: number;
+  }) {
+    const originId = requiredText(input.originId, "مبدأ", 120);
+    const weight = Number(input.checkoutPackagingWeightGrams);
+    if (!Number.isSafeInteger(weight) || weight < 0 || weight > 10000) {
+      throw new Error("وزن اضافه بسته‌بندی باید عدد صحیح بین صفر تا ۱۰٬۰۰۰ گرم باشد.");
+    }
+    const row = this.db.prepare(
+      "SELECT enabled, verification_status, settings_encrypted FROM shipping_origin_accounts WHERE origin_id = ? AND provider = 'TAPIN' LIMIT 1"
+    ).get(originId) as { enabled: number; verification_status: string; settings_encrypted: string } | undefined;
+    if (!row || Number(row.enabled) !== 1 || String(row.verification_status) !== "VERIFIED") {
+      throw new Error("تنظیم وزن بسته‌بندی فقط برای حساب تاپینِ تأییدشده و فعال مجاز است.");
+    }
+    const current = CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {});
+    const next = { ...current, checkoutPackagingWeightGrams: weight };
+    if (containsSecretKey(next)) throw new Error("تنظیمات اتصال نباید حاوی Token یا Secret باشد.");
+    const now = nowIso();
+    const result = this.db.prepare(
+      "UPDATE shipping_origin_accounts SET settings_encrypted = ?, updated_at = ? WHERE origin_id = ? AND provider = 'TAPIN' AND enabled = 1 AND verification_status = 'VERIFIED'"
+    ).run(CryptoVault.encryptJson(next), now, originId);
+    if (Number(result.changes) !== 1) throw new Error("تنظیم وزن بسته‌بندی ذخیره نشد؛ وضعیت اتصال تاپین تغییر کرده است.");
+    return this.listProviderAccounts(originId).find((account) => account.provider === "TAPIN")!;
+  }
+
   attachProviderAccount(input: {
     originId: string;
     provider: ShippingProvider;
