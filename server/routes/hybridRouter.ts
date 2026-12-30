@@ -1526,6 +1526,11 @@ hybridRouter.post(
         return res.status(409).json({ success: false, error: "استعلام تاپین منقضی یا نامعتبر است؛ ابتدا نرخ تازه بگیر." });
       }
       const requestPayload = { ...((quote.request?.tapin || {}) as Record<string, unknown>) };
+      const quoteMoneyUnit = String((quote.request?.gordiyeh as Record<string, unknown> | undefined)?.tapinMoneyUnit || "").toUpperCase();
+      const configuredMoneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
+      if (!["TOMAN", "RIAL"].includes(quoteMoneyUnit) || quoteMoneyUnit !== configuredMoneyUnit) {
+        return res.status(409).json({ success: false, error: "واحد پول Quote با تنظیم فعلی تاپین تطابق ندارد؛ برای جلوگیری از ثبت با ارزش کالای اشتباه، نرخ تازه بگیر." });
+      }
       if (String(requestPayload.shop_id || "") !== account.externalShopId) {
         return res.status(409).json({ success: false, error: "Shop ID استعلام با حساب فعال تاپین مبدأ مطابقت ندارد." });
       }
@@ -1552,10 +1557,13 @@ hybridRouter.post(
         trackingCode: barcode || undefined,
         labelReference: externalId,
       });
-      const totalPriceRial = Number(entries.total_price);
+      const providerTotalRaw = Number(entries.total_price);
+      const hasProviderTotal = Number.isSafeInteger(providerTotalRaw) && providerTotalRaw >= 0;
+      const debitToman = hasProviderTotal
+        ? (quoteMoneyUnit === "RIAL" ? Math.ceil(providerTotalRaw / 10) : providerTotalRaw)
+        : null;
       let providerDebitRecorded = false;
-      if (Number.isFinite(totalPriceRial) && totalPriceRial > 0) {
-        const debitToman = Math.ceil(totalPriceRial / 10);
+      if (debitToman !== null && debitToman > 0) {
         shippingDomainService.addShipmentFinancialEntry({
           shipmentId: details.id,
           orderId: details.orderId,
@@ -1565,7 +1573,7 @@ hybridRouter.post(
           currency: "IRT",
           externalReference: externalId,
           idempotencyKey: `tapin-provider-debit:${details.id}`,
-          note: `کسر اعتبار ثبت مرسوله در تاپین؛ مبلغ اعلامی تاپین ${totalPriceRial} ریال`,
+          note: `کسر اعتبار ثبت مرسوله در تاپین؛ مبلغ اعلامی خام ${providerTotalRaw} با واحد تأییدشده ${quoteMoneyUnit}`,
           actor: getRequestAuthActor(req).username,
         });
         providerDebitRecorded = true;
@@ -1584,8 +1592,10 @@ hybridRouter.post(
           providerOrderId: numericOrderId,
           barcodePresent: Boolean(barcode),
           providerStatus: Number(entries.status),
-          providerTotalRial: Number.isFinite(totalPriceRial) ? totalPriceRial : null,
+          providerTotalRaw: hasProviderTotal ? providerTotalRaw : null,
+          tapinMoneyUnit: quoteMoneyUnit,
           providerDebitRecorded,
+          providerDebitPendingReconciliation: !providerDebitRecorded,
         },
       });
       return res.json({
@@ -1595,12 +1605,15 @@ hybridRouter.post(
           orderId: numericOrderId,
           barcode: barcode || null,
           status: entries.status,
-          totalPriceRial: Number.isFinite(totalPriceRial) ? totalPriceRial : null,
+          totalPriceRaw: hasProviderTotal ? providerTotalRaw : null,
+          moneyUnit: quoteMoneyUnit,
+          totalPriceToman: debitToman,
         },
         providerDebitRecorded,
+        providerDebitPendingReconciliation: !providerDebitRecorded,
         message: providerDebitRecorded
-          ? "مرسوله در تاپین ثبت شد و بارکد دریافت گردید؛ هزینه اعلام‌شده در دفتر مالی حمل ثبت شد."
-          : "مرسوله در تاپین ثبت شد؛ مبلغ کسرشده در پاسخ ثبت نبود و تطبیق مالی باید از کیف پول تاپین بررسی شود.",
+          ? "مرسوله در تاپین ثبت شد و بارکد دریافت گردید؛ سند کسر Provider بر اساس واحد پول تنظیم‌شده ثبت شد."
+          : "مرسوله در تاپین ثبت شد؛ مبلغ کسرشده از پاسخ API به‌صورت معتبر قابل ثبت نبود و باید با کیف پول تاپین تطبیق داده شود.",
       });
     } catch (error: any) {
       const message = error instanceof TapinApiError
@@ -1896,9 +1909,17 @@ hybridRouter.get(
         actor: actor.username,
         actorRole: actor.role,
         reason: "دریافت اعتبار کیف پول تاپین",
-        details: { creditRial: balance.credit, creditToman: Math.floor(balance.credit / 10) },
+        details: {
+          creditRawAmount: balance.credit,
+          tapinMoneyUnit: String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase() || null,
+        },
       });
-      return res.json({ success: true, creditRial: balance.credit, creditToman: Math.floor(balance.credit / 10) });
+      return res.json({
+        success: true,
+        creditRawAmount: balance.credit,
+        tapinMoneyUnit: String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase() || null,
+        currencyConfirmed: ["TOMAN", "RIAL"].includes(String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase()),
+      });
     } catch (error: any) {
       return res.status(error instanceof TapinApiError ? 502 : 409).json({
         success: false,
