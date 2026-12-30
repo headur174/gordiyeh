@@ -317,7 +317,7 @@ export class TapinApiClient {
       });
     }
     const contentType = String(response.headers.get("content-type") || "").toLowerCase();
-    if (contentType.includes("text/html") || /^\\s*</.test(text)) return text;
+    if (contentType.includes("text/html") || /^\s*</.test(text)) return text;
     const envelope = parseEnvelope<unknown>(response.status, response.ok, text);
     if (typeof envelope.entries === "string" && envelope.entries.trim()) return envelope.entries;
     if (envelope.entries && typeof envelope.entries === "object") {
