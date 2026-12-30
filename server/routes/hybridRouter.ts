@@ -1,5 +1,6 @@
 import express from "express";
 import crypto from "node:crypto";
+import { isIP } from "node:net";
 import { CommerceDB, paymentStateMachine } from "../db";
 import { commerceRepo } from "../core/repository";
 import {
@@ -30,6 +31,7 @@ import {
   createTapinApiClientFromEnv,
   isTapinShopDetailActive,
   TapinApiError,
+  setTapinRequestGuard,
 } from "../services/tapinApiClient";
 import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 import {
@@ -41,6 +43,57 @@ import { normalizeDigits } from "../../src/utils/iranianValidators";
 
 export const hybridRouter = express.Router();
 export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
+
+type TapinNetworkPolicy = { enforce: boolean; expectedEgressIp: string; updatedAt?: string };
+const DEFAULT_TAPIN_NETWORK_POLICY: TapinNetworkPolicy = { enforce: false, expectedEgressIp: "" };
+let tapinEgressIpCache: { value: string; expiresAt: number } | null = null;
+
+function getTapinNetworkPolicy(): TapinNetworkPolicy {
+  const saved = CommerceDB.getKvJson("tapin_network_policy_v1", DEFAULT_TAPIN_NETWORK_POLICY) as Partial<TapinNetworkPolicy> | null;
+  return {
+    enforce: saved?.enforce === true,
+    expectedEgressIp: typeof saved?.expectedEgressIp === "string" ? saved.expectedEgressIp : "",
+    ...(typeof saved?.updatedAt === "string" ? { updatedAt: saved.updatedAt } : {}),
+  };
+}
+
+async function getTapinEgressIp(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && tapinEgressIpCache && tapinEgressIpCache.expiresAt > Date.now()) {
+    return tapinEgressIpCache.value;
+  }
+  const endpoint = process.env.NODE_ENV === "test" && process.env.TAPIN_EGRESS_IP_CHECK_URL
+    ? process.env.TAPIN_EGRESS_IP_CHECK_URL
+    : "https://checkip.tapin.ir/";
+  const url = new URL(endpoint);
+  const testLoopback = process.env.NODE_ENV === "test" && url.protocol === "http:" && url.hostname === "127.0.0.1";
+  if ((!testLoopback && (url.protocol !== "https:" || url.hostname !== "checkip.tapin.ir")) || url.username || url.password || url.search || url.hash) {
+    throw new Error("نشانی بررسی IP خروجی تاپین معتبر یا امن نیست.");
+  }
+  const response = await fetch(url, { method: "GET", headers: { Accept: "text/plain" }, signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error("سرویس بررسی IP خروجی تاپین پاسخ موفق نداد.");
+  const value = (await response.text()).trim();
+  if (isIP(value) === 0) throw new Error("پاسخ سرویس بررسی IP خروجی، نشانی IP معتبر نیست.");
+  tapinEgressIpCache = { value, expiresAt: Date.now() + 2 * 60 * 1000 };
+  return value;
+}
+
+// This is a Gordiyeh-side guard only. It never changes Tapin's token/IP whitelist setting.
+setTapinRequestGuard(async () => {
+  const policy = getTapinNetworkPolicy();
+  if (!policy.enforce) return;
+  if (!policy.expectedEgressIp || isIP(policy.expectedEgressIp) === 0) {
+    throw new TapinApiError("کنترل IP تاپین در گوردیه فعال است اما IP مورداعتماد ثبت نشده؛ درخواست متوقف شد.");
+  }
+  let currentIp = "";
+  try {
+    currentIp = await getTapinEgressIp();
+  } catch {
+    throw new TapinApiError("کنترل IP تاپین فعال است اما دریافت IP خروجی سرور ممکن نشد؛ برای جلوگیری از درخواست ناامن، عملیات متوقف شد.");
+  }
+  if (currentIp !== policy.expectedEgressIp) {
+    throw new TapinApiError("IP خروجی فعلی لیارا با IP مورداعتماد ثبت‌شده در گوردیه یکسان نیست؛ درخواست تاپین متوقف شد.");
+  }
+});
 
 let tapinProvinceTreeCache: { value: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>; expiresAt: number } | null = null;
 
@@ -787,6 +840,103 @@ hybridRouter.post(
     if (result.status === "LOCKED") return res.status(409).json({ success: false, error: "پشتیبان‌گیری دیگری در حال اجراست.", result });
     if (result.status === "DISABLED") return res.status(503).json({ success: false, error: "پشتیبان‌گیری دستی در دسترس نیست.", result });
     return res.json({ success: true, result, backup: await scheduler.getOperationalStatus() });
+  }
+);
+
+// Tapin's own IP whitelist is controlled only in its token-management panel.
+ // This endpoint manages an optional local fail-closed guard inside Gordiyeh.
+hybridRouter.get(
+  "/admin/shipping/tapin/network",
+  requirePermission("orders.operations", "VIEW"),
+  async (_req, res) => {
+    try {
+      const policy = getTapinNetworkPolicy();
+      const currentEgressIp = await getTapinEgressIp(true);
+      return res.json({
+        success: true,
+        policy,
+        currentEgressIp,
+        matchesExpectedIp: Boolean(policy.expectedEgressIp && currentEgressIp === policy.expectedEgressIp),
+        tapinPanelRequired: true,
+        tapinPanelUrl: "https://panel.tapin.ir/",
+      });
+    } catch (error: any) {
+      return res.status(503).json({
+        success: false,
+        error: error?.message || "دریافت IP خروجی سرور ناموفق بود.",
+        policy: getTapinNetworkPolicy(),
+        tapinPanelRequired: true,
+      });
+    }
+  }
+);
+
+hybridRouter.put(
+  "/admin/shipping/tapin/network",
+  requirePermission("orders.operations", "EDIT"),
+  async (req, res) => {
+    try {
+      if (typeof req.body?.enforce !== "boolean") {
+        return res.status(400).json({ success: false, error: "وضعیت کنترل IP گوردیه باید روشن یا خاموش باشد." });
+      }
+      const current = getTapinNetworkPolicy();
+      if (req.body.enforce) {
+        const currentEgressIp = await getTapinEgressIp(true);
+        const expectedEgressIp = String(req.body?.expectedEgressIp || current.expectedEgressIp || "").trim();
+        if (isIP(expectedEgressIp) === 0 || expectedEgressIp !== currentEgressIp) {
+          return res.status(409).json({
+            success: false,
+            code: "TAPIN_EGRESS_IP_MISMATCH",
+            currentEgressIp,
+            error: "برای روشن‌کردن کنترل، IP مورداعتماد باید دقیقاً با IP خروجی فعلی لیارا برابر باشد.",
+          });
+        }
+        const next = { enforce: true, expectedEgressIp, updatedAt: new Date().toISOString() };
+        CommerceDB.setKvJson("tapin_network_policy_v1", next);
+        const actor = getRequestAuthActor(req);
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_TAPIN_LOCAL_IP_GUARD_ENABLED",
+          mode: "MANUAL",
+          targetType: "SYSTEM",
+          targetId: "tapin-network-policy",
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: "فعال‌سازی کنترل تطبیق IP خروجی در گوردیه",
+          details: { expectedEgressIp },
+        });
+        return res.json({
+          success: true,
+          policy: next,
+          currentEgressIp,
+          matchesExpectedIp: true,
+          message: "کنترل داخلی IP در گوردیه فعال شد؛ محدودیت واقعی پنل تاپین باید جداگانه تنظیم شود.",
+        });
+      }
+      const next = {
+        enforce: false,
+        expectedEgressIp: current.expectedEgressIp,
+        updatedAt: new Date().toISOString(),
+      };
+      CommerceDB.setKvJson("tapin_network_policy_v1", next);
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_LOCAL_IP_GUARD_DISABLED",
+        mode: "MANUAL",
+        targetType: "SYSTEM",
+        targetId: "tapin-network-policy",
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "غیرفعال‌سازی کنترل تطبیق IP در گوردیه",
+        details: { expectedEgressIp: next.expectedEgressIp },
+      });
+      return res.json({
+        success: true,
+        policy: next,
+        message: "فقط کنترل داخلی گوردیه خاموش شد؛ تنظیم IP whitelist در پنل تاپین تغییر نکرد.",
+      });
+    } catch (error: any) {
+      return res.status(503).json({ success: false, error: error?.message || "تغییر کنترل IP گوردیه ناموفق بود." });
+    }
   }
 );
 
