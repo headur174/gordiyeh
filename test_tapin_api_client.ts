@@ -243,11 +243,11 @@ await assert.rejects(
 assert.equal(registrationAttempts, 1);
 
 // Mutating calls with invalid provider status fail closed.
-await assert.rejects(
+assert.throws(
   () => client.changeStatus({ shop_id: "shop-test", order_id: 16013, status: 9 }),
   TapinApiError
 );
-await assert.rejects(
+assert.throws(
   () => client.registerOrder({ ...commonOrderPayload, register_type: 9, manual_id: "bad" }),
   TapinApiError
 );
