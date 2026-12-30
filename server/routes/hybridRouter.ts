@@ -1342,15 +1342,23 @@ hybridRouter.post(
         return res.status(503).json({ success: false, code: "TAPIN_V4_AUTH_NOT_CONFIGURED", error: "توکن API تاپین در تنظیمات امن سرور موجود نیست." });
       }
 
-      const [optionsEnvelope, citiesEnvelope] = await Promise.all([
+      const [optionsEnvelope, provincesEnvelope, citiesEnvelope] = await Promise.all([
         tapinClient.getTipaxOrderOptions(account.externalShopId),
+        tapinClient.getTipaxProvinces(),
         tapinClient.getTipaxCities(account.externalShopId),
       ]);
       const optionEntries = optionsEnvelope.entries as Record<string, unknown>;
+      const provinceEntries = provincesEnvelope.entries as Record<string, unknown>;
+      const provinceRows = Array.isArray(provincesEnvelope.entries)
+        ? provincesEnvelope.entries as Array<Record<string, any>>
+        : Array.isArray((provinceEntries as any)?.provinces)
+          ? (provinceEntries as any).provinces as Array<Record<string, any>>
+          : [];
       const cityRows = Array.isArray((citiesEnvelope.entries as any)?.cities) ? (citiesEnvelope.entries as any).cities as Array<Record<string, any>> : [];
+      const province = provinceRows.find((row) => Number(row.pk ?? row.id) === destinationProvinceId);
       const city = cityRows.find((row) => Number(row.pk ?? row.id) === destinationCityId);
-      if (!city || Number(city.province_pk) !== destinationProvinceId || city.tipax?.is_available !== true) {
-        return res.status(409).json({ success: false, code: "TIPAX_CITY_NOT_COVERED", error: "تیپاکس در شهر انتخاب‌شده پوشش فعال ندارد یا شهر با استان مقصد تطبیق نمی‌کند." });
+      if (!province || !city || Number(city.province_pk) !== destinationProvinceId || city.tipax?.is_available !== true) {
+        return res.status(409).json({ success: false, code: "TIPAX_CITY_NOT_COVERED", error: "استان/شهر در فهرست زنده تیپاکس پیدا نشد یا پوشش فعال ندارد." });
       }
 
       const optionId = (value: unknown): number => {
@@ -1394,13 +1402,27 @@ hybridRouter.post(
       if (allowedPaymentTypes.length && !allowedPaymentTypes.includes(paymentType)) {
         return res.status(409).json({ success: false, error: "روش پرداخت انتخاب‌شده برای شهر مقصد در پاسخ پوشش تیپاکس مجاز نیست." });
       }
+      const allowedServiceTypes = Array.isArray(city.tipax?.order_types) ? city.tipax.order_types.map(Number) : [];
+      if (allowedServiceTypes.length && !allowedServiceTypes.includes(serviceType)) {
+        return res.status(409).json({ success: false, error: "سرویس انتخاب‌شده برای شهر مقصد در پاسخ پوشش تیپاکس مجاز نیست." });
+      }
       const pack = packingTypeOption as Record<string, unknown>;
-      const length = Number(pack.length);
-      const width = Number(pack.width);
-      const height = Number(pack.height);
       const maxWeight = Number(pack.max_weight);
-      if (![length, width, height, maxWeight].every((value) => Number.isSafeInteger(value) && value > 0)) {
-        return res.status(502).json({ success: false, error: "گزینه بسته‌بندی تیپاکس ابعاد یا حداکثر وزن معتبر برنگرداند." });
+      const length = Number(req.body?.packageLengthCm);
+      const width = Number(req.body?.packageWidthCm);
+      const height = Number(req.body?.packageHeightCm);
+      if (!Number.isSafeInteger(maxWeight) || maxWeight <= 0 ||
+          ![length, width, height].every((value) => Number.isSafeInteger(value) && value > 0)) {
+        return res.status(400).json({ success: false, error: "حداکثر وزن گزینه بسته‌بندی زنده یا ابعاد واقعی بسته معتبر نیست؛ طول، عرض و ارتفاع بسته باید صریح وارد شوند." });
+      }
+      const receiverLatitude = Number(req.body?.receiverLatitude);
+      const receiverLongitude = Number(req.body?.receiverLongitude);
+      if (!Number.isFinite(receiverLatitude) || receiverLatitude < -90 || receiverLatitude > 90 ||
+          !Number.isFinite(receiverLongitude) || receiverLongitude < -180 || receiverLongitude > 180) {
+        return res.status(400).json({ success: false, error: "مختصات واقعی گیرنده برای ثبت تیپاکس لازم است؛ موقعیت را از مشتری/نقشه بگیر و وارد کن." });
+      }
+      if (typeof req.body?.enableLabelPrivacy !== "boolean") {
+        return res.status(400).json({ success: false, error: "انتخاب خصوصی‌بودن فاکتور باید صریحاً ثبت شود." });
       }
 
       for (const requested of requestedItems) {
@@ -1425,7 +1447,7 @@ hybridRouter.post(
         const productDims = [Number(item.lengthCm), Number(item.widthCm), Number(item.heightCm)].sort((a, b) => b - a);
         const packageDims = [length, width, height].sort((a, b) => b - a);
         if (productDims.some((value, index) => value > packageDims[index])) {
-          throw new Error(`ابعاد محصول «${item.title}» در بسته‌بندی انتخاب‌شدهٔ زندهٔ تیپاکس جا نمی‌گیرد.`);
+          throw new Error(`ابعاد واقعی محصول «${item.title}» از ابعاد بسته انتخاب‌شده بزرگ‌تر است.`);
         }
         const unitPriceToman = Number(sourceItem.unitPrice ?? sourceItem.price ?? item.unitPrice);
         if (!Number.isSafeInteger(unitPriceToman) || unitPriceToman <= 0) {
@@ -1458,7 +1480,15 @@ hybridRouter.post(
         return res.status(400).json({
           success: false,
           code: "TIPAX_PACKAGE_WEIGHT_OUT_OF_RANGE",
-          error: `وزن کل کالاها به‌همراه بسته‌بندی (${grossWeight} گرم) باید در بازه مجاز مستند تیپاکس و سقف ${maxWeight} گرمِ بسته انتخاب‌شده باشد.`,
+          error: `وزن کل کالاها به‌همراه بسته‌بندی (${grossWeight} گرم) باید بین ۱ تا ۶ کیلوگرم و پایین‌تر از سقف ${maxWeight} گرم گزینه بسته‌بندی باشد.`,
+        });
+      }
+      const productValueRial = products.reduce((sum, item) => sum + item.amount_per_count * item.count, 0);
+      if (!Number.isSafeInteger(productValueRial) || productValueRial < 4_000_000) {
+        return res.status(400).json({
+          success: false,
+          code: "TIPAX_MINIMUM_DECLARED_VALUE",
+          error: "طبق راهنمای فعلی تیپاکس، ارزش ریالی کالاهای مرسوله باید حداقل ۴٬۰۰۰٬۰۰۰ ریال باشد.",
         });
       }
 
@@ -1512,6 +1542,16 @@ hybridRouter.post(
             receiverMobile: mobile,
             receiverAddress: recipientAddress,
             receiverPostalCode: postalCode,
+            receiverPlaque: String(order.plaque || "").trim(),
+            receiverUnit: String(order.unit || "").trim(),
+            receiverFloor: String(order.floor || "").trim(),
+            receiverLatitude,
+            receiverLongitude,
+            enableLabelPrivacy: req.body.enableLabelPrivacy,
+            packageLengthCm: length,
+            packageWidthCm: width,
+            packageHeightCm: height,
+            productValueRial,
           },
         },
         response: { ...providerQuote, total_receive_price_raw: totalReceiveRaw, tapin_money_unit: "RIAL" },
@@ -1548,7 +1588,7 @@ hybridRouter.post(
         packageWeightGrams: packageWeight,
         grossWeightGrams: grossWeight,
         packageDimensionsCm: { length, width, height },
-        destination: { provinceId: destinationProvinceId, cityId: destinationCityId },
+        destination: { provinceId: destinationProvinceId, cityId: destinationCityId, provinceTitle: String(province.title || ""), cityTitle: String(city.title || "") },
         appliedToOrder: false,
         warning: "این نرخ از API v4 تیپاکس دریافت شده است. ثبت نهایی و کسر اعتبار هنوز انجام نشده است.",
       });
