@@ -158,6 +158,14 @@ export interface CanonicalProduct {
   gallery?: string[];
   videoUrls?: string[];
   coverFramePreset?: string;
+  /** Physical product shipping data. Values are retained while disabled. */
+  shippingProfile?: {
+    enabled: boolean;
+    weightGrams?: number;
+    lengthCm?: number;
+    widthCm?: number;
+    heightCm?: number;
+  };
   retailPrice: number;
   originalPrice?: number;
   discountPercent?: number;
