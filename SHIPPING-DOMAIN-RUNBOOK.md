@@ -72,6 +72,8 @@ Quote هر ۱۵ دقیقه منقضی می‌شود و به Snapshot سفارش�
 
 `npm run test:shipping` روی SQLite حافظه‌ای، migration تکراری، رمزنگاری Snapshot، منع ذخیره Token، quote منقضی، چند مرسوله برای یک سفارش، idempotency، تاریخچه دیررس/تکراری و دفتر مالی را بررسی می‌کند.
 
+`npm run test:tapin` قرارداد مستقل Adapter نسخه ۲ را با HTTP mock بررسی می‌کند: URL و endpointهای رسمی، هدر خام Authorization، بدنه‌های JSON، Shop ID و manual_id پایدار، Envelope پاسخ، خطاهای Provider و عدم retry پس از timeout. این تست در GitHub Actions نیز اجرا می‌شود و هیچ درخواست واقعی به حساب تاپین نمی‌فرستد.
+
 ## پنل مدیریتی مبدأ و مرسوله — وضعیت PR #26
 
 ### مسیرهای محلی مدیر
