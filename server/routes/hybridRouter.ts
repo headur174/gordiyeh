@@ -958,6 +958,12 @@ hybridRouter.get(
           verificationStatus: account.verificationStatus,
           verifiedAt: account.verifiedAt,
           verifiedBy: account.verifiedBy,
+          settings: account.provider === "TAPIN" ? {
+            provinceCode: Number(account.settings?.provinceCode || 0) || null,
+            cityCode: Number(account.settings?.cityCode || 0) || null,
+            defaultBoxId: Number(account.settings?.defaultBoxId || 0) || null,
+            packageWeightGrams: Number.isSafeInteger(Number(account.settings?.packageWeightGrams)) ? Number(account.settings?.packageWeightGrams) : null,
+          } : {},
           createdAt: account.createdAt,
           updatedAt: account.updatedAt,
         })),
@@ -1091,6 +1097,32 @@ hybridRouter.put(
   }
 );
 
+hybridRouter.put(
+  "/admin/shipping/origins/:id/provider-settings",
+  requirePermission("orders.operations", "EDIT"),
+  (req, res) => {
+    try {
+      const actor = getRequestAuthActor(req);
+      const provider = String(req.body?.provider || "TAPIN").trim().toUpperCase();
+      if (provider !== "TAPIN" && provider !== "MANUAL") return res.status(400).json({ success: false, error: "Provider تنظیمات ارسال معتبر نیست." });
+      const settings = provider === "TAPIN" ? { defaultBoxId: Number(req.body?.defaultBoxId), packageWeightGrams: Number(req.body?.packageWeightGrams) } : {};
+      const account = shippingDomainService.updateProviderAccountSettings({ originId: req.params.id, provider, settings });
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_ORIGIN_PROVIDER_SETTINGS_UPDATED",
+        mode: "MANUAL",
+        targetType: "SHIPPING_ORIGIN",
+        targetId: req.params.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "ذخیره تنظیمات بسته‌بندی مبدأ برای سرویس ارسال",
+        details: { provider, defaultBoxId: settings.defaultBoxId || null, packageWeightGrams: settings.packageWeightGrams || null },
+      });
+      return res.json({ success: true, settings: { ...account.settings } });
+    } catch (error: any) {
+      return res.status(400).json({ success: false, error: error?.message || "ذخیره تنظیمات ارسال مبدأ ناموفق بود." });
+    }
+  }
+);
 hybridRouter.post(
   "/admin/shipping/origins/:id/verify-tapin",
   requirePermission("orders.operations", "EDIT"),
