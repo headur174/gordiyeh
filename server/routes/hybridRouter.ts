@@ -1215,6 +1215,50 @@ hybridRouter.get(
 );
 
 hybridRouter.get(
+  "/admin/shipping/origins/:id/tipax-options",
+  requirePermission("orders.operations", "VIEW"),
+  async (req, res) => {
+    try {
+      const origin = shippingDomainService.getOrigin(req.params.id);
+      if (!origin || !origin.active) {
+        return res.status(404).json({ success: false, error: "مبدأ فعال برای دریافت گزینه‌های تیپاکس پیدا نشد." });
+      }
+      const account = shippingDomainService.listProviderAccounts(origin.id).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED" || !account.externalShopId) {
+        return res.status(409).json({ success: false, error: "حساب تاپین این مبدأ باید پیش از دریافت گزینه‌های تیپاکس تأیید شده باشد." });
+      }
+      const client = createTapinApiClientFromEnv();
+      if (!client.isConfigured) {
+        return res.status(503).json({ success: false, code: "TAPIN_V4_AUTH_NOT_CONFIGURED", error: "توکن API تاپین در تنظیمات امن سرور موجود نیست." });
+      }
+      const [options, provinces, cities] = await Promise.all([
+        client.getTipaxOrderOptions(account.externalShopId),
+        client.getTipaxProvinces(),
+        client.getTipaxCities(account.externalShopId),
+      ]);
+      const optionEntries = options.entries && typeof options.entries === "object" ? options.entries : {};
+      const provinceEntries = provinces.entries && typeof provinces.entries === "object" ? provinces.entries : {};
+      const cityEntries = cities.entries && typeof cities.entries === "object" ? cities.entries : {};
+      return res.json({
+        success: true,
+        apiVersion: "v4",
+        service: "TIPAX",
+        options: optionEntries,
+        provinces: provinceEntries,
+        cities: cityEntries,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 503).json({
+        success: false,
+        code: "TAPIN_V4_TIPAX_OPTIONS_FAILED",
+        error: error?.message || "دریافت زنده گزینه‌ها و پوشش شهری تیپاکس ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.get(
   "/admin/shipping/origins/:id/tapin-packing-boxes",
   requirePermission("orders.operations", "VIEW"),
   async (req, res) => {
