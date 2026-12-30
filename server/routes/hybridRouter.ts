@@ -1232,7 +1232,7 @@ hybridRouter.get(
         return res.status(503).json({ success: false, code: "TAPIN_V4_AUTH_NOT_CONFIGURED", error: "توکن API تاپین در تنظیمات امن سرور موجود نیست." });
       }
       const [options, provinces, cities] = await Promise.all([
-        client.getTipaxOrderOptions(account.externalShopId),
+        client.getTipaxOrderOptions(),
         client.getTipaxProvinces(),
         client.getTipaxCities(account.externalShopId),
       ]);
