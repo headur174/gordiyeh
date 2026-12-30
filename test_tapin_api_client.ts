@@ -174,7 +174,7 @@ assert.deepEqual(JSON.parse(String(barcodeRequest?.init.body)), {
   from_date: "1404-12-01 09:00",
   to_date: "1404-12-01 18:00",
 });
-await assert.rejects(() => client.getBarcodeHtml("shop-test", "1404-13-01", "1404-13-02"), TapinApiError);
+assert.throws(() => client.getBarcodeHtml("shop-test", "1404-13-01", "1404-13-02"), TapinApiError);
 const credit = await client.getShopCredit("shop-test");
 assert.equal(credit.credit, 990000);
 
