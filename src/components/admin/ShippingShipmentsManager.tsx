@@ -198,6 +198,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [quoteTapinInsurance, setQuoteTapinInsurance] = useState("true");
   const [tapinQuote, setTapinQuote] = useState<TapinQuotePreview | null>(null);
   const [tapinLabelResult, setTapinLabelResult] = useState("");
+  const [tapinInvoiceHtml, setTapinInvoiceHtml] = useState("");
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: "250" });
@@ -493,7 +494,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     }
   };
 
-  const runTapinAction = async (action: "register" | "ready-to-send" | "sync" | "label" | "cancel") => {
+  const runTapinAction = async (action: "register" | "ready-to-send" | "sync" | "label" | "invoice" | "cancel") => {
     if (!details || details.provider !== "TAPIN") return;
     if (action === "register" && !window.confirm(
       "ثبت نهایی در تاپین سفارش را برای چاپ آماده می‌کند، بارکد می‌سازد و هزینه ارسال را از کیف پول Tapin کسر می‌کند. فقط در صورت تأیید اطلاعات بسته و گیرنده ادامه بده. انجام شود؟"
@@ -509,6 +510,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     setError("");
     setNotice("");
     setTapinLabelResult("");
+    setTapinInvoiceHtml("");
     try {
       const result = await api<Record<string, any>>(
         `/api/v1/admin/shipping/shipments/${encodeURIComponent(details.id)}/tapin-${action}`,
@@ -516,7 +518,10 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       );
       if (action === "label") {
         setTapinLabelResult(JSON.stringify(result.label ?? result, null, 2).slice(0, 12000));
-        setNotice("پاسخ لیبل تاپین دریافت شد؛ محتوای خام به‌صورت متن امن نمایش داده می‌شود و اجرا نمی‌شود.");
+        setNotice("پاسخ API لیبل تاپین دریافت شد؛ payload خام برای بررسی در پنل نمایش داده می‌شود.");
+      } else if (action === "invoice") {
+        setTapinInvoiceHtml(String(result.html || ""));
+        setNotice("فاکتور HTML بسته‌بندی تاپین دریافت شد؛ در قاب ایزوله نمایش داده می‌شود.");
       } else {
         setNotice(result.message || (
           action === "register" ? "مرسوله در تاپین ثبت شد."
@@ -791,6 +796,9 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                         <button type="button" onClick={() => void runTapinAction("label")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
                           {busy === "tapin-label" ? "در حال دریافت..." : "دریافت لیبل تاپین"}
                         </button>
+                        <button type="button" onClick={() => void runTapinAction("invoice")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+                          {busy === "tapin-invoice" ? "در حال دریافت فاکتور..." : "فاکتور چاپ بسته‌بندی"}
+                        </button>
                         {["BOOKED", "LABEL_READY", "BOOKING_PENDING", "PICKUP_PENDING"].includes(details.status) ? (
                           <button type="button" onClick={() => void runTapinAction("cancel")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-rose-500/40 px-3 text-xs font-bold text-rose-700 disabled:opacity-50 dark:text-rose-300">
                             {busy === "tapin-cancel" ? "در حال لغو..." : "لغو مرسوله در تاپین"}
@@ -806,6 +814,19 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                     <div className="space-y-1">
                       <div className="text-[10px] font-bold text-[var(--text-muted)]">پاسخ لیبل (متن خام)</div>
                       <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-2 text-[10px] leading-5">{tapinLabelResult}</pre>
+                    </div>
+                  ) : null}
+                  {tapinInvoiceHtml ? (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-[var(--text-muted)]">فاکتور رسمی بسته‌بندی تاپین</div>
+                      <iframe
+                        title="فاکتور بسته‌بندی تاپین"
+                        sandbox=""
+                        srcDoc={tapinInvoiceHtml}
+                        referrerPolicy="no-referrer"
+                        className="h-[520px] w-full rounded-lg border border-[var(--border-color)] bg-white"
+                      />
+                      <p className="text-[10px] text-[var(--text-muted)]">محتوای HTML داخل قاب بدون اجازه اجرای اسکریپت یا دسترسی به پنل نمایش داده می‌شود.</p>
                     </div>
                   ) : null}
                   <p className="text-[10px] leading-5 text-[var(--text-muted)]">ثبت نهایی می‌تواند از اعتبار کیف پول Tapin هزینه کند. زمان‌بندی خودکار برای Sync فعال نیست؛ پس از تحویل بسته به پست، آخرین وضعیت را از اینجا دریافت کن.</p>
