@@ -16,6 +16,7 @@ export const TAPIN_V2_ENDPOINTS = {
   orderDetail: "/api/v2/public/order/post/detail/",
   orderLabel: "/api/v2/public/order/post/detail/label/",
   invoiceHtml: "/api/v2/public/order/post/detail/html/",
+  barcodeHtml: "/api/v2/public/order/post/barcode/html/",
   packingBoxes: "/api/v2/public/order/post/packing-box/",
   provinceTree: "/api/v2/public/state/tree/",
   shopList: "/api/v2/public/shop/list/",
@@ -277,6 +278,58 @@ export class TapinApiClient {
     return parseEnvelope<T>(response.status, response.ok, text);
   }
 
+  private async postHtml(path: string, payload: Record<string, unknown>): Promise<string> {
+    const body = JSON.stringify(payload);
+    assertBodySize(body);
+    const headers = this.buildHeaders();
+    headers.set("Accept", "text/html, application/json");
+    let response: Response;
+    try {
+      response = await this.fetchImpl(new URL(path, this.baseUrl), {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new TapinApiError(
+        "دریافت HTML از تاپین ناموفق بود یا مهلت پاسخ به پایان رسید.",
+        { retryable: false }
+      );
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw new TapinApiError("خواندن خروجی HTML تاپین ناموفق بود.", { httpStatus: response.status });
+    }
+    if (Buffer.byteLength(text, "utf8") > 5 * 1024 * 1024) {
+      throw new TapinApiError("حجم HTML تاپین از حد مجاز داخلی بیشتر است.", { httpStatus: response.status });
+    }
+    if (!response.ok) {
+      try {
+        parseEnvelope<unknown>(response.status, false, text);
+      } catch (error) {
+        if (error instanceof TapinApiError) throw error;
+      }
+      throw new TapinApiError(`دریافت HTML تاپین با HTTP ${response.status} ناموفق بود.`, {
+        httpStatus: response.status,
+      });
+    }
+    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/html") || /^\\s*</.test(text)) return text;
+    const envelope = parseEnvelope<unknown>(response.status, response.ok, text);
+    if (typeof envelope.entries === "string" && envelope.entries.trim()) return envelope.entries;
+    if (envelope.entries && typeof envelope.entries === "object") {
+      const html = (envelope.entries as Record<string, unknown>).html;
+      if (typeof html === "string" && html.trim()) return html;
+    }
+    throw new TapinApiError("تاپین در پاسخ موفق، محتوای HTML برنگرداند.", {
+      httpStatus: response.status,
+      providerStatus: envelope.returns.status,
+    });
+  }
+
   checkPrice(payload: Record<string, unknown>) {
     requireNonEmptyString(payload.shop_id, "Shop ID", 100);
     for (const key of ["address", "first_name", "last_name", "mobile", "postal_code", "pay_type", "order_type", "box_id", "packet_type", "package_weight", "products"]) {
@@ -396,10 +449,21 @@ export class TapinApiClient {
     });
   }
 
-  getInvoiceHtml(shopId: string, orderId: number) {
+  getInvoiceHtml(shopId: string, orderId: number): Promise<string> {
     requireNonEmptyString(shopId, "Shop ID", 100);
     if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new TapinApiError("شناسه سفارش تاپین معتبر نیست.");
-    return this.post<Record<string, unknown>>(TAPIN_V2_ENDPOINTS.invoiceHtml, { shop_id: shopId, order_id: orderId });
+    return this.postHtml(TAPIN_V2_ENDPOINTS.invoiceHtml, { shop_id: shopId, order_id: orderId });
+  }
+
+  getBarcodeHtml(shopId: string, fromDate: string, toDate: string): Promise<string> {
+    requireNonEmptyString(shopId, "Shop ID", 100);
+    const validDate = /^\\d{4}-\\d{1,2}-\\d{1,2}(?: \\d{1,2}:\\d{2})?$/.test.bind(null);
+    const from = requireNonEmptyString(fromDate, "تاریخ شروع", 32);
+    const to = requireNonEmptyString(toDate, "تاریخ پایان", 32);
+    if (!validDate(from) || !validDate(to) || from > to) {
+      throw new TapinApiError("بازه تاریخ تاپین معتبر نیست؛ از قالب شمسی YYYY-MM-DD یا YYYY-MM-DD HH:mm استفاده کن.");
+    }
+    return this.postHtml(TAPIN_V2_ENDPOINTS.barcodeHtml, { shop_id: shopId, from_date: from, to_date: to });
   }
 
   getShopCredit(shopId: string) {
