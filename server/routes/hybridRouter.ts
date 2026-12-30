@@ -940,6 +940,130 @@ hybridRouter.put(
   }
 );
 
+hybridRouter.post(
+  "/shipping/checkout-quote",
+  async (req, res) => {
+    try {
+      const customer = req.body?.customer && typeof req.body.customer === "object" ? req.body.customer as Record<string, unknown> : {};
+      const requestedItems = req.body?.items;
+      if (!Array.isArray(requestedItems) || requestedItems.length < 1 || requestedItems.length > 50) {
+        return res.status(400).json({ success: false, error: "سبد خرید برای استعلام ارسال معتبر نیست." });
+      }
+      const fullName = String(customer.fullName || "").trim();
+      const phone = normalizePhoneStrict(customer.phone);
+      const postalCode = normalizeDigits(String(customer.postalCode || "")).replace(/\D/g, "");
+      const provinceName = String(customer.province || "").trim();
+      const cityName = String(customer.city || "").trim();
+      const address = String(customer.address || "").trim().slice(0, 300);
+      if (fullName.split(/\s+/).filter(Boolean).length < 2 || !phone || !/^\d{10}$/.test(postalCode) || !provinceName || !cityName || address.length < 5) {
+        return res.status(400).json({ success: false, error: "برای استعلام ارسال تاپین، نام و نام خانوادگی، موبایل، استان، شهر، نشانی کامل و کدپستی ۱۰ رقمی لازم است." });
+      }
+      const moneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
+      if (moneyUnit !== "TOMAN" && moneyUnit !== "RIAL") {
+        return res.status(503).json({ success: false, code: "TAPIN_MONEY_UNIT_UNCONFIRMED", error: "واحد مالی API تاپین هنوز در Secrets سرور تأیید نشده است؛ نرخ مشتری تا زمان تعیین دقیق تومان/ریال فعال نمی‌شود." });
+      }
+      const products = await commerceRepo.products.getProducts();
+      const groups = new Map<string, { origin: any; account: any; items: Array<{ product: any; offerId: string; quantity: number; weightGrams: number; unitPrice: number }> }>();
+      const seenProducts = new Set<string>();
+      for (const requested of requestedItems as any[]) {
+        const productId = String(requested?.id || "").trim();
+        const quantity = Number(requested?.quantity);
+        if (!productId || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100) throw new Error("شناسه یا تعداد یکی از کالاهای سبد معتبر نیست.");
+        if (seenProducts.has(productId)) throw new Error("یک کالا بیش از یک بار در درخواست استعلام ارسال شده است؛ سبد را یک‌بار تازه‌سازی کن.");
+        seenProducts.add(productId);
+        const product = products.find((item: any) => item.id === productId);
+        if (!product) throw new Error("یکی از کالاهای سبد در کاتالوگ فعال گوردیه پیدا نشد.");
+        const weightGrams = Number(product.shippingWeightGrams);
+        if (!Number.isSafeInteger(weightGrams) || weightGrams <= 0 || weightGrams > 30000) {
+          throw new Error("وزن واقعی محصول «" + String(product.title || productId) + "» در کاتالوگ ثبت نشده است؛ تا وزن دقیق آن وارد نشود، نرخ حدسی تاپین صادر نمی‌کنیم.");
+        }
+        const requestedOfferId = String(requested?.offerId || "").trim();
+        const offerId = requestedOfferId || String(product.selectedOfferId || product.supplierOffers?.[0]?.id || "");
+        const offer = Array.isArray(product.supplierOffers) ? product.supplierOffers.find((entry: any) => entry.id === offerId && entry.isActive !== false) : null;
+        if (!offer) throw new Error("تأمین‌کننده فعال محصول «" + String(product.title || productId) + "» مشخص نیست.");
+        const supplierId = String(offer.supplierId || "").trim();
+        const origin = supplierId ? shippingDomainService.getDefaultOriginForSupplier(supplierId) : shippingDomainService.getDefaultWarehouseOrigin();
+        if (!origin || !origin.active) throw new Error("برای مبدأ ارسال کالای «" + String(product.title || productId) + "» انبار/مبدأ پیش‌فرض فعال ثبت نشده است.");
+        const account = shippingDomainService.listProviderAccounts(origin.id).find((entry) => entry.provider === "TAPIN");
+        if (!account?.enabled || account.verificationStatus !== "VERIFIED" || !account.externalShopId) throw new Error("اتصال تأییدشده تاپین برای مبدأ «" + origin.label + "» در دسترس نیست.");
+        const settings = (account.settings || {}) as Record<string, unknown>;
+        const boxId = Number(settings.defaultBoxId);
+        const packageWeightGrams = Number(settings.packageWeightGrams);
+        if (!Number.isSafeInteger(boxId) || boxId <= 0 || !Number.isSafeInteger(packageWeightGrams) || packageWeightGrams < 0 || packageWeightGrams > 30000) {
+          throw new Error("بسته و وزن بسته‌بندی پیش‌فرض برای مبدأ «" + origin.label + "» کامل نیست؛ آن را در تنظیمات مبدأ تعیین کن.");
+        }
+        const unitPrice = Number(product.retailPrice);
+        if (!Number.isSafeInteger(unitPrice) || unitPrice < 0) throw new Error("قیمت معتبر برای محصول «" + String(product.title || productId) + "» پیدا نشد.");
+        if (!groups.has(origin.id)) groups.set(origin.id, { origin, account, items: [] });
+        groups.get(origin.id)!.items.push({ product, offerId, quantity, weightGrams, unitPrice });
+      }
+      const provinces = await getTapinProvinceTree();
+      const normalizePlace = (value: unknown) => normalizeDigits(String(value || "")).replace(/[\u200c\u200f\s]+/g, "").toLocaleLowerCase("fa-IR");
+      const destinationProvince = provinces.find((entry) => normalizePlace(entry.title) === normalizePlace(provinceName));
+      const destinationCity = destinationProvince?.cities.find((entry) => normalizePlace(entry.title) === normalizePlace(cityName));
+      if (!destinationProvince || !destinationCity) {
+        return res.status(409).json({ success: false, code: "TAPIN_DESTINATION_NOT_FOUND", error: "استان یا شهر مقصد در فهرست رسمی تاپین پیدا نشد؛ نام شهر را با فهرست استان/شهر ایران یکسان وارد کن." });
+      }
+      const names = fullName.split(/\s+/).filter(Boolean);
+      const firstName = names[0].slice(0, 30);
+      const lastName = names.slice(1).join(" ").slice(0, 40);
+      const quoteResults: Array<{ origin: any; quote: any; totalWeightGrams: number; itemCount: number }> = [];
+      for (const group of groups.values()) {
+        const settings = (group.account.settings || {}) as Record<string, unknown>;
+        const sourceProvinceCode = Number(settings.provinceCode);
+        const sourceCityCode = Number(settings.cityCode);
+        const sourceProvince = provinces.find((entry) => entry.code === sourceProvinceCode);
+        const sourceCity = sourceProvince?.cities.find((entry) => entry.code === sourceCityCode);
+        if (!sourceProvince || !sourceCity) throw new Error("کد استان/شهر مبدأ تاپین برای «" + group.origin.label + "» از Shop Detail تأییدشده در دسترس نیست.");
+        const totalProductWeight = group.items.reduce((sum, item) => sum + item.quantity * item.weightGrams, 0);
+        const packageWeightGrams = Number(settings.packageWeightGrams);
+        const totalWeightGrams = totalProductWeight + packageWeightGrams;
+        if (!Number.isSafeInteger(totalWeightGrams) || totalWeightGrams < 50 || totalWeightGrams > 30000) throw new Error("وزن مجموع کالا و بسته‌بندی مبدأ «" + group.origin.label + "» باید بین ۵۰ گرم تا ۳۰ کیلوگرم باشد.");
+        const tapinProducts = group.items.map((item) => {
+          const price = moneyUnit === "RIAL" ? item.unitPrice * 10 : item.unitPrice;
+          if (!Number.isSafeInteger(price)) throw new Error("قیمت محصول پس از تبدیل واحد مالی تاپین معتبر نیست.");
+          return { count: item.quantity, discount: 0, price, title: String(item.product.title || "محصول").slice(0, 100), weight: item.weightGrams, product_id: null };
+        });
+        const payload: Record<string, unknown> = {
+          shop_id: group.account.externalShopId, address, city_code: destinationCity.code, province_code: destinationProvince.code,
+          description: null, email: String(customer.email || "").trim().slice(0, 120) || null, employee_code: -1,
+          first_name: firstName, last_name: lastName, mobile: phone, phone: null, postal_code: postalCode,
+          pay_type: 1, order_type: 1, box_id: Number(settings.defaultBoxId), packet_type: 2, content_type: 1,
+          has_insurance: true, non_standard_package: false, pre_paid_price: 0, packaging_price: 0,
+          package_weight: packageWeightGrams, products: tapinProducts,
+        };
+        const providerResult = await createTapinApiClientFromEnv().checkPrice(payload);
+        const rawTotal = Number(providerResult.entries.total_price);
+        if (!Number.isSafeInteger(rawTotal) || rawTotal < 0) throw new Error("تاپین مبلغ کل معتبر برای مبدأ «" + group.origin.label + "» برنگرداند.");
+        const amountToman = moneyUnit === "RIAL" ? Math.ceil(rawTotal / 10) : rawTotal;
+        quoteResults.push({
+          origin: group.origin, totalWeightGrams, itemCount: group.items.length,
+          quote: { payload, response: providerResult.entries, amountToman, rawTotal, selectedItems: group.items.map((item) => ({ orderItemKey: String(item.product.id), quantity: item.quantity, weightGrams: item.weightGrams, offerId: item.offerId })) },
+        });
+      }
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const stored = quoteResults.map((result) => {
+        const quote = shippingDomainService.createQuote({
+          originId: result.origin.id, provider: "TAPIN", amount: result.quote.amountToman, currency: "IRT", expiresAt,
+          request: {
+            tapin: result.quote.payload,
+            gordiyeh: { orderId: null, originId: result.origin.id, tapinMoneyUnit: moneyUnit,
+              items: result.quote.selectedItems.map((item: any) => ({ orderItemKey: item.orderItemKey, quantity: item.quantity, weightGrams: item.weightGrams })),
+              recipient: { fullName, phone, postalCode, province: provinceName, city: cityName, address },
+            },
+          },
+          response: { ...result.quote.response, total_price_raw: result.quote.rawTotal, tapin_money_unit: moneyUnit },
+        });
+        return { quoteId: quote.id, originId: result.origin.id, originLabel: result.origin.label, amount: quote.amount, currency: quote.currency, expiresAt: quote.expiresAt, totalWeightGrams: result.totalWeightGrams, itemCount: result.itemCount };
+      });
+      return res.json({ success: true, quotes: stored, totalAmount: stored.reduce((sum, quote) => sum + quote.amount, 0), currency: "IRT", expiresAt });
+    } catch (error: any) {
+      const message = String(error?.message || "استعلام هزینه ارسال تاپین ناموفق بود.");
+      const status = /پیدا نشد|ثبت نشده|کامل نیست|معتبر نیست|باید بین|تکرار شده|مشخص نیست|فعال نیست|وزن واقعی/.test(message) ? 409 : error instanceof TapinApiError ? 502 : 400;
+      return res.status(status).json({ success: false, error: message });
+    }
+  }
+);
 // SHIPPING ORIGIN MANAGEMENT — local-only until Tapin Shop ID verification
  // ============================================================================
 hybridRouter.get(
