@@ -168,7 +168,7 @@ function resolveTapinCheckoutItems(rawItems: unknown) {
       }
       const offer = product.supplierOffers?.find((candidate) => candidate.id === product.selectedOfferId)
         || product.supplierOffers?.[0];
-      if (!offer || offer.isActive === false || Number(offer.stock || 0) < quantity) {
+      if (!offer || offer.isActive === false || Number(offer.stock || 0) < quantity || Number(product.stock || 0) < quantity) {
         throw new Error("موجودی پیشنهاد تأمین‌کننده برای یکی از محصولات سبد خرید کافی یا فعال نیست.");
       }
       const profile = product.shippingProfile;
