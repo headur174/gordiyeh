@@ -2233,6 +2233,85 @@ hybridRouter.post(
         return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
       }
       const client = createTapinApiClientFromEnv();
+      if (shipment.carrierCode === "TIPAX_V4") {
+        const shipmentDetails = shippingDomainService.getShipmentDetails(shipment.id);
+        const manualId = `gordiyeh-tipax-${shipment.id}`;
+        const statusEnvelope = await client.getTipaxStatusBulk(
+          account.externalShopId,
+          [manualId],
+          shipment.barcode ? [shipment.barcode] : []
+        );
+        const statusEntries = statusEnvelope.entries as Record<string, any>;
+        const statusRows = Array.isArray(statusEntries.list) ? statusEntries.list : [];
+        const current = statusRows.find((row: any) =>
+          String(row.uuid || "") === shipment.providerShipmentId ||
+          String(row.manual_id || "") === manualId
+        ) || statusRows[0];
+        const providerStatus = Number(current?.status);
+        if (!current || providerStatus !== 50) {
+          return res.status(409).json({
+            success: false,
+            code: "TIPAX_V4_NOT_UNDER_REVIEW",
+            providerStatus: Number.isFinite(providerStatus) ? providerStatus : null,
+            error: "طبق وضعیت زنده v4، فقط سفارش تیپاکس در وضعیت «تحت بررسی» (کد ۵۰) آماده انتقال به «آماده‌به‌ارسال» است.",
+          });
+        }
+        const changed = await client.setTipaxOrderReadyToSend(account.externalShopId, shipment.providerShipmentId);
+        const returned = changed.entries as Record<string, unknown>;
+        const event = shippingDomainService.appendShipmentEvent({
+          shipmentId: shipment.id,
+          source: "TAPIN",
+          dedupeKey: `tipax-v4-ready-to-send:${shipment.providerShipmentId}`,
+          providerEventId: shipment.providerShipmentId,
+          rawStatus: String(returned.status ?? 0),
+          canonicalStatus: "PICKUP_PENDING",
+          payload: { providerStatusBefore: providerStatus, response: returned },
+          actor: getRequestAuthActor(req).username,
+        });
+        let providerDebitRecorded = false;
+        if (shipmentDetails?.quoteId) {
+          const quote = shippingDomainService.getQuote(shipmentDetails.quoteId);
+          const debitToman = Number(quote?.amount || 0);
+          if (quote?.carrierCode === "TIPAX_V4" && Number.isSafeInteger(debitToman) && debitToman > 0) {
+            shippingDomainService.addShipmentFinancialEntry({
+              shipmentId: shipment.id,
+              orderId: shipment.orderId,
+              entryType: "PROVIDER_DEBIT",
+              direction: "DEBIT",
+              amount: debitToman,
+              currency: "IRT",
+              externalReference: shipment.providerShipmentId,
+              idempotencyKey: `tipax-v4-provider-debit:${shipment.id}`,
+              note: "ثبت کسر هزینه تیپاکس v4 پس از انتقال موفق به آماده‌به‌ارسال؛ مبلغ از total_receive_price Quote آمده است.",
+              actor: getRequestAuthActor(req).username,
+            });
+            providerDebitRecorded = true;
+          }
+        }
+        const actor = getRequestAuthActor(req);
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_TIPAX_V4_READY_TO_SEND",
+          mode: "AUTOMATED",
+          targetType: "SHIPMENT",
+          targetId: shipment.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: "انتقال تیپاکس v4 از تحت بررسی به آماده‌به‌ارسال",
+          details: {
+            providerStatusBefore: providerStatus,
+            providerStatusAfter: returned.status ?? 0,
+            eventInserted: event.inserted,
+            providerDebitRecorded,
+          },
+        });
+        return res.json({
+          success: true,
+          shipment: shippingDomainService.getShipment(shipment.id),
+          providerStatus: returned.status ?? 0,
+          providerDebitRecorded,
+          message: "تیپاکس سفارش را به آماده‌به‌ارسال منتقل کرد. تحویل مرسوله را طبق دستورالعمل تیپاکس انجام بده.",
+        });
+      }
       const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
       const statusEntries = statusEnvelope.entries as Record<string, any>;
       const statusRow = Array.isArray(statusEntries.list) ? statusEntries.list.find((row: any) => String(row.id || "") === shipment.providerShipmentId) || statusEntries.list[0] : null;
@@ -2299,7 +2378,79 @@ hybridRouter.post(
       if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
         return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
       }
-      const envelope = await createTapinApiClientFromEnv().getBulkStatus(account.externalShopId, [{ id: details.providerShipmentId }]);
+      const client = createTapinApiClientFromEnv();
+      if (details.carrierCode === "TIPAX_V4") {
+        const manualId = `gordiyeh-tipax-${details.id}`;
+        const envelope = await client.getTipaxStatusBulk(
+          account.externalShopId,
+          [manualId],
+          details.barcode ? [details.barcode] : []
+        );
+        const entries = envelope.entries as Record<string, any>;
+        const rows = Array.isArray(entries.list) ? entries.list : [];
+        const current = rows.find((row: any) =>
+          String(row.uuid || "") === details.providerShipmentId ||
+          String(row.manual_id || "") === manualId
+        ) || rows[0];
+        if (!current) return res.status(502).json({ success: false, error: "تیپاکس v4 برای UUID/شناسه دستی این مرسوله وضعیت برنگرداند." });
+        const rawStatus = Number(current.status);
+        const tipaxStatusMap: Record<number, import("../services/shippingDomainService").ShipmentStatus> = {
+          50: "BOOKING_PENDING",
+          0: "PICKUP_PENDING",
+          1: "IN_TRANSIT",
+          8: "BOOKING_PENDING",
+          2: "PICKUP_PENDING",
+          7: "PICKED_UP",
+          3: "DELIVERED",
+          5: "RETURN_IN_TRANSIT",
+          6: "RETURNED",
+          4: "CANCELLED",
+        };
+        const canonicalStatus = tipaxStatusMap[rawStatus] || null;
+        let inserted = false;
+        if (canonicalStatus) {
+          const event = shippingDomainService.appendShipmentEvent({
+            shipmentId: details.id,
+            source: "TAPIN",
+            dedupeKey: `tipax-v4-status:${details.providerShipmentId}:${rawStatus}`,
+            providerEventId: details.providerShipmentId,
+            rawStatus: String(rawStatus),
+            canonicalStatus,
+            payload: { uuid: current.uuid, manualId: current.manual_id, contractCode: current.contract_code },
+            actor: "tipax-v4-sync",
+          });
+          inserted = event.inserted;
+        }
+        const contractCode = String(current.contract_code || "");
+        if (contractCode && !details.barcode) {
+          shippingDomainService.recordBookingResult({
+            shipmentId: details.id,
+            providerShipmentId: details.providerShipmentId,
+            barcode: contractCode,
+            trackingCode: contractCode,
+            labelReference: details.providerShipmentId,
+          });
+        }
+        const actor = getRequestAuthActor(req);
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_TIPAX_V4_STATUS_SYNCED",
+          mode: "AUTOMATED",
+          targetType: "SHIPMENT",
+          targetId: details.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: "دریافت وضعیت از متد v4 get-status/bulk تیپاکس",
+          details: { providerStatus: rawStatus, canonicalStatus, eventInserted: inserted, contractCodePresent: Boolean(contractCode) },
+        });
+        return res.json({
+          success: true,
+          shipment: shippingDomainService.getShipment(details.id),
+          providerStatus: rawStatus,
+          canonicalStatus,
+          eventInserted: inserted,
+        });
+      }
+      const envelope = await client.getBulkStatus(account.externalShopId, [{ id: details.providerShipmentId }]);
       const entries = envelope.entries as Record<string, any>;
       const rows = Array.isArray(entries.list) ? entries.list : [];
       const current = rows.find((row: any) => String(row.id || "") === details.providerShipmentId) || rows[0];
@@ -2370,7 +2521,31 @@ hybridRouter.post(
       if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
         return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
       }
-      const result = await createTapinApiClientFromEnv().getLabels(account.externalShopId, [shipment.providerShipmentId]);
+      const client = createTapinApiClientFromEnv();
+      if (shipment.carrierCode === "TIPAX_V4") {
+        if (!shipment.barcode) {
+          return res.status(409).json({ success: false, error: "بارکد قراردادی تیپاکس هنوز برای دریافت لیبل موجود نیست؛ ابتدا وضعیت را همگام کن." });
+        }
+        const filtered = await client.filterTipaxOrders({
+          shop_id: account.externalShopId,
+          page: 1,
+          count: 200,
+          contract_code: shipment.barcode,
+        });
+        const entries = filtered.entries as Record<string, any>;
+        const rows = Array.isArray(entries.list) ? entries.list : Array.isArray(entries.orders) ? entries.orders : [];
+        const order = rows.find((row: any) =>
+          String(row.uuid || "") === shipment.providerShipmentId ||
+          String(row.contract_code || "") === shipment.barcode
+        ) || rows[0];
+        const rawHash = String(order?.hash_raw || "").trim();
+        if (!rawHash) {
+          return res.status(502).json({ success: false, error: "پاسخ فهرست سفارش v4 مقدار hash_raw لازم برای چاپ لیبل را نداشت." });
+        }
+        const label = await client.getTipaxParcelLabel(rawHash);
+        return res.json({ success: true, label: { ...label, rawHash }, providerShipmentId: shipment.providerShipmentId });
+      }
+      const result = await client.getLabels(account.externalShopId, [shipment.providerShipmentId]);
       return res.json({ success: true, label: result.entries });
     } catch (error: any) {
       return res.status(error instanceof TapinApiError ? 502 : 409).json({
@@ -2396,6 +2571,82 @@ hybridRouter.post(
         return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
       }
       const client = createTapinApiClientFromEnv();
+      if (shipment.carrierCode === "TIPAX_V4") {
+        const details = shippingDomainService.getShipmentDetails(shipment.id);
+        const result = await client.cancelTipaxOrder(account.externalShopId, shipment.providerShipmentId);
+        const responseEntries = result.entries as Record<string, unknown>;
+        const responseStatus = Number(responseEntries.status);
+        if (responseStatus !== 4) {
+          return res.status(502).json({
+            success: false,
+            code: "TIPAX_V4_CANCEL_UNCONFIRMED",
+            providerStatus: Number.isFinite(responseStatus) ? responseStatus : null,
+            error: "پاسخ لغو تیپاکس v4 وضعیت لغوشده را تأیید نکرد؛ سابقه محلی تغییر نکرد.",
+          });
+        }
+        const event = shippingDomainService.appendShipmentEvent({
+          shipmentId: shipment.id,
+          source: "TAPIN",
+          dedupeKey: `tipax-v4-cancel:${shipment.providerShipmentId}:4`,
+          providerEventId: shipment.providerShipmentId,
+          rawStatus: "4",
+          canonicalStatus: "CANCELLED",
+          payload: responseEntries,
+          actor: getRequestAuthActor(req).username,
+        });
+        let providerCreditRecorded = false;
+        let providerCreditToman = 0;
+        try {
+          const fullDetail = await client.getTipaxFullDetail(account.externalShopId, shipment.providerShipmentId);
+          const transactions = Array.isArray((fullDetail.entries as any)?.transactions)
+            ? (fullDetail.entries as any).transactions as Array<Record<string, any>>
+            : [];
+          const refundRaw = transactions
+            .filter((tx) => Number(tx.amount) > 0 && /کنسل|لغو/i.test(String(tx.transaction_for_display || "")))
+            .reduce((sum, tx) => sum + Number(tx.amount), 0);
+          if (Number.isSafeInteger(refundRaw) && refundRaw > 0) {
+            providerCreditToman = Math.floor(refundRaw / 10);
+            if (providerCreditToman > 0) {
+              shippingDomainService.addShipmentFinancialEntry({
+                shipmentId: shipment.id,
+                orderId: shipment.orderId,
+                entryType: "PROVIDER_CREDIT",
+                direction: "CREDIT",
+                amount: providerCreditToman,
+                currency: "IRT",
+                externalReference: shipment.providerShipmentId,
+                idempotencyKey: `tipax-v4-provider-credit:${shipment.id}`,
+                note: `اعتبار برگشتی تیپاکس v4 طبق تراکنش واقعی full-detail؛ مبلغ خام ${refundRaw} ریال`,
+                actor: getRequestAuthActor(req).username,
+              });
+              providerCreditRecorded = true;
+            }
+          }
+        } catch {
+          // Cancellation is confirmed by the upstream response; any wallet credit remains pending reconciliation.
+        }
+        const actor = getRequestAuthActor(req);
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_TIPAX_V4_ORDER_CANCELLED",
+          mode: "AUTOMATED",
+          targetType: "SHIPMENT",
+          targetId: shipment.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: "لغو سفارش از متد v4 تیپاکس",
+          details: { providerStatus: responseStatus, eventInserted: event.inserted, providerCreditRecorded, providerCreditToman },
+        });
+        return res.json({
+          success: true,
+          shipment: shippingDomainService.getShipment(shipment.id),
+          providerCreditRecorded,
+          providerCreditToman,
+          providerCreditPendingReconciliation: !providerCreditRecorded && Boolean(details?.financialEntries.some((entry) => entry.entryType === "PROVIDER_DEBIT")),
+          message: providerCreditRecorded
+            ? "سفارش تیپاکس لغو شد و اعتبار برگشتی بر اساس تراکنش واقعی کیف پول ثبت شد."
+            : "لغو تیپاکس تأیید شد؛ بازگشت اعتبار در پاسخ تراکنش به‌صورت معتبر تأیید نشد و در صورت وجود کسر قبلی باید با کیف پول تطبیق داده شود.",
+        });
+      }
       const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
       const rows = Array.isArray((statusEnvelope.entries as Record<string, unknown>)?.list)
         ? (statusEnvelope.entries as Record<string, any>).list
