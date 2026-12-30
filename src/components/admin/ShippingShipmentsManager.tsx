@@ -70,6 +70,48 @@ type TapinQuotePreview = {
   warning: string;
 };
 
+type TipaxV4QuotePreview = {
+  quoteId: string;
+  quote: { send_price?: number; send_tax?: number; total_send_price?: number; total_receive_price: number; total_product_price?: number; total_weight?: number; [key: string]: unknown };
+  amount: number;
+  currency: "IRT";
+  tapinMoneyUnit: "RIAL";
+  expiresAt: string;
+  totalProductWeightGrams: number;
+  packageWeightGrams: number;
+  grossWeightGrams: number;
+  packageDimensionsCm: { length: number; width: number; height: number };
+  destination: { provinceId: number; cityId: number; provinceTitle?: string; cityTitle?: string };
+  appliedToOrder: false;
+  warning: string;
+};
+
+function rowsFromTipaxPayload(value: any, keys: string[] = []): Array<Record<string, any>> {
+  if (Array.isArray(value)) return value.filter((row) => row && typeof row === "object");
+  if (!value || typeof value !== "object") return [];
+  for (const key of keys) {
+    const candidate = value[key];
+    if (Array.isArray(candidate)) return candidate.filter((row) => row && typeof row === "object");
+    if (candidate && typeof candidate === "object") {
+      const nested = rowsFromTipaxPayload(candidate, ["entries", "list", "results", "data"]);
+      if (nested.length) return nested;
+    }
+  }
+  for (const key of ["entries", "list", "results", "data"]) {
+    if (Array.isArray(value[key])) return value[key].filter((row: any) => row && typeof row === "object");
+  }
+  return [];
+}
+
+function tipaxChoiceId(choice: Record<string, any>): string {
+  const value = choice.pk ?? choice.id ?? choice.code ?? choice.value;
+  return value == null ? "" : String(value);
+}
+
+function tipaxChoiceTitle(choice: Record<string, any>): string {
+  return String(choice.title ?? choice.name ?? choice.label ?? tipaxChoiceId(choice));
+}
+
 type DispatchPreview = {
   orderId: string;
   orderNumber: string;
@@ -202,6 +244,26 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [quoteContentType, setQuoteContentType] = useState("");
   const [quoteTapinInsurance, setQuoteTapinInsurance] = useState("");
   const [tapinQuote, setTapinQuote] = useState<TapinQuotePreview | null>(null);
+  const [tipaxV4Options, setTipaxV4Options] = useState<Record<string, any> | null>(null);
+  const [tipaxV4Provinces, setTipaxV4Provinces] = useState<any>(null);
+  const [tipaxV4Cities, setTipaxV4Cities] = useState<any>(null);
+  const [tipaxV4OptionsError, setTipaxV4OptionsError] = useState("");
+  const [tipaxV4ProvinceId, setTipaxV4ProvinceId] = useState("");
+  const [tipaxV4CityId, setTipaxV4CityId] = useState("");
+  const [tipaxV4ProductTypeId, setTipaxV4ProductTypeId] = useState("");
+  const [tipaxV4PackingTypeId, setTipaxV4PackingTypeId] = useState("");
+  const [tipaxV4PaymentType, setTipaxV4PaymentType] = useState("");
+  const [tipaxV4ServiceType, setTipaxV4ServiceType] = useState("");
+  const [tipaxV4DeliveryType, setTipaxV4DeliveryType] = useState("");
+  const [tipaxV4PickupType, setTipaxV4PickupType] = useState("");
+  const [tipaxV4PackageWeight, setTipaxV4PackageWeight] = useState("");
+  const [tipaxV4PackageLength, setTipaxV4PackageLength] = useState("");
+  const [tipaxV4PackageWidth, setTipaxV4PackageWidth] = useState("");
+  const [tipaxV4PackageHeight, setTipaxV4PackageHeight] = useState("");
+  const [tipaxV4ReceiverLatitude, setTipaxV4ReceiverLatitude] = useState("");
+  const [tipaxV4ReceiverLongitude, setTipaxV4ReceiverLongitude] = useState("");
+  const [tipaxV4LabelPrivacy, setTipaxV4LabelPrivacy] = useState("");
+  const [tipaxV4Quote, setTipaxV4Quote] = useState<TipaxV4QuotePreview | null>(null);
   const [tapinLabelResult, setTapinLabelResult] = useState("");
   const [tapinInvoiceHtml, setTapinInvoiceHtml] = useState("");
 
@@ -220,6 +282,32 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     () => tapinProvinces.find((province) => String(province.code) === destinationProvinceCode) || null,
     [tapinProvinces, destinationProvinceCode]
   );
+  const tipaxV4ProvinceRows = useMemo(
+    () => rowsFromTipaxPayload(tipaxV4Provinces, ["provinces"]),
+    [tipaxV4Provinces]
+  );
+  const tipaxV4CityRows = useMemo(
+    () => rowsFromTipaxPayload(tipaxV4Cities, ["cities"]),
+    [tipaxV4Cities]
+  );
+  const tipaxV4Choices = useMemo(() => ({
+    productTypes: rowsFromTipaxPayload(tipaxV4Options, ["product_types", "productTypes", "product_type"]),
+    packingTypes: rowsFromTipaxPayload(tipaxV4Options, ["pack_types", "pack_type", "packing_types", "packTypes"]),
+    paymentTypes: rowsFromTipaxPayload(tipaxV4Options, ["payment_types", "paymentTypes"]),
+    serviceTypes: rowsFromTipaxPayload(tipaxV4Options, ["service_types", "serviceTypes"]),
+    deliveryTypes: rowsFromTipaxPayload(tipaxV4Options, ["deliver_types", "delivery_types", "deliveryTypes"]),
+    pickupTypes: rowsFromTipaxPayload(tipaxV4Options, ["pickup_types", "pickupTypes"]),
+  }), [tipaxV4Options]);
+  const selectedTipaxV4Province = useMemo(
+    () => tipaxV4ProvinceRows.find((province) => tipaxChoiceId(province) === tipaxV4ProvinceId) || null,
+    [tipaxV4ProvinceRows, tipaxV4ProvinceId]
+  );
+  const availableTipaxV4Cities = useMemo(
+    () => tipaxV4CityRows.filter((city) =>
+      Number(city.province_pk) === Number(tipaxV4ProvinceId) && city.tipax?.is_available === true
+    ),
+    [tipaxV4CityRows, tipaxV4ProvinceId]
+  );
 
   const loadTapinProvinceTree = useCallback(async () => {
     try {
@@ -228,6 +316,50 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setTapinTreeError("");
     } catch (cause: any) {
       setTapinTreeError(cause?.message || "فهرست شهرهای تاپین در دسترس نیست.");
+    }
+  }, []);
+
+  const loadTipaxV4Options = useCallback(async (originId: string) => {
+    setTipaxV4Quote(null);
+    setTipaxV4Options(null);
+    setTipaxV4Provinces(null);
+    setTipaxV4Cities(null);
+    setTipaxV4OptionsError("");
+    setTipaxV4ProvinceId("");
+    setTipaxV4CityId("");
+    setTipaxV4ProductTypeId("");
+    setTipaxV4PackingTypeId("");
+    setTipaxV4PaymentType("");
+    setTipaxV4ServiceType("");
+    setTipaxV4DeliveryType("");
+    setTipaxV4PickupType("");
+    if (!originId) return;
+    try {
+      const result = await api<{
+        options: Record<string, any>;
+        provinces: any;
+        cities: any;
+        apiVersion: "v4";
+        service: "TIPAX";
+      }>(`/api/v1/admin/shipping/origins/${encodeURIComponent(originId)}/tipax-options`);
+      if (result.apiVersion !== "v4" || result.service !== "TIPAX") {
+        throw new Error("پاسخ گزینه‌های تیپاکس نسخه ۴ معتبر نیست.");
+      }
+      setTipaxV4Options(result.options || {});
+      setTipaxV4Provinces(result.provinces);
+      setTipaxV4Cities(result.cities);
+      if (!rowsFromTipaxPayload(result.options, ["product_types", "productTypes", "product_type"]).length ||
+          !rowsFromTipaxPayload(result.options, ["pack_types", "pack_type", "packing_types", "packTypes"]).length ||
+          !rowsFromTipaxPayload(result.options, ["payment_types", "paymentTypes"]).length ||
+          !rowsFromTipaxPayload(result.options, ["service_types", "serviceTypes"]).length ||
+          !rowsFromTipaxPayload(result.options, ["deliver_types", "delivery_types", "deliveryTypes"]).length ||
+          !rowsFromTipaxPayload(result.options, ["pickup_types", "pickupTypes"]).length ||
+          !rowsFromTipaxPayload(result.provinces, ["provinces"]).length ||
+          !rowsFromTipaxPayload(result.cities, ["cities"]).length) {
+        throw new Error("تاپین v4 همه فهرست‌های لازم برای تیپاکس را در پاسخ زنده برنگرداند؛ از گزینه‌های محلی جایگزین استفاده نمی‌شود.");
+      }
+    } catch (cause: any) {
+      setTipaxV4OptionsError(cause?.message || "دریافت گزینه‌های زنده تیپاکس ناموفق بود.");
     }
   }, []);
 
@@ -295,12 +427,19 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   useEffect(() => { void load(); void loadTapinProvinceTree(); }, [load, loadTapinProvinceTree]);
   useEffect(() => { if (selectedId) void loadDetails(selectedId); }, [selectedId, loadDetails]);
   useEffect(() => {
-    if (dispatchPreview && dispatchOriginId) void loadTapinBoxes(dispatchOriginId);
-    else if (!dispatchPreview) {
+    if (dispatchPreview && dispatchOriginId) {
+      void loadTapinBoxes(dispatchOriginId);
+      void loadTipaxV4Options(dispatchOriginId);
+    } else if (!dispatchPreview) {
       setTapinBoxes([]);
       setTapinBoxesError("");
+      setTipaxV4Options(null);
+      setTipaxV4Provinces(null);
+      setTipaxV4Cities(null);
+      setTipaxV4OptionsError("");
+      setTipaxV4Quote(null);
     }
-  }, [dispatchPreview, dispatchOriginId, loadTapinBoxes]);
+  }, [dispatchPreview, dispatchOriginId, loadTapinBoxes, loadTipaxV4Options]);
 
   const filtered = useMemo(() => {
     const value = orderSearch.trim().toLocaleLowerCase();
@@ -448,9 +587,79 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     }
   };
 
+  const requestTipaxV4Quote = async () => {
+    if (!dispatchPreview || !dispatchOriginId) return;
+    const items = dispatchPreview.items
+      .map((item) => ({
+        orderItemKey: item.id,
+        quantity: Number(dispatchQuantities[item.id] || 0),
+      }))
+      .filter((item) => item.quantity > 0);
+    if (!items.length) {
+      setError("برای استعلام تیپاکس حداقل یک قلم قابل ارسال انتخاب کن.");
+      return;
+    }
+    const selectedItems = dispatchPreview.items.filter((item) => Number(dispatchQuantities[item.id] || 0) > 0);
+    if (selectedItems.some((item) => !item.shippingProfileEnabled ||
+      ![item.weightGrams, item.lengthCm, item.widthCm, item.heightCm].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0))) {
+      setError("همه کالاهای انتخاب‌شده باید پروفایل ارسال فعال و وزن و سه بُعد واقعی ثبت‌شده در کاتالوگ داشته باشند.");
+      return;
+    }
+    const numericInputs = [
+      tipaxV4ProvinceId, tipaxV4CityId, tipaxV4ProductTypeId, tipaxV4PackingTypeId,
+      tipaxV4PaymentType, tipaxV4ServiceType, tipaxV4DeliveryType, tipaxV4PickupType,
+      tipaxV4PackageWeight, tipaxV4PackageLength, tipaxV4PackageWidth, tipaxV4PackageHeight,
+      tipaxV4ReceiverLatitude, tipaxV4ReceiverLongitude,
+    ];
+    if (numericInputs.some((value) => !value.trim() || !Number.isFinite(Number(value))) ||
+        !tipaxV4LabelPrivacy || !tipaxV4Options) {
+      setError("برای نرخ‌گیری تیپاکس، همه گزینه‌های زنده، وزن و ابعاد واقعی بسته، مختصات گیرنده و حریم خصوصی فاکتور را انتخاب/وارد کن.");
+      return;
+    }
+    setBusy("tipax-v4-quote");
+    setError("");
+    setNotice("");
+    setTipaxV4Quote(null);
+    setTapinQuote(null);
+    try {
+      const result = await api<TipaxV4QuotePreview>(
+        `/api/v1/admin/shipping/orders/${encodeURIComponent(dispatchPreview.orderId)}/tipax-quote`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            originId: dispatchOriginId,
+            items,
+            destinationProvinceId: Number(tipaxV4ProvinceId),
+            destinationCityId: Number(tipaxV4CityId),
+            productTypeId: Number(tipaxV4ProductTypeId),
+            packingTypeId: Number(tipaxV4PackingTypeId),
+            paymentType: Number(tipaxV4PaymentType),
+            serviceType: Number(tipaxV4ServiceType),
+            deliveryType: Number(tipaxV4DeliveryType),
+            pickupType: Number(tipaxV4PickupType),
+            packageWeightGrams: Number(tipaxV4PackageWeight),
+            packageLengthCm: Number(tipaxV4PackageLength),
+            packageWidthCm: Number(tipaxV4PackageWidth),
+            packageHeightCm: Number(tipaxV4PackageHeight),
+            receiverLatitude: Number(tipaxV4ReceiverLatitude),
+            receiverLongitude: Number(tipaxV4ReceiverLongitude),
+            enableLabelPrivacy: tipaxV4LabelPrivacy === "true",
+          }),
+        }
+      );
+      setTipaxV4Quote(result);
+      setNotice("نرخ زنده تیپاکس v4 دریافت و به مدت ۱۵ دقیقه ذخیره شد؛ هنوز مبلغی از مشتری دریافت نشده و مرسوله هم در تیپاکس ثبت نشده است.");
+    } catch (cause: any) {
+      setError(cause?.message || "دریافت نرخ زنده تیپاکس ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
   const createManualShipmentFromOrder = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!dispatchPreview || !dispatchOriginId) return;
+    const selectedShippingQuote = tapinQuote || tipaxV4Quote;
     const items = dispatchPreview.items
       .map((item) => ({
         orderItemKey: item.id,
@@ -472,19 +681,25 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
           orderIdOrNumber: dispatchPreview.orderId,
           originId: dispatchOriginId,
           idempotencyKey: dispatchKey,
-          provider: tapinQuote ? "TAPIN" : "MANUAL",
-          ...(tapinQuote ? { quoteId: tapinQuote.quoteId } : {}),
+          provider: selectedShippingQuote ? "TAPIN" : "MANUAL",
+          ...(selectedShippingQuote ? { quoteId: selectedShippingQuote.quoteId } : {}),
           items,
           parcel: {
-            weightGrams: Number(dispatchWeight),
-            ...(dispatchLength ? { lengthCm: Number(dispatchLength) } : {}),
-            ...(dispatchWidth ? { widthCm: Number(dispatchWidth) } : {}),
-            ...(dispatchHeight ? { heightCm: Number(dispatchHeight) } : {}),
+            weightGrams: tipaxV4Quote ? Number(tipaxV4PackageWeight) : Number(dispatchWeight),
+            ...(tipaxV4Quote
+              ? { lengthCm: Number(tipaxV4PackageLength), widthCm: Number(tipaxV4PackageWidth), heightCm: Number(tipaxV4PackageHeight) }
+              : {
+                  ...(dispatchLength ? { lengthCm: Number(dispatchLength) } : {}),
+                  ...(dispatchWidth ? { widthCm: Number(dispatchWidth) } : {}),
+                  ...(dispatchHeight ? { heightCm: Number(dispatchHeight) } : {}),
+                }),
           },
         }),
       });
-      setNotice(tapinQuote
-        ? "پیش‌نویس مرسوله تاپین ساخته شد؛ ثبت نهایی و کسر هزینه از کیف پول، با دکمهٔ جداگانه در جزئیات مرسوله انجام می‌شود."
+      setNotice(selectedShippingQuote
+        ? (tipaxV4Quote
+            ? "پیش‌نویس تیپاکس v4 ساخته شد؛ ثبت در وضعیت «تحت بررسی» و کسر هزینه از کیف پول با اقدام جداگانه انجام می‌شود."
+            : "پیش‌نویس پست v2 تاپین ساخته شد؛ ثبت نهایی و کسر هزینه با اقدام جداگانه انجام می‌شود.")
         : "مرسوله دستی از سفارش ساخته شد؛ گیرنده و اقلام از اطلاعات معتبر همان سفارش گرفته شدند.");
       setSelectedId(result.shipment.id);
       setDispatchPreview(null);
@@ -496,8 +711,13 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setDispatchWidth("");
       setDispatchHeight("");
       setTapinQuote(null);
+      setTipaxV4Quote(null);
       setTapinBoxes([]);
       setQuoteBoxId("");
+      setTipaxV4PackageWeight("");
+      setTipaxV4PackageLength("");
+      setTipaxV4PackageWidth("");
+      setTipaxV4PackageHeight("");
       setDispatchKey(crypto.randomUUID());
       await load();
       await loadDetails(result.shipment.id);
