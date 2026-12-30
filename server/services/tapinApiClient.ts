@@ -24,12 +24,15 @@ export const TAPIN_V2_ENDPOINTS = {
 } as const;
 
 function isAllowedTapinBaseUrl(url: URL): boolean {
-  const isHttps = url.protocol === "https:";
+  const isOfficialTapinHttps =
+    url.protocol === "https:" &&
+    url.hostname === "api.tapin.ir" &&
+    (url.port === "" || url.port === "443");
   const isTestLoopbackHttp =
     process.env.NODE_ENV === "test" &&
     url.protocol === "http:" &&
     url.hostname === "127.0.0.1";
-  return isHttps || isTestLoopbackHttp;
+  return isOfficialTapinHttps || isTestLoopbackHttp;
 }
 
 export type TapinApiOptions = {
