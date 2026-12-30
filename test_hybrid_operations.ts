@@ -195,7 +195,7 @@ async function runHybridSuite() {
               status_display: "فعال",
             },
           };
-        } else if (request.method === "GET" && path === "/api/v1/public/state/tree/") {
+        } else if (request.method === "POST" && path === "/api/v2/public/state/tree/") {
           result = {
             returns: { status: 200, message: "عملیات با موفقیت انجام شد." },
             entries: [{
@@ -204,10 +204,40 @@ async function runHybridSuite() {
               cities: [{ code: 1, title: "تهران" }, { code: 331, title: "اسلام‌شهر" }],
             }],
           };
-        } else if (request.method === "POST" && path === "/api/v1/public/check-price/") {
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/packing-box/") {
           result = {
             returns: { status: 200, message: "success" },
-            entries: { send_price: 135700, just_send_price: 135700, tax: 12213, total: 147913 },
+            entries: { list: [{ pk: 10, length: 20, width: 15, height: 10, title: "جعبه آزمایشی" }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/check-price/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { send_price: 135700, send_price_tax: 12213, total_price: 147913, total_weight: 600 },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/register/") {
+          result = {
+            returns: { status: 201, message: "ثبت موفق" },
+            entries: {
+              id: "uuid-tapin-order-test",
+              barcode: "21242000512705555221",
+              order_id: 16013,
+              status: 2,
+              total_price: 147913,
+            },
+          };
+        } else if (request.method === "POST" && path === "/api/v2/public/order/post/get-status/bulk/") {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: { list: [{ id: "uuid-tapin-order-test", order_id: 16013, barcode: "21242000512705555221", status: 2 }], count: 1 },
+          };
+        } else if (request.method === "POST" && (
+          path === "/api/v2/public/order/post/detail/label/" ||
+          path === "/api/v2/public/order/post/change-status/" ||
+          path === "/api/v2/public/transaction/credit/"
+        )) {
+          result = {
+            returns: { status: 200, message: "success" },
+            entries: path.includes("credit") ? { credit: 990000 } : { label: "opaque-label-payload" },
           };
         } else {
           result = { returns: { status: 404, message: "not found" }, entries: {} };
@@ -238,9 +268,8 @@ async function runHybridSuite() {
       REQUIRE_NATIONAL_ID: "false",
       TAPIN_API_BASE_URL: tapinMockBaseUrl,
       TAPIN_API_TOKEN: "test-only-tapin-token",
-      TAPIN_API_AUTH_HEADER_NAME: "X-Tapin-Test",
+      TAPIN_API_AUTH_HEADER_NAME: "Authorization",
       TAPIN_API_AUTH_HEADER_PREFIX: "",
-      TAPIN_PUBLIC_API_BASE_URL: tapinMockBaseUrl,
     });
     testServerProc = tProc;
 
@@ -345,9 +374,9 @@ async function runHybridSuite() {
     assert(
       verifyCall?.method === "POST" &&
         verifyCall?.body?.shop_id === "test-shop-not-real" &&
-        verifyCall?.headers["x-tapin-test"] === "test-only-tapin-token",
+        verifyCall?.headers.authorization === "test-only-tapin-token",
       "HYB-SETUP-ORIGIN-6",
-      "Authenticated Shop Detail request uses the configured v2 header and stored Shop ID",
+      "Authenticated Shop Detail request uses the documented raw Authorization token and stored Shop ID",
       JSON.stringify({ called: Boolean(verifyCall), method: verifyCall?.method, shopId: verifyCall?.body?.shop_id })
     );
 
@@ -1007,35 +1036,39 @@ async function runHybridSuite() {
       headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         originId: shipmentOriginId,
-        items: [{ orderItemKey, quantity: orderItemQuantity }],
-        packageWeightGrams: 600,
-        declaredGoodsValue: 500000,
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+        packageWeightGrams: 100,
         boxId: 10,
+        packetType: 2,
         destinationProvinceCode: 1,
         destinationCityCode: 331,
-        orderType: 0,
+        orderType: 1,
         payType: 1,
       }),
     });
     const tapinQuoteJson = await tapinQuoteRes.json();
     assert(
       tapinQuoteRes.status === 200 &&
-        tapinQuoteJson?.quote?.total === 147913 &&
-        tapinQuoteJson?.currency === "TAPIN_UNSPECIFIED" &&
-        tapinQuoteJson?.appliedToOrder === false,
+        tapinQuoteJson?.quote?.total_price === 147913 &&
+        tapinQuoteJson?.amount === 14792 &&
+        tapinQuoteJson?.currency === "IRT" &&
+        tapinQuoteJson?.appliedToOrder === false &&
+        Boolean(tapinQuoteJson?.quoteId),
       "HYB-5.4.2A",
       "Protected Tapin quote route validates order source/destination and returns a non-payable preview",
       JSON.stringify(tapinQuoteJson)
     );
-    const publicQuoteCall = tapinMockRequests.find((request) => request.path === "/api/v1/public/check-price/");
+    const publicQuoteCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/order/post/check-price/");
     assert(
-      publicQuoteCall?.body?.from_province === "1" &&
-        publicQuoteCall?.body?.from_city === "1" &&
-        publicQuoteCall?.body?.to_province === "1" &&
-        publicQuoteCall?.body?.to_city === "331" &&
-        publicQuoteCall?.body?.weight === "600",
+      publicQuoteCall?.method === "POST" &&
+        publicQuoteCall?.headers.authorization === "test-only-tapin-token" &&
+        publicQuoteCall?.body?.province_code === 1 &&
+        publicQuoteCall?.body?.city_code === 331 &&
+        publicQuoteCall?.body?.package_weight === 100 &&
+        (publicQuoteCall?.body?.products as any[])?.[0]?.weight === 500 &&
+        (publicQuoteCall?.body?.products as any[])?.[0]?.price === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0) * 10,
       "HYB-5.4.2B",
-      "Tapin quote uses verified source city and official destination tree codes",
+      "Tapin v2 quote uses authenticated request, verified origin/destination and the Rial product price/gram weights",
       JSON.stringify(publicQuoteCall?.body || {})
     );
 
