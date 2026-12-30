@@ -2044,7 +2044,80 @@ hybridRouter.post(
         return res.status(409).json({ success: false, error: "استعلام تاپین منقضی یا نامعتبر است؛ ابتدا نرخ تازه بگیر." });
       }
       const requestPayload = { ...((quote.request?.tapin || {}) as Record<string, unknown>) };
-      const quoteMoneyUnit = String((quote.request?.gordiyeh as Record<string, unknown> | undefined)?.tapinMoneyUnit || "").toUpperCase();
+      const quoteMetadata = (quote.request?.gordiyeh || {}) as Record<string, any>;
+      if (quoteMetadata.apiVersion === "TIPAX_V4") {
+        if (String(requestPayload.shop_id || "") !== account.externalShopId) {
+          return res.status(409).json({ success: false, error: "Shop ID استعلام تیپاکس با حساب فعال مبدأ مطابقت ندارد." });
+        }
+        const receiverLat = Number(quoteMetadata.receiverLatitude);
+        const receiverLong = Number(quoteMetadata.receiverLongitude);
+        if (!Number.isFinite(receiverLat) || receiverLat < -90 || receiverLat > 90 ||
+            !Number.isFinite(receiverLong) || receiverLong < -180 || receiverLong > 180 ||
+            typeof quoteMetadata.enableLabelPrivacy !== "boolean") {
+          return res.status(409).json({ success: false, code: "TIPAX_V4_RECIPIENT_LOCATION_REQUIRED", error: "مختصات واقعی گیرنده یا انتخاب حریم خصوصی فاکتور در Quote موجود نیست؛ نرخ تازه با این اطلاعات بگیر." });
+        }
+        const client = createTapinApiClientFromEnv();
+        const registerEnvelope = await client.registerTipaxOrder({
+          ...requestPayload,
+          receiver_first_name: quoteMetadata.receiverFirstName,
+          receiver_last_name: quoteMetadata.receiverLastName,
+          receiver_mobile: quoteMetadata.receiverMobile,
+          receiver_address: quoteMetadata.receiverAddress,
+          receiver_postal_code: quoteMetadata.receiverPostalCode,
+          ...(quoteMetadata.receiverPlaque ? { receiver_plaque: quoteMetadata.receiverPlaque } : {}),
+          ...(quoteMetadata.receiverUnit ? { receiver_unit: quoteMetadata.receiverUnit } : {}),
+          ...(quoteMetadata.receiverFloor ? { receiver_floor: quoteMetadata.receiverFloor } : {}),
+          receiver_lat: receiverLat,
+          receiver_long: receiverLong,
+          enable_label_privacy: quoteMetadata.enableLabelPrivacy,
+          register_type: 0,
+          manual_id: `gordiyeh-tipax-${details.id}`,
+        });
+        const entries = registerEnvelope.entries as Record<string, unknown>;
+        const externalId = String(entries.uuid || "").trim();
+        const barcode = String(entries.contract_code || "").trim();
+        if (!externalId) {
+          return res.status(502).json({
+            success: false,
+            code: "TIPAX_V4_REGISTER_RESPONSE_INCOMPLETE",
+            error: "تیپاکس v4 پاسخ ثبت را فرستاد اما UUID مرسوله برنگرداند؛ با manual_id ثابت فقط همان درخواست را بازیابی کن و سفارش تازه نساز.",
+          });
+        }
+        const shipment = shippingDomainService.recordBookingResult({
+          shipmentId: details.id,
+          providerShipmentId: externalId,
+          barcode: barcode || undefined,
+          trackingCode: barcode || undefined,
+          labelReference: String(entries.raw_hash || externalId),
+        });
+        const actor = getRequestAuthActor(req);
+        CommerceDB.recordAdminOperation({
+          operationType: "SHIPPING_TIPAX_V4_ORDER_REGISTERED",
+          mode: "AUTOMATED",
+          targetType: "SHIPMENT",
+          targetId: details.id,
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: "ثبت اولیه تیپاکس v4 با register_type=0 (تحت بررسی)",
+          details: {
+            providerShipmentId: externalId,
+            contractCodePresent: Boolean(barcode),
+            providerStatus: entries.status ?? null,
+            registerType: 0,
+            awaitingReadyToSend: true,
+            providerDebitRecorded: false,
+          },
+        });
+        return res.json({
+          success: true,
+          shipment,
+          provider: { uuid: externalId, contractCode: barcode || null, status: entries.status ?? null },
+          providerDebitRecorded: false,
+          providerDebitPendingReconciliation: true,
+          message: "درخواست در تیپاکس v4 با وضعیت «تحت بررسی» ثبت شد. هنوز آماده‌به‌ارسال نشده و کسر هزینه از کیف پول نباید پیش از مرحله بعد ثبت شود.",
+        });
+      }
+      const quoteMoneyUnit = String(quoteMetadata.tapinMoneyUnit || "").toUpperCase();
       const configuredMoneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
       if (!["TOMAN", "RIAL"].includes(quoteMoneyUnit) || quoteMoneyUnit !== configuredMoneyUnit) {
         return res.status(409).json({ success: false, error: "واحد پول Quote با تنظیم فعلی تاپین تطابق ندارد؛ برای جلوگیری از ثبت با ارزش کالای اشتباه، نرخ تازه بگیر." });
