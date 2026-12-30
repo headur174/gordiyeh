@@ -307,7 +307,7 @@ export class TapinApiClient {
 
   changeStatus(payload: Record<string, unknown>) {
     requireNonEmptyString(payload.shop_id, "Shop ID", 100);
-    if (!Number.isSafeInteger(Number(payload.order_id)) || ![1, 2, 80].includes(Number(payload.status))) {
+    if (!Number.isSafeInteger(Number(payload.order_id)) || ![1, 2, 3, 80].includes(Number(payload.status))) {
       throw new TapinApiError("شناسه سفارش یا وضعیت در درخواست تغییر وضعیت تاپین معتبر نیست.");
     }
     return this.post<Record<string, unknown>>(TAPIN_V2_ENDPOINTS.changeStatus, payload);
