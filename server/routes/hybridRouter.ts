@@ -2418,16 +2418,19 @@ hybridRouter.post(
         if (!current) return res.status(502).json({ success: false, error: "تیپاکس v4 برای UUID/شناسه دستی این مرسوله وضعیت برنگرداند." });
         const rawStatus = Number(current.status);
         const tipaxStatusMap: Record<number, import("../services/shippingDomainService").ShipmentStatus> = {
+          100: "BOOKING_PENDING",
           50: "BOOKING_PENDING",
-          0: "PICKUP_PENDING",
-          1: "IN_TRANSIT",
+          60: "BOOKING_PENDING",
           8: "BOOKING_PENDING",
+          0: "LABEL_READY",
+          1: "IN_TRANSIT",
           2: "PICKUP_PENDING",
           7: "PICKED_UP",
           3: "DELIVERED",
           5: "RETURN_IN_TRANSIT",
           6: "RETURNED",
           4: "CANCELLED",
+          80: "CANCELLED",
         };
         const canonicalStatus = tipaxStatusMap[rawStatus] || null;
         let inserted = false;
