@@ -1343,7 +1343,7 @@ hybridRouter.post(
       }
 
       const [optionsEnvelope, provincesEnvelope, citiesEnvelope] = await Promise.all([
-        tapinClient.getTipaxOrderOptions(account.externalShopId),
+        tapinClient.getTipaxOrderOptions(),
         tapinClient.getTipaxProvinces(),
         tapinClient.getTipaxCities(account.externalShopId),
       ]);
