@@ -1221,6 +1221,25 @@ async function runHybridSuite() {
       JSON.stringify(readyToSendJson)
     );
 
+    // Provider status 3 means an erroneous ready-to-send declaration; it must not be shown as cancellation.
+    tapinMockOrderStatus = 3;
+    const tapinErrorStatusSyncRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-sync`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const tapinErrorStatusSyncJson = await tapinErrorStatusSyncRes.json();
+    assert(
+      tapinErrorStatusSyncRes.status === 200 &&
+        tapinErrorStatusSyncJson?.providerStatus === 3 &&
+        tapinErrorStatusSyncJson?.canonicalStatus === "UNKNOWN" &&
+        tapinErrorStatusSyncJson?.shipment?.status === "PICKUP_PENDING",
+      "HYB-5.4.3F2",
+      "Tapin status 3 remains an unknown provider error and never falsely changes the shipment to cancelled",
+      JSON.stringify(tapinErrorStatusSyncJson)
+    );
+    tapinMockOrderStatus = 2;
+
     const tapinCancelRes = await fetch(`${baseUrl}/api/v1/admin/shipping/shipments/${encodeURIComponent(tapinShipmentId)}/tapin-cancel`, {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
