@@ -367,6 +367,9 @@ async function runHybridSuite() {
       method: "POST",
       headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({}),
+    }).catch((error) => {
+      console.error("Tapin Verify transport failure; isolated server logs:\\n", getTestLogs());
+      throw error;
     });
     const tapinVerifyJson = await tapinVerifyRes.json();
     assert(
