@@ -1167,6 +1167,14 @@ hybridRouter.post(
       const seen = new Set<string>();
       const selectedItems: Array<{ orderItemKey: string; quantity: number; weightGrams: number }> = [];
       let totalProductWeight = 0;
+      const tapinMoneyUnit = String(process.env.TAPIN_API_MONEY_UNIT || "").trim().toUpperCase();
+      if (tapinMoneyUnit !== "TOMAN" && tapinMoneyUnit !== "RIAL") {
+        return res.status(503).json({
+          success: false,
+          code: "TAPIN_MONEY_UNIT_UNCONFIRMED",
+          error: "واحد مبلغ‌های API تاپین هنوز در مستند رسمی مشخص نیست. فقط پس از تأیید کتبی واحد توسط تاپین، TAPIN_API_MONEY_UNIT را در Secrets سرور روی TOMAN یا RIAL تنظیم کن.",
+        });
+      }
       const products = requestedItems.map((requested: any) => {
         const key = String(requested?.orderItemKey || "").trim();
         const quantity = Number(requested?.quantity);
@@ -1192,12 +1200,16 @@ hybridRouter.post(
         if (!Number.isSafeInteger(totalProductWeight) || totalProductWeight > 30000) {
           throw new Error("وزن کالاهای انتخاب‌شده از سقف ۳۰ کیلوگرم تاپین بیشتر است.");
         }
+        const tapinProductPrice = tapinMoneyUnit === "RIAL" ? unitPriceToman * 10 : unitPriceToman;
+        if (!Number.isSafeInteger(tapinProductPrice)) {
+          throw new Error(`قیمت کالا «${item.title}» پس از تبدیل واحد پول تاپین از محدوده عدد صحیح مجاز خارج شد.`);
+        }
         const productId = Number(sourceItem.tapinProductId);
         selectedItems.push({ orderItemKey: key, quantity, weightGrams: unitWeight });
         return {
           count: quantity,
           discount: 0,
-          price: unitPriceToman * 10,
+          price: tapinProductPrice,
           title: String(sourceItem.title || item.title).slice(0, 100),
           weight: unitWeight,
           product_id: Number.isSafeInteger(productId) && productId > 0 ? productId : null,
@@ -1236,12 +1248,17 @@ hybridRouter.post(
 
       const quoteEnvelope = await createTapinApiClientFromEnv().checkPrice(requestPayload);
       const providerQuote = quoteEnvelope.entries;
-      const totalPriceRial = Number(providerQuote.total_price);
-      if (!Number.isFinite(totalPriceRial) || totalPriceRial < 0) {
-        throw new Error("تاپین مبلغ کل معتبر برای استعلام برنگرداند.");
+      const providerTotalRaw = Number(providerQuote.total_price);
+      if (!Number.isSafeInteger(providerTotalRaw) || providerTotalRaw < 0) {
+        throw new Error("تاپین مبلغ کل صحیح و معتبر برای استعلام برنگرداند.");
       }
-      // Tapin monetary fields use Rials; Gordiyeh's IRT ledger stores Tomans.
-      const amountToman = Math.ceil(totalPriceRial / 10);
+      // Tapin's published v2 pages do not label money units. A verified server-only setting is required.
+      const amountToman = tapinMoneyUnit === "RIAL"
+        ? Math.ceil(providerTotalRaw / 10)
+        : providerTotalRaw;
+      if (!Number.isSafeInteger(amountToman)) {
+        throw new Error("مبلغ تبدیل‌شده تاپین از محدوده مجاز گوردیه خارج است.");
+      }
       const storedQuote = shippingDomainService.createQuote({
         orderId: preview.orderId,
         originId: origin.id,
@@ -1255,9 +1272,10 @@ hybridRouter.post(
             orderId: preview.orderId,
             originId: origin.id,
             items: selectedItems,
+            tapinMoneyUnit,
           },
         },
-        response: { ...providerQuote, total_price_rial: totalPriceRial },
+        response: { ...providerQuote, total_price_raw: providerTotalRaw, tapin_money_unit: tapinMoneyUnit },
       });
 
       const actor = getRequestAuthActor(req);
@@ -1276,8 +1294,9 @@ hybridRouter.post(
           itemCount: products.length,
           packageWeightGrams: packageWeight,
           totalWeightGrams: totalWeight,
-          productValueRial: products.reduce((sum: number, item: any) => sum + Number(item.price || 0) * Number(item.count || 0), 0),
-          providerTotalRial: totalPriceRial,
+          productValueRaw: products.reduce((sum: number, item: any) => sum + Number(item.price || 0) * Number(item.count || 0), 0),
+          providerTotalRaw,
+          tapinMoneyUnit,
           amountToman,
           quoteId: storedQuote.id,
           currency: "IRT",
@@ -1290,12 +1309,13 @@ hybridRouter.post(
         quote: providerQuote,
         amount: amountToman,
         currency: "IRT",
+        tapinMoneyUnit,
         expiresAt: storedQuote.expiresAt,
         totalWeightGrams: totalWeight,
         source: { originId: origin.id, province: sourceProvince?.title, city: sourceCity.title, provinceCode: fromProvince, cityCode: fromCity },
         destination: { province: destinationProvince?.title, city: destinationCity.title, provinceCode: toProvince, cityCode: toCity },
         appliedToOrder: false,
-        warning: "نرخ از سرویس رسمی تاپین دریافت و برای ساخت مرسوله ذخیره شد؛ هنوز به مبلغ پرداخت مشتری اضافه نشده است.",
+        warning: "نرخ از API تاپین دریافت شد؛ تبدیل مبلغ بر اساس واحد تأییدشده و تنظیم‌شده سرور انجام شده است. این نرخ هنوز به مبلغ پرداخت مشتری اضافه نشده است.",
       });
     } catch (error: any) {
       const message = String(error?.message || "استعلام نرخ تاپین ناموفق بود.");
