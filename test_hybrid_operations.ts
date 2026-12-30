@@ -203,7 +203,19 @@ async function runHybridSuite() {
         } else if (request.method === "POST" && path === "/api/v4/location/public/all/city/filter/") {
           result = {
             returns: { status: 20, message: "موفق" },
-            entries: { cities: [{ pk: 1, title: "تهران", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2, 7] } }] },
+            entries: { cities: [{ pk: 331, title: "اسلام‌شهر", province_pk: 1, tipax: { is_available: true, payment_types: [10], order_types: [2, 7] } }] },
+          };
+        } else if (request.method === "POST" && path === "/api/v4/tipax/public/user/order/check-price/") {
+          result = {
+            returns: { status: 20, message: "موفق" },
+            entries: {
+              send_price: 618636,
+              send_tax: 30896,
+              total_send_price: 618636,
+              total_product_price: 14500000,
+              total_receive_price: 948636,
+              total_weight: 1000,
+            },
           };
         } else if (request.method === "POST" && path === "/api/v2/public/shop/detail/") {
           result = {
@@ -1207,6 +1219,77 @@ async function runHybridSuite() {
       "Protected Tapin quote route validates order source/destination and returns a non-payable preview",
       JSON.stringify(tapinQuoteJson)
     );
+    // Give this isolated test product a verified shipping profile for the v4 Tipax quote path.
+    const profileDb = new DatabaseSync(testDbPath);
+    profileDb.exec("PRAGMA busy_timeout = 5000;");
+    const profileRow = profileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
+    if (!profileRow) {
+      profileDb.close();
+      throw new Error("The isolated Tapin test product was not found in the products table.");
+    }
+    const profileProduct = JSON.parse(profileRow.data);
+    profileProduct.shippingProfile = {
+      enabled: true,
+      weightGrams: 500,
+      lengthCm: 10,
+      widthCm: 8,
+      heightCm: 5,
+    };
+    profileDb.prepare("UPDATE products SET data = ? WHERE id = ?").run(JSON.stringify(profileProduct), "prod_ported_shaker");
+    profileDb.close();
+
+    const tipaxV4QuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tipax-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity }],
+        destinationProvinceId: 1,
+        destinationCityId: 331,
+        productTypeId: 1,
+        packingTypeId: 2,
+        paymentType: 10,
+        serviceType: 2,
+        deliveryType: 10,
+        pickupType: 20,
+        packageWeightGrams: 500,
+        packageLengthCm: 20,
+        packageWidthCm: 15,
+        packageHeightCm: 10,
+        receiverLatitude: 35.7,
+        receiverLongitude: 51.4,
+        enableLabelPrivacy: false,
+      }),
+    });
+    const tipaxV4QuoteJson = await tipaxV4QuoteRes.json();
+    assert(
+      tipaxV4QuoteRes.status === 200 &&
+        tipaxV4QuoteJson?.currency === "IRT" &&
+        tipaxV4QuoteJson?.tapinMoneyUnit === "RIAL" &&
+        tipaxV4QuoteJson?.amount === 94864 &&
+        tipaxV4QuoteJson?.totalProductWeightGrams === 500 &&
+        tipaxV4QuoteJson?.grossWeightGrams === 1000 &&
+        tipaxV4QuoteJson?.destination?.cityId === 331 &&
+        tipaxV4QuoteJson?.appliedToOrder === false &&
+        Boolean(tipaxV4QuoteJson?.quoteId),
+      "HYB-5.4.2D",
+      "Tipax v4 quote validates dynamic city/options and active per-product weight/dimensions before storing a non-payable quote",
+      JSON.stringify(tipaxV4QuoteJson)
+    );
+    const tipaxPriceCall = tapinMockRequests.find((request) => request.path === "/api/v4/tipax/public/user/order/check-price/");
+    assert(
+      tipaxPriceCall?.body?.shop_id === "shop-test-1" &&
+        tipaxPriceCall?.body?.receiver_province_id === 1 &&
+        tipaxPriceCall?.body?.receiver_city_id === 331 &&
+        tipaxPriceCall?.body?.package_weight === 500 &&
+        tipaxPriceCall?.body?.length === 20 &&
+        (tipaxPriceCall?.body?.products as any[])?.[0]?.weight_per_count === 500 &&
+        (tipaxPriceCall?.body?.products as any[])?.[0]?.amount_per_count === Number(orderItem?.unitPrice ?? orderItem?.price ?? 0) * 10,
+      "HYB-5.4.2E",
+      "Tipax v4 sends the live-selected destination, actual package measurements and Rial product value to its own check-price endpoint",
+      JSON.stringify(tipaxPriceCall?.body || {})
+    );
+
     const publicQuoteCall = tapinMockRequests.find((request) => request.path === "/api/v2/public/order/post/check-price/");
     assert(
       publicQuoteCall?.method === "POST" &&
