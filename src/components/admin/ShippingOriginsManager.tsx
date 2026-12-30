@@ -103,6 +103,8 @@ const ProviderAccountForm: React.FC<{
   const [manualEnabled, setManualEnabled] = useState(currentManual?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [checkingCredit, setCheckingCredit] = useState(false);
+  const [tapinCredit, setTapinCredit] = useState<{ creditRawAmount: number; tapinMoneyUnit: "TOMAN" | "RIAL" | null; currencyConfirmed: boolean } | null>(null);
 
   useEffect(() => {
     setShopId(currentTapin?.externalShopId || "");
@@ -123,6 +125,23 @@ const ProviderAccountForm: React.FC<{
       onError(error?.message || "اعتبارسنجی Shop ID از تاپین ناموفق بود.");
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const checkTapinCredit = async () => {
+    if (!currentTapin?.enabled || currentTapin.verificationStatus !== "VERIFIED") return;
+    setCheckingCredit(true);
+    try {
+      const result = await requestJson<{
+        creditRawAmount: number;
+        tapinMoneyUnit: "TOMAN" | "RIAL" | null;
+        currencyConfirmed: boolean;
+      }>(`/api/v1/admin/shipping/origins/${encodeURIComponent(origin.id)}/tapin-credit`);
+      setTapinCredit(result);
+    } catch (error: any) {
+      onError(error?.message || "دریافت اعتبار کیف پول تاپین ناموفق بود.");
+    } finally {
+      setCheckingCredit(false);
     }
   };
 
@@ -183,9 +202,23 @@ const ProviderAccountForm: React.FC<{
             <CheckCircle2 className="h-3.5 w-3.5" /> {verifying ? "در حال اعتبارسنجی از تاپین..." : "اعتبارسنجی واقعی Shop ID"}
           </button>
         ) : null}
+        {provider === "TAPIN" && currentTapin?.enabled && currentTapin.verificationStatus === "VERIFIED" ? (
+          <button type="button" onClick={() => void checkTapinCredit()} disabled={checkingCredit} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+            <RefreshCw className="h-3.5 w-3.5" /> {checkingCredit ? "در حال دریافت..." : "استعلام اعتبار کیف پول"}
+          </button>
+        ) : null}
       </div>
       {provider === "TAPIN" && !currentTapin ? (
         <p className="text-[10px] leading-5 text-[var(--text-muted)]">پس از ذخیره Shop ID، دکمه اعتبارسنجی فعال می‌شود.</p>
+      ) : null}
+      {tapinCredit ? (
+        <div role="status" className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-3 text-xs">
+          <div className="font-bold text-[var(--text-main)]">اعتبار کیف پول از پاسخ زنده تاپین</div>
+          <div className="mt-1 text-sm font-black tabular-nums" dir="ltr">
+            {tapinCredit.creditRawAmount.toLocaleString("fa-IR")} {tapinCredit.currencyConfirmed ? (tapinCredit.tapinMoneyUnit === "TOMAN" ? "تومان" : "ریال") : "واحد تأییدنشده"}
+          </div>
+          {!tapinCredit.currencyConfirmed ? <p className="mt-1 text-[10px] leading-5 text-amber-700 dark:text-amber-300">مستند API تاپین واحد مبلغ اعتبار را مشخص نکرده است؛ این عدد خام است و معادل تومان/ریال فرض نشده.</p> : null}
+        </div>
       ) : null}
     </form>
   );
