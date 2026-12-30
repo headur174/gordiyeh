@@ -1263,7 +1263,7 @@ hybridRouter.post(
         orderId: preview.orderId,
         originId: origin.id,
         provider: "TAPIN",
-        amount: Math.max(1, amountToman),
+        amount: amountToman,
         currency: "IRT",
         expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         request: {
