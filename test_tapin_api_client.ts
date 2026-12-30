@@ -15,7 +15,7 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 const calls: Array<{ url: string; init: RequestInit }> = [];
-const fetchMock: typeof fetch = async (input, init = {}) => {
+const fetchMock: typeof fetch = async (input, init: RequestInit = {}) => {
   calls.push({ url: String(input), init });
   const url = new URL(String(input));
   if (url.pathname === TAPIN_TIPAX_V4_ENDPOINTS.orderOptions) {
