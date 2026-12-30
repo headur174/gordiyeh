@@ -560,6 +560,67 @@ async function runHybridSuite() {
         JSON.stringify({ status: prodPayRes.status, session: prodPayJson?.session })
       );
 
+      // Seed an isolated, non-checkout fixture directly for gateway-configuration checks.
+      // This avoids relying on the public order endpoint that must reject missing Tapin quotes.
+      const prodFixtureOrder = {
+        id: "order_gateway_config_fixture",
+        orderNumber: "ORD-82000001",
+        totalAmount: 125000,
+      };
+      const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+      let seedLogs = "";
+      const seedProc = spawn(
+        fs.existsSync(tsxBin) ? tsxBin : "npx",
+        [
+          ...(fs.existsSync(tsxBin) ? [] : ["tsx"]),
+          "-e",
+          `import { CommerceDB } from "./server/db";
+           const now = new Date();
+           CommerceDB.createOrderIdempotent({
+             id: ${JSON.stringify(prodFixtureOrder.id)},
+             orderNumber: ${JSON.stringify(prodFixtureOrder.orderNumber)},
+             customerName: "مشتری تست درگاه",
+             phone: "09123456789",
+             province: "تهران",
+             city: "تهران",
+             address: "نشانی تست درگاه",
+             postalCode: "1111111111",
+             items: [],
+             totalAmount: ${prodFixtureOrder.totalAmount},
+             shippingCost: 0,
+             paymentFee: 0,
+             discountAmount: 0,
+             supplierCost: 0,
+             contributionProfit: ${prodFixtureOrder.totalAmount},
+             marginPercent: 100,
+             status: "PENDING_PAYMENT",
+             riskScore: 18,
+             routingSupplier: "TEST_FIXTURE",
+             createdAt: now.toLocaleString("fa-IR"),
+             createdAtIso: now.toISOString()
+           });
+           process.exit(0);`,
+        ],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            NODE_ENV: "production",
+            COMMERCE_DB_PATH: prodDbPath,
+            DB_ENCRYPTION_KEY: encryptionKey,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        }
+      );
+      seedProc.stdout?.on("data", (chunk) => (seedLogs += chunk.toString("utf8")));
+      seedProc.stderr?.on("data", (chunk) => (seedLogs += chunk.toString("utf8")));
+      const seedExit = await new Promise<number>((resolve, reject) => {
+        seedProc.once("error", reject);
+        seedProc.once("exit", (code) => resolve(code ?? 1));
+      });
+      assert(seedExit === 0, "HYB-1.2A", "A test-only pending order fixture is seeded directly, without bypassing public checkout", seedLogs.slice(-500));
+      if (seedExit !== 0) throw new Error("Could not seed the isolated gateway fixture order.");
+
       // Missing credentials & sandbox status check
       const prodGwStatusRes = await fetch(`${prodUrl}/api/v1/admin/integrations/payment`, { headers: adminHeaders() });
       const prodGwStatusJson = await prodGwStatusRes.json();
@@ -604,7 +665,7 @@ async function runHybridSuite() {
       const prodSandboxPayRes = await fetch(`${prodUrl}/api/v1/payment/initiate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: prodOrderJson.order.id, phone: "09123456789" }),
+        body: JSON.stringify({ orderId: prodFixtureOrder.id, phone: "09123456789" }),
       });
       const prodSandboxPayJson = await prodSandboxPayRes.json();
       assert(
@@ -642,16 +703,16 @@ async function runHybridSuite() {
       // Verify sandbox callback in production fails closed
       const hmacSig = crypto
         .createHmac("sha256", paymentSecret)
-        .update(JSON.stringify({ orderId: prodOrderJson.order.id, idempotencyKey: "sb_cb_1", status: "SUCCESS", amount: prodOrderJson.order.totalAmount }))
+        .update(JSON.stringify({ orderId: prodFixtureOrder.id, idempotencyKey: "sb_cb_1", status: "SUCCESS", amount: prodFixtureOrder.totalAmount }))
         .digest("hex");
       const sbCallbackRes = await fetch(`${prodUrl}/api/v1/payment/callback`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-payment-signature": hmacSig },
         body: JSON.stringify({
-          orderId: prodOrderJson.order.id,
+          orderId: prodFixtureOrder.id,
           idempotencyKey: "sb_cb_1",
           status: "SUCCESS",
-          amount: prodOrderJson.order.totalAmount,
+          amount: prodFixtureOrder.totalAmount,
           provider: "sandbox",
         }),
       });
