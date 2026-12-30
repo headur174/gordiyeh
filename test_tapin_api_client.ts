@@ -77,6 +77,12 @@ const fetchMock: typeof fetch = async (input, init = {}) => {
       entries: { html: "<div>label</div>" },
     });
   }
+  if (url.pathname === TAPIN_V2_ENDPOINTS.barcodeHtml) {
+    return new Response("<html><body>barcode-sheet</body></html>", {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  }
   if (url.pathname === TAPIN_V2_ENDPOINTS.shopCredit) {
     return jsonResponse(200, {
       returns: { status: 200, message: "success" },
@@ -158,7 +164,17 @@ const labels = await client.getLabels("shop-test", ["uuid-tapin-order-1"]);
 assert.equal((labels.entries as Record<string, unknown>).label, "opaque-label-payload");
 const detail = await client.getOrderDetail("shop-test", 16013);
 assert.equal(detail.entries.order_id, 16013);
-await client.getInvoiceHtml("shop-test", 16013);
+const invoiceHtml = await client.getInvoiceHtml("shop-test", 16013);
+assert.equal(invoiceHtml, "<div>label</div>");
+const barcodeHtml = await client.getBarcodeHtml("shop-test", "1404-12-01 09:00", "1404-12-01 18:00");
+assert.match(barcodeHtml, /barcode-sheet/);
+const barcodeRequest = calls.find((call) => new URL(call.url).pathname === TAPIN_V2_ENDPOINTS.barcodeHtml);
+assert.deepEqual(JSON.parse(String(barcodeRequest?.init.body)), {
+  shop_id: "shop-test",
+  from_date: "1404-12-01 09:00",
+  to_date: "1404-12-01 18:00",
+});
+await assert.rejects(() => client.getBarcodeHtml("shop-test", "1404-13-01", "1404-13-02"), TapinApiError);
 const credit = await client.getShopCredit("shop-test");
 assert.equal(credit.credit, 990000);
 
