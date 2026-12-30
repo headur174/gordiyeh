@@ -21,6 +21,7 @@ type ShipmentRow = {
   status: ShipmentStatus;
   trackingCode?: string | null;
   barcode?: string | null;
+  providerShipmentId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -284,6 +285,13 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
 
   useEffect(() => { void load(); void loadTapinProvinceTree(); }, [load, loadTapinProvinceTree]);
   useEffect(() => { if (selectedId) void loadDetails(selectedId); }, [selectedId, loadDetails]);
+  useEffect(() => {
+    if (dispatchPreview && dispatchOriginId) void loadTapinBoxes(dispatchOriginId);
+    else if (!dispatchPreview) {
+      setTapinBoxes([]);
+      setTapinBoxesError("");
+    }
+  }, [dispatchPreview, dispatchOriginId, loadTapinBoxes]);
 
   const filtered = useMemo(() => {
     const value = orderSearch.trim().toLocaleLowerCase();
@@ -424,7 +432,11 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     event.preventDefault();
     if (!dispatchPreview || !dispatchOriginId) return;
     const items = dispatchPreview.items
-      .map((item) => ({ orderItemKey: item.id, quantity: Number(dispatchQuantities[item.id] || 0) }))
+      .map((item) => ({
+        orderItemKey: item.id,
+        quantity: Number(dispatchQuantities[item.id] || 0),
+        ...(tapinQuote ? { weightGrams: Number(dispatchItemWeights[item.id] || 0) } : {}),
+      }))
       .filter((item) => item.quantity > 0);
     if (!items.length) {
       setError("حداقل یک قلم با تعداد قابل ارسال انتخاب کن.");
@@ -471,6 +483,43 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       await loadDetails(result.shipment.id);
     } catch (cause: any) {
       setError(cause?.message || "ساخت مرسوله از سفارش ناموفق بود.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runTapinAction = async (action: "register" | "sync" | "label" | "cancel") => {
+    if (!details || details.provider !== "TAPIN") return;
+    if (action === "register" && !window.confirm(
+      "ثبت نهایی در تاپین سفارش را برای چاپ آماده می‌کند، بارکد می‌سازد و هزینه ارسال را از کیف پول Tapin کسر می‌کند. فقط در صورت تأیید اطلاعات بسته و گیرنده ادامه بده. انجام شود؟"
+    )) return;
+    if (action === "cancel" && !window.confirm(
+      "لغو فقط در وضعیت‌های مجاز تاپین انجام می‌شود. در برخی وضعیت‌ها هزینه کیف پول خودکار برنمی‌گردد و باید از پشتیبانی Tapin پیگیری شود. ادامه می‌دهی؟"
+    )) return;
+
+    setBusy(`tapin-${action}`);
+    setError("");
+    setNotice("");
+    setTapinLabelResult("");
+    try {
+      const result = await api<Record<string, any>>(
+        `/api/v1/admin/shipping/shipments/${encodeURIComponent(details.id)}/tapin-${action}`,
+        { method: "POST" }
+      );
+      if (action === "label") {
+        setTapinLabelResult(JSON.stringify(result.label ?? result, null, 2).slice(0, 12000));
+        setNotice("پاسخ لیبل تاپین دریافت شد؛ محتوای خام به‌صورت متن امن نمایش داده می‌شود و اجرا نمی‌شود.");
+      } else {
+        setNotice(result.message || (
+          action === "register" ? "مرسوله در تاپین ثبت شد."
+            : action === "sync" ? "وضعیت مرسوله از تاپین همگام شد."
+            : "درخواست لغو در تاپین ثبت شد."
+        ));
+      }
+      await load();
+      await loadDetails(details.id);
+    } catch (cause: any) {
+      setError(cause?.message || "عملیات تاپین ناموفق بود.");
     } finally {
       setBusy("");
     }
@@ -596,11 +645,12 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
                 <label><span className={labelClass}>استان مقصد تاپین</span><select className={fieldClass} value={destinationProvinceCode} onChange={(event) => {
                   const value = event.target.value;
+                  setTapinQuote(null);
                   setDestinationProvinceCode(value);
                   const nextProvince = tapinProvinces.find((province) => String(province.code) === value);
                   setDestinationCityCode(nextProvince?.cities[0] ? String(nextProvince.cities[0].code) : "");
                 }}><option value="">انتخاب استان</option>{tapinProvinces.map((province) => <option key={province.code} value={province.code}>{province.title}</option>)}</select></label>
-                <label><span className={labelClass}>شهر مقصد تاپین</span><select className={fieldClass} value={destinationCityCode} onChange={(event) => setDestinationCityCode(event.target.value)} disabled={!selectedTapinProvince}><option value="">انتخاب شهر</option>{(selectedTapinProvince?.cities || []).map((city) => <option key={city.code} value={city.code}>{city.title}</option>)}</select></label>
+                <label><span className={labelClass}>شهر مقصد تاپین</span><select className={fieldClass} value={destinationCityCode} onChange={(event) => { setTapinQuote(null); setDestinationCityCode(event.target.value); }} disabled={!selectedTapinProvince}><option value="">انتخاب شهر</option>{(selectedTapinProvince?.cities || []).map((city) => <option key={city.code} value={city.code}>{city.title}</option>)}</select></label>
                 <label><span className={labelClass}>بسته پستی تاپین</span><select className={fieldClass} value={quoteBoxId} onChange={(event) => { setTapinQuote(null); setQuoteBoxId(event.target.value); }} disabled={!tapinBoxes.length}><option value="">انتخاب بسته</option>{tapinBoxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} (#{box.pk})</option>)}</select></label>
                 <label><span className={labelClass}>نوع بسته‌بندی</span><select className={fieldClass} value={quotePacketType} onChange={(event) => { setTapinQuote(null); setQuotePacketType(event.target.value); }}><option value="1">پاکت (۵۰ تا ۵۰۰ گرم)</option><option value="2">بسته (۵۰ گرم تا ۳۰ کیلو)</option><option value="3">پاکت جوف (۵۰ گرم تا ۲ کیلو)</option></select></label>
                 <label><span className={labelClass}>سرویس پستی</span><select className={fieldClass} value={quoteOrderType} onChange={(event) => { setTapinQuote(null); setQuoteOrderType(event.target.value); }}><option value="1">پیشتاز</option><option value="3">ویژه</option><option value="5">اکسپرس</option></select></label>
@@ -699,9 +749,54 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                     <button type="submit" disabled={busy !== "" || !nextStatus} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">{busy === "status" ? "در حال ثبت..." : "ثبت رخداد"}</button>
                   </form>
                 </div>
+              ) : details.provider === "TAPIN" && canEdit ? (
+                <div className="space-y-3 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-black text-[var(--text-main)]">عملیات متصل به Tapin v2</h4>
+                    <span className="text-[10px] text-[var(--text-muted)]">شناسه خارجی: <bdi dir="ltr">{details.providerShipmentId || "هنوز ثبت نشده"}</bdi></span>
+                  </div>
+                  {details.barcode || details.trackingCode ? (
+                    <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-2 text-xs">
+                      <span className="text-[var(--text-muted)]">بارکد / کد رهگیری: </span>
+                      <bdi dir="ltr" className="font-bold">{details.barcode || details.trackingCode}</bdi>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap gap-2">
+                    {!details.providerShipmentId && details.quoteId && ["BOOKING_PENDING", "UNKNOWN"].includes(details.status) ? (
+                      <button type="button" onClick={() => void runTapinAction("register")} disabled={busy !== ""} className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
+                        {busy === "tapin-register" ? "در حال ثبت و صدور بارکد..." : "ثبت نهایی در تاپین و صدور بارکد"}
+                      </button>
+                    ) : null}
+                    {details.providerShipmentId ? (
+                      <>
+                        <button type="button" onClick={() => void runTapinAction("sync")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+                          {busy === "tapin-sync" ? "در حال همگام‌سازی..." : "همگام‌سازی آخرین وضعیت"}
+                        </button>
+                        <button type="button" onClick={() => void runTapinAction("label")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
+                          {busy === "tapin-label" ? "در حال دریافت..." : "دریافت لیبل تاپین"}
+                        </button>
+                        {["BOOKED", "LABEL_READY", "BOOKING_PENDING"].includes(details.status) ? (
+                          <button type="button" onClick={() => void runTapinAction("cancel")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-rose-500/40 px-3 text-xs font-bold text-rose-700 disabled:opacity-50 dark:text-rose-300">
+                            {busy === "tapin-cancel" ? "در حال لغو..." : "لغو مرسوله در تاپین"}
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                  {!details.providerShipmentId && !details.quoteId ? (
+                    <p className="text-[10px] leading-5 text-amber-700 dark:text-amber-300">برای این پیش‌نویس Quote تاپین ثبت نشده است؛ از فرم ساخت مرسوله دوباره استعلام بگیر.</p>
+                  ) : null}
+                  {tapinLabelResult ? (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-[var(--text-muted)]">پاسخ لیبل (متن خام)</div>
+                      <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-2 text-[10px] leading-5">{tapinLabelResult}</pre>
+                    </div>
+                  ) : null}
+                  <p className="text-[10px] leading-5 text-[var(--text-muted)]">ثبت نهایی می‌تواند از اعتبار کیف پول Tapin هزینه کند. زمان‌بندی خودکار برای Sync فعال نیست؛ پس از تحویل بسته به پست، آخرین وضعیت را از اینجا دریافت کن.</p>
+                </div>
               ) : details.provider === "TAPIN" ? (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] leading-6 text-amber-700 dark:text-amber-300">
-                  عملیات رهگیری خودکار تاپین در این مرحله فعال نیست. اطلاعات ذخیره‌شده و timeline محلی قابل مشاهده‌اند؛ برای تغییر وضعیت، تأیید API/وب‌هوک واقعی لازم است.
+                <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3 text-[11px] leading-6 text-[var(--text-muted)]">
+                  دسترسی این حساب فقط مشاهده است؛ برای ثبت، دریافت لیبل یا همگام‌سازی تاپین به مجوز ویرایش عملیات سفارش نیاز است.
                 </div>
               ) : (
                 <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] p-3 text-[11px] leading-6 text-[var(--text-muted)]">
