@@ -431,9 +431,9 @@ export class TapinApiClient {
   }
 
   /** Dynamic Tipax choices; do not use these identifiers in the v2 Post API. */
-  getTipaxOrderOptions(shopId: string) {
-    requireNonEmptyString(shopId, "Shop ID", 100);
-    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.orderOptions, { shop_id: shopId });
+  getTipaxOrderOptions() {
+    // The v4 documentation specifies POST but no request body for order/options.
+    return this.post<Record<string, unknown>>(TAPIN_TIPAX_V4_ENDPOINTS.orderOptions, {});
   }
 
   getTipaxProvinces() {
