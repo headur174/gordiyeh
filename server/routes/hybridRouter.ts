@@ -1112,16 +1112,19 @@ hybridRouter.post(
       const preview = shippingDomainService.getOrderDispatchPreview(orderId);
       const order = CommerceDB.getOrderByIdOrNumber(preview.orderId);
       if (!order || !Array.isArray(order.items)) throw new Error("اطلاعات کامل سفارش برای استعلام نرخ پیدا نشد.");
+      const customer = order.customer && typeof order.customer === "object"
+        ? order.customer as Record<string, unknown>
+        : {};
       const shippingAddress = order.shippingAddress && typeof order.shippingAddress === "object"
         ? order.shippingAddress as Record<string, unknown>
         : {};
-      const recipientName = String(order.customerName || order.fullName || order.recipientName || "").trim();
+      const recipientName = String(order.customerName || order.fullName || order.recipientName || customer.fullName || customer.name || "").trim();
       const nameParts = recipientName.split(/\s+/).filter(Boolean);
-      const firstName = String(order.shippingFirstName || order.firstName || nameParts[0] || "").trim().slice(0, 30);
-      const lastName = String(order.shippingLastName || order.lastName || nameParts.slice(1).join(" ") || "").trim().slice(0, 40);
-      const mobile = normalizePhoneStrict(order.customerPhone || order.phone || order.mobile);
-      const postalCode = normalizeDigits(String(order.shippingPostalCode || order.postalCode || shippingAddress.postalCode || "")).replace(/\D/g, "");
-      const recipientAddress = String(order.shippingAddressText || order.address || shippingAddress.address || shippingAddress.street || "").trim().slice(0, 300);
+      const firstName = String(order.shippingFirstName || order.firstName || customer.firstName || nameParts[0] || "").trim().slice(0, 30);
+      const lastName = String(order.shippingLastName || order.lastName || customer.lastName || nameParts.slice(1).join(" ") || "").trim().slice(0, 40);
+      const mobile = normalizePhoneStrict(order.customerPhone || order.phone || order.mobile || customer.phone || customer.mobile);
+      const postalCode = normalizeDigits(String(order.shippingPostalCode || order.postalCode || shippingAddress.postalCode || customer.postalCode || "")).replace(/\D/g, "");
+      const recipientAddress = String(order.shippingAddressText || order.address || shippingAddress.address || shippingAddress.street || customer.address || "").trim().slice(0, 300);
       if (!firstName || !lastName || !mobile || !/^\d{10}$/.test(postalCode) || !recipientAddress) {
         return res.status(409).json({ success: false, error: "اطلاعات گیرنده سفارش برای تاپین کامل نیست؛ نام و نام خانوادگی، موبایل معتبر، کدپستی ۱۰ رقمی و نشانی را تکمیل کن." });
       }
@@ -1135,6 +1138,7 @@ hybridRouter.post(
         item,
       ]));
       const seen = new Set<string>();
+      const selectedItems: Array<{ orderItemKey: string; quantity: number; weightGrams: number }> = [];
       let totalProductWeight = 0;
       const products = requestedItems.map((requested: any) => {
         const key = String(requested?.orderItemKey || "").trim();
@@ -1162,6 +1166,7 @@ hybridRouter.post(
           throw new Error("وزن کالاهای انتخاب‌شده از سقف ۳۰ کیلوگرم تاپین بیشتر است.");
         }
         const productId = Number(sourceItem.tapinProductId);
+        selectedItems.push({ orderItemKey: key, quantity, weightGrams: unitWeight });
         return {
           count: quantity,
           discount: 0,
@@ -1215,7 +1220,14 @@ hybridRouter.post(
         amount: Math.max(1, amountToman),
         currency: "IRT",
         expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-        request: requestPayload,
+        request: {
+          tapin: requestPayload,
+          gordiyeh: {
+            orderId: preview.orderId,
+            originId: origin.id,
+            items: selectedItems,
+          },
+        },
         response: { ...providerQuote, total_price_rial: totalPriceRial },
       });
 
@@ -1373,8 +1385,28 @@ hybridRouter.post(
         if (!quote || quote.provider !== "TAPIN" || quote.originId !== originId) {
           return res.status(409).json({ success: false, error: "برای ساخت مرسوله تاپین، استعلام معتبر همان مبدأ لازم است." });
         }
-        if (String((quote.request || {}).shop_id || "") !== account.externalShopId) {
-          return res.status(409).json({ success: false, error: "Shop ID استعلام با اتصال فعلی مبدأ مطابقت ندارد." });
+        const tapinRequest = (quote.request?.tapin || {}) as Record<string, unknown>;
+        const orderSnapshot = (quote.request?.gordiyeh || {}) as Record<string, any>;
+        const requestedAllocations = Array.isArray(req.body?.items) ? req.body.items : [];
+        const normalized = (items: any[]) => items
+          .map((item) => ({
+            orderItemKey: String(item.orderItemKey || ""),
+            quantity: Number(item.quantity),
+            weightGrams: Number(item.weightGrams || 0),
+          }))
+          .sort((a, b) => a.orderItemKey.localeCompare(b.orderItemKey));
+        const actualOrder = CommerceDB.getOrderByIdOrNumber(String(req.body?.orderIdOrNumber || ""));
+        const expectedOrderId = String(orderSnapshot.orderId || "");
+        if (
+          String(tapinRequest.shop_id || "") !== account.externalShopId ||
+          String(orderSnapshot.originId || "") !== originId ||
+          !actualOrder ||
+          String(actualOrder.id || "") !== expectedOrderId ||
+          JSON.stringify(normalized(Array.isArray(orderSnapshot.items) ? orderSnapshot.items : [])) !==
+            JSON.stringify(normalized(requestedAllocations)) ||
+          Number(tapinRequest.package_weight) !== Number(req.body?.parcel?.weightGrams)
+        ) {
+          return res.status(409).json({ success: false, error: "اقلام، تعداد، وزن بسته، سفارش یا Shop ID با Snapshot استعلام تاپین مطابقت ندارد؛ دوباره استعلام بگیر." });
         }
       }
       const shipment = shippingDomainService.createShipmentFromOrder({
@@ -1444,7 +1476,7 @@ hybridRouter.post(
           new Date(quote.expiresAt).getTime() <= Date.now()) {
         return res.status(409).json({ success: false, error: "استعلام تاپین منقضی یا نامعتبر است؛ ابتدا نرخ تازه بگیر." });
       }
-      const requestPayload = { ...(quote.request || {}) };
+      const requestPayload = { ...((quote.request?.tapin || {}) as Record<string, unknown>) };
       if (String(requestPayload.shop_id || "") !== account.externalShopId) {
         return res.status(409).json({ success: false, error: "Shop ID استعلام با حساب فعال تاپین مبدأ مطابقت ندارد." });
       }
