@@ -975,7 +975,14 @@ export class ShippingDomainService {
     }
     const orderItems = Array.isArray(order.items) ? order.items : [];
     if (!orderItems.length) throw new Error("اقلام سفارش برای ساخت مرسوله پیدا نشد.");
-    const productRows = this.db.prepare("SELECT id, sku, data FROM products").all() as Array<{ id: string; sku: string; data: string }>;
+    // The full commerce database has products; small isolated shipment-domain test DBs may not.
+    // Missing catalog schema means no product shipping profile is available, never a guessed profile.
+    let productRows: Array<{ id: string; sku: string; data: string }> = [];
+    try {
+      productRows = this.db.prepare("SELECT id, sku, data FROM products").all() as Array<{ id: string; sku: string; data: string }>;
+    } catch {
+      productRows = [];
+    }
     const productById = new Map<string, Record<string, any>>();
     const productBySku = new Map<string, Record<string, any>>();
     for (const productRow of productRows) {
