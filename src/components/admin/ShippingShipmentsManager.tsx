@@ -488,10 +488,13 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     }
   };
 
-  const runTapinAction = async (action: "register" | "sync" | "label" | "cancel") => {
+  const runTapinAction = async (action: "register" | "ready-to-send" | "sync" | "label" | "cancel") => {
     if (!details || details.provider !== "TAPIN") return;
     if (action === "register" && !window.confirm(
       "ثبت نهایی در تاپین سفارش را برای چاپ آماده می‌کند، بارکد می‌سازد و هزینه ارسال را از کیف پول Tapin کسر می‌کند. فقط در صورت تأیید اطلاعات بسته و گیرنده ادامه بده. انجام شود؟"
+    )) return;
+    if (action === "ready-to-send" && !window.confirm(
+      "با این تغییر وضعیت، تاپین مرسوله را آماده به ارسال می‌کند. بسته باید حداکثر تا ۲۴ ساعت آینده به مأمور جمع‌آوری یا نمایندگی مجاز پست تحویل شود. ادامه می‌دهی؟"
     )) return;
     if (action === "cancel" && !window.confirm(
       "لغو فقط در وضعیت‌های مجاز تاپین انجام می‌شود. در برخی وضعیت‌ها هزینه کیف پول خودکار برنمی‌گردد و باید از پشتیبانی Tapin پیگیری شود. ادامه می‌دهی؟"
@@ -512,6 +515,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       } else {
         setNotice(result.message || (
           action === "register" ? "مرسوله در تاپین ثبت شد."
+            : action === "ready-to-send" ? "مرسوله در تاپین آماده به ارسال شد؛ مهلت تحویل ۲۴ ساعته را رعایت کن."
             : action === "sync" ? "وضعیت مرسوله از تاپین همگام شد."
             : "درخواست لغو در تاپین ثبت شد."
         ));
@@ -769,13 +773,18 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                     ) : null}
                     {details.providerShipmentId ? (
                       <>
+                        {["BOOKED", "LABEL_READY"].includes(details.status) ? (
+                          <button type="button" onClick={() => void runTapinAction("ready-to-send")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-emerald-500/40 px-3 text-xs font-bold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">
+                            {busy === "tapin-ready-to-send" ? "در حال آماده‌سازی..." : "تأیید آماده به ارسال"}
+                          </button>
+                        ) : null}
                         <button type="button" onClick={() => void runTapinAction("sync")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
                           {busy === "tapin-sync" ? "در حال همگام‌سازی..." : "همگام‌سازی آخرین وضعیت"}
                         </button>
                         <button type="button" onClick={() => void runTapinAction("label")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
                           {busy === "tapin-label" ? "در حال دریافت..." : "دریافت لیبل تاپین"}
                         </button>
-                        {["BOOKED", "LABEL_READY", "BOOKING_PENDING"].includes(details.status) ? (
+                        {["BOOKED", "LABEL_READY", "BOOKING_PENDING", "PICKUP_PENDING"].includes(details.status) ? (
                           <button type="button" onClick={() => void runTapinAction("cancel")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-rose-500/40 px-3 text-xs font-bold text-rose-700 disabled:opacity-50 dark:text-rose-300">
                             {busy === "tapin-cancel" ? "در حال لغو..." : "لغو مرسوله در تاپین"}
                           </button>
