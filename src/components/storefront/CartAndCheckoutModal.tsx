@@ -371,9 +371,6 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   // Calculations
   const rawSubtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
-  // Product subtotal only; shipping must be priced by a live Tapin quote.
-  const shippingQuotePending = true;
-
   const totalDiscount =
     discountAmount +
     cart.reduce((sum, item) => {
