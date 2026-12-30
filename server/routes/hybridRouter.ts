@@ -1716,7 +1716,6 @@ hybridRouter.post(
       const rawStatus = Number(current.status);
       const canonicalStatus = tapinStatusToShipmentStatus(rawStatus);
       let inserted = false;
-      let shipment = details;
       if (canonicalStatus) {
         const result = shippingDomainService.appendShipmentEvent({
           shipmentId: details.id,
@@ -1729,10 +1728,9 @@ hybridRouter.post(
           actor: "tapin-sync",
         });
         inserted = result.inserted;
-        shipment = result.shipment;
       }
       if (current.barcode && !details.barcode) {
-        shipment = shippingDomainService.recordBookingResult({
+        shippingDomainService.recordBookingResult({
           shipmentId: details.id,
           providerShipmentId: details.providerShipmentId,
           barcode: String(current.barcode),
