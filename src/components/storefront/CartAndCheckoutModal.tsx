@@ -956,19 +956,17 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               </div>
             </div>
 
-            {/* Single Standard Shipping Method */}
+            {/* Carrier and freight are determined from a real Tapin quote, not local defaults. */}
             <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-main)] space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Truck className="w-5 h-5 text-[var(--accent-primary)]" />
-                  <span className="text-xs font-bold text-[var(--text-main)]">ارسال با پیک (تهران) یا پست پیشتاز (سایر شهرها)</span>
+                  <span className="text-xs font-bold text-[var(--text-main)]">انتخاب حامل بر اساس پوشش واقعی مقصد</span>
                 </div>
-                <span className="text-xs tabular-nums font-bold text-[var(--accent-primary)]">
-                  {shippingFee === 0 ? 'رایگان' : formatCurrency(shippingFee, currency)}
-                </span>
+                <span className="text-xs font-bold text-amber-700 dark:text-amber-300">در انتظار استعلام تاپین</span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-[1.8]">
-                بسته‌بندی ضربه‌گیر و ارسال کد رهگیری بلافاصله بعد از تحویل به پیک یا پست.
+                حامل، سرویس و هزینه ارسال باید از پاسخ زندهٔ تاپین مشخص شود. تا دریافت نرخ معتبر، پرداخت فعال نیست.
               </p>
             </div>
 
