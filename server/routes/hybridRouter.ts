@@ -1791,6 +1791,52 @@ hybridRouter.post(
 );
 
 hybridRouter.post(
+  "/admin/shipping/shipments/:id/tapin-invoice",
+  requirePermission("orders.operations", "VIEW"),
+  async (req, res) => {
+    try {
+      const shipment = shippingDomainService.getShipment(req.params.id);
+      if (!shipment) return res.status(404).json({ success: false, error: "مرسوله پیدا نشد." });
+      if (shipment.provider !== "TAPIN" || !shipment.providerShipmentId) {
+        return res.status(409).json({ success: false, error: "برای دریافت فاکتور، UUID مرسوله تاپین لازم است." });
+      }
+      const account = shippingDomainService.listProviderAccounts(shipment.originId).find((item) => item.provider === "TAPIN");
+      if (!account?.enabled || account.verificationStatus !== "VERIFIED") {
+        return res.status(409).json({ success: false, error: "حساب تاپین مبدأ تأییدشده نیست." });
+      }
+      const client = createTapinApiClientFromEnv();
+      const statusEnvelope = await client.getBulkStatus(account.externalShopId, [{ id: shipment.providerShipmentId }]);
+      const rows = Array.isArray((statusEnvelope.entries as Record<string, unknown>)?.list)
+        ? (statusEnvelope.entries as Record<string, any>).list
+        : [];
+      const current = rows.find((row: any) => String(row.id || "") === shipment.providerShipmentId) || rows[0];
+      const providerOrderId = Number(current?.order_id);
+      if (!current || !Number.isSafeInteger(providerOrderId) || providerOrderId <= 0) {
+        return res.status(502).json({ success: false, error: "شناسه عددی سفارش تاپین برای دریافت فاکتور پیدا نشد." });
+      }
+      const html = await client.getInvoiceHtml(account.externalShopId, providerOrderId);
+      const actor = getRequestAuthActor(req);
+      CommerceDB.recordAdminOperation({
+        operationType: "SHIPPING_TAPIN_INVOICE_FETCHED",
+        mode: "AUTOMATED",
+        targetType: "SHIPMENT",
+        targetId: shipment.id,
+        actor: actor.username,
+        actorRole: actor.role,
+        reason: "دریافت فاکتور HTML بسته‌بندی از Tapin v2",
+        details: { providerOrderId, htmlLength: Buffer.byteLength(html, "utf8") },
+      });
+      return res.json({ success: true, html, providerOrderId });
+    } catch (error: any) {
+      return res.status(error instanceof TapinApiError ? 502 : 409).json({
+        success: false,
+        error: error?.message || "دریافت فاکتور تاپین ناموفق بود.",
+      });
+    }
+  }
+);
+
+hybridRouter.post(
   "/admin/shipping/shipments/:id/tapin-cancel",
   requirePermission("orders.operations", "EDIT"),
   async (req, res) => {
