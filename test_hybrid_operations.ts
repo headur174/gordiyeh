@@ -1057,6 +1057,31 @@ async function runHybridSuite() {
         payType: 1,
       }),
     });
+    const tapinCodQuoteRes = await fetch(`${baseUrl}/api/v1/admin/shipping/orders/${encodeURIComponent(firstOrder.orderNumber)}/tapin-quote`, {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        originId: shipmentOriginId,
+        items: [{ orderItemKey, quantity: orderItemQuantity, weightGrams: 500 }],
+        packageWeightGrams: 100,
+        boxId: 10,
+        packetType: 2,
+        destinationProvinceCode: 1,
+        destinationCityCode: 331,
+        orderType: 1,
+        payType: 0,
+      }),
+    });
+    const tapinCodQuoteJson = await tapinCodQuoteRes.json();
+    assert(
+      tapinCodQuoteRes.status === 400 &&
+        /نوع پرداخت|معتبر/.test(String(tapinCodQuoteJson?.error || "")) &&
+        !tapinMockRequests.some((request) => request.path === "/api/v2/public/order/post/check-price/" && request.body.pay_type === 0),
+      "HYB-5.4.2C",
+      "Merchandise COD is rejected before Tapin; only prepaid, freight-collect and free freight are allowed",
+      JSON.stringify(tapinCodQuoteJson)
+    );
+
     const tapinQuoteJson = await tapinQuoteRes.json();
     assert(
       tapinQuoteRes.status === 200 &&
