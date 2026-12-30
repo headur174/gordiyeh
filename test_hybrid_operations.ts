@@ -444,10 +444,11 @@ async function runHybridSuite() {
     });
     const checkoutPublicOptionsResult = await checkoutPublicOptionsResponse.json();
     assert(
-      checkoutPublicOptionsResponse.status === 503 &&
-        checkoutPublicOptionsResult?.code === "TAPIN_AUTH_NOT_CONFIGURED",
+      checkoutPublicOptionsResponse.status === 409 &&
+        checkoutPublicOptionsResult?.code === "TAPIN_CHECKOUT_OPTIONS_FAILED" &&
+        /پروفایل ارسال/.test(String(checkoutPublicOptionsResult?.error || "")),
       "HYB-CHECKOUT-AUTH-1",
-      "Public Tapin checkout options path bypasses admin-only API guard and reports missing provider credentials explicitly",
+      "Public Tapin checkout options path bypasses admin-only API guard and reaches the domain product-profile validation",
       JSON.stringify(checkoutPublicOptionsResult)
     );
 
