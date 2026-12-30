@@ -1163,7 +1163,9 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
                             {busy === "tapin-invoice" ? "در حال دریافت فاکتور..." : "فاکتور چاپ بسته‌بندی (پست v2)"}
                           </button>
                         ) : null}
-                        {["BOOKED", "LABEL_READY", "BOOKING_PENDING", "PICKUP_PENDING"].includes(details.status) ? (
+                        {(details.carrierCode === "TIPAX_V4"
+                          ? details.status === "LABEL_READY"
+                          : ["BOOKED", "LABEL_READY", "BOOKING_PENDING", "PICKUP_PENDING"].includes(details.status)) ? (
                           <button type="button" onClick={() => void runTapinAction("cancel")} disabled={busy !== ""} className="min-h-9 rounded-lg border border-rose-500/40 px-3 text-xs font-bold text-rose-700 disabled:opacity-50 dark:text-rose-300">
                             {busy === "tapin-cancel" ? "در حال لغو..." : "لغو مرسوله در تاپین"}
                           </button>
