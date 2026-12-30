@@ -248,7 +248,7 @@ assert.throws(() => client.getBarcodeHtml("shop-test", "1404-13-01", "1404-13-02
 const credit = await client.getShopCredit("shop-test");
 assert.equal(credit.credit, 990000);
 
-const tipaxOptions = await client.getTipaxOrderOptions("shop-test");
+const tipaxOptions = await client.getTipaxOrderOptions();
 assert.equal((tipaxOptions.entries.payment_types as any[])[0].pk, 10);
 const tipaxProvinces = await client.getTipaxProvinces();
 assert.equal((tipaxProvinces.entries.provinces as any[])[0].pk, 1);
