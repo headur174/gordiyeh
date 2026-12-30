@@ -762,30 +762,6 @@ export class ShippingDomainService {
     return account;
   }
 
-  updateProviderAccountSettings(input: {
-    originId: string;
-    provider: ShippingProvider;
-    settings: Record<string, unknown>;
-  }) {
-    const originId = requiredText(input.originId, "مبدأ", 120);
-    if (!this.getOrigin(originId)) throw new Error("مبدأ ارسال پیدا نشد.");
-    if (input.provider !== "TAPIN" && input.provider !== "MANUAL") throw new Error("Provider تنظیمات ارسال معتبر نیست.");
-    const row = this.db.prepare("SELECT settings_encrypted FROM shipping_origin_accounts WHERE origin_id = ? AND provider = ? LIMIT 1").get(originId, input.provider) as { settings_encrypted: string } | undefined;
-    if (!row) throw new Error("ابتدا حساب Provider را برای این مبدأ ثبت کن.");
-    const incoming = safeJsonSnapshot(input.settings || {}, "تنظیمات Provider");
-    if (containsSecretKey(incoming)) throw new Error("ذخیره Token و Secret سرویس حمل در تنظیمات مبدأ مجاز نیست.");
-    if (input.provider === "TAPIN") {
-      const boxId = Number(incoming.defaultBoxId);
-      const packageWeightGrams = Number(incoming.packageWeightGrams);
-      if (!Number.isSafeInteger(boxId) || boxId <= 0) throw new Error("بسته پیش‌فرض تاپین باید از فهرست رسمی بسته‌های همان Shop ID انتخاب شود.");
-      if (!Number.isSafeInteger(packageWeightGrams) || packageWeightGrams < 0 || packageWeightGrams > 30000) throw new Error("وزن بسته‌بندی پیش‌فرض باید عدد صحیح بین صفر تا ۳۰٬۰۰۰ گرم باشد.");
-    }
-    const previous = CryptoVault.decryptJson<Record<string, unknown>>(row.settings_encrypted, {});
-    const next = { ...previous, ...incoming };
-    const update = this.db.prepare("UPDATE shipping_origin_accounts SET settings_encrypted = ?, updated_at = ? WHERE origin_id = ? AND provider = ?").run(CryptoVault.encryptJson(next), nowIso(), originId, input.provider);
-    if (Number(update.changes) !== 1) throw new Error("ذخیره تنظیمات Provider ناموفق بود.");
-    return this.listProviderAccounts(originId).find((account) => account.provider === input.provider)!;
-  }
   listProviderAccounts(originId?: string) {
     const rows = originId
       ? this.db.prepare("SELECT * FROM shipping_origin_accounts WHERE origin_id = ? ORDER BY provider").all(originId)
@@ -1028,7 +1004,6 @@ export class ShippingDomainService {
           supplierName: String(item.supplierName || ""),
           shippingOriginId: String(item.shippingOriginId || ""),
           shippingOriginLabel: String(this.getOrderOriginSnapshot(String(row.id), itemId)?.label || ""),
-          weightGrams: Number(item.shippingWeightGrams || 0),
           quantity: ordered,
           allocatedQuantity: alreadyAllocated,
           availableQuantity: Math.max(0, ordered - alreadyAllocated),
