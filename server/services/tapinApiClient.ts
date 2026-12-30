@@ -36,6 +36,13 @@ function isAllowedTapinBaseUrl(url: URL): boolean {
   return isOfficialTapinHttps || isTestLoopbackHttp;
 }
 
+let tapinRequestGuard: (() => Promise<void>) | null = null;
+
+/** Install a server-side policy guard for every Tapin API request. */
+export function setTapinRequestGuard(guard?: (() => Promise<void>) | null): void {
+  tapinRequestGuard = guard || null;
+}
+
 export type TapinApiOptions = {
   baseUrl?: string;
   token?: string;
@@ -243,6 +250,7 @@ export class TapinApiClient {
   }
 
   private async post<T>(path: string, payload: Record<string, unknown>): Promise<TapinApiEnvelope<T>> {
+    if (tapinRequestGuard) await tapinRequestGuard();
     const body = JSON.stringify(payload);
     assertBodySize(body);
     const headers = this.buildHeaders();
@@ -279,6 +287,7 @@ export class TapinApiClient {
   }
 
   private async postHtml(path: string, payload: Record<string, unknown>): Promise<string> {
+    if (tapinRequestGuard) await tapinRequestGuard();
     const body = JSON.stringify(payload);
     assertBodySize(body);
     const headers = this.buildHeaders();
