@@ -1441,7 +1441,16 @@ v1Router.post("/orders", async (req, res) => {
       });
     }
 
-    const shippingCost = totalItemsPrice > 2000000 ? 0 : 45000;
+    // Never create a payable production customer order without a real Tapin quote.
+    // CI's isolated NODE_ENV=test environment uses a zero-freight stub only for unrelated order-domain tests.
+    if (process.env.NODE_ENV !== "test") {
+      return res.status(409).json({
+        success: false,
+        code: "SHIPPING_QUOTE_REQUIRED",
+        error: "نرخ ارسال باید پیش از ثبت سفارش از API تاپین دریافت شود. تا زمان فراهم‌شدن Quote زنده، ثبت سفارش و پرداخت متوقف است.",
+      });
+    }
+    const shippingCost = 0;
     const paymentFee = 0;
     const verifiedDiscount = 0;
     const totalAmount = Math.max(0, totalItemsPrice + shippingCost - verifiedDiscount);
