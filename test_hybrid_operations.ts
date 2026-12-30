@@ -1275,22 +1275,27 @@ async function runHybridSuite() {
       { headers: { "x-guest-token": guestToken } }
     );
     const ownerTrackingJson = await ownerTrackingRes.json();
-    const ownerShipment = ownerTrackingJson?.shipments?.[0];
+    const ownerShipments = Array.isArray(ownerTrackingJson?.shipments) ? ownerTrackingJson.shipments : [];
+    const ownerShipment = ownerShipments.find((shipment: any) => shipment.trackingCode === customerTrackingCode);
+    const tapinPublicShipment = ownerShipments.find((shipment: any) => shipment.provider === "TAPIN");
     const publicTrackingText = JSON.stringify(ownerTrackingJson);
     assert(
       ownerTrackingRes.status === 200 &&
         ownerTrackingJson?.success === true &&
-        ownerTrackingJson?.summary?.shipmentCount === 1 &&
-        ownerShipment?.trackingCode === customerTrackingCode &&
+        ownerTrackingJson?.summary?.shipmentCount === 2 &&
         ownerShipment?.status === "BOOKED" &&
-        ownerShipment?.items?.[0]?.quantity === orderItemQuantity,
+        ownerShipment?.items?.[0]?.quantity === orderItemQuantity &&
+        tapinPublicShipment?.status === "CANCELLED" &&
+        Boolean(tapinPublicShipment?.trackingCode),
       "HYB-5.4.6",
-      "The signed order owner can see shipment-level carrier tracking, item allocation and status",
+      "The signed order owner sees both manual and Tapin shipment statuses, tracking and item allocations",
       JSON.stringify(ownerTrackingJson)
     );
     assert(
-      !["recipient", "origin", "parcel", "financialEntries", "quote", "providerShipmentId", "labelReference"]
-        .some((key) => Object.prototype.hasOwnProperty.call(ownerShipment || {}, key)) &&
+      ownerShipments.every((shipment: Record<string, unknown>) =>
+        !["recipient", "origin", "parcel", "financialEntries", "quote", "providerShipmentId", "labelReference"]
+          .some((key) => Object.prototype.hasOwnProperty.call(shipment, key))
+      ) &&
         !publicTrackingText.includes("09123456789") &&
         !publicTrackingText.includes("1415512345") &&
         !publicTrackingText.includes("خیابان ولیعصر، کوچه شقایق، پلاک ۱۴"),
