@@ -1121,7 +1121,7 @@ hybridRouter.post(
           !Number.isSafeInteger(toProvince) || toProvince <= 0 ||
           !Number.isSafeInteger(toCity) || toCity <= 0 ||
           ![1, 3, 5].includes(orderType) ||
-          ![0, 1, 2, 3].includes(payType) ||
+          ![1, 2, 3].includes(payType) ||
           ![1, 2, 3].includes(packetType) ||
           ![1, 2, 3].includes(contentType)) {
         return res.status(400).json({ success: false, error: "وزن بسته‌بندی، شناسه بسته، کد مقصد یا نوع پرداخت/سرویس/بسته‌بندی معتبر نیست." });
