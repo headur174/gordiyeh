@@ -1087,6 +1087,8 @@ hybridRouter.post(
       const orderType = Number(req.body?.orderType);
       const payType = Number(req.body?.payType);
       const packetType = Number(req.body?.packetType ?? 2);
+      const contentType = Number(req.body?.contentType ?? 1);
+      const hasInsurance = req.body?.hasInsurance !== false;
       if (![fromProvince, fromCity].every((value) => Number.isSafeInteger(value) && value > 0)) {
         return res.status(409).json({ success: false, error: "کد استان و شهر مبدأ از Shop Detail تأییدشده در دسترس نیست؛ اعتبارسنجی حساب را دوباره انجام بده." });
       }
@@ -1096,7 +1098,8 @@ hybridRouter.post(
           !Number.isSafeInteger(toCity) || toCity <= 0 ||
           ![1, 3, 5].includes(orderType) ||
           ![0, 1, 2, 3].includes(payType) ||
-          ![1, 2, 3].includes(packetType)) {
+          ![1, 2, 3].includes(packetType) ||
+          ![1, 2, 3].includes(contentType)) {
         return res.status(400).json({ success: false, error: "وزن بسته‌بندی، شناسه بسته، کد مقصد یا نوع پرداخت/سرویس/بسته‌بندی معتبر نیست." });
       }
 
@@ -1198,6 +1201,8 @@ hybridRouter.post(
         order_type: orderType,
         box_id: boxId,
         packet_type: packetType,
+        content_type: contentType,
+        has_insurance: hasInsurance,
         non_standard_package: false,
         pre_paid_price: 0,
         packaging_price: 0,
