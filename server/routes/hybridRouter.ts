@@ -2234,7 +2234,6 @@ hybridRouter.post(
       }
       const client = createTapinApiClientFromEnv();
       if (shipment.carrierCode === "TIPAX_V4") {
-        const shipmentDetails = shippingDomainService.getShipmentDetails(shipment.id);
         const manualId = `gordiyeh-tipax-${shipment.id}`;
         const statusEnvelope = await client.getTipaxStatusBulk(
           account.externalShopId,
@@ -2684,7 +2683,7 @@ hybridRouter.post(
             .filter((tx) => Number(tx.amount) > 0 && /کنسل|لغو/i.test(String(tx.transaction_for_display || "")))
             .reduce((sum, tx) => sum + Number(tx.amount), 0);
           if (Number.isSafeInteger(refundRaw) && refundRaw > 0) {
-            providerCreditToman = Math.floor(refundRaw / 10);
+            providerCreditToman = Math.ceil(refundRaw / 10);
             if (providerCreditToman > 0) {
               shippingDomainService.addShipmentFinancialEntry({
                 shipmentId: shipment.id,
