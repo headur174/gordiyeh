@@ -68,7 +68,7 @@ export class TapinApiError extends Error {
 
 function cleanMessage(value: unknown): string {
   return String(value || "")
-    .replace(/[\\r\\n\\u0000-\\u001f]+/g, " ")
+    .replace(/[\r\n\u0000-\u001f]+/g, " ")
     .trim()
     .slice(0, 180);
 }
@@ -209,7 +209,7 @@ export class TapinApiClient {
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1000 || this.timeoutMs > 60000) {
       throw new Error("TAPIN_API_TIMEOUT_MS باید بین ۱۰۰۰ تا ۶۰۰۰۰ میلی‌ثانیه باشد.");
     }
-    if (this.token.length > 8192 || /[\\r\\n]/.test(this.token)) {
+    if (this.token.length > 8192 || /[\r\n]/.test(this.token)) {
       throw new Error("مقدار توکن تاپین معتبر نیست.");
     }
     if (
@@ -218,7 +218,7 @@ export class TapinApiClient {
     ) {
       throw new Error("نام Header احراز هویت تاپین معتبر یا مجاز نیست.");
     }
-    if (this.authHeaderPrefix.length > 32 || /[\\r\\n]/.test(this.authHeaderPrefix)) {
+    if (this.authHeaderPrefix.length > 32 || /[\r\n]/.test(this.authHeaderPrefix)) {
       throw new Error("پیشوند Header احراز هویت تاپین معتبر نیست.");
     }
   }
