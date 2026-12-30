@@ -146,6 +146,7 @@ assert.deepEqual(JSON.parse(String(calls[2].init.body)), {
   orders: [{ id: "uuid-tapin-order-1" }],
 });
 
+await client.changeStatus({ shop_id: "shop-test", order_id: 16013, status: 3 });
 await client.changeStatus({ shop_id: "shop-test", order_id: 16013, status: 80 });
 const shop = await client.getShopDetail("shop-test");
 assert.equal(shop.entries.status_display, "فعال");
@@ -180,6 +181,8 @@ assert.equal(networkCallsWithoutAuth, 0);
 // Reject unsafe or malformed base URLs and unsafe auth header overrides.
 assert.throws(() => new TapinApiClient({ baseUrl: "http://api.tapin.ir" }), /HTTPS/);
 assert.throws(() => new TapinApiClient({ baseUrl: "https://api.tapin.ir/path/" }), /origin/);
+assert.throws(() => new TapinApiClient({ baseUrl: "https://api.tapin.ir.attacker.invalid", token: "test" }), /HTTPS/);
+assert.throws(() => new TapinApiClient({ baseUrl: "https://example.com", token: "test" }), /HTTPS/);
 assert.throws(() => new TapinApiClient({ authHeaderName: "Host", token: "test" }), /Header/);
 
 // Provider-level errors become typed errors; secrets and request bodies are not added to the error.
