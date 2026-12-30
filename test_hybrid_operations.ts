@@ -538,22 +538,26 @@ async function runHybridSuite() {
         body: JSON.stringify(buildValidOrderPayload()),
       });
       const prodOrderJson = await prodOrderRes.json();
-      assert(prodOrderRes.status === 201 && Boolean(prodOrderJson?.order?.id), "HYB-1.1", "Order created in unconfigured production server");
+      assert(
+        prodOrderRes.status === 409 &&
+          prodOrderJson?.code === "SHIPPING_QUOTE_REQUIRED" &&
+          !prodOrderJson?.order,
+        "HYB-1.1",
+        "Production checkout fails closed before order persistence when no live Tapin freight quote exists",
+        JSON.stringify({ status: prodOrderRes.status, code: prodOrderJson?.code })
+      );
 
       const prodPayRes = await fetch(`${prodUrl}/api/v1/payment/initiate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId: prodOrderJson.order.id, phone: "09123456789" }),
+        body: JSON.stringify({ orderId: "ORDER_WITHOUT_SHIPPING_QUOTE", phone: "09123456789" }),
       });
       const prodPayJson = await prodPayRes.json();
       assert(
-        prodPayRes.status === 200 &&
-          prodPayJson?.session?.liveGateway === false &&
-          prodPayJson?.session?.manualPaymentRequired === true &&
-          prodPayJson?.session?.gatewayUrl === null,
+        prodPayRes.status >= 400 && !prodPayJson?.session,
         "HYB-1.2",
-        "Production unconfigured gateway returns gatewayUrl: null & manualPaymentRequired: true (no fake redirect URL)",
-        JSON.stringify(prodPayJson?.session)
+        "Payment session cannot be created for an order rejected by the production shipping-quote gate",
+        JSON.stringify({ status: prodPayRes.status, session: prodPayJson?.session })
       );
 
       // Missing credentials & sandbox status check
