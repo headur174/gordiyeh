@@ -108,7 +108,7 @@ async function getTapinProvinceTree() {
 }
 
 
-function checkoutShippingRecipientFingerprint(input: {
+export function checkoutShippingRecipientFingerprint(input: {
   fullName: unknown;
   phone: unknown;
   address: unknown;
