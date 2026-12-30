@@ -437,6 +437,34 @@ async function runHybridSuite() {
       "Shop ID is verified by the v2 shop-detail endpoint and local postcode is matched",
       JSON.stringify(tapinVerifyJson)
     );
+    const checkoutPublicOptionsResponse = await fetch(`${baseUrl}/api/v1/shipping/tapin/checkout-options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [{ productId: "prod_ported_shaker", quantity: 1 }] }),
+    });
+    const checkoutPublicOptionsResult = await checkoutPublicOptionsResponse.json();
+    assert(
+      checkoutPublicOptionsResponse.status === 503 &&
+        checkoutPublicOptionsResult?.code === "TAPIN_AUTH_NOT_CONFIGURED",
+      "HYB-CHECKOUT-AUTH-1",
+      "Public Tapin checkout options path bypasses admin-only API guard and reports missing provider credentials explicitly",
+      JSON.stringify(checkoutPublicOptionsResult)
+    );
+
+    const adminOnlyWithoutSession = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "TAPIN", checkoutPackagingWeightGrams: 0 }),
+    });
+    const adminOnlyJson = await adminOnlyWithoutSession.json();
+    assert(
+      adminOnlyWithoutSession.status === 401 &&
+        /administrator authentication required/i.test(String(adminOnlyJson?.error || "")),
+      "HYB-CHECKOUT-AUTH-2",
+      "Tapin origin packaging settings remain protected by the administrator API guard",
+      JSON.stringify(adminOnlyJson)
+    );
+
     const tapinPackageWeightRes = await fetch(`${baseUrl}/api/v1/admin/shipping/origins/${encodeURIComponent(shipmentOriginId)}/provider-settings`, {
       method: "PUT",
       headers: adminHeaders({ "Content-Type": "application/json" }),
