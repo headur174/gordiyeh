@@ -63,7 +63,7 @@ test("cart dialog traps focus, closes with Escape, and restores focus to its tri
 test("checkout validation focuses the invalid field and clears the error after correction", async ({ page }) => {
   await page.goto("/");
 
-  const addToCart = page.getByRole("button", { name: "افزودن به سبد", exact: true }).first();
+  const addToCart = page.getByRole("button", { name: /به سبد خرید با قیمت/ }).first();
   await expect(addToCart).toBeVisible();
   await addToCart.click();
 
