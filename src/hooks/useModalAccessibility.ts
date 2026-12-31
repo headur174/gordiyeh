@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
 
+// A shared stack prevents parent dialogs from fighting with nested dialogs
+// when more than one modal is open at the same time.
+const activeDialogStack: HTMLElement[] = [];
+
 const FOCUSABLE_SELECTOR = [
   'a[href]', 'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])', 'textarea:not([disabled])', '[contenteditable="true"]',
@@ -23,6 +27,12 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
 
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
+
+    // Push this dialog so only the top-most modal handles document focus and keys.
+    const previousStackIndex = activeDialogStack.indexOf(dialog);
+    if (previousStackIndex !== -1) activeDialogStack.splice(previousStackIndex, 1);
+    activeDialogStack.push(dialog);
+    const isTopMostDialog = () => activeDialogStack[activeDialogStack.length - 1] === dialog;
     const previousTabIndex = dialog.getAttribute('tabindex');
     const inertState: Array<{ element: HTMLElement; inert: boolean }> = [];
     const boundary = document.getElementById('root') || document.body;
@@ -49,6 +59,7 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
     const focusFirst = () => (focusable()[0] || dialog).focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopMostDialog()) return;
       if (event.key === 'Escape' && onCloseRef.current) {
         event.preventDefault();
         event.stopPropagation();
@@ -66,6 +77,7 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
       }
     };
     const onFocusIn = (event: FocusEvent) => {
+      if (!isTopMostDialog()) return;
       if (event.target instanceof Node && !dialog.contains(event.target)) focusFirst();
     };
 
@@ -76,6 +88,8 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('focusin', onFocusIn, true);
+      const dialogStackIndex = activeDialogStack.lastIndexOf(dialog);
+      if (dialogStackIndex !== -1) activeDialogStack.splice(dialogStackIndex, 1);
       document.body.style.overflow = previousOverflow;
       inertState.forEach(({ element, inert }) => { element.inert = inert; });
       if (previousTabIndex === null) dialog.removeAttribute('tabindex');
