@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { GoogleGenAI } from '@google/genai';
 import { CommerceDB } from '../db';
 import { podcastsDir, uploadsDir } from '../mediaHandler';
+import { withUploadsDirectoryLock } from './uploadsDirectoryLock';
 import { mirrorLocalFileToObjectStorage } from './objectStorageService';
 import {
   dispatchExternalVideoApiJob,
@@ -1574,7 +1575,7 @@ export async function generateSegmentTts(
   if (!targetPath.startsWith(baseResolved + path.sep)) {
     throw new PodcastServiceError(400, 'مسیر ذخیره صوت نامعتبر است.', 'INVALID_PATH');
   }
-  await fs.promises.writeFile(targetPath, audioBuffer);
+  await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(targetPath, audioBuffer));
 
   recordPodcastApiUsage({
     episodeId: episode.id,
@@ -1905,7 +1906,7 @@ export async function assembleEpisodeAudio(
       if (!outPath.startsWith(path.resolve(podcastsDir) + path.sep)) {
         throw new PodcastServiceError(400, 'مسیر نامعتبر است.');
       }
-      await fs.promises.copyFile(filePath, outPath);
+      await withUploadsDirectoryLock(uploadsDir, () => fs.promises.copyFile(filePath, outPath));
 
       const mirrorRes = await mirrorLocalFileToObjectStorage(
         outPath,
@@ -1993,7 +1994,7 @@ export async function assembleEpisodeAudio(
   if (!wavPath.startsWith(path.resolve(podcastsDir) + path.sep)) {
     throw new PodcastServiceError(400, 'مسیر ذخیره صوت نامعتبر است.');
   }
-  await fs.promises.writeFile(wavPath, fullWav);
+  await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(wavPath, fullWav));
 
   let finalAudioUrl = `/uploads/podcasts/${wavName}`;
   let finalFormat: 'wav' | 'mp3' = 'wav';
@@ -2028,7 +2029,7 @@ export async function assembleEpisodeAudio(
       }
       ffArgs.push('-ar', String(ap.sampleRateHz || sampleRate), '-codec:a', 'libmp3lame', '-b:a', bitrate, mp3Path);
 
-      await execFileAsync('ffmpeg', ffArgs, { timeout: 60_000 });
+      await withUploadsDirectoryLock(uploadsDir, () => execFileAsync('ffmpeg', ffArgs, { timeout: 60_000 }));
       const stat = await fs.promises.stat(mp3Path);
       if (stat.size > 0) {
         finalAudioUrl = `/uploads/podcasts/${mp3Name}`;
@@ -2196,7 +2197,7 @@ export async function generateBrandedEpisodeCover(
     throw new PodcastServiceError(400, 'مسیر ذخیره کاور نامعتبر است.');
   }
 
-  await sharp(Buffer.from(svg, 'utf8')).webp({ quality: 92 }).toFile(coverPath);
+  await withUploadsDirectoryLock(uploadsDir, () => sharp(Buffer.from(svg, 'utf8')).webp({ quality: 92 }).toFile(coverPath));
   const mirrorRes = await mirrorLocalFileToObjectStorage(
     coverPath,
     `podcasts/covers/${coverName}`,

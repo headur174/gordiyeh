@@ -6,6 +6,9 @@ type BackupEvent = {
   status?: string;
   backupFile?: string;
   sizeBytes?: number;
+  uploadsFileCount?: number;
+  uploadsTotalBytes?: number;
+  uploadsArchiveSizeBytes?: number;
   integrity?: string;
   offsiteStatus?: string;
   offsiteKey?: string;
@@ -20,6 +23,9 @@ type BackupStatus = {
   latest: {
     createdAt: string;
     sizeBytes: number;
+    uploadsFileCount: number;
+    uploadsTotalBytes: number;
+    uploadsArchiveSizeBytes: number;
     integrity: string;
     offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED";
     offsiteKey?: string | null;
@@ -77,17 +83,17 @@ export const DatabaseBackupManager: React.FC = () => {
   useEffect(() => { void load(); }, [load]);
 
   const runBackup = async () => {
-    if (!window.confirm("یک Snapshot جدید از دیتابیس ساخته می‌شود و ممکن است فضای دیسک مصرف کند. ادامه می‌دهی؟")) return;
+    if (!window.confirm("یک نسخهٔ سازگار از دیتابیس و تمام رسانه‌های UPLOADS_DIR ساخته می‌شود و فضای دیسک مصرف می‌کند. ادامه می‌دهی؟")) return;
     setRunning(true);
     setError("");
     setNotice("");
     try {
-      const result = await callApi<{ result: { status: string; offsiteStatus: string; sizeBytes: number } }>("/api/v1/admin/system/backup/run", {
+      const result = await callApi<{ result: { status: string; offsiteStatus: string; sizeBytes: number; uploadsFileCount: number; uploadsTotalBytes: number } }>("/api/v1/admin/system/backup/run", {
         method: "POST",
         body: JSON.stringify({}),
       });
       setNotice(
-        `Snapshot محلی ساخته شد (${formatBytes(result.result.sizeBytes)}). وضعیت Offsite: ${result.result.offsiteStatus}.`
+        `نسخهٔ دیتابیس و رسانه ساخته شد. دیتابیس: ${formatBytes(result.result.sizeBytes)} · رسانه: ${result.result.uploadsFileCount} فایل / ${formatBytes(result.result.uploadsTotalBytes)}. وضعیت Offsite: ${result.result.offsiteStatus}.`
       );
       await load();
     } catch (cause: any) {
@@ -115,16 +121,16 @@ export const DatabaseBackupManager: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <Database className="h-5 w-5 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-black text-[var(--text-main)]">پشتیبان‌گیری و بازیابی دیتابیس</h3>
+            <h3 className="text-sm font-black text-[var(--text-main)]">پشتیبان‌گیری و بازیابی دیتابیس و رسانه‌ها</h3>
           </div>
-          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">Snapshot محلی WAL-consistent، بررسی سلامت و وضعیت آپلود Offsite؛ بدون جایگزینی مستقیم دیتابیس Production.</p>
+          <p className="mt-1 text-xs leading-6 text-[var(--text-muted)]">Snapshot هم‌زمان SQLite و فایل‌های UPLOADS_DIR، بررسی هش و وضعیت Offsite؛ بدون جایگزینی مستقیم Production.</p>
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => void load()} disabled={loading || running} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-bold disabled:opacity-50">
             <RefreshCw className="h-3.5 w-3.5" /> تازه‌سازی
           </button>
           <button type="button" onClick={() => void runBackup()} disabled={loading || running} className="min-h-9 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
-            {running ? "در حال تهیه Snapshot..." : "اجرای Backup"}
+            {running ? "در حال تهیه نسخهٔ کامل..." : "اجرای Backup"}
           </button>
         </div>
       </div>
@@ -157,6 +163,10 @@ export const DatabaseBackupManager: React.FC = () => {
             </div>
           </div>
 
+          <div className="rounded-xl border border-[var(--border-color)] p-3 text-xs text-[var(--text-main)]">
+            <span className="font-bold">فایل‌های رسانه در آخرین نسخه:</span> {backup.latest ? `${backup.latest.uploadsFileCount.toLocaleString("fa-IR")} فایل · ${formatBytes(backup.latest.uploadsTotalBytes)} محتوا · ${formatBytes(backup.latest.uploadsArchiveSizeBytes)} آرشیو فشرده` : "هنوز نسخه‌ای ثبت نشده است"}
+          </div>
+
           <div className="space-y-2 border-t border-[var(--border-color)] pt-3">
             <h4 className="text-xs font-black text-[var(--text-main)]">تاریخچهٔ آخرین اجراها</h4>
             {backup.recentHistory.length === 0 ? <p className="text-[10px] text-[var(--text-muted)]">هنوز رویدادی در تاریخچهٔ محلی ثبت نشده است.</p> : (
@@ -173,7 +183,7 @@ export const DatabaseBackupManager: React.FC = () => {
               </div>
             )}
           </div>
-          <p className="text-[10px] leading-5 text-[var(--text-muted)]">تاریخچه و Snapshot محلی روی همان دیسک پایدار قرار دارند؛ برای بازیابی در خرابی/حذف دیسک، Bucket خصوصی Offsite و Lifecycle مستقل را تنظیم کنید.</p>
+          <p className="text-[10px] leading-5 text-[var(--text-muted)]">دیتابیس و UPLOADS_DIR در هر اجرا با یک قفل مشترک Snapshot می‌شوند. فایل‌های پیوست پشتیبانی خارج از UPLOADS_DIR در این مرحله پوشش داده نمی‌شوند؛ برای بازیابی خارج از دیسک، Offsite خصوصی را تنظیم کنید.</p>
         </>
       ) : null}
     </section>

@@ -11,8 +11,9 @@ import {
 } from "./server/dbConfig";
 import { DatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
 import { createHash } from "node:crypto";
-import { downloadFileFromS3CompatibleStorage, uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
+import { downloadFileFromS3CompatibleStorage, hashFileSha256, uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
 import { decryptBackupFile, encryptBackupFile } from "./server/services/backupFileEncryption";
+import { createFullStoreBackup, createUploadsBackupArchive, restoreUploadsBackupArchive } from "./server/services/uploadsBackup";
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
 const sourcePath = path.join(testDir, "commerce-source.db");
@@ -133,6 +134,97 @@ try {
     /authentication failed/
   );
 
+  // UPLOADS_DIR is a first-class, content-verified part of the same recovery point.
+  const mediaSourceDir = path.join(testDir, "uploads-source");
+  const mediaImagePath = path.join(mediaSourceDir, "images", "product-1.webp");
+  const mediaPodcastPath = path.join(mediaSourceDir, "podcasts", "episode-1.mp3");
+  const mediaUnicodePath = path.join(mediaSourceDir, "user-content", "تصویر-۱.png");
+  await fs.promises.mkdir(path.dirname(mediaImagePath), { recursive: true });
+  await fs.promises.mkdir(path.dirname(mediaPodcastPath), { recursive: true });
+  await fs.promises.mkdir(path.dirname(mediaUnicodePath), { recursive: true });
+  const mediaImageBytes = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x01, 0x02, 0x03]);
+  const mediaPodcastBytes = Buffer.from("podcast audio fixture bytes");
+  const mediaUnicodeBytes = Buffer.from("unicode upload fixture bytes");
+  await fs.promises.writeFile(mediaImagePath, mediaImageBytes);
+  await fs.promises.writeFile(mediaPodcastPath, mediaPodcastBytes);
+  await fs.promises.writeFile(mediaUnicodePath, mediaUnicodeBytes);
+  const mediaArchivePath = path.join(testDir, "uploads-source.archive.gz");
+  const mediaSnapshot = await createUploadsBackupArchive(mediaSourceDir, mediaArchivePath);
+  const protectedArchivePath = path.join(testDir, "protected-uploads.archive.gz");
+  await fs.promises.writeFile(protectedArchivePath, "keep-previous-uploads-recovery");
+  await assert.rejects(
+    () => createUploadsBackupArchive(mediaSourceDir, protectedArchivePath),
+    /already exists/
+  );
+  assert.equal(await fs.promises.readFile(protectedArchivePath, "utf8"), "keep-previous-uploads-recovery");
+  assert.equal(mediaSnapshot.fileCount, 3);
+  assert.equal(mediaSnapshot.totalBytes, mediaImageBytes.length + mediaPodcastBytes.length + mediaUnicodeBytes.length);
+  assert.match(mediaSnapshot.archiveSha256, /^[a-f0-9]{64}$/);
+  assert.equal(fs.statSync(mediaArchivePath).mode & 0o077, 0);
+
+  const mediaRestoreDir = path.join(testDir, "uploads-restored");
+  const mediaRestored = await restoreUploadsBackupArchive(mediaArchivePath, mediaRestoreDir, {
+    fileCount: mediaSnapshot.fileCount,
+    totalBytes: mediaSnapshot.totalBytes,
+  });
+  assert.equal(mediaRestored.fileCount, 3);
+  assert.equal((await fs.promises.readFile(path.join(mediaRestoreDir, "images", "product-1.webp"))).equals(mediaImageBytes), true);
+  assert.equal((await fs.promises.readFile(path.join(mediaRestoreDir, "podcasts", "episode-1.mp3"))).equals(mediaPodcastBytes), true);
+  assert.equal((await fs.promises.readFile(path.join(mediaRestoreDir, "user-content", "تصویر-۱.png"))).equals(mediaUnicodeBytes), true);
+
+  // Existing uploads restore destinations are never merged into or overwritten.
+  const protectedMediaRestore = path.join(testDir, "uploads-restore-protected");
+  await fs.promises.mkdir(protectedMediaRestore, { recursive: true });
+  await fs.promises.writeFile(path.join(protectedMediaRestore, "keep.txt"), "keep-existing");
+  await assert.rejects(
+    () => restoreUploadsBackupArchive(mediaArchivePath, protectedMediaRestore),
+    /already exists|EEXIST/
+  );
+  assert.equal(await fs.promises.readFile(path.join(protectedMediaRestore, "keep.txt"), "utf8"), "keep-existing");
+
+  // Symlinks are refused, even if they point at a readable file outside UPLOADS_DIR.
+  const symlinkUploadsDir = path.join(testDir, "uploads-with-symlink");
+  await fs.promises.mkdir(symlinkUploadsDir, { recursive: true });
+  const symlinkTarget = path.join(testDir, "outside-upload.txt");
+  await fs.promises.writeFile(symlinkTarget, "must-not-be-followed");
+  await fs.promises.symlink(symlinkTarget, path.join(symlinkUploadsDir, "outside-link"));
+  await assert.rejects(
+    () => createUploadsBackupArchive(symlinkUploadsDir, path.join(testDir, "symlink-archive.gz")),
+    /symbolic links/
+  );
+  const failedPairedDatabase = path.join(testDir, "failed-paired-commerce.db");
+  const failedPairedArchive = path.join(testDir, "failed-paired-uploads.gz");
+  await assert.rejects(
+    () => createFullStoreBackup(source, symlinkUploadsDir, failedPairedDatabase, failedPairedArchive),
+    /symbolic links/
+  );
+  assert.equal(fs.existsSync(failedPairedDatabase), false, "A failed media snapshot must roll back the newly-created database snapshot.");
+  assert.equal(fs.existsSync(failedPairedArchive), false);
+
+  // The database and uploads archive are created under one shared write lock.
+  const pairedDatabasePath = path.join(testDir, "paired-commerce.db");
+  const pairedUploadsArchivePath = path.join(testDir, "paired-commerce.uploads.gz");
+  const pairedSnapshot = await createFullStoreBackup(source, mediaSourceDir, pairedDatabasePath, pairedUploadsArchivePath);
+  assert.equal(verifyDatabaseIntegrity(pairedDatabasePath, true).ok, true);
+  await assert.rejects(
+    () => createFullStoreBackup(
+      source,
+      mediaSourceDir,
+      path.join(mediaSourceDir, "unsafe-commerce.db"),
+      path.join(testDir, "unsafe-uploads.gz")
+    ),
+    /outside UPLOADS_DIR/
+  );
+  assert.equal(fs.existsSync(path.join(mediaSourceDir, "unsafe-commerce.db")), false);
+  assert.equal(pairedSnapshot.fileCount, 3);
+  assert.equal(fs.existsSync(pairedUploadsArchivePath), true);
+  const pairedRestoredMedia = path.join(testDir, "paired-uploads-restored");
+  await restoreUploadsBackupArchive(pairedUploadsArchivePath, pairedRestoredMedia, {
+    fileCount: pairedSnapshot.fileCount,
+    totalBytes: pairedSnapshot.totalBytes,
+  });
+  assert.equal((await fs.promises.readFile(path.join(pairedRestoredMedia, "podcasts", "episode-1.mp3"))).equals(mediaPodcastBytes), true);
+
   // Local persistent-disk scheduler: due interval, manifest, retention and process lock behavior.
   const scheduledBackupDir = path.join(testDir, "scheduled-backups");
   const schedulerLogs: Record<string, unknown>[] = [];
@@ -141,6 +233,7 @@ try {
   let scheduler: DatabaseBackupScheduler;
   scheduler = new DatabaseBackupScheduler({
     dbPath: sourcePath,
+    uploadsDir: mediaSourceDir,
     backupDir: scheduledBackupDir,
     intervalMs: 24 * 60 * 60 * 1000,
     retentionDays: 14,
@@ -166,6 +259,13 @@ try {
   );
   assert.equal(latestManifest.storage, "LOCAL_PERSISTENT_DISK");
   assert.equal(latestManifest.offsiteStatus, "NOT_CONFIGURED");
+  assert.equal(latestManifest.uploadsFileCount, 3);
+  assert.equal(latestManifest.uploadsBackupFile.endsWith(".uploads.gz"), true);
+  assert.equal(
+    await hashFileSha256(path.join(scheduledBackupDir, latestManifest.uploadsBackupFile)),
+    latestManifest.uploadsArchiveSha256,
+    "Manifest uploads SHA-256 must match the paired archive bytes."
+  );
   assert.match(latestManifest.sha256, /^[a-f0-9]{64}$/);
   const operationalStatus = await scheduler.getOperationalStatus();
   assert.match(String(operationalStatus.latest?.sha256 || ""), /^[a-f0-9]{64}$/);
@@ -213,9 +313,15 @@ try {
   const offsiteBackupDir = path.join(testDir, "scheduler-offsite");
   fs.mkdirSync(offsiteBackupDir, { recursive: true });
   const retainedCandidate = path.join(offsiteBackupDir, "commerce-20200101T000000Z-deadbeef.db");
+  const retainedUploads = path.join(offsiteBackupDir, "commerce-20200101T000000Z-deadbeef.uploads.gz");
   fs.writeFileSync(retainedCandidate, "old recovery point", { mode: 0o600 });
+  fs.writeFileSync(retainedUploads, "old uploads recovery point", { mode: 0o600 });
   const oldTime = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
   fs.utimesSync(retainedCandidate, oldTime, oldTime);
+  fs.writeFileSync(retainedCandidate + ".json", JSON.stringify({
+    backupFile: path.basename(retainedCandidate),
+    uploadsBackupFile: path.basename(retainedUploads),
+  }), { mode: 0o600 });
   const uploadedKeys: string[] = [];
   const uploadedObjects = new Map<string, Buffer>();
   const mockSchedulerS3Fetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -234,6 +340,7 @@ try {
   };
   const offsiteScheduler = new DatabaseBackupScheduler({
     dbPath: sourcePath,
+    uploadsDir: mediaSourceDir,
     backupDir: offsiteBackupDir,
     intervalMs: 60 * 60 * 1000,
     retentionDays: 1,
@@ -244,12 +351,18 @@ try {
   assert.equal(offsiteRun.status, "SUCCESS");
   if (offsiteRun.status !== "SUCCESS") throw new Error("Offsite scheduler did not create its local snapshot.");
   assert.equal(offsiteRun.offsiteStatus, "UPLOADED");
-  assert.equal(uploadedKeys.length, 2, "Both the database snapshot and its checksum manifest must be uploaded.");
-  assert.equal(fs.existsSync(retainedCandidate), false, "Retention can prune stale local backups after verified offsite success.");
+  assert.equal(uploadedKeys.length, 3, "Both encrypted recovery objects and the shared manifest must be uploaded.");
+  assert.equal(fs.existsSync(retainedCandidate), false, "Retention can prune stale DB backups after verified offsite success.");
+  assert.equal(fs.existsSync(retainedUploads), false, "Retention prunes the paired uploads archive together with its DB.");
+
   const offsiteManifest = JSON.parse(fs.readFileSync(path.join(offsiteBackupDir, "latest.json"), "utf8"));
   assert.equal(offsiteManifest.offsiteStatus, "UPLOADED");
   assert.match(offsiteManifest.sha256, /^[a-f0-9]{64}$/);
   assert.ok(offsiteManifest.offsiteKey);
+  assert.ok(offsiteManifest.uploadsOffsiteKey);
+  assert.equal(offsiteManifest.uploadsFileCount, 3);
+  assert.equal(offsiteManifest.uploadsTotalBytes, mediaImageBytes.length + mediaPodcastBytes.length + mediaUnicodeBytes.length);
+  assert.match(offsiteManifest.uploadsArchiveSha256, /^[a-f0-9]{64}$/);
 
   // Exercise an end-to-end mocked S3 restore: exact manifest key, sidecar checksum and SQLite integrity.
   const testS3Config = {
@@ -297,14 +410,43 @@ try {
   assert.equal((remoteDb.prepare("SELECT COUNT(*) AS count FROM orders").get() as any).count, 1);
   remoteDb.close();
 
+  const remoteUploadsEncryptedPath = path.join(testDir, "s3-restored-source", "uploads.enc");
+  const remoteUploadsArchivePath = path.join(testDir, "s3-restored-source-decrypted", "uploads.archive.gz");
+  const remoteUploadsObject = await downloadFileFromS3CompatibleStorage(
+    testS3Config,
+    String(offsiteManifest.uploadsOffsiteKey),
+    remoteUploadsEncryptedPath,
+    mockS3DownloadFetch
+  );
+  assert.equal(remoteUploadsObject.sha256, offsiteManifest.uploadsOffsiteSha256);
+  assert.equal(remoteUploadsObject.sizeBytes, offsiteManifest.uploadsOffsiteSizeBytes);
+  await decryptBackupFile(remoteUploadsEncryptedPath, remoteUploadsArchivePath, backupEncryptionKey);
+  assert.equal(await hashFileSha256(remoteUploadsArchivePath), offsiteManifest.uploadsArchiveSha256);
+  const remoteMediaStagingPath = path.join(testDir, "s3-restored-staging", "uploads");
+  const s3MediaRestored = await restoreUploadsBackupArchive(remoteUploadsArchivePath, remoteMediaStagingPath, {
+    fileCount: offsiteManifest.uploadsFileCount,
+    totalBytes: offsiteManifest.uploadsTotalBytes,
+  });
+  assert.equal(s3MediaRestored.fileCount, 3);
+  assert.equal((await fs.promises.readFile(path.join(remoteMediaStagingPath, "images", "product-1.webp"))).equals(mediaImageBytes), true);
+  assert.equal((await fs.promises.readFile(path.join(remoteMediaStagingPath, "podcasts", "episode-1.mp3"))).equals(mediaPodcastBytes), true);
+  assert.equal((await fs.promises.readFile(path.join(remoteMediaStagingPath, "user-content", "تصویر-۱.png"))).equals(mediaUnicodeBytes), true);
+
   // Failed offsite upload must be visible and must preserve older local recovery points.
   const failedOffsiteDir = path.join(testDir, "scheduler-offsite-failed");
   fs.mkdirSync(failedOffsiteDir, { recursive: true });
   const preservedCandidate = path.join(failedOffsiteDir, "commerce-20200101T000000Z-cafebeef.db");
+  const preservedUploads = path.join(failedOffsiteDir, "commerce-20200101T000000Z-cafebeef.uploads.gz");
   fs.writeFileSync(preservedCandidate, "preserve after remote failure", { mode: 0o600 });
+  fs.writeFileSync(preservedUploads, "preserve paired uploads after remote failure", { mode: 0o600 });
   fs.utimesSync(preservedCandidate, oldTime, oldTime);
+  fs.writeFileSync(preservedCandidate + ".json", JSON.stringify({
+    backupFile: path.basename(preservedCandidate),
+    uploadsBackupFile: path.basename(preservedUploads),
+  }), { mode: 0o600 });
   const failedScheduler = new DatabaseBackupScheduler({
     dbPath: sourcePath,
+    uploadsDir: mediaSourceDir,
     backupDir: failedOffsiteDir,
     intervalMs: 60 * 60 * 1000,
     retentionDays: 1,
@@ -315,7 +457,8 @@ try {
   assert.equal(failedOffsiteRun.status, "SUCCESS", "A verified local snapshot remains usable when offsite upload fails.");
   if (failedOffsiteRun.status !== "SUCCESS") throw new Error("Expected local snapshot despite offsite failure.");
   assert.equal(failedOffsiteRun.offsiteStatus, "FAILED");
-  assert.equal(fs.existsSync(preservedCandidate), true, "Remote failure must not prune older local recovery points.");
+  assert.equal(fs.existsSync(preservedCandidate), true, "Remote failure must not prune older local DB snapshots.");
+  assert.equal(fs.existsSync(preservedUploads), true, "Remote failure must preserve the paired uploads archive too.");
   const failedManifest = JSON.parse(fs.readFileSync(path.join(failedOffsiteDir, "latest.json"), "utf8"));
   assert.equal(failedManifest.offsiteStatus, "FAILED");
   assert.equal(String(failedManifest.offsiteError).includes("mock-secret-key-not-real"), false);
@@ -419,7 +562,7 @@ try {
     }
   );
 
-  console.log("✅ Backup/recovery tests passed: WAL snapshot, integrity, restrictive permissions, FK preservation, atomic no-overwrite, local and S3 staging restore, verified checksums, offsite success/failure, retention safety, opt-in scheduler, manifests, concurrency lock and mocked SigV4 S3 upload.");
+  console.log("✅ Backup/recovery tests passed: SQLite WAL and media snapshots, shared write lock, recursive Unicode media archive, per-file SHA-256, symlink/path traversal rejection, pair rollback, local and S3 staging restore, no-overwrite, retention safety, opt-in scheduler and mocked SigV4 S3 upload.");
 } finally {
   try { source?.close(); } catch {}
   fs.rmSync(testDir, { recursive: true, force: true });

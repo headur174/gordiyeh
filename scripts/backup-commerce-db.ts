@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../server/dbConfig";
+import { getDatabaseConfig, verifyDatabaseIntegrity } from "../server/dbConfig";
+import { createFullStoreBackup } from "../server/services/uploadsBackup";
+import { resolveUploadsDir } from "../server/storagePaths";
 import { hashFileSha256, uploadFileToS3CompatibleStorage, type S3CompatibleBackupConfig } from "../server/services/s3CompatibleBackupStorage";
 import { encryptBackupFile } from "../server/services/backupFileEncryption";
 
@@ -67,10 +69,13 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
   const backupFile = `commerce-${stamp}-${suffix}.db`;
+  const uploadsBackupFile = backupFile.endsWith(".db") ? backupFile.slice(0, -3) + ".uploads.gz" : backupFile + ".uploads.gz";
   const backupPath = path.join(backupDir, backupFile);
+  const uploadsArchivePath = path.join(backupDir, uploadsBackupFile);
   const db = new DatabaseSync(config.dbPath);
+  let uploadsSnapshot: Awaited<ReturnType<typeof createFullStoreBackup>>;
   try {
-    createConsistentBackup(db, backupPath);
+    uploadsSnapshot = await createFullStoreBackup(db, resolveUploadsDir(), backupPath, uploadsArchivePath);
   } finally {
     db.close();
   }
@@ -78,6 +83,7 @@ async function main() {
   const integrity = verifyDatabaseIntegrity(backupPath, true);
   if (!integrity.ok) {
     try { fs.unlinkSync(backupPath); } catch {}
+    try { fs.unlinkSync(uploadsArchivePath); } catch {}
     throw new Error(`Created backup failed integrity_check: ${integrity.result}`);
   }
   const stat = fs.statSync(backupPath);
@@ -89,6 +95,11 @@ async function main() {
     createdAt: new Date().toISOString(),
     sizeBytes: stat.size,
     sha256,
+    uploadsBackupFile,
+    uploadsArchiveSizeBytes: uploadsSnapshot.archiveSizeBytes,
+    uploadsArchiveSha256: uploadsSnapshot.archiveSha256,
+    uploadsFileCount: uploadsSnapshot.fileCount,
+    uploadsTotalBytes: uploadsSnapshot.totalBytes,
     integrity: "ok",
     retentionDays,
     storage: "LOCAL_PERSISTENT_DISK",
@@ -97,25 +108,34 @@ async function main() {
   };
 
   if (offsiteSettings.config) {
-    const encryptedPath = backupPath + `.${crypto.randomUUID()}.offsite.enc`;
+    const encryptedDbPath = backupPath + "." + crypto.randomUUID() + ".offsite.enc";
+    const encryptedUploadsPath = uploadsArchivePath + "." + crypto.randomUUID() + ".offsite.enc";
     try {
-      const encrypted = await encryptBackupFile(backupPath, encryptedPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
+      const encryptedDb = await encryptBackupFile(backupPath, encryptedDbPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
+      const encryptedUploads = await encryptBackupFile(uploadsArchivePath, encryptedUploadsPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
       const keyPrefix = new Date().toISOString().slice(0, 7);
-      const objectKey = `${keyPrefix}/${backupFile}.enc`;
-      const uploaded = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedPath, objectKey);
-      manifest.offsiteStatus = "UPLOADED";
-      manifest.offsiteKey = uploaded.objectKey;
-      manifest.offsiteVersionId = uploaded.versionId;
-      manifest.offsiteSha256 = encrypted.sha256;
-      manifest.offsiteSizeBytes = encrypted.sizeBytes;
+      const objectKey = keyPrefix + "/" + backupFile + ".enc";
+      const uploadsObjectKey = keyPrefix + "/" + uploadsBackupFile + ".enc";
+      const uploadedDb = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedDbPath, objectKey);
+      const uploadedUploads = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedUploadsPath, uploadsObjectKey);
+      manifest.offsiteKey = uploadedDb.objectKey;
+      manifest.offsiteVersionId = uploadedDb.versionId;
+      manifest.offsiteSha256 = encryptedDb.sha256;
+      manifest.offsiteSizeBytes = encryptedDb.sizeBytes;
+      manifest.uploadsOffsiteKey = uploadedUploads.objectKey;
+      manifest.uploadsOffsiteSha256 = encryptedUploads.sha256;
+      manifest.uploadsOffsiteSizeBytes = encryptedUploads.sizeBytes;
       manifest.encryption = "AES-256-GCM";
+      manifest.offsiteStatus = "UPLOADED";
       writeSidecarAtomic(backupPath + ".json", manifest);
       await uploadFileToS3CompatibleStorage(offsiteSettings.config, backupPath + ".json", objectKey + ".json");
     } catch (error: any) {
       manifest.offsiteStatus = "FAILED";
-      manifest.offsiteError = String(error?.message || error).replace(/\s+/g, " ").slice(0, 400);
+      manifest.offsiteError = String(error?.message || error).replace(/\\s+/g, " ").slice(0, 400);
     } finally {
-      try { if (fs.existsSync(encryptedPath)) fs.unlinkSync(encryptedPath); } catch {}
+      for (const encryptedPath of [encryptedDbPath, encryptedUploadsPath]) {
+        try { if (fs.existsSync(encryptedPath)) fs.unlinkSync(encryptedPath); } catch {}
+      }
     }
   }
 
@@ -131,9 +151,16 @@ async function main() {
       if (fullPath === backupPath) continue;
       try {
         if (fs.statSync(fullPath).mtimeMs < cutoff) {
-          fs.unlinkSync(fullPath);
           const oldManifest = fullPath + ".json";
-          if (fs.existsSync(oldManifest)) fs.unlinkSync(oldManifest);
+          if (!fs.existsSync(oldManifest)) continue;
+          const metadata = JSON.parse(fs.readFileSync(oldManifest, "utf8"));
+          const oldUploads = path.resolve(backupDir, String(metadata.uploadsBackupFile || ""));
+          if (!metadata.uploadsBackupFile || path.dirname(oldUploads) !== backupDir ||
+              path.basename(metadata.uploadsBackupFile) !== metadata.uploadsBackupFile ||
+              !fs.existsSync(oldUploads)) continue;
+          fs.unlinkSync(fullPath);
+          fs.unlinkSync(oldUploads);
+          fs.unlinkSync(oldManifest);
         }
       } catch {
         // A file that cannot be inspected/deleted is retained for manual review.

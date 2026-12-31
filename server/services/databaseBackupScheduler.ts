@@ -1,19 +1,23 @@
 import fs, { createReadStream } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { createConsistentBackup, getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
+import { getDatabaseConfig, verifyDatabaseIntegrity } from "../dbConfig";
+import { createFullStoreBackup } from "./uploadsBackup";
+import { resolveUploadsDir } from "../storagePaths";
 import { hashFileSha256, uploadFileToS3CompatibleStorage, type S3CompatibleBackupConfig } from "./s3CompatibleBackupStorage";
 import { encryptBackupFile } from "./backupFileEncryption";
 
 export type BackupRunResult =
   | { status: "DISABLED" | "NOT_DUE" | "LOCKED" }
-  | { status: "SUCCESS"; backupPath: string; sizeBytes: number; manifestPath: string; offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED" }
+  | { status: "SUCCESS"; backupPath: string; sizeBytes: number; uploadsFileCount: number; uploadsTotalBytes: number; uploadsArchiveSizeBytes: number; manifestPath: string; offsiteStatus: "UPLOADED" | "NOT_CONFIGURED" | "FAILED" }
   | { status: "FAILED"; error: string };
 
 export interface DatabaseBackupSchedulerOptions {
   dbPath: string;
+  uploadsDir?: string;
   backupDir: string;
   intervalMs?: number;
   retentionDays?: number;
@@ -21,6 +25,15 @@ export interface DatabaseBackupSchedulerOptions {
   enabled?: boolean;
   onLog?: (event: Record<string, unknown>) => void;
   s3Fetch?: typeof fetch;
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: any) {
+    return error?.code === "EPERM";
+  }
 }
 
 async function calculateBackupSha256(filePath: string): Promise<string> {
@@ -44,6 +57,14 @@ type BackupManifest = {
   offsiteSizeBytes?: number;
   encryption?: "AES-256-GCM";
   offsiteVersionId?: string | null;
+  uploadsBackupFile: string;
+  uploadsArchiveSizeBytes: number;
+  uploadsArchiveSha256: string;
+  uploadsFileCount: number;
+  uploadsTotalBytes: number;
+  uploadsOffsiteKey?: string;
+  uploadsOffsiteSha256?: string;
+  uploadsOffsiteSizeBytes?: number;
   offsiteError?: string;
 };
 
@@ -54,12 +75,14 @@ export class DatabaseBackupScheduler {
   private readonly retentionDays: number;
   private readonly lockStaleMs: number;
   private readonly enabled: boolean;
+  private readonly uploadsDir: string;
 
   constructor(private readonly options: DatabaseBackupSchedulerOptions) {
     this.intervalMs = Math.max(60 * 60 * 1000, Math.trunc(options.intervalMs || 24 * 60 * 60 * 1000));
     this.retentionDays = Math.max(1, Math.min(365, Math.trunc(options.retentionDays || 14)));
     this.lockStaleMs = Math.max(this.intervalMs, Math.trunc(options.lockStaleMs || 6 * 60 * 60 * 1000));
     this.enabled = options.enabled === true;
+    this.uploadsDir = path.resolve(options.uploadsDir || resolveUploadsDir());
   }
 
   private log(event: Record<string, unknown>) {
@@ -114,6 +137,9 @@ export class DatabaseBackupScheduler {
         offsiteStatus: latest.offsiteStatus,
         offsiteKey: latest.offsiteKey || null,
         offsiteError: latest.offsiteError || null,
+        uploadsFileCount: latest.uploadsFileCount,
+        uploadsTotalBytes: latest.uploadsTotalBytes,
+        uploadsArchiveSizeBytes: latest.uploadsArchiveSizeBytes,
       } : null,
       recentHistory,
     };
@@ -125,7 +151,7 @@ export class DatabaseBackupScheduler {
       fs.chmodSync(this.options.backupDir, 0o700);
     } catch {}
     const lockPath = path.join(this.options.backupDir, ".scheduler.lock");
-    const payload = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+    const payload = JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString() });
     try {
       const descriptor = fs.openSync(lockPath, "wx", 0o600);
       try {
@@ -138,8 +164,19 @@ export class DatabaseBackupScheduler {
     } catch (error: any) {
       if (error?.code !== "EEXIST") throw error;
       try {
+        const observed = fs.readFileSync(lockPath, "utf8");
         const age = Date.now() - fs.statSync(lockPath).mtimeMs;
-        if (age <= this.lockStaleMs) return null;
+        let stale = false;
+        try {
+          const record = JSON.parse(observed) as { pid?: number; host?: string; startedAt?: string };
+          stale = record.host === os.hostname() && Number.isSafeInteger(record.pid) && Number(record.pid) > 0
+            ? !processIsAlive(Number(record.pid))
+            : age > Math.max(this.lockStaleMs, 6 * 60 * 60 * 1000);
+        } catch {
+          stale = age > Math.max(this.lockStaleMs, 6 * 60 * 60 * 1000);
+        }
+        if (!stale) return null;
+        if (fs.readFileSync(lockPath, "utf8") !== observed) return null;
         fs.unlinkSync(lockPath);
         const descriptor = fs.openSync(lockPath, "wx", 0o600);
         try {
@@ -167,15 +204,29 @@ export class DatabaseBackupScheduler {
         !Number.isFinite(Date.parse(manifest.createdAt)) ||
         !/^[a-f0-9]{64}$/.test(String(manifest.sha256 || "")) ||
         !Number.isSafeInteger(Number(manifest.sizeBytes)) ||
-        Number(manifest.sizeBytes) <= 0
+        Number(manifest.sizeBytes) <= 0 ||
+        !/^[a-f0-9]{64}$/.test(String(manifest.uploadsArchiveSha256 || "")) ||
+        !Number.isSafeInteger(Number(manifest.uploadsArchiveSizeBytes)) ||
+        Number(manifest.uploadsArchiveSizeBytes) <= 0 ||
+        !Number.isSafeInteger(Number(manifest.uploadsFileCount)) || Number(manifest.uploadsFileCount) < 0 ||
+        !Number.isSafeInteger(Number(manifest.uploadsTotalBytes)) || Number(manifest.uploadsTotalBytes) < 0 ||
+        !manifest.uploadsBackupFile
       ) return null;
       const backupDir = path.resolve(this.options.backupDir);
       const backupPath = path.resolve(backupDir, manifest.backupFile);
-      if (path.dirname(backupPath) !== backupDir || !fs.existsSync(backupPath)) return null;
-      const stat = fs.lstatSync(backupPath);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== Number(manifest.sizeBytes)) return null;
+      const uploadsPath = path.resolve(backupDir, manifest.uploadsBackupFile);
+      if (path.dirname(backupPath) !== backupDir || path.dirname(uploadsPath) !== backupDir ||
+          path.basename(manifest.backupFile) !== manifest.backupFile ||
+          path.basename(manifest.uploadsBackupFile) !== manifest.uploadsBackupFile ||
+          !fs.existsSync(backupPath) || !fs.existsSync(uploadsPath)) return null;
+      const dbStat = fs.lstatSync(backupPath);
+      const uploadsStat = fs.lstatSync(uploadsPath);
+      if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.size !== Number(manifest.sizeBytes) ||
+          !uploadsStat.isFile() || uploadsStat.isSymbolicLink() ||
+          uploadsStat.size !== Number(manifest.uploadsArchiveSizeBytes)) return null;
       const actualHash = await hashFileSha256(backupPath);
-      if (actualHash !== manifest.sha256) return null;
+      const uploadsHash = await hashFileSha256(uploadsPath);
+      if (actualHash !== manifest.sha256 || uploadsHash !== manifest.uploadsArchiveSha256) return null;
       return manifest;
     } catch {
       // A stale/corrupt manifest must never suppress creation of a fresh recovery point.
@@ -241,9 +292,20 @@ export class DatabaseBackupScheduler {
       if (fullPath === currentBackup) continue;
       try {
         if (fs.statSync(fullPath).mtimeMs < cutoff) {
-          fs.unlinkSync(fullPath);
           const manifestPath = fullPath + ".json";
-          if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+          if (!fs.existsSync(manifestPath)) continue;
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as BackupManifest;
+          const uploadsPath = path.resolve(this.options.backupDir, manifest.uploadsBackupFile || "");
+          if (!manifest.uploadsBackupFile ||
+              path.dirname(uploadsPath) !== path.resolve(this.options.backupDir) ||
+              path.basename(manifest.uploadsBackupFile) !== manifest.uploadsBackupFile ||
+              !fs.existsSync(uploadsPath)) {
+            this.log({ status: "RETENTION_WARNING", message: "Backup pair is incomplete; preserving it for manual review." });
+            continue;
+          }
+          fs.unlinkSync(fullPath);
+          fs.unlinkSync(uploadsPath);
+          fs.unlinkSync(manifestPath);
         }
       } catch (error: any) {
         this.log({ status: "RETENTION_WARNING", message: error?.message || String(error) });
@@ -269,18 +331,22 @@ export class DatabaseBackupScheduler {
       const stamp = new Date(nowMs).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
       const suffix = randomUUID().replace(/-/g, "").slice(0, 8);
       const backupFile = `commerce-${stamp}-${suffix}.db`;
+      const uploadsBackupFile = backupFile.endsWith(".db") ? backupFile.slice(0, -3) + ".uploads.gz" : backupFile + ".uploads.gz";
       const backupPath = path.join(this.options.backupDir, backupFile);
+      const uploadsArchivePath = path.join(this.options.backupDir, uploadsBackupFile);
 
       const database = new DatabaseSync(databasePath);
+      let uploadsSnapshot: Awaited<ReturnType<typeof createFullStoreBackup>>;
       try {
         database.exec("PRAGMA busy_timeout = 10000;");
-        createConsistentBackup(database, backupPath);
+        uploadsSnapshot = await createFullStoreBackup(database, this.uploadsDir, backupPath, uploadsArchivePath);
       } finally {
         database.close();
       }
       const integrity = verifyDatabaseIntegrity(backupPath, true);
       if (!integrity.ok) {
         try { fs.unlinkSync(backupPath); } catch {}
+        try { fs.unlinkSync(uploadsArchivePath); } catch {}
         throw new Error(`Backup integrity check failed: ${integrity.result}`);
       }
 
@@ -293,6 +359,11 @@ export class DatabaseBackupScheduler {
         sizeBytes: stat.size,
         integrity: "ok",
         sha256: await hashFileSha256(backupPath),
+        uploadsBackupFile,
+        uploadsArchiveSizeBytes: uploadsSnapshot.archiveSizeBytes,
+        uploadsArchiveSha256: uploadsSnapshot.archiveSha256,
+        uploadsFileCount: uploadsSnapshot.fileCount,
+        uploadsTotalBytes: uploadsSnapshot.totalBytes,
         retentionDays: this.retentionDays,
         storage: "LOCAL_PERSISTENT_DISK",
         offsiteStatus: offsiteSettings.error ? "FAILED" : "NOT_CONFIGURED",
@@ -300,18 +371,25 @@ export class DatabaseBackupScheduler {
       };
 
       if (offsiteSettings.config) {
-        const encryptedPath = path.join(this.options.backupDir, `.offsite-${randomUUID()}.enc`);
+        const encryptedDbPath = path.join(this.options.backupDir, ".offsite-db-" + randomUUID() + ".enc");
+        const encryptedUploadsPath = path.join(this.options.backupDir, ".offsite-uploads-" + randomUUID() + ".enc");
         try {
-          const encrypted = await encryptBackupFile(backupPath, encryptedPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
+          const encryptedDb = await encryptBackupFile(backupPath, encryptedDbPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
+          const encryptedUploads = await encryptBackupFile(uploadsArchivePath, encryptedUploadsPath, String(process.env.BACKUP_ENCRYPTION_KEY || ""));
           const keyPrefix = new Date(nowMs).toISOString().slice(0, 7);
-          const objectKey = `${keyPrefix}/${backupFile}.enc`;
-          const uploaded = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedPath, objectKey, this.options.s3Fetch);
-          manifest.offsiteStatus = "UPLOADED";
-          manifest.offsiteKey = uploaded.objectKey;
-          manifest.offsiteVersionId = uploaded.versionId;
-          manifest.offsiteSha256 = encrypted.sha256;
-          manifest.offsiteSizeBytes = encrypted.sizeBytes;
+          const objectKey = keyPrefix + "/" + backupFile + ".enc";
+          const uploadsObjectKey = keyPrefix + "/" + uploadsBackupFile + ".enc";
+          const uploadedDb = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedDbPath, objectKey, this.options.s3Fetch);
+          const uploadedUploads = await uploadFileToS3CompatibleStorage(offsiteSettings.config, encryptedUploadsPath, uploadsObjectKey, this.options.s3Fetch);
+          manifest.offsiteKey = uploadedDb.objectKey;
+          manifest.offsiteVersionId = uploadedDb.versionId;
+          manifest.offsiteSha256 = encryptedDb.sha256;
+          manifest.offsiteSizeBytes = encryptedDb.sizeBytes;
+          manifest.uploadsOffsiteKey = uploadedUploads.objectKey;
+          manifest.uploadsOffsiteSha256 = encryptedUploads.sha256;
+          manifest.uploadsOffsiteSizeBytes = encryptedUploads.sizeBytes;
           manifest.encryption = "AES-256-GCM";
+          manifest.offsiteStatus = "UPLOADED";
           this.writeBackupSidecar(backupPath, manifest);
           await uploadFileToS3CompatibleStorage(offsiteSettings.config, backupPath + ".json", objectKey + ".json", this.options.s3Fetch);
         } catch (error: any) {
@@ -320,7 +398,9 @@ export class DatabaseBackupScheduler {
           this.log({ status: "OFFSITE_UPLOAD_FAILED", backupFile, error: manifest.offsiteError });
           this.writeBackupSidecar(backupPath, manifest);
         } finally {
-          try { if (fs.existsSync(encryptedPath)) fs.unlinkSync(encryptedPath); } catch {}
+          for (const encryptedPath of [encryptedDbPath, encryptedUploadsPath]) {
+            try { if (fs.existsSync(encryptedPath)) fs.unlinkSync(encryptedPath); } catch {}
+          }
         }
       } else {
         this.writeBackupSidecar(backupPath, manifest);
@@ -335,12 +415,18 @@ export class DatabaseBackupScheduler {
         integrity: "ok",
         storage: "LOCAL_PERSISTENT_DISK",
         offsiteStatus: manifest.offsiteStatus,
+        uploadsFileCount: manifest.uploadsFileCount,
+        uploadsTotalBytes: manifest.uploadsTotalBytes,
+        uploadsArchiveSizeBytes: manifest.uploadsArchiveSizeBytes,
         ...(manifest.offsiteKey ? { offsiteKey: manifest.offsiteKey } : {}),
       });
       return {
         status: "SUCCESS",
         backupPath,
         sizeBytes: stat.size,
+        uploadsFileCount: manifest.uploadsFileCount,
+        uploadsTotalBytes: manifest.uploadsTotalBytes,
+        uploadsArchiveSizeBytes: manifest.uploadsArchiveSizeBytes,
         manifestPath: path.join(this.options.backupDir, "latest.json"),
         offsiteStatus: manifest.offsiteStatus,
       };
@@ -373,7 +459,7 @@ export class DatabaseBackupScheduler {
   }
 }
 
-export function startDatabaseBackupScheduler() {
+export function startDatabaseBackupScheduler(uploadsDirectory: string = resolveUploadsDir()) {
   const config = getDatabaseConfig();
   const enabled = process.env.DB_BACKUP_ENABLED === "true";
   const parseBoundedInteger = (value: string | undefined, fallback: number, min: number, max: number, name: string) => {
@@ -391,6 +477,7 @@ export function startDatabaseBackupScheduler() {
   );
   const scheduler = new DatabaseBackupScheduler({
     dbPath: config.dbPath,
+    uploadsDir: uploadsDirectory,
     backupDir,
     intervalMs: intervalHours * 60 * 60 * 1000,
     retentionDays,

@@ -86,6 +86,9 @@ export async function uploadFileToS3CompatibleStorage(
   if (!endpointText || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error("Offsite backup configuration is incomplete.");
   }
+  if (config.serverSideEncryption !== true) {
+    throw new Error("S3 server-side encryption must be enabled before uploading database backups.");
+  }
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes("..")) {
     throw new Error("S3 bucket name is invalid.");
   }
@@ -108,9 +111,6 @@ export async function uploadFileToS3CompatibleStorage(
   }
   if (endpoint.pathname !== "/" && endpoint.pathname !== "") {
     throw new Error("S3 endpoint must not contain a path prefix; configure the endpoint host only.");
-  }
-  if (config.serverSideEncryption !== true) {
-    throw new Error("S3 server-side encryption must be enabled before uploading database backups.");
   }
 
   const stat = fs.statSync(filePath);

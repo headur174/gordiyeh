@@ -25,7 +25,7 @@ dotenv.config();
 async function startServer() {
   // Fail fast if administrator credentials are missing or weak (production) before opening any port.
   initAdminAuth();
-  const backupScheduler = startDatabaseBackupScheduler();
+  const backupScheduler = startDatabaseBackupScheduler(uploadsDir);
 
   const app = express();
   app.disable("x-powered-by");
