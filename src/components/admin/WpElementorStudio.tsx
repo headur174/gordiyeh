@@ -615,8 +615,7 @@ export const WpElementorStudio: React.FC<WpElementorStudioProps> = ({ onOpenStor
                 return (
                   <div
                     key={sec.id}
-                    onClick={() => handleSelectSection(sec.id)}
-                    className={`rounded-xl bg-[var(--bg-surface)] border transition-all relative group cursor-pointer ${
+                    className={`rounded-xl bg-[var(--bg-surface)] border transition-all relative group ${
                       isSelected
                         ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/30'
                         : 'border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -628,10 +627,16 @@ export const WpElementorStudio: React.FC<WpElementorStudioProps> = ({ onOpenStor
                         isSelected ? 'text-[var(--accent-text)] font-bold' : 'text-[var(--text-muted)]'
                       }`}
                     >
-                      <span>
+                       <button
+                         type="button"
+                         aria-pressed={isSelected}
+                         aria-label={`انتخاب بخش ${idx + 1} در سازنده صفحه`}
+                         onClick={() => handleSelectSection(sec.id)}
+                         className="text-right font-bold hover:text-[var(--accent-text)] focus-visible:underline cursor-pointer"
+                       >
                         بخش #{idx + 1} · {sec.kind === 'cards' ? 'کارت‌های ستونی' : sec.kind === 'checklist' ? 'چک‌لیست' : 'کادر نکته'}
                         {!sec.enabled ? ' (مخفی)' : ''}
-                      </span>
+                       </button>
                       <div
                         className="flex items-center gap-1"
                         onClick={(e) => e.stopPropagation()}

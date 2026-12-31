@@ -389,14 +389,19 @@ export const WpSectionCodeStudio: React.FC = () => {
                   {requests.map((req) => (
                     <div
                       key={req.id}
-                      onClick={() => setActiveRequestId(req.id)}
-                      className={`p-3 cursor-pointer flex items-start justify-between gap-2 transition-colors ${
+                      className={`p-3 flex items-start justify-between gap-2 transition-colors ${
                         activeRequest?.id === req.id
                           ? 'bg-[var(--accent-soft)]'
                           : 'hover:bg-[var(--bg-subtle)]'
                       }`}
                     >
-                      <div className="min-w-0 space-y-1">
+                      <button
+                        type="button"
+                        aria-pressed={activeRequest?.id === req.id}
+                        aria-label={`انتخاب درخواست ${req.actionType === 'ADD' ? 'افزودن' : req.actionType === 'REMOVE' ? 'حذف' : 'اصلاح'} برای ${req.targetArea}`}
+                        onClick={() => setActiveRequestId(req.id)}
+                        className="min-w-0 flex-1 space-y-1 text-right rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+                      >
                         <div className="flex items-center gap-2 text-[11px]">
                           <span className="font-bold text-[var(--accent-text)]">
                             {req.actionType === 'ADD'
@@ -407,7 +412,7 @@ export const WpSectionCodeStudio: React.FC = () => {
                           </span>
                           <span className="text-[var(--text-muted)]">·</span>
                           <span className="font-mono text-[var(--text-muted)]">{req.targetArea}</span>
-                        </div>
+                      </button>
                         <div className="text-xs font-semibold text-[var(--text-main)] line-clamp-2">
                           {req.prompt}
                         </div>
