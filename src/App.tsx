@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   CanonicalProduct, 
   Supplier, 
@@ -128,6 +128,29 @@ export default function App() {
 
   // Supervisor Tab State & RBAC Session Info
   const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+  const previousAdminNavigation = useRef({ currentView, activeTab });
+
+  useEffect(() => {
+    const previous = previousAdminNavigation.current;
+    previousAdminNavigation.current = { currentView, activeTab };
+
+    const tabChangedWithinAdmin =
+      previous.currentView === 'SUPERVISOR' &&
+      currentView === 'SUPERVISOR' &&
+      previous.activeTab !== activeTab;
+    if (!tabChangedWithinAdmin) return;
+
+    // Do not steal focus from an open confirmation/dialog surface.
+    const activeElement = document.activeElement;
+    if (activeElement instanceof HTMLElement && activeElement.closest('[role="dialog"], [role="alertdialog"]')) return;
+
+    const main = document.getElementById('admin-main-content');
+    if (main instanceof HTMLElement) {
+      main.focus({ preventScroll: true });
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      main.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+  }, [currentView, activeTab]);
 
   useEffect(() => {
     const handleLocationChange = () => {
@@ -1301,7 +1324,12 @@ export default function App() {
           adminPermissions={adminMe?.permissions || null}
           adminPermissionDetails={adminMe?.permissionDetails || {}}
         >
-          <main id="admin-main-content" tabIndex={-1} className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6">
+          <main
+            id="admin-main-content"
+            tabIndex={-1}
+            aria-label="محتوای اصلی پنل مدیریت"
+            className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6"
+          >
             {!canAccessAdminTab(activeTab) ? (
               <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">
                 <div className="text-sm font-black text-amber-700 dark:text-amber-300">

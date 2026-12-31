@@ -210,10 +210,12 @@ test("admin navigation updates page title and supports browser Back/Forward", as
   await searchInput.fill("تاپین");
   await page.getByRole("option", { name: /عملیات سفارش هیبریدی/ }).click();
 
+  await expect(page.locator("#admin-main-content")).toBeFocused();
   await expect(page).toHaveURL(/tab=hybrid_ops/);
   await expect(page).toHaveTitle(/عملیات سفارش، پرداخت و ارسال/);
 
   await page.goBack();
+  await expect(page.locator("#admin-main-content")).toBeFocused();
   await expect(page).toHaveURL(/tab=briefing/);
   await expect(page).toHaveTitle(/گزارش روزانه/);
 
