@@ -23,7 +23,7 @@
     "test:podcast": "tsx test_podcast_studio.ts",
     "test:hybrid": "tsx test_hybrid_operations.ts",
     "test:support": "tsx test_support_ecosystem.ts",
-    "test:all": "npm run test:security && npm run test:e2e && npm run test:seo && npm run test:cms && npm run test:hardening && npm run test:integrations && npm run test:podcast && npm run test:sms-events && npm run test:admin-search && npm run test:accessibility-tabs && npm run test:accessibility-contrast && npm run test:accessibility-form-labels && npm run test:sms-presets && npm run test:customer-commerce && npm run test:shipping && npm run test:tapin && npm run test:hybrid && npm run test:support && npm run test:watchlist",
+    "test:all": "npm run test:security && npm run test:e2e && npm run test:seo && npm run test:cms && npm run test:hardening && npm run test:integrations && npm run test:podcast && npm run test:sms-events && npm run test:admin-search && npm run test:accessibility-tabs && npm run test:accessibility-contrast && npm run test:accessibility-form-labels && npm run test:sms-presets && npm run test:customer-commerce && npm run test:shipping && npm run test:tapin && npm run test:hybrid && npm run test:support && npm run test:watchlist && npm run test:backup",
     "test:watchlist": "tsx test_watchlist_hunter.ts",
     "test:sms-events": "tsx test_sms_event_templates.ts",
     "test:customer-commerce": "tsx test_customer_commerce.ts",
@@ -33,7 +33,10 @@
     "test:accessibility-tabs": "tsx test_accessible_tabs.ts",
     "test:accessibility-contrast": "tsx test_accessibility_contrast.ts",
     "test:sms-presets": "tsx test_sms_template_presets.ts",
-    "test:accessibility-form-labels": "tsx test_accessibility_form_labels.ts"
+    "test:accessibility-form-labels": "tsx test_accessibility_form_labels.ts",
+    "test:backup": "tsx test_backup_recovery.ts",
+    "backup:local": "tsx scripts/backup-commerce-db.ts",
+    "restore:staging": "tsx scripts/restore-commerce-db.ts"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",
