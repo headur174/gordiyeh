@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import ts from "typescript";
+import * as ts from "typescript";
 
 const auditedFiles = [
   "src/components/admin/SiteTextsManagerView.tsx",
@@ -22,7 +22,7 @@ const tagName = (tag: ts.JsxTagNameExpression): string =>
 function getAttribute(attributes: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
   return attributes.properties.find(
     (property): property is ts.JsxAttribute =>
-      ts.isJsxAttribute(property) && property.name.text === name
+      ts.isJsxAttribute(property) && property.name.getText() === name
   );
 }
 
@@ -75,11 +75,15 @@ for (const filePath of auditedFiles) {
   const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
   const visit = (node: ts.Node) => {
-    if (
-      ts.isJsxSelfClosingElement(node) &&
-      ["input", "select", "textarea"].includes(tagName(node.tagName).toLowerCase())
-    ) {
-      const attributes = node.attributes;
+    const openingElement = ts.isJsxSelfClosingElement(node)
+      ? node
+      : ts.isJsxElement(node)
+        ? node.openingElement
+        : null;
+    const controlTag = openingElement ? tagName(openingElement.tagName).toLowerCase() : "";
+
+    if (openingElement && ["input", "select", "textarea"].includes(controlTag)) {
+      const attributes = openingElement.attributes;
       const type = attributeValue(getAttribute(attributes, "type"))?.toLowerCase() || "";
       const className = attributeValue(getAttribute(attributes, "className")) || "";
 
@@ -106,7 +110,7 @@ for (const filePath of auditedFiles) {
       else if (linked) explicitlyLabelled += 1;
       else {
         const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        failures.push(`${filePath}:${pos.line + 1} <${tagName(node.tagName)}> has no accessible name`);
+        failures.push(`${filePath}:${pos.line + 1} <${tagName(openingElement.tagName)}> has no accessible name`);
       }
     }
     ts.forEachChild(node, visit);
