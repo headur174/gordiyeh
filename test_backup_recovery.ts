@@ -14,6 +14,36 @@ import { createHash } from "node:crypto";
 import { downloadFileFromS3CompatibleStorage, hashFileSha256, uploadFileToS3CompatibleStorage } from "./server/services/s3CompatibleBackupStorage";
 import { decryptBackupFile, encryptBackupFile } from "./server/services/backupFileEncryption";
 import { createFullStoreBackup, createUploadsBackupArchive, restoreUploadsBackupArchive } from "./server/services/uploadsBackup";
+import {
+  assertBackupDiskBudget,
+  assertUploadsFileWithinLimits,
+  readUploadsBackupLimits,
+} from "./server/services/backupCapacity";
+
+// Pure policy tests: disk reserve scales with the disk, and explicit media caps are configurable.
+const diskPolicy = { minimumFreeBytes: 128 * 1024 * 1024, minimumFreePercent: 10 };
+const acceptedDiskBudget = assertBackupDiskBudget(4 * 1024 ** 3, 20 * 1024 ** 3, 1024 ** 3, diskPolicy);
+assert.equal(acceptedDiskBudget.reserveBytes, 2 * 1024 ** 3);
+assert.throws(
+  () => assertBackupDiskBudget(2.5 * 1024 ** 3, 20 * 1024 ** 3, 1024 ** 3, diskPolicy),
+  /Insufficient free disk space/
+);
+const configuredLimits = readUploadsBackupLimits({
+  ...process.env,
+  BACKUP_UPLOADS_MAX_FILES: "2",
+  BACKUP_UPLOADS_MAX_FILE_BYTES: "128",
+  BACKUP_UPLOADS_MAX_TOTAL_BYTES: "256",
+});
+const configuredCounts = { fileCount: 0, totalBytes: 0 };
+assertUploadsFileWithinLimits("one.bin", 128, configuredCounts, configuredLimits);
+assert.throws(
+  () => assertUploadsFileWithinLimits("two.bin", 129, configuredCounts, configuredLimits),
+  /BACKUP_UPLOADS_MAX_FILE_BYTES/
+);
+assert.throws(
+  () => readUploadsBackupLimits({ ...process.env, BACKUP_UPLOADS_MAX_TOTAL_BYTES: "-1" }),
+  /BACKUP_UPLOADS_MAX_TOTAL_BYTES/
+);
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-backup-recovery-"));
 const sourcePath = path.join(testDir, "commerce-source.db");
@@ -148,6 +178,30 @@ try {
   await fs.promises.writeFile(mediaImagePath, mediaImageBytes);
   await fs.promises.writeFile(mediaPodcastPath, mediaPodcastBytes);
   await fs.promises.writeFile(mediaUnicodePath, mediaUnicodeBytes);
+
+  // Configured count limits are enforced before an archive is opened.
+  const previousMaxFiles = process.env.BACKUP_UPLOADS_MAX_FILES;
+  process.env.BACKUP_UPLOADS_MAX_FILES = "2";
+  const limitedArchivePath = path.join(testDir, "uploads-limit-rejected.gz");
+  await assert.rejects(
+    () => createUploadsBackupArchive(mediaSourceDir, limitedArchivePath),
+    /BACKUP_UPLOADS_MAX_FILES/
+  );
+  assert.equal(fs.existsSync(limitedArchivePath), false);
+  if (previousMaxFiles === undefined) delete process.env.BACKUP_UPLOADS_MAX_FILES;
+  else process.env.BACKUP_UPLOADS_MAX_FILES = previousMaxFiles;
+
+  // Disk preflight must fail closed before creating even the database half of a paired recovery point.
+  const previousMinimumFree = process.env.BACKUP_MIN_FREE_BYTES;
+  process.env.BACKUP_MIN_FREE_BYTES = "4000000000000000";
+  const diskBlockedDatabase = path.join(testDir, "disk-blocked-commerce.db");
+  await assert.rejects(
+    () => createFullStoreBackup(source!, mediaSourceDir, diskBlockedDatabase, path.join(testDir, "disk-blocked-uploads.gz")),
+    /Insufficient free disk space/
+  );
+  assert.equal(fs.existsSync(diskBlockedDatabase), false);
+  if (previousMinimumFree === undefined) delete process.env.BACKUP_MIN_FREE_BYTES;
+  else process.env.BACKUP_MIN_FREE_BYTES = previousMinimumFree;
   const mediaArchivePath = path.join(testDir, "uploads-source.archive.gz");
   const mediaSnapshot = await createUploadsBackupArchive(mediaSourceDir, mediaArchivePath);
   const protectedArchivePath = path.join(testDir, "protected-uploads.archive.gz");
