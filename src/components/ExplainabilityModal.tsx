@@ -1,6 +1,7 @@
 import React from 'react';
 import { CanonicalProduct } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { X, Brain, CheckCircle2, ShieldCheck, AlertTriangle, TrendingUp, Award, Layers } from 'lucide-react';
 
 interface ExplainabilityModalProps {
@@ -9,11 +10,16 @@ interface ExplainabilityModalProps {
 }
 
 export const ExplainabilityModal: React.FC<ExplainabilityModalProps> = ({ product, onClose }) => {
+  const explainabilityDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(product), onClose);
   if (!product) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div 
+      <div
+        ref={explainabilityDialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="explainability-modal-title"
         id="explainability-modal" 
         className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl text-[var(--text-main)] flex flex-col"
       >
@@ -30,7 +36,7 @@ export const ExplainabilityModal: React.FC<ExplainabilityModalProps> = ({ produc
                 </span>
                 <span className="text-xs text-[var(--text-muted)] font-mono">SKU: {product.sku}</span>
               </div>
-              <h2 className="text-base sm:text-lg font-bold mt-1 text-[var(--text-main)] line-clamp-1">{product.title}</h2>
+              <h2 id="explainability-modal-title" className="text-base sm:text-lg font-bold mt-1 text-[var(--text-main)] line-clamp-1">{product.title}</h2>
             </div>
           </div>
           <button 

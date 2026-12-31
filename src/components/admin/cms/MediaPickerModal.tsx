@@ -10,6 +10,7 @@ import {
   Link2,
   RefreshCw,
 } from 'lucide-react';
+import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 
 export interface MediaLibraryChoice {
   url: string;
@@ -125,6 +126,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     });
   }, [items, extraCatalogItems, mediaFilter, searchTerm]);
 
+  const mediaPickerDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
   if (!isOpen) return null;
 
   const toggleSelect = (url: string) => {
@@ -210,12 +212,12 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-3 sm:p-5"
       dir="rtl"
     >
-      <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl overflow-hidden">
+      <div ref={mediaPickerDialogRef} role="dialog" aria-modal="true" aria-labelledby="media-picker-modal-title" className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <ImageIcon className="w-4 h-4 text-[var(--accent-primary)]" />
-            <h3 className="text-sm font-bold text-[var(--text-main)]">
+            <h3 id="media-picker-modal-title" className="text-sm font-bold text-[var(--text-main)]">
               {title || (mediaFilter === 'video' ? 'انتخاب یا آپلود ویدیو از گالری رسانه' : 'انتخاب از کتابخانه رسانه گُردیه')}
             </h3>
           </div>

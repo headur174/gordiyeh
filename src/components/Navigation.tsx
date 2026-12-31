@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { filterAdminNavigationItems } from '../utils/adminNavigationSearch';
 import { Currency, MarketMode, NetworkResilienceMode } from '../types';
 import { useNetworkDiagnostics } from '../hooks/useNetworkDiagnostics';
@@ -117,6 +118,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 }) => {
   const { latencyMs, requestFailureRate, sampleCount, lastResult, isChecking, lastCheckedAt } = useNetworkDiagnostics();
   const [showNetworkModal, setShowNetworkModal] = useState<boolean>(false);
+  const networkDialogRef = useModalAccessibility<HTMLDivElement>(showNetworkModal, () => setShowNetworkModal(false));
   const [showNewMenu, setShowNewMenu] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [adminSearchOpen, setAdminSearchOpen] = useState(false);
@@ -1133,6 +1135,10 @@ export const Navigation: React.FC<NavigationProps> = ({
           onClick={() => setShowNetworkModal(false)}
         >
           <div
+            ref={networkDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="مرکز مدیریت تاب‌آوری شبکه و اینترنت ایران"
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4 text-[var(--text-main)] my-auto max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
