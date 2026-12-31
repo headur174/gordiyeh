@@ -746,3 +746,16 @@ html[data-a11y-motion="reduced"] *::after {
   max-height: min(82vh, calc(var(--gordiyeh-visual-viewport-height, 100dvh) - 7.5rem));
 }
 
+
+
+/* TV/remote focus affordance: only active in explicitly selected display/kiosk modes. */
+html[data-adaptive-purpose="display"] :where(a, button, input, select, textarea, [tabindex]):focus-visible,
+html[data-adaptive-purpose="kiosk"] :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 5px solid var(--accent-primary, #D6A84B) !important;
+  outline-offset: 5px !important;
+  scroll-margin-block: 6rem;
+}
+html[data-adaptive-purpose="display"],
+html[data-adaptive-purpose="kiosk"] {
+  --gordiyeh-remote-focus-ring: 5px;
+}
