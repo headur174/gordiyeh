@@ -62,6 +62,10 @@ interface CartAndCheckoutModalProps {
 }
 
 export type CheckoutStep = 'cart' | 'address' | 'payment' | 'receipt';
+type CheckoutAddressErrorField =
+  | 'customerName' | 'customerPhone' | 'email' | 'nationalId'
+  | 'address' | 'postalCode' | 'destinationProvince' | 'destinationCity'
+  | 'shippingOptions' | 'shippingQuote' | null;
 
 type CheckoutTapinOptions = {
   provinces: Array<{ code: number; title: string; cities: Array<{ code: number; title: string }> }>;
@@ -172,6 +176,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   // Payment choice: Standard Online Gateway only
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
+  const [addressErrorField, setAddressErrorField] = useState<CheckoutAddressErrorField>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [isSandboxReceipt, setIsSandboxReceipt] = useState(false);
@@ -334,6 +339,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
     setCheckoutShippingQuote(null);
     setCheckoutShippingQuoteSignature('');
     setAddressError(null);
+    setAddressErrorField(null);
   };
 
   const checkoutCartSelectionKey = cart
@@ -388,6 +394,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setStep('cart');
       setCreatedOrder(null);
       setAddressError(null);
+      setAddressErrorField(null);
       setCheckoutError(null);
       setIsSubmittingOrder(false);
       setIsSandboxReceipt(false);
@@ -488,6 +495,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
   const requestCheckoutShippingQuote = async () => {
     if (!checkoutTapinOptions || !checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressErrorField(!checkoutDestinationProvinceCode ? 'destinationProvince' : 'destinationCity');
       setAddressError('گزینه‌های زندهٔ تاپین را دریافت کن و استان/شهر مقصد را انتخاب کن.');
       return;
     }
@@ -509,15 +517,18 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       ![1, 2, 3].includes(choice.contentType) ||
       typeof choice.hasInsurance !== 'boolean'
     )) {
+      setAddressErrorField('shippingOptions');
       setAddressError('برای هر مبدأ، بسته، نوع بسته‌بندی، سرویس، محتوای مرسوله و بیمه را صریح انتخاب کن.');
       return;
     }
     if (!isValidIranianPostalCode(normalizeDigits(postalCode).replace(/[\s\-]/g, ''))) {
+      setAddressErrorField('postalCode');
       setAddressError('برای استعلام پست تاپین، کدپستی معتبر ۱۰ رقمی الزامی است.');
       return;
     }
     setCheckoutShippingQuoteLoading(true);
     setAddressError(null);
+    setAddressErrorField(null);
     setCheckoutError(null);
     setCheckoutShippingQuote(null);
     setCheckoutShippingQuoteSignature('');
@@ -549,6 +560,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       setCheckoutShippingQuoteSignature(checkoutShippingSignature);
       setStep('payment');
     } catch (error: any) {
+      setAddressErrorField('shippingQuote');
       setAddressError(error?.message || 'استعلام زنده هزینه ارسال از تاپین ناموفق بود.');
     } finally {
       setCheckoutShippingQuoteLoading(false);
@@ -556,36 +568,45 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   };
 
   const handleProceedToPayment = async () => {
+    setAddressError(null);
+    setAddressErrorField(null);
     if (!customerName.trim() || customerName.trim().length < 2) {
+      setAddressErrorField('customerName');
       setAddressError('لطفاً نام و نام خانوادگی تحویل‌گیرنده را بنویسید.');
       return;
     }
     if (containsProfanityOrAbuse(customerName)) {
+      setAddressErrorField('customerName');
       setAddressError('نام تحویل‌گیرنده حاوی عبارات نامناسب یا غیرمجاز است.');
       return;
     }
     const cleanPhone = normalizeIranianPhoneStrict(customerPhone);
     if (!isValidIranianPhoneStrict(cleanPhone)) {
+      setAddressErrorField('customerPhone');
       setAddressError('لطفاً شماره موبایل معتبر ۱۱ رقمی (مانند ۰۹۱۲۳۴۵۶۷۸۹) وارد کنید.');
       return;
     }
     const cleanEmail = email.trim();
     if (featureSettings.enableEmail && cleanEmail.length > 0 && !isValidEmail(cleanEmail)) {
+      setAddressErrorField('email');
       setAddressError('فرمت ایمیل واردشده معتبر نیست (مثال: name@example.com).');
       return;
     }
     const cleanNationalId = normalizeDigits(nationalId).replace(/[\s\-]/g, '');
     if (featureSettings.enableNationalId) {
       if (featureSettings.requireNationalId && !cleanNationalId) {
+        setAddressErrorField('nationalId');
         setAddressError('وارد کردن کد ملی ۱۰ رقمی معتبر الزامی است.');
         return;
       }
       if (cleanNationalId.length > 0 && !isValidIranianNationalId(cleanNationalId)) {
+        setAddressErrorField('nationalId');
         setAddressError('کد ملی باید ۱۰ رقم و منطبق بر الگوریتم صحت‌سنجی رسمی باشد.');
         return;
       }
     }
     if (!address.trim() || address.trim().length < 5) {
+      setAddressErrorField('address');
       setAddressError('لطفاً نشانی کامل تحویل سفارش را بنویسید.');
       return;
     }
@@ -594,11 +615,13 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       (featureSettings.requirePostalCode || cleanPostal.length > 0) &&
       !isValidIranianPostalCode(cleanPostal)
     ) {
+      setAddressErrorField('postalCode');
       setAddressError('کد پستی باید ۱۰ رقم معتبر بدون خط تیره (غیرتکراری و بدون صفر یا ۲ در ابتدا) باشد.');
       return;
     }
 
     if (!checkoutDestinationProvinceCode || !checkoutDestinationCityCode) {
+      setAddressErrorField(!checkoutDestinationProvinceCode ? 'destinationProvince' : 'destinationCity');
       setAddressError('استان و شهر مقصد را از فهرست زندهٔ تاپین انتخاب کن.');
       return;
     }
@@ -672,6 +695,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
           setCheckoutShippingQuote(null);
           setCheckoutShippingQuoteSignature('');
           setStep('address');
+          setAddressErrorField('shippingQuote');
           setAddressError(orderResp?.error || 'نرخ ارسال نیازمند استعلام دوباره است.');
         }
         setCheckoutError(orderResp?.error || 'ثبت سفارش در سرور با خطا مواجه شد. لطفاً دوباره تلاش کنید.');
@@ -1084,6 +1108,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <input
                   type="text"
                   placeholder="نام و نام خانوادگی تحویل‌گیرنده"
+                  id="checkout-customer-name"
+                  aria-label="نام و نام خانوادگی تحویل‌گیرنده"
+                  aria-invalid={addressErrorField === 'customerName'}
+                  aria-describedby={addressErrorField === 'customerName' ? 'checkout-address-error' : undefined}
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none placeholder-[var(--text-muted)]"
@@ -1098,6 +1126,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   type="tel"
                   dir="ltr"
                   placeholder="09123456789"
+                  id="checkout-customer-phone"
+                  aria-label="شماره موبایل تحویل‌گیرنده"
+                  aria-invalid={addressErrorField === 'customerPhone'}
+                  aria-describedby={addressErrorField === 'customerPhone' ? 'checkout-address-error' : undefined}
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none tabular-nums placeholder-[var(--text-muted)]"
@@ -1125,6 +1157,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       type="email"
                       dir="ltr"
                       placeholder="name@example.com"
+                      id="checkout-customer-email"
+                      aria-label="ایمیل برای ارسال رسید"
+                      aria-invalid={addressErrorField === 'email' || (email.trim().length > 0 && !isValidEmail(email))}
+                      aria-describedby={addressErrorField === 'email' ? 'checkout-address-error' : undefined}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none placeholder-[var(--text-muted)] ${
@@ -1157,6 +1193,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       dir="ltr"
                       maxLength={10}
                       placeholder="کد ملی ۱۰ رقمی (بدون خط تیره)"
+                      id="checkout-customer-national-id"
+                      aria-label="کد ملی تحویل‌گیرنده"
+                      aria-invalid={addressErrorField === 'nationalId' || (nationalId.trim().length > 0 && !isValidIranianNationalId(nationalId))}
+                      aria-describedby={addressErrorField === 'nationalId' ? 'checkout-address-error' : undefined}
                       value={nationalId}
                       onChange={(e) => setNationalId(e.target.value)}
                       className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none tabular-nums placeholder-[var(--text-muted)] ${
@@ -1174,6 +1214,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-[var(--text-main)]">استان مقصد (فهرست تاپین):</label>
                 <select
+                  id="checkout-destination-province"
+                  aria-label="استان مقصد از فهرست تاپین"
+                  aria-invalid={addressErrorField === 'destinationProvince'}
+                  aria-describedby={addressErrorField === 'destinationProvince' ? 'checkout-address-error' : undefined}
                   value={checkoutDestinationProvinceCode}
                   disabled={checkoutTapinOptionsLoading || !checkoutTapinOptions?.provinces?.length}
                   onChange={(event) => {
@@ -1198,6 +1242,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-[var(--text-main)]">شهر مقصد (فهرست تاپین):</label>
                 <select
+                  id="checkout-destination-city"
+                  aria-label="شهر مقصد از فهرست تاپین"
+                  aria-invalid={addressErrorField === 'destinationCity'}
+                  aria-describedby={addressErrorField === 'destinationCity' ? 'checkout-address-error' : undefined}
                   value={checkoutDestinationCityCode}
                   disabled={!checkoutDestinationProvinceCode}
                   onChange={(event) => {
@@ -1246,6 +1294,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
               <textarea
                 rows={2}
                 placeholder="خیابان، کوچه، جزئیات تکمیلی مسیر..."
+                id="checkout-delivery-address"
+                aria-label="نشانی دقیق تحویل بسته"
+                aria-invalid={addressErrorField === 'address'}
+                aria-describedby={addressErrorField === 'address' ? 'checkout-address-error' : undefined}
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-3 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none leading-relaxed placeholder-[var(--text-muted)]"
@@ -1273,6 +1325,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   dir="ltr"
                   maxLength={10}
                   placeholder="1983963113"
+                  id="checkout-postal-code"
+                  aria-label="کد پستی ۱۰ رقمی"
+                  aria-invalid={addressErrorField === 'postalCode' || (postalCode.trim().length > 0 && !isValidIranianPostalCode(postalCode))}
+                  aria-describedby={addressErrorField === 'postalCode' ? 'checkout-address-error' : undefined}
                   value={postalCode}
                   onChange={(e) => setPostalCode(e.target.value)}
                   className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none tabular-nums placeholder-[var(--text-muted)] ${
@@ -1388,7 +1444,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
             {/* Inline validation error */}
             {addressError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs font-semibold flex items-center gap-2">
+              <div id="checkout-address-error" role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs font-semibold flex items-center gap-2">
                 <span>{addressError}</span>
               </div>
             )}
@@ -1455,6 +1511,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   }}
                   placeholder="کد تخفیف را وارد کنید"
                   aria-label="کد تخفیف"
+                   aria-invalid={Boolean(couponError)}
+                   aria-describedby={couponError ? 'checkout-coupon-error' : undefined}
                   className="flex-1 min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm"
                   dir="ltr"
                 />
@@ -1472,7 +1530,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   کد {appliedCouponCode} اعمال شد؛ {formatCurrency(discountAmount, currency)} تخفیف.
                 </div>
               )}
-              {couponError && <div role="alert" className="text-xs text-rose-600">{couponError}</div>}
+              {couponError && <div id="checkout-coupon-error" role="alert" className="text-xs text-rose-600">{couponError}</div>}
             </div>
 
             <div className="rounded-2xl border border-[var(--border-color)] p-4 space-y-3">
@@ -1529,7 +1587,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
             </div>
 
             {checkoutError && (
-              <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs font-medium">
+              <div id="checkout-payment-error" role="alert" className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs font-medium">
                 {checkoutError}
               </div>
             )}
