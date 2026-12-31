@@ -6,6 +6,7 @@ import zlib from "node:zlib";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { v1Router } from "./server/routes/v1Router";
+import { adaptiveExperienceRouter } from "./server/routes/adaptiveExperienceRouter";
 import { getRobotsTxt, getSitemapXml, getSitemapXmlAsync, getLlmsTxtAsync, getBlogRssXmlAsync, getSecurityTxt, renderStorefrontSeoPage, renderStorefrontSeoPageAsync, getSiteUrl } from "./server/seoEngine";
 import { cmsRouter } from "./server/cmsApi";
 import { podcastRouter } from "./server/routes/podcastRouter";
@@ -147,6 +148,8 @@ async function startServer() {
   // Commerce OS Modular Monolith Architecture:
   // 1. Versioned Primary API: /api/v1/*
   // 2. Backward Compatibility Alias: /api/* (supports existing clients & E2E test suites)
+  app.use("/api/v1", adaptiveExperienceRouter);
+  app.use("/api", adaptiveExperienceRouter);
   app.use("/api/v1", v1Router);
   app.use("/api", v1Router);
 
