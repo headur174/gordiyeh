@@ -37,6 +37,22 @@ function encodePathSegment(value: string) {
   );
 }
 
+async function waitForUploadStreamClose(stream: ReturnType<typeof createReadStream>): Promise<void> {
+  if (!stream.closed) {
+    await new Promise<void>((resolve) => stream.once("close", resolve));
+  }
+}
+
+/**
+ * A rejected HTTP response or a fast mock may stop consuming the request body
+ * before Node has opened/read the file. Explicitly destroy and await close
+ * before callers remove temporary encrypted backup files.
+ */
+async function disposeUploadStream(stream: ReturnType<typeof createReadStream>): Promise<void> {
+  if (!stream.destroyed) stream.destroy();
+  await waitForUploadStreamClose(stream);
+}
+
 function sanitizeProviderMessage(message: string, secrets: string[]) {
   let safe = message;
   for (const secret of secrets) {
@@ -153,23 +169,36 @@ export async function uploadFileToS3CompatibleStorage(
   };
   if (encryptionHeader) headers[encryptionHeader] = "AES256";
 
+  const uploadStream = createReadStream(filePath);
+  // Attach immediately: if a caller tears down a temporary file during a failed
+  // request, the stream must not emit a process-level unhandled error.
+  uploadStream.on("error", () => {});
   let response: Response;
   try {
     response = await fetchImpl(url.toString(), {
       method: "PUT",
       headers,
-      body: createReadStream(filePath) as any,
+      body: uploadStream as any,
       duplex: "half",
     } as RequestInit);
   } catch (error: any) {
+    await disposeUploadStream(uploadStream);
     throw new Error(`Offsite backup upload failed: ${sanitizeProviderMessage(String(error?.message || error), [accessKeyId, secretAccessKey])}`);
   }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
+    await disposeUploadStream(uploadStream);
     throw new Error(
       `Offsite backup upload rejected (HTTP ${response.status}): ${sanitizeProviderMessage(body || response.statusText, [accessKeyId, secretAccessKey])}`
     );
+  }
+
+  // fetch resolves only after it has accepted the request; require Node's file
+  // stream to reach close before the caller can safely remove the source file.
+  await waitForUploadStreamClose(uploadStream);
+  if (!uploadStream.readableEnded) {
+    throw new Error("Offsite backup upload request body did not finish streaming.");
   }
 
   return {
