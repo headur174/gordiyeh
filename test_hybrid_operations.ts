@@ -116,6 +116,14 @@ function buildValidOrderPayload(overrides: Record<string, any> = {}) {
   };
 }
 
+function openHybridTestDatabase(databasePath: string): DatabaseSync {
+  const database = new DatabaseSync(databasePath);
+  // The HTTP test server and direct fixture updates share this SQLite file.
+  // Wait for short-lived transactions instead of failing nondeterministically.
+  database.exec("PRAGMA busy_timeout = 15000;");
+  return database;
+}
+
 async function runHybridSuite() {
   assertSafeTestEnvironment();
 
@@ -524,8 +532,7 @@ async function runHybridSuite() {
       JSON.stringify(tapinPackageWeightJson)
     );
 
-    const checkoutProfileDb = new DatabaseSync(testDbPath);
-    checkoutProfileDb.exec("PRAGMA busy_timeout = 5000;");
+    const checkoutProfileDb = openHybridTestDatabase(testDbPath);
     const checkoutProfileRow = checkoutProfileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
     if (!checkoutProfileRow) {
       checkoutProfileDb.close();
@@ -641,8 +648,7 @@ async function runHybridSuite() {
     });
     const checkoutOrderJson = await checkoutOrderRes.json();
     const expectedCheckoutTotal = Number(seededProduct?.retailPrice) + checkoutQuoteJson.totalShippingCost;
-    const boundQuoteDb = new DatabaseSync(testDbPath);
-    boundQuoteDb.exec("PRAGMA busy_timeout = 5000;");
+    const boundQuoteDb = openHybridTestDatabase(testDbPath);
     const boundQuoteRow = boundQuoteDb.prepare("SELECT order_id FROM shipping_quotes WHERE id = ?").get(checkoutQuoteJson.shippingQuoteIds[0]) as { order_id: string } | undefined;
     boundQuoteDb.close();
     assert(
@@ -1303,7 +1309,7 @@ async function runHybridSuite() {
 
     // Backdate created_at_iso (and createdAt) to 2 hours ago in isolated test DB and invoke real expireUnpaidOrders(30) via isolated tsx subprocess
     const twoHoursAgo = new Date(Date.now() - 120 * 60 * 1000).toISOString();
-    const rawSqlDb = new DatabaseSync(testDbPath);
+    const rawSqlDb = openHybridTestDatabase(testDbPath);
     rawSqlDb.prepare("UPDATE orders SET createdAt = ?, created_at_iso = ? WHERE id = ?").run(twoHoursAgo, twoHoursAgo, expOrder.id);
     rawSqlDb.close();
 
@@ -1457,8 +1463,7 @@ async function runHybridSuite() {
       JSON.stringify(tapinQuoteJson)
     );
     // Give this isolated test product a verified shipping profile for the v4 Tipax quote path.
-    const profileDb = new DatabaseSync(testDbPath);
-    profileDb.exec("PRAGMA busy_timeout = 5000;");
+    const profileDb = openHybridTestDatabase(testDbPath);
     const profileRow = profileDb.prepare("SELECT data FROM products WHERE id = ?").get("prod_ported_shaker") as { data: string } | undefined;
     if (!profileRow) {
       profileDb.close();
@@ -1979,7 +1984,7 @@ async function runHybridSuite() {
     assert(multiOrdRes.status === 201 && multiReconcileRes.status === 200, "HYB-7.5", "Created and paid multi-product order");
 
     // Insert a SEED confirmation directly in SQLite for multiOrder and verify it is blocked
-    const seedGateDb = new DatabaseSync(testDbPath);
+    const seedGateDb = openHybridTestDatabase(testDbPath);
     const nowSeedIso = new Date().toISOString();
     seedGateDb
       .prepare(
@@ -2053,7 +2058,7 @@ async function runHybridSuite() {
         note: "تایید کالای دوم",
       }),
     });
-    const expireDb = new DatabaseSync(testDbPath);
+    const expireDb = openHybridTestDatabase(testDbPath);
     expireDb
       .prepare("UPDATE supplier_confirmations SET expires_at = ? WHERE order_id = ? AND product_id = 'prod_ported_astronaut_lamp'")
       .run(new Date(Date.now() - 3600_000).toISOString(), multiOrder.id);
@@ -2079,7 +2084,7 @@ async function runHybridSuite() {
         note: "تایید مجدد کالای اول",
       }),
     });
-    const partialCleanDb = new DatabaseSync(testDbPath);
+    const partialCleanDb = openHybridTestDatabase(testDbPath);
     partialCleanDb
       .prepare("DELETE FROM supplier_confirmations WHERE order_id = ? AND product_id = 'prod_ported_g_lamp'")
       .run(multiOrder.id);
