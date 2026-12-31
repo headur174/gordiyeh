@@ -60,6 +60,37 @@ const VisualThemeModal = React.lazy(() => import('./components/VisualThemeModal'
 const SiteVisualEditor = React.lazy(() => import('./components/storefront/SiteVisualEditor').then(m => ({ default: m.SiteVisualEditor })));
 const ExplainabilityModal = React.lazy(() => import('./components/ExplainabilityModal').then(m => ({ default: m.ExplainabilityModal })));
 
+const ADMIN_TAB_TITLES: Record<string, string> = {
+  briefing: 'گزارش روزانه',
+  hybrid_ops: 'عملیات سفارش، پرداخت و ارسال',
+  support_center: 'مرکز پشتیبانی',
+  manual_tasks: 'وظایف دستی',
+  approvals: 'صف تأییدها',
+  rules: 'قوانین کسب‌وکار',
+  catalog: 'کاتالوگ محصولات',
+  watchlist: 'دیده‌بان بازار',
+  cms_dashboard: 'پیشخوان محتوا',
+  cms_posts: 'نوشته‌ها',
+  cms_pages: 'برگه‌ها',
+  cms_media: 'رسانه‌ها',
+  cms_appearance: 'نمای ظاهری سایت',
+  cms_tools: 'ابزارهای محتوا',
+  themes: 'پوسته‌ها',
+  elementor: 'سازنده صفحه',
+  plugins: 'افزونه‌ها',
+  rank_math: 'تنظیمات سئو',
+  builder: 'سازنده بخش‌ها',
+  finances: 'حاکمیت مالی',
+  suppliers: 'تأمین‌کنندگان',
+  campaigns: 'کمپین‌ها',
+  decisions: 'تصمیم‌ها',
+  ask: 'دستیار بازرگانی',
+  security: 'امنیت و دسترسی',
+  settings: 'تنظیمات مدیریت',
+  site_texts: 'متون سایت',
+  podcast_hub: 'استودیوی پادکست',
+};
+
 export default function App() {
   // Read initial view & active tab from URL or LocalStorage
   // Read initial view & active tab from URL pathname or params
@@ -95,17 +126,22 @@ export default function App() {
   // Global Commerce View Switcher: Storefront vs Supervisor (Admin)
   const [currentView, setCurrentView] = useState<'STOREFRONT' | 'SUPERVISOR'>(navInit.initialView);
 
+  // Supervisor Tab State & RBAC Session Info
+  const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
+
   useEffect(() => {
     const handleLocationChange = () => {
-      const isAdm = window.location.pathname.startsWith('/admin');
-      setCurrentView(isAdm ? 'SUPERVISOR' : 'STOREFRONT');
+      const url = new URL(window.location.href);
+      const isAdminRoute = url.pathname.startsWith('/admin');
+      setCurrentView(isAdminRoute ? 'SUPERVISOR' : 'STOREFRONT');
+      if (isAdminRoute) {
+        const tabFromHistory = url.searchParams.get('tab');
+        if (tabFromHistory) setActiveTab(tabFromHistory);
+      }
     };
     window.addEventListener('popstate', handleLocationChange);
     return () => window.removeEventListener('popstate', handleLocationChange);
   }, []);
-
-  // Supervisor Tab State & RBAC Session Info
-  const [activeTab, setActiveTab] = useState<string>(navInit.initialTab);
   type AdminAuthStatus = 'idle' | 'loading' | 'authenticated' | 'unauthenticated' | 'error';
   const [adminMe, setAdminMe] = useState<{
     actor: { username: string; displayName: string; role: string };
@@ -264,13 +300,30 @@ export default function App() {
   const [cmsNavResetSeq, setCmsNavResetSeq] = useState<number>(0);
 
   const handleSupervisorTabChange = (nextTab: string) => {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.pathname = '/admin';
+    nextUrl.searchParams.set('view', 'SUPERVISOR');
+    nextUrl.searchParams.set('tab', nextTab);
+
+    const currentUrl = new URL(window.location.href);
+    const sameDestination =
+      currentUrl.pathname.startsWith('/admin') &&
+      currentUrl.searchParams.get('tab') === nextTab;
+    if (!sameDestination) {
+      window.history.pushState(
+        { ...(window.history.state || {}), gordiyehAdminTab: nextTab },
+        '',
+        nextUrl.toString()
+      );
+    }
+
+    setCurrentView('SUPERVISOR');
     setActiveTab(nextTab);
     setCmsNavResetSeq((s) => s + 1);
   };
 
   const handleQuickCreateDocument = (kind: 'article' | 'page') => {
-    setCurrentView('SUPERVISOR');
-    setActiveTab(kind === 'article' ? 'cms_posts' : 'cms_pages');
+    handleSupervisorTabChange(kind === 'article' ? 'cms_posts' : 'cms_pages');
     setCmsCreateTrigger((prev) => ({ kind, seq: prev.seq + 1 }));
   };
 
@@ -466,6 +519,16 @@ export default function App() {
       }
       window.history.replaceState(window.history.state, '', url.toString());
     }
+  }, [currentView, activeTab]);
+
+  useEffect(() => {
+    if (currentView !== 'SUPERVISOR') return;
+    const previousTitle = document.title;
+    const label = ADMIN_TAB_TITLES[activeTab] || activeTab.replace(/_/g, ' ');
+    document.title = `${label} | پنل مدیریت گُردیه`;
+    return () => {
+      document.title = previousTitle;
+    };
   }, [currentView, activeTab]);
 
   // Entities & Core State - Initialized from mockData as instant cache, then hydrated from SQLite
@@ -1157,8 +1220,7 @@ export default function App() {
     };
 
     setApprovals(prev => [newApproval, ...prev]);
-    setCurrentView('SUPERVISOR');
-    setActiveTab('approvals');
+    handleSupervisorTabChange('approvals');
   };
 
   const handleSendActionToApproval = (actionTitle: string, profitImpact: number) => {
@@ -1184,8 +1246,7 @@ export default function App() {
     };
 
     setApprovals(prev => [newApproval, ...prev]);
-    setCurrentView('SUPERVISOR');
-    setActiveTab('approvals');
+    handleSupervisorTabChange('approvals');
   };
 
   const pendingApprovalsCount = approvals.filter(a => a.status === 'PENDING').length;
@@ -1347,7 +1408,7 @@ export default function App() {
                       appearance: 'cms_appearance',
                       tools: 'cms_tools',
                     };
-                    setActiveTab(map[sec] || 'cms_dashboard');
+                    handleSupervisorTabChange(map[sec] || 'cms_dashboard');
                   }}
                   createTrigger={cmsCreateTrigger}
                   navResetSeq={cmsNavResetSeq}
@@ -1455,7 +1516,7 @@ export default function App() {
             onOrderCreated={handleOrderCreated}
             onSwitchToSupervisor={() => {
               setCurrentView('SUPERVISOR');
-              setActiveTab('approvals');
+              handleSupervisorTabChange('approvals');
             }}
             onSwitchSupplierOffer={handleSwitchSupplierOffer}
             networkMode={networkMode}
