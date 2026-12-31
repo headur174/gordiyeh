@@ -876,6 +876,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                 <div key={idx} className="flex items-center gap-1.5">
                   <input
                     type="text"
+                    aria-label={`عبارت جستجوی پیشنهادی شماره ${idx + 1}`}
                     value={term}
                     onChange={(e) => {
                       const next = [...(draft.headerTexts?.trendingSearches || [])];
@@ -1672,6 +1673,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   </div>
                   <input
                     type="text"
+                    aria-label={`سؤال متداول ${idx + 1}`}
                     value={faq.question}
                     onChange={(e) => {
                       const list = [...(draft.homeFaqs || [])];
@@ -1683,6 +1685,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   />
                   <textarea
                     rows={2}
+                    aria-label={`پاسخ سؤال متداول ${idx + 1}`}
                     value={faq.answer}
                     onChange={(e) => {
                       const list = [...(draft.homeFaqs || [])];
@@ -1734,6 +1737,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                 <div key={faq.id} className="p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <select
+                      aria-label={`دسته‌بندی سؤال متداول ${idx + 1}`}
                       value={faq.category}
                       onChange={(e) => {
                         const list = [...(draft.helpCenterTexts?.helpFaqs || [])];
@@ -1784,6 +1788,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   </div>
                   <input
                     type="text"
+                    aria-label={`سؤال متداول ${idx + 1}`}
                     value={faq.question}
                     onChange={(e) => {
                       const list = [...(draft.helpCenterTexts?.helpFaqs || [])];
@@ -1794,6 +1799,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   />
                   <textarea
                     rows={2}
+                    aria-label={`پاسخ سؤال متداول ${idx + 1}`}
                     value={faq.answer}
                     onChange={(e) => {
                       const list = [...(draft.helpCenterTexts?.helpFaqs || [])];
@@ -1884,6 +1890,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <div className="sm:col-span-4">
                         <input
                           type="text"
+                          aria-label={`عنوان لینک فوتر ${idx + 1} در ${listKey}`}
                           value={item.label}
                           onChange={(e) => {
                             const next = [...links];
@@ -1895,6 +1902,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       </div>
                       <div className="sm:col-span-3">
                         <select
+                          aria-label={`نوع مقصد لینک فوتر ${idx + 1} در ${listKey}`}
                           value={item.actionType}
                           onChange={(e) => {
                             const next = [...links];
@@ -1986,6 +1994,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <div className="sm:col-span-3">
                     <input
                       type="text"
+                      aria-label={`عنوان کاشی اعتماد ${idx + 1}`}
                       value={tile.title}
                       onChange={(e) => {
                         const next = [...(draft.footerTexts?.trustTiles || [])];
@@ -1998,6 +2007,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <div className="sm:col-span-3">
                     <input
                       type="text"
+                      aria-label={`توضیح کاشی اعتماد ${idx + 1}`}
                       value={tile.subtitle}
                       onChange={(e) => {
                         const next = [...(draft.footerTexts?.trustTiles || [])];

@@ -922,6 +922,7 @@ export const SupportCenterView: React.FC = () => {
 
                       <div className="flex items-center gap-2">
                         <select
+                          aria-label={`وضعیت تیکت ${selectedTicket.ticketNumber}`}
                           value={selectedTicket.status}
                           disabled={!canEditSupport || busyId === `tkt_${selectedTicket.id}`}
                           onChange={(e) =>
@@ -936,6 +937,7 @@ export const SupportCenterView: React.FC = () => {
                           ))}
                         </select>
                         <select
+                          aria-label={`اولویت تیکت ${selectedTicket.ticketNumber}`}
                           value={selectedTicket.priority}
                           disabled={busyId === `tkt_${selectedTicket.id}`}
                           onChange={(e) =>
@@ -1215,6 +1217,7 @@ export const SupportCenterView: React.FC = () => {
                       </div>
                     </div>
                     <select
+                      aria-label={`وضعیت درخواست تأمین ${req.productName}`}
                       value={req.status}
                       disabled={!canEditSupport || busyId === `src_${req.id}`}
                       onChange={(e) => void handleUpdateSourcingStatus(req.id, e.target.value)}
@@ -1286,6 +1289,7 @@ export const SupportCenterView: React.FC = () => {
                     <div className="flex flex-col sm:flex-row gap-2 pt-1">
                       <input
                         type="text"
+                        aria-label={`توضیح تصمیم مالک برای ${dec.customerName || dec.id}`}
                         value={decisionNoteById[dec.id] || ''}
                         onChange={(e) =>
                           setDecisionNoteById((prev) => ({ ...prev, [dec.id]: e.target.value }))
@@ -1420,6 +1424,7 @@ export const SupportCenterView: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       <select
                         disabled={!canEditSupport}
+                        aria-label={`وضعیت گزارش ${rpt.id}`}
                         value={draft.status}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1437,6 +1442,7 @@ export const SupportCenterView: React.FC = () => {
 
                       <select
                         disabled={!canEditSupport}
+                        aria-label={`شدت گزارش ${rpt.id}`}
                         value={draft.severity}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1562,6 +1568,7 @@ export const SupportCenterView: React.FC = () => {
                         disabled={!canEditConfigure}
                         min={1}
                         max={6}
+                        aria-label={"آستانه تعداد تلاش ناموفق پیش از ارجاع خودکار"}
                         value={Number(aiConfig.escalationFailureThreshold || 2)}
                         onChange={(e) =>
                           setAiConfig({
@@ -1794,6 +1801,7 @@ export const SupportCenterView: React.FC = () => {
                 <textarea
                   rows={2}
                   disabled={!canEditConfigure}
+                    aria-label={"خلاصه نسخه جدید سند حقوقی"}
                     value={legalEditSummary}
                   onChange={(e) => setLegalEditSummary(e.target.value)}
                   placeholder="خلاصه سند..."
@@ -1804,6 +1812,7 @@ export const SupportCenterView: React.FC = () => {
                   rows={6}
                   dir="ltr"
                   disabled={!canEditConfigure}
+                    aria-label={"محتوای JSON نسخه جدید سند حقوقی"}
                     value={legalEditBodyJson}
                   onChange={(e) => setLegalEditBodyJson(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none font-mono text-[11px]"
