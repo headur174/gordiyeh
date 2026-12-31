@@ -39,6 +39,7 @@ export type NotificationEventKey =
   | "REFUND_REJECTED"
   | "REFUND_EXECUTED"
   | "REFUND_VERIFIED"
+  | "REFUND_UPDATED"
   | "RETURN_REQUESTED"
   | "RETURN_RECEIVED"
   | "RETURN_APPROVED"
@@ -93,6 +94,7 @@ const definitions: NotificationEventDefinition[] = [
   { key: "REFUND_REJECTED", category: "REFUND", audience: "CUSTOMER", labelFa: "رد بازپرداخت", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از تصمیم رد." },
   { key: "REFUND_EXECUTED", category: "REFUND", audience: "CUSTOMER", labelFa: "اجرای بازپرداخت", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از ثبت نتیجه اجرای بازپرداخت." },
   { key: "REFUND_VERIFIED", category: "REFUND", audience: "CUSTOMER", labelFa: "تأیید نهایی بازپرداخت", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از تطبیق نهایی مالی." },
+  { key: "REFUND_UPDATED", category: "REFUND", audience: "CUSTOMER", labelFa: "به‌روزرسانی عودت وجه", defaultEnabled: false, optional: true, marketingConsentRequired: false, descriptionFa: "رویداد سازگاری برای تنظیمات قدیمی پیامک عودت وجه." },
   { key: "RETURN_REQUESTED", category: "REFUND", audience: "BOTH", labelFa: "درخواست مرجوعی کالا", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از ثبت درخواست مرجوعی." },
   { key: "RETURN_RECEIVED", category: "REFUND", audience: "CUSTOMER", labelFa: "دریافت کالای مرجوعی", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از ثبت دریافت فیزیکی کالا." },
   { key: "RETURN_APPROVED", category: "REFUND", audience: "CUSTOMER", labelFa: "تأیید مرجوعی", defaultEnabled: true, optional: false, marketingConsentRequired: false, descriptionFa: "پس از تأیید درخواست مرجوعی." },

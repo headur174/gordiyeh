@@ -638,7 +638,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           </div>
           <div>
             <h2 className="text-base font-black text-[var(--text-main)]">
-              مدیریت اطلاعات کاربری و تنظیمات احراز هویت پیامکی
+              تنظیمات اطلاعات کاربری و درگاه سازگاری OTP پیامکی
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               کنترل روشن/خاموش فیلد کد ملی، صحت‌سنجی ایمیل و کد پستی، و تنظیم امن درگاه پیامکی احراز هویت
@@ -886,6 +886,12 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
 
       {canManageSystem && <AdminSmsEventSettings />}
 
+      {canManageSystem && (
+        <div role="note" className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-4 py-3 text-sm leading-7 text-[var(--text-secondary)]">
+          مسیر بالایی برای قالب رویدادهای سفارش، پرداخت، ارسال، پشتیبانی و پیامک‌های مدیریتی است. فرم پایین فقط برای سازگاری با OTP و ارسال دستی قدیمی نگه داشته شده و تنظیمات آن جایگزین قالب‌های رویدادی نیست.
+        </div>
+      )}
+
       {/* SECTION 2: LEGACY SMS GATEWAY — OTP AND OPERATOR-INITIATED DIRECT MESSAGES */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Form (7 cols) */}
@@ -897,7 +903,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             <div className="flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent-primary)]" />
               <h3 className="text-sm font-bold text-[var(--text-main)]">
-                ۲. تنظیم درگاه عمومی برای OTP و ارسال دستی
+                ۲. درگاه سازگاری OTP و ارسال دستی (مسیر قدیمی)
               </h3>
             </div>
 

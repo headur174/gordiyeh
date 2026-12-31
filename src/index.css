@@ -672,3 +672,21 @@ body :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 3px solid var(--accent-primary);
   outline-offset: 3px;
 }
+
+
+/* Admin type and readability baseline: retain a readable Persian UI across old modules. */
+.admin-workspace {
+  font-family: "Vazirmatn", Tahoma, sans-serif;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.admin-workspace :where([class*="text-[10px]"], [class*="text-[11px]"]) {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.admin-workspace :where(button) {
+  min-height: 40px;
+}
+.admin-workspace :where(label) {
+  line-height: 1.7;
+}

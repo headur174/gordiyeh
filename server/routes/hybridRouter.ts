@@ -692,10 +692,24 @@ hybridRouter.post("/admin/sms/test", requirePermission("settings.system", "EDIT"
     return res.status(400).json({ success: false, error: "برای ارسال پیامک واقعی آزمایشی، تأیید صریح الزامی است." });
   }
   try {
+    const eventKey = String(req.body?.eventKey || "").trim().toUpperCase();
+    const eventDefinition = getNotificationEventDefinition(eventKey);
+    const recipientType = req.body?.recipientType === "ADMIN" ? "ADMIN" : "CUSTOMER";
+    const phone = String(req.body?.phone || "").trim();
+    if (!eventDefinition) {
+      return res.status(400).json({ success: false, error: "رویداد انتخاب‌شده در کاتالوگ اعلان‌ها وجود ندارد." });
+    }
+    if ((recipientType === "CUSTOMER" && eventDefinition.audience === "ADMIN") ||
+        (recipientType === "ADMIN" && eventDefinition.audience === "CUSTOMER")) {
+      return res.status(400).json({ success: false, error: "نوع گیرنده با مخاطب تعریف‌شده برای این رویداد سازگار نیست." });
+    }
+    if (eventDefinition.marketingConsentRequired && recipientType === "CUSTOMER" && !CommerceDB.hasMarketingSmsConsent(phone)) {
+      return res.status(403).json({ success: false, error: "ارسال پیام بازاریابی بدون رضایت فعال پیامکی مشتری مجاز نیست." });
+    }
     const result = await smsEventTemplates.sendEvent({
-      eventKey: String(req.body?.eventKey || ""),
-      recipientType: "CUSTOMER",
-      recipient: String(req.body?.phone || ""),
+      eventKey,
+      recipientType,
+      recipient: phone,
       parameters: req.body?.parameters && typeof req.body.parameters === "object" ? req.body.parameters : {},
       dedupeKey: `manual-sms-test:${crypto.randomUUID()}`,
     });
