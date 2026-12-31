@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useModalAccessibility } from "../../hooks/useModalAccessibility";
 
@@ -26,6 +26,8 @@ export const ConfirmActionDialog: React.FC<ConfirmActionDialogProps> = ({
   onCancel,
 }) => {
   const dialogRef = useModalAccessibility<HTMLDivElement>(open, onCancel);
+  const titleId = useId();
+  const descriptionId = useId();
 
   if (!open) return null;
 
@@ -35,8 +37,8 @@ export const ConfirmActionDialog: React.FC<ConfirmActionDialogProps> = ({
         ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="confirm-action-title"
-        aria-describedby="confirm-action-description"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
         className="w-full max-w-lg space-y-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 text-right text-[var(--text-main)] shadow-2xl sm:p-6"
         dir="rtl"
       >
@@ -45,8 +47,8 @@ export const ConfirmActionDialog: React.FC<ConfirmActionDialogProps> = ({
             <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 id="confirm-action-title" className="text-sm font-black leading-7">{title}</h2>
-            <p id="confirm-action-description" className="mt-2 whitespace-pre-line text-xs leading-7 text-[var(--text-secondary)]">
+            <h2 id={titleId} className="text-sm font-black leading-7">{title}</h2>
+            <p id={descriptionId} className="mt-2 whitespace-pre-line text-xs leading-7 text-[var(--text-secondary)]">
               {description}
             </p>
           </div>

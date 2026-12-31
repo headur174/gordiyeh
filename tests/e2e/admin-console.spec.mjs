@@ -286,8 +286,11 @@ test("SMS test sends nothing until the accessible real-message confirmation is a
   await expect(confirmation).toBeVisible();
   await expect(confirmation).toContainText("09120000000");
   await expect(confirmation.getByRole("button", { name: "ارسال پیامک واقعی" })).toBeVisible();
-  await confirmation.getByRole("button", { name: "انصراف" }).click();
+  await expect(confirmation.getByRole("button", { name: "انصراف" })).toBeFocused();
+  const sendButton = page.getByRole("button", { name: "ارسال پیامک واقعی آزمایشی" });
+  await page.keyboard.press("Escape");
 
   await expect(confirmation).toHaveCount(0);
+  await expect(sendButton).toBeFocused();
   expect(smsTestRequests).toBe(0);
 });

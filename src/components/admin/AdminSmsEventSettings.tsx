@@ -485,7 +485,7 @@ export const AdminSmsEventSettings: React.FC = () => {
         confirmTone="danger"
         busy={busy === "test"}
         onConfirm={confirmSendTest}
-        onCancel={() => setShowTestSmsConfirm(false)}
+        onCancel={() => { if (busy !== "test") setShowTestSmsConfirm(false); }}
       />
     </section>
   );
