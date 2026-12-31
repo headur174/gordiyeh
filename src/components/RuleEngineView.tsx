@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { BusinessRule, AutomationMatrix, AutomationLevel } from '../types';
 import { 
   ShieldCheck, 
@@ -49,6 +50,7 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
   const [newRuleVal, setNewRuleVal] = useState<number>(20);
   const [newRuleUnit, setNewRuleUnit] = useState('%');
   const [newRuleAction, setNewRuleAction] = useState<BusinessRule['action']>('APPROVAL_QUEUE');
+  const addRuleDialogRef = useModalAccessibility<HTMLFormElement>(isAddOpen, () => setIsAddOpen(false));
 
   const startEdit = (rule: BusinessRule) => {
     if (!canEdit) return;
@@ -390,7 +392,11 @@ export const RuleEngineView: React.FC<RuleEngineViewProps> = ({
       {/* Add Custom Rule Modal */}
       {isAddOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <form 
+          <form
+            ref={addRuleDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="تعریف قانون جدید کسب‌وکار"
             onSubmit={handleCreateRule}
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-[var(--text-main)]"
           >

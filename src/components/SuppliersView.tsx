@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { Supplier } from '../types';
 import { 
   Truck, 
@@ -55,6 +56,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [supFulfillment, setSupFulfillment] = useState(95);
   const [supNotes, setSupNotes] = useState('');
   const [supSaveMsg, setSupSaveMsg] = useState<string | null>(null);
+  const addSupplierDialogRef = useModalAccessibility<HTMLFormElement>(isAddSupplierOpen, () => setIsAddSupplierOpen(false));
   const [sourcedSuppliers, setSourcedSuppliers] = useState<SourcedSupplierOffer[]>([]);
 
   useEffect(() => {
@@ -506,7 +508,11 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           onClick={() => setIsAddSupplierOpen(false)}
         >
           <form
-            onSubmit={async (e) => {
+            ref={addSupplierDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="افزودن تأمین‌کننده جدید"
+            onSubmit={async (e) => {}
               e.preventDefault();
               if (!supName.trim()) return;
               const created: Supplier = {

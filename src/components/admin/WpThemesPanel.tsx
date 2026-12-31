@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import {
   Palette,
   Check,
@@ -142,6 +143,7 @@ export const WpThemesPanel: React.FC<WpThemesPanelProps> = ({
   const [newBase, setNewBase] = useState<GordiyehTheme>('forest-light');
   const [newHighContrast, setNewHighContrast] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const previewThemeDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(previewPreset), () => setPreviewPreset(null));
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -485,6 +487,10 @@ export const WpThemesPanel: React.FC<WpThemesPanelProps> = ({
           onClick={() => setPreviewPreset(null)}
         >
           <div
+            ref={previewThemeDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`پیش‌نمایش پوسته ${previewPreset.name}`}
             className="w-full max-w-2xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
