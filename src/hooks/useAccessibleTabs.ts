@@ -41,7 +41,9 @@ export function useAccessibleTabs<T extends string>(
     type: 'button' as const,
     role: 'tab' as const,
     'aria-selected': selected === tab,
-    'aria-controls': `${baseId}-panel-${tab}`,
+    // All tabs switch the same persistent panel region; this keeps aria-controls valid
+    // while inactive tab content is conditionally unmounted.
+    'aria-controls': `${baseId}-panel`,
     tabIndex: selected === tab ? 0 : -1,
     onClick: () => onChange(tab),
     onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -57,7 +59,7 @@ export function useAccessibleTabs<T extends string>(
   }), [baseId, direction, onChange, selected, tabs]);
 
   const getPanelProps = useCallback((tab: T) => ({
-    id: `${baseId}-panel-${tab}`,
+    id: `${baseId}-panel`,
     role: 'tabpanel' as const,
     'aria-labelledby': `${baseId}-tab-${tab}`,
     tabIndex: 0,
