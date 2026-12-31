@@ -781,7 +781,8 @@ export const HybridOperationsView: React.FC = () => {
           <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-3">
             <input
               type="text"
-              value={orderSearch}
+              aria-label="جستجو در سفارش‌ها"
+                       value={orderSearch}
               onChange={(e) => setOrderSearch(e.target.value)}
               placeholder="جستجو با شماره سفارش، نام، موبایل یا وضعیت..."
               className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)]"
@@ -924,21 +925,24 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                       <input
                         type="text"
-                        value={payRef}
+                        aria-label="شماره پیگیری بانکی پرداخت"
+                       value={payRef}
                         onChange={(e) => setPayRef(e.target.value)}
                         placeholder="شماره پیگیری بانکی / کارت‌به‌کارت (الزامی)"
                         className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
                       />
                       <input
                         type="text"
-                        value={payEvidence}
+                        aria-label="مدرک و شواهد پرداخت"
+                       value={payEvidence}
                         onChange={(e) => setPayEvidence(e.target.value)}
                         placeholder="مدرک / ساعت و شماره کارت واریزی"
                         className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
                       />
                       <input
                         type="text"
-                        value={payReason}
+                        aria-label="دلیل تأیید دستی پرداخت"
+                       value={payReason}
                         onChange={(e) => setPayReason(e.target.value)}
                         placeholder="دلیل تایید دستی پرداخت (الزامی)"
                         className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -974,7 +978,8 @@ export const HybridOperationsView: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-color)]">
                     <input
                       type="text"
-                      value={overrideReason}
+                      aria-label="دلیل تغییر دستی وضعیت سفارش"
+                       value={overrideReason}
                       onChange={(e) => setOverrideReason(e.target.value)}
                       placeholder="دلیل تغییر وضعیت دستی (برای لغو، آزادسازی Hold یا تحویل)"
                       className="flex-1 min-w-[220px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1069,7 +1074,8 @@ export const HybridOperationsView: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                       <input
                         type="text"
-                        value={mgrApproveNote}
+                        aria-label="دلیل تأیید مستقیم مدیر"
+                       value={mgrApproveNote}
                         onChange={(e) => setMgrApproveNote(e.target.value)}
                         placeholder="دلیل و توضیح تایید مستقیم مدیر (الزامی - حداقل ۴ کاراکتر)"
                         className="sm:col-span-3 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1077,7 +1083,8 @@ export const HybridOperationsView: React.FC = () => {
                       <input
                         type="number"
                         min="0"
-                        value={mgrApproveCost}
+                        aria-label="قیمت تمام‌شده برای تأیید مدیر"
+                       value={mgrApproveCost}
                         onChange={(e) => setMgrApproveCost(e.target.value)}
                         placeholder="قیمت تمام‌شده (تومان - اختیاری)"
                         className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
@@ -1114,7 +1121,8 @@ export const HybridOperationsView: React.FC = () => {
                   {/* Standard Supplier Inquiry Verification Form */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border-color)]">
                     <select
-                      value={supStatus}
+                      aria-label="وضعیت موجودی اعلام‌شده توسط تأمین‌کننده"
+                       value={supStatus}
                       onChange={(e) => setSupStatus(e.target.value as any)}
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
                     >
@@ -1124,7 +1132,8 @@ export const HybridOperationsView: React.FC = () => {
                     <input
                       type="number"
                       min="0"
-                      value={supStock}
+                      aria-label="موجودی تأییدشده نزد تأمین‌کننده"
+                       value={supStock}
                       onChange={(e) => setSupStock(e.target.value)}
                       placeholder="موجودی تاییدشده"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
@@ -1132,21 +1141,24 @@ export const HybridOperationsView: React.FC = () => {
                     <input
                       type="number"
                       min="0"
-                      value={supCost}
+                      aria-label="قیمت خرید واقعی از تأمین‌کننده"
+                       value={supCost}
                       onChange={(e) => setSupCost(e.target.value)}
                       placeholder="قیمت خرید واقعی (تومان)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
                     />
                     <input
                       type="text"
-                      value={supContact}
+                      aria-label="روش تماس و استعلام از تأمین‌کننده"
+                       value={supContact}
                       onChange={(e) => setSupContact(e.target.value)}
                       placeholder="روش استعلام (تلفن/واتساپ)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
                     />
                     <input
                       type="text"
-                      value={supNote}
+                      aria-label="یادداشت استعلام تأمین‌کننده"
+                       value={supNote}
                       onChange={(e) => setSupNote(e.target.value)}
                       placeholder="یادداشت استعلام تامین‌کننده (مثلاً نام پاسخگو و زمان ارسال)"
                       className="sm:col-span-4 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1242,28 +1254,32 @@ export const HybridOperationsView: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
-                      value={carrierName}
+                      aria-label="نام شرکت حمل‌ونقل"
+                       value={carrierName}
                       onChange={(e) => setCarrierName(e.target.value)}
                       placeholder="نام شرکت حمل‌ونقل (مثلاً پست پیشتاز / تیپاکس)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
                     />
                     <input
                       type="text"
-                      value={trackingCode}
+                      aria-label="کد رهگیری مرسوله"
+                       value={trackingCode}
                       onChange={(e) => setTrackingCode(e.target.value)}
                       placeholder="کد رهگیری واقعی مرسوله (جدا از شماره سفارش)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
                     />
                     <input
                       type="text"
-                      value={supplierRef}
+                      aria-label="مرجع حواله تأمین‌کننده"
+                       value={supplierRef}
                       onChange={(e) => setSupplierRef(e.target.value)}
                       placeholder="مرجع حواله تامین‌کننده (اختیاری)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
                     />
                     <input
                       type="text"
-                      value={dispatchNote}
+                      aria-label="یادداشت تحویل مرسوله"
+                       value={dispatchNote}
                       onChange={(e) => setDispatchNote(e.target.value)}
                       placeholder="یادداشت تحویل مرسوله (اختیاری)"
                       className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1390,7 +1406,8 @@ export const HybridOperationsView: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select
-                value={customMsgOrder}
+                aria-label="سفارش مقصد پیام اختصاصی"
+                       value={customMsgOrder}
                 onChange={(e) => setCustomMsgOrder(e.target.value)}
                 className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
               >
@@ -1402,7 +1419,8 @@ export const HybridOperationsView: React.FC = () => {
                 ))}
               </select>
               <select
-                value={customMsgMode}
+                aria-label="روش ثبت یا ارسال پیام اختصاصی"
+                       value={customMsgMode}
                 onChange={(e) => setCustomMsgMode(e.target.value as any)}
                 className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
               >
@@ -1410,7 +1428,8 @@ export const HybridOperationsView: React.FC = () => {
                 <option value="AUTOMATIC">تلاش ارسال خودکار پیامک</option>
               </select>
               <select
-                value={customMsgChannel}
+                aria-label="کانال ارسال پیام اختصاصی"
+                       value={customMsgChannel}
                 onChange={(e) => setCustomMsgChannel(e.target.value)}
                 className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
               >
@@ -1444,7 +1463,8 @@ export const HybridOperationsView: React.FC = () => {
               </button>
               <textarea
                 rows={2}
-                value={customMsgText}
+                aria-label="متن پیام اختصاصی مشتری"
+                       value={customMsgText}
                 onChange={(e) => setCustomMsgText(e.target.value)}
                 placeholder="متن پیام ارسالی به مشتری..."
                 className="sm:col-span-4 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1535,7 +1555,8 @@ export const HybridOperationsView: React.FC = () => {
                       </button>
 
                       <select
-                        value={manualChannels[n.id] || 'WHATSAPP'}
+                        aria-label={`کانال ارسال دستی اعلان ${n.id}`}
+                       value={manualChannels[n.id] || 'WHATSAPP'}
                         onChange={(e) => setManualChannels((p) => ({ ...p, [n.id]: e.target.value }))}
                         className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2.5 py-1.5 text-xs"
                       >
@@ -1547,7 +1568,8 @@ export const HybridOperationsView: React.FC = () => {
                       </select>
                       <input
                         type="text"
-                        value={manualNotes[n.id] || ''}
+                        aria-label={`یادداشت ارسال دستی اعلان ${n.id}`}
+                       value={manualNotes[n.id] || ''}
                         onChange={(e) => setManualNotes((p) => ({ ...p, [n.id]: e.target.value }))}
                         placeholder="یادداشت ارسال دستی"
                         className="flex-1 min-w-[160px] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-2.5 py-1.5 text-xs"
@@ -1591,7 +1613,8 @@ export const HybridOperationsView: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select
-                value={newRefundOrder}
+                aria-label="سفارش مربوط به عودت وجه"
+                       value={newRefundOrder}
                 onChange={(e) => setNewRefundOrder(e.target.value)}
                 className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs font-mono"
               >
@@ -1614,7 +1637,8 @@ export const HybridOperationsView: React.FC = () => {
               </div>
               <input
                 type="text"
-                value={newRefundReason}
+                aria-label="دلیل درخواست عودت وجه"
+                       value={newRefundReason}
                 onChange={(e) => setNewRefundReason(e.target.value)}
                 placeholder="دلیل عودت وجه"
                 className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs"
@@ -1728,14 +1752,16 @@ export const HybridOperationsView: React.FC = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="text"
-                          value={inp.paymentRef || ''}
+                          aria-label="شماره مرجع واریز عودت بانکی"
+                       value={inp.paymentRef || ''}
                           onChange={(e) => patchInp({ paymentRef: e.target.value })}
                           placeholder="شماره مرجع واریز عودت بانکی (الزامی)"
                           className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs font-mono"
                         />
                         <input
                           type="text"
-                          value={inp.evidence || ''}
+                          aria-label="مدرک انتقال وجه عودی"
+                       value={inp.evidence || ''}
                           onChange={(e) => patchInp({ evidence: e.target.value })}
                           placeholder="مدرک / توضیح انتقال پایا یا کارت‌به‌کارت"
                           className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs"
@@ -1875,7 +1901,8 @@ export const HybridOperationsView: React.FC = () => {
                 <div className="text-xs font-black">ثبت اصلاح/اعتبار مجاز</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
-                    value={walletAdjustment.direction}
+                    aria-label="جهت تغییر اعتبار کیف پول"
+                       value={walletAdjustment.direction}
                     onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, direction: event.target.value as "CREDIT" | "DEBIT" }))}
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   >
@@ -1886,14 +1913,16 @@ export const HybridOperationsView: React.FC = () => {
                     type="number"
                     min="1"
                     step="1"
-                    value={walletAdjustment.amount}
+                    aria-label="مبلغ تغییر اعتبار کیف پول به تومان"
+                       value={walletAdjustment.amount}
                     onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, amount: event.target.value }))}
                     placeholder="مبلغ به تومان"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                 </div>
                 <textarea
-                  value={walletAdjustment.reason}
+                  aria-label="دلیل قابل حسابرسی تغییر اعتبار کیف پول"
+                       value={walletAdjustment.reason}
                   onChange={(event) => setWalletAdjustment((prev) => ({ ...prev, reason: event.target.value }))}
                   placeholder="دلیل قابل حسابرسی (مثلاً جبران خطای سفارش)"
                   rows={2}
@@ -1960,14 +1989,16 @@ export const HybridOperationsView: React.FC = () => {
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
-                    value={couponForm.code}
+                    aria-label="کد تخفیف"
+                       value={couponForm.code}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, code: event.target.value.toUpperCase() }))}
                     placeholder="CODE"
                     dir="ltr"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                   <input
-                    value={couponForm.title}
+                    aria-label="عنوان کمپین تخفیف"
+                       value={couponForm.title}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, title: event.target.value }))}
                     placeholder="عنوان کمپین"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
@@ -1975,7 +2006,8 @@ export const HybridOperationsView: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
-                    value={couponForm.discountType}
+                    aria-label="نوع تخفیف کمپین"
+                       value={couponForm.discountType}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, discountType: event.target.value as any }))}
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   >
@@ -1987,7 +2019,8 @@ export const HybridOperationsView: React.FC = () => {
                     type="number"
                     min="0"
                     step="1"
-                    value={couponForm.discountValue}
+                    aria-label="مقدار تخفیف"
+                       value={couponForm.discountValue}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, discountValue: event.target.value }))}
                     disabled={couponForm.discountType === "FREE_SHIPPING"}
                     placeholder="مقدار تخفیف"
@@ -1998,7 +2031,8 @@ export const HybridOperationsView: React.FC = () => {
                   <input
                     type="number"
                     min="0"
-                    value={couponForm.minimumSubtotal}
+                    aria-label="حداقل مبلغ سبد برای کد تخفیف"
+                       value={couponForm.minimumSubtotal}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, minimumSubtotal: event.target.value }))}
                     placeholder="حداقل سبد (تومان)"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
@@ -2006,7 +2040,8 @@ export const HybridOperationsView: React.FC = () => {
                   <input
                     type="number"
                     min="0"
-                    value={couponForm.maxDiscountAmount}
+                    aria-label="سقف مبلغ تخفیف"
+                       value={couponForm.maxDiscountAmount}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, maxDiscountAmount: event.target.value }))}
                     placeholder="سقف تخفیف (اختیاری)"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
@@ -2016,7 +2051,8 @@ export const HybridOperationsView: React.FC = () => {
                   <input
                     type="number"
                     min="1"
-                    value={couponForm.totalUsageLimit}
+                    aria-label="سقف کل استفاده از کد تخفیف"
+                       value={couponForm.totalUsageLimit}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, totalUsageLimit: event.target.value }))}
                     placeholder="سقف کل استفاده (اختیاری)"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
@@ -2024,7 +2060,8 @@ export const HybridOperationsView: React.FC = () => {
                   <input
                     type="number"
                     min="1"
-                    value={couponForm.perCustomerLimit}
+                    aria-label="سقف استفاده هر مشتری از کد تخفیف"
+                       value={couponForm.perCustomerLimit}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, perCustomerLimit: event.target.value }))}
                     placeholder="سقف استفاده هر مشتری"
                     className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
@@ -2037,7 +2074,8 @@ export const HybridOperationsView: React.FC = () => {
                       <span>شروع</span>
                       <input
                         type="datetime-local"
-                        value={couponForm.startsAt}
+                        aria-label="زمان شروع اعتبار کد تخفیف"
+                       value={couponForm.startsAt}
                         onChange={(event) => setCouponForm((prev) => ({ ...prev, startsAt: event.target.value }))}
                         className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                       />
@@ -2046,7 +2084,8 @@ export const HybridOperationsView: React.FC = () => {
                       <span>پایان</span>
                       <input
                         type="datetime-local"
-                        value={couponForm.endsAt}
+                        aria-label="زمان پایان اعتبار کد تخفیف"
+                       value={couponForm.endsAt}
                         onChange={(event) => setCouponForm((prev) => ({ ...prev, endsAt: event.target.value }))}
                         className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                       />
@@ -2054,28 +2093,32 @@ export const HybridOperationsView: React.FC = () => {
                   </div>
                   <div className="text-[11px] font-bold text-[var(--text-secondary)] pt-1">محدوده کالا و دسته (اختیاری؛ شناسه‌ها با ویرگول جدا شوند)</div>
                   <input
-                    value={couponForm.includedProductsCsv}
+                    aria-label="شناسه کالاهای مجاز در کد تخفیف"
+                       value={couponForm.includedProductsCsv}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, includedProductsCsv: event.target.value }))}
                     placeholder="فقط این شناسه کالاها: product-id-1, product-id-2"
                     dir="ltr"
                     className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                   <input
-                    value={couponForm.excludedProductsCsv}
+                    aria-label="شناسه کالاهای مستثنا از کد تخفیف"
+                       value={couponForm.excludedProductsCsv}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedProductsCsv: event.target.value }))}
                     placeholder="استثنای کالاها: product-id-3, product-id-4"
                     dir="ltr"
                     className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                   <input
-                    value={couponForm.includedCategoriesCsv}
+                    aria-label="دسته‌های مجاز برای کد تخفیف"
+                       value={couponForm.includedCategoriesCsv}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, includedCategoriesCsv: event.target.value }))}
                     placeholder="فقط دسته‌های مجاز: category-id-1, category-id-2"
                     dir="ltr"
                     className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs"
                   />
                   <input
-                    value={couponForm.excludedCategoriesCsv}
+                    aria-label="دسته‌های مستثنا از کد تخفیف"
+                       value={couponForm.excludedCategoriesCsv}
                     onChange={(event) => setCouponForm((prev) => ({ ...prev, excludedCategoriesCsv: event.target.value }))}
                     placeholder="استثنای دسته‌ها: category-id-3, category-id-4"
                     dir="ltr"

@@ -952,7 +952,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  value={searchQuery}
+                  aria-label="جستجو در نتایج دیده‌بان"
+                       value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="جستجو در عنوان یا دسته..."
                   className="pr-8 pl-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs w-48 focus:outline-none focus:border-[var(--accent-primary)]"
@@ -960,7 +961,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               </div>
 
               <select
-                value={filterTargetId}
+                aria-label="فیلتر نتایج براساس سایت دیده‌بان"
+                       value={filterTargetId}
                 onChange={(e) => setFilterTargetId(e.target.value)}
                 className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs focus:outline-none focus:border-[var(--accent-primary)]"
               >
@@ -1384,7 +1386,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 type="url"
                 required
                 dir="ltr"
-                value={directUrl}
+                aria-label="لینک مستقیم صفحه محصول"
+                       value={directUrl}
                 onChange={(e) => setDirectUrl(e.target.value)}
                 placeholder="https://example.com/product/..."
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1396,7 +1399,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <label className="text-xs font-bold block">دسته‌بندی پیشنهادی</label>
                 <input
                   type="text"
-                  value={directCategory}
+                  aria-label="دسته‌بندی پیشنهادی محصول"
+                       value={directCategory}
                   onChange={(e) => setDirectCategory(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 />
@@ -1409,7 +1413,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <input
                   type="text"
                   dir="ltr"
-                  value={directPrice}
+                  aria-label="قیمت مرجع دلخواه محصول به تومان"
+                       value={directPrice}
                   onChange={(e) => setDirectPrice(e.target.value)}
                   placeholder="مثلاً 3500000"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs tabular-nums"
@@ -1426,7 +1431,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               <input
                 type="text"
                 required={urlBlockedHint}
-                value={directTitle}
+                aria-label="عنوان جایگزین یا کمکی محصول"
+                       value={directTitle}
                 onChange={(e) => setDirectTitle(e.target.value)}
                 placeholder="مثلاً: اسپیکر بلوتوثی قابل حمل انکر Soundcore 3"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1484,7 +1490,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <input
                   type="text"
                   required
-                  value={targetName}
+                  aria-label="نام سایت یا منبع دیده‌بان"
+                       value={targetName}
                   onChange={(e) => setTargetName(e.target.value)}
                   placeholder="مثلاً: دیجی‌کالا — پرفروش دیجیتال"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1497,7 +1504,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                   type="url"
                   required
                   dir="ltr"
-                  value={targetSiteUrl}
+                  aria-label="نشانی وب‌سایت دیده‌بان"
+                       value={targetSiteUrl}
                   onChange={(e) => setTargetSiteUrl(e.target.value)}
                   placeholder="https://example.com/bestsellers"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1509,7 +1517,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               <div className="space-y-1">
                 <label className="text-xs font-bold block">محدوده پایش</label>
                 <select
-                  value={targetScope}
+                  aria-label="دامنه پایش سایت دیده‌بان"
+                       value={targetScope}
                   onChange={(e) => setTargetScope(e.target.value === 'FULL_SITE' ? 'FULL_SITE' : 'CATEGORIES')}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 >
@@ -1544,7 +1553,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                     type="number"
                     min={5}
                     max={43200}
-                    value={targetScheduleMinutes}
+                    aria-label="فاصله زمانی اجرای پایش"
+                       value={targetScheduleMinutes}
                     onChange={(e) => setTargetScheduleMinutes(Number(e.target.value || 60))}
                     title="بازه به دقیقه"
                     className="w-1/2 px-2.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs tabular-nums"
@@ -1553,7 +1563,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                     type="number"
                     min={1}
                     max={40}
-                    value={targetMaxItems}
+                    aria-label="حداکثر تعداد محصول برای استخراج"
+                       value={targetMaxItems}
                     onChange={(e) => setTargetMaxItems(Number(e.target.value || 15))}
                     title="سقف محصول در هر اسکن"
                     className="w-1/2 px-2.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs tabular-nums"
@@ -1586,7 +1597,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                     <div key={row.id} className="flex items-center gap-2">
                       <input
                         type="text"
-                        value={row.label}
+                        aria-label={`عنوان دسته هدف ${idx + 1}`}
+                       value={row.label}
                         onChange={(e) =>
                           setTargetCategoryRows((prev) =>
                             prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r))
@@ -1598,7 +1610,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                       <input
                         type="url"
                         dir="ltr"
-                        value={row.url}
+                        aria-label={`نشانی دسته هدف ${idx + 1}`}
+                       value={row.url}
                         onChange={(e) =>
                           setTargetCategoryRows((prev) =>
                             prev.map((r, i) => (i === idx ? { ...r, url: e.target.value } : r))
@@ -1675,7 +1688,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
 
             <input
               type="text"
-              value={ingestDefaultCategory}
+              aria-label="دسته‌بندی پیش‌فرض فهرست دستی"
+                       value={ingestDefaultCategory}
               onChange={(e) => setIngestDefaultCategory(e.target.value)}
               placeholder="دسته‌بندی پیش‌فرض"
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1684,7 +1698,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
             <textarea
               required
               rows={6}
-              value={ingestRawText}
+              aria-label="فهرست دستی محصولات، هر محصول در یک خط"
+                       value={ingestRawText}
               onChange={(e) => setIngestRawText(e.target.value)}
               placeholder={'پاوربانک انکر ۲۰۰۰۰ میلی‌آمپر | 2850000 | https://example.com/p1 | پاوربانک\nهاب تایپ‌سی ۶ پورت یوجرین | 1950000'}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs leading-relaxed"
@@ -1750,7 +1765,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <label className="text-xs font-bold block">عنوان اختصاصی گُردیه</label>
                 <input
                   type="text"
-                  value={draftState.title}
+                  aria-label="عنوان فارسی محصول برای انتشار"
+                       value={draftState.title}
                   onChange={(e) => setDraftState((prev) => ({ ...prev, title: e.target.value }))}
                   placeholder="مثلاً: پاوربانک ۲۰۰۰۰ انکر — بررسی و تست‌شده در گُردیه"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
@@ -1762,7 +1778,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <input
                   type="text"
                   dir="ltr"
-                  value={draftState.titleEn}
+                  aria-label="عنوان انگلیسی محصول"
+                       value={draftState.titleEn}
                   onChange={(e) => setDraftState((prev) => ({ ...prev, titleEn: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 />
@@ -1772,7 +1789,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <label className="text-xs font-bold block">دسته‌بندی فروشگاه</label>
                 <input
                   type="text"
-                  value={draftState.category}
+                  aria-label="دسته‌بندی نهایی محصول"
+                       value={draftState.category}
                   onChange={(e) => setDraftState((prev) => ({ ...prev, category: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 />
@@ -1783,7 +1801,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <input
                   type="number"
                   min={0}
-                  value={draftState.suggestedRetailPrice || 0}
+                  aria-label="قیمت پیشنهادی فروش محصول به تومان"
+                       value={draftState.suggestedRetailPrice || 0}
                   onChange={(e) =>
                     setDraftState((prev) => ({ ...prev, suggestedRetailPrice: Number(e.target.value || 0) }))
                   }
@@ -1796,7 +1815,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               <label className="text-xs font-bold block">توضیحات بازتولید‌شده (لحن صادقانه و کاربردی گُردیه)</label>
               <textarea
                 rows={4}
-                value={draftState.description}
+                aria-label="توضیحات اختصاصی محصول"
+                       value={draftState.description}
                 onChange={(e) => setDraftState((prev) => ({ ...prev, description: e.target.value }))}
                 placeholder="توضیح کاربردی درباره کیفیت ساخت، کاربرد واقعی و ارزش خرید محصول بنویسید..."
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs leading-relaxed"
@@ -1808,7 +1828,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <label className="text-xs font-bold block">ویژگی‌های کلیدی (هر خط یک مورد)</label>
                 <textarea
                   rows={3}
-                  value={keyFeaturesText}
+                  aria-label="ویژگی‌های کلیدی محصول، هر ویژگی در یک خط"
+                       value={keyFeaturesText}
                   onChange={(e) => setKeyFeaturesText(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 />
@@ -1818,7 +1839,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                 <label className="text-xs font-bold block">محدودیت / برای چه کسی مناسب نیست؟</label>
                 <textarea
                   rows={3}
-                  value={draftState.notSuitableFor}
+                  aria-label="موارد نامناسب برای استفاده از محصول"
+                       value={draftState.notSuitableFor}
                   onChange={(e) => setDraftState((prev) => ({ ...prev, notSuitableFor: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 />
@@ -1829,7 +1851,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               <div className="space-y-1">
                 <label className="text-xs font-bold block">تأمین‌کننده منتخب برای ایمپورت موجود</label>
                 <select
-                  value={selectedSupplierId}
+                  aria-label="تأمین‌کننده انتخاب‌شده برای محصول"
+                       value={selectedSupplierId}
                   onChange={(e) => setSelectedSupplierId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
                 >
