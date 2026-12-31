@@ -453,6 +453,27 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
   const checkoutDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
 
+  useEffect(() => {
+    if (!isOpen || step !== 'address' || !addressErrorField || addressErrorField === 'shippingQuote') return;
+    const fieldIds: Partial<Record<Exclude<CheckoutAddressErrorField, null>, string>> = {
+      customerName: 'checkout-customer-name',
+      customerPhone: 'checkout-customer-phone',
+      email: 'checkout-customer-email',
+      nationalId: 'checkout-customer-national-id',
+      address: 'checkout-delivery-address',
+      postalCode: 'checkout-postal-code',
+      destinationProvince: 'checkout-destination-province',
+      destinationCity: 'checkout-destination-city',
+    };
+    const target = addressErrorField === 'shippingOptions'
+      ? checkoutDialogRef.current?.querySelector<HTMLElement>('select[aria-invalid="true"]')
+      : document.getElementById(fieldIds[addressErrorField] || '');
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [isOpen, step, addressErrorField]);
+
   if (!isOpen) return null;
 
   // Calculations
@@ -1157,7 +1178,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-bold text-[var(--text-main)]">ایمیل (جهت ارسال رسید):</label>
                       {email.trim().length > 0 && (
-                        <span
+                        <span id="checkout-email-status"
                           className={`text-[10px] font-bold ${
                             isValidEmail(email) ? 'text-emerald-600' : 'text-rose-500'
                           }`}
@@ -1173,7 +1194,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       id="checkout-customer-email"
                       aria-label="ایمیل برای ارسال رسید"
                       aria-invalid={addressErrorField === 'email' || (email.trim().length > 0 && !isValidEmail(email))}
-                      aria-describedby={addressErrorField === 'email' ? 'checkout-address-error' : undefined}
+                      aria-describedby={[
+                    email.trim().length > 0 ? 'checkout-email-status' : '',
+                    addressErrorField === 'email' ? 'checkout-address-error' : '',
+                  ].filter(Boolean).join(' ') || undefined}
                       value={email}
                       onChange={(e) => {
                       setEmail(e.target.value);
@@ -1195,7 +1219,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                         کد ملی {featureSettings.requireNationalId ? '(الزامی)' : '(اختیاری)'}:
                       </label>
                       {nationalId.trim().length > 0 && (
-                        <span
+                        <span id="checkout-national-id-status"
                           className={`text-[10px] font-bold ${
                             isValidIranianNationalId(nationalId) ? 'text-emerald-600' : 'text-rose-500'
                           }`}
@@ -1212,7 +1236,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       id="checkout-customer-national-id"
                       aria-label="کد ملی تحویل‌گیرنده"
                       aria-invalid={addressErrorField === 'nationalId' || (nationalId.trim().length > 0 && !isValidIranianNationalId(nationalId))}
-                      aria-describedby={addressErrorField === 'nationalId' ? 'checkout-address-error' : undefined}
+                      aria-describedby={[
+                    nationalId.trim().length > 0 ? 'checkout-national-id-status' : '',
+                    addressErrorField === 'nationalId' ? 'checkout-address-error' : '',
+                  ].filter(Boolean).join(' ') || undefined}
                       value={nationalId}
                       onChange={(e) => {
                       setNationalId(e.target.value);
@@ -1338,7 +1365,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     کد پستی ۱۰ رقمی {featureSettings.requirePostalCode ? '(الزامی)' : ''}:
                   </label>
                   {postalCode.trim().length > 0 && (
-                    <span
+                    <span id="checkout-postal-status"
                       className={`text-[10px] font-bold ${
                         isValidIranianPostalCode(postalCode) ? 'text-emerald-600' : 'text-rose-500'
                       }`}
@@ -1355,7 +1382,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   id="checkout-postal-code"
                   aria-label="کد پستی ۱۰ رقمی"
                   aria-invalid={addressErrorField === 'postalCode' || (postalCode.trim().length > 0 && !isValidIranianPostalCode(postalCode))}
-                  aria-describedby={addressErrorField === 'postalCode' ? 'checkout-address-error' : undefined}
+                  aria-describedby={[
+                    postalCode.trim().length > 0 ? 'checkout-postal-status' : '',
+                    addressErrorField === 'postalCode' ? 'checkout-address-error' : '',
+                  ].filter(Boolean).join(' ') || undefined}
                   value={postalCode}
                   onChange={(e) => {
                     setPostalCode(e.target.value);
