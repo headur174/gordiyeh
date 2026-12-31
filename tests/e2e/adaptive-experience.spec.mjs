@@ -1,5 +1,20 @@
 import { expect, test } from "@playwright/test";
 
+async function mockAdaptiveConfig(page, config) {
+  await page.route("**/api/v1/adaptive-experience", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ success: true, config }),
+  }));
+}
+const enabledProfiles = {
+  schemaVersion: 1,
+  defaultPurpose: "commerce",
+  display: { enabled: true, playlist: [{ id: "ad-test", title: "بنر آزمایشی نمایشگاه", mediaUrl: "/uploads/test.webp", mediaType: "image", durationSeconds: 12, enabled: true }] },
+  kiosk: { enabled: true, inactivityTimeoutSeconds: 60, warningSeconds: 5, resetOnIdle: true },
+};
+
+
 test("adaptive engine follows the browser viewport rather than physical screen assumptions", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.goto("/");
@@ -47,7 +62,8 @@ test("adaptive layout stays within narrow, standard and split-screen viewports",
   }
 });
 
-test("experience purpose is explicit and defaults to commerce", async ({ page }) => {
+test("experience purpose is explicit and disabled or invalid profiles fail safely", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "commerce");
 
@@ -62,6 +78,7 @@ test("experience purpose is explicit and defaults to commerce", async ({ page })
 });
 
 test("TV remote arrow keys move focus spatially in kiosk mode", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<main><button id="remote-a" style="position:absolute;left:20px;top:20px">A</button><button id="remote-b" style="position:absolute;left:220px;top:20px">B</button></main>';
@@ -86,6 +103,7 @@ test("remote navigation does not hijack arrow keys inside editable controls", as
 
 
 test("remote focus stays inside the active dialog", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<main><button id="outside">Outside</button><section role="dialog" aria-modal="true"><button id="dialog-a" style="position:absolute;left:20px;top:80px">A</button><button id="dialog-b" style="position:absolute;left:220px;top:80px">B</button></section></main>';
@@ -93,4 +111,32 @@ test("remote focus stays inside the active dialog", async ({ page }) => {
   });
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("#dialog-b")).toBeFocused();
+});
+
+
+test("display profile renders and cycles the server playlist", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
+  await page.goto("/?experience=display");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "display");
+  await expect(page.getByTestId("adaptive-display-view")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "بنر آزمایشی نمایشگاه" })).toBeVisible();
+});
+
+test("kiosk idle warning resets only browser-local customer context", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-31T12:00:00Z") });
+  await mockAdaptiveConfig(page, enabledProfiles);
+  await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
+  await page.evaluate(() => {
+    localStorage.setItem("commerce_os_support_phone", "09123456789");
+    localStorage.setItem("commerce_os_customer_accounts_v1", JSON.stringify({ sample: { fullName: "نمونه" } }));
+    localStorage.setItem("commerce_os_orders", JSON.stringify([{ orderNumber: "TEST" }]));
+  });
+  await page.clock.fastForward(55_000);
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await page.clock.fastForward(5_000);
+  await expect(page).toHaveURL(/experience=kiosk/);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_support_phone"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_customer_accounts_v1"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_orders"))).toBeNull();
 });
