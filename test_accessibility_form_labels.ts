@@ -16,8 +16,7 @@ const auditedFiles = [
   "src/components/admin/EditorialRbacTab.tsx",
 ];
 
-const tagName = (tag: ts.JsxTagNameExpression): string =>
-  ts.isIdentifier(tag) ? tag.text : tag.getText();
+const tagName = (tag: ts.JsxTagNameExpression): string => tag.getText();
 
 function getAttribute(attributes: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
   return attributes.properties.find(
