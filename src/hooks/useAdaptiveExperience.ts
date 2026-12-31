@@ -23,14 +23,16 @@ function readPurpose(): ExperiencePurpose {
 
 function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest(
-    'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"], [role="dialog"], [role="alertdialog"]'
+    'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"]'
   ));
 }
 
 function moveRemoteFocus(key: string): boolean {
   const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const selector = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-  const candidates = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter((element) => {
+  const activeDialog = current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  const scope: ParentNode = activeDialog || document;
+  const candidates = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter((element) => {
     if (element === current || element.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
     const style = window.getComputedStyle(element);
     const rect = element.getBoundingClientRect();
