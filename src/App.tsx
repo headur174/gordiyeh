@@ -135,8 +135,12 @@ export default function App() {
       const isAdminRoute = url.pathname.startsWith('/admin');
       setCurrentView(isAdminRoute ? 'SUPERVISOR' : 'STOREFRONT');
       if (isAdminRoute) {
-        const tabFromHistory = url.searchParams.get('tab');
-        if (tabFromHistory) setActiveTab(tabFromHistory);
+        const tabFromUrl = url.searchParams.get('tab');
+        const tabFromHistoryState = window.history.state?.gordiyehAdminTab;
+        setActiveTab(
+          tabFromUrl ||
+          (typeof tabFromHistoryState === 'string' ? tabFromHistoryState : navInit.initialTab)
+        );
       }
     };
     window.addEventListener('popstate', handleLocationChange);
@@ -555,7 +559,10 @@ export default function App() {
       const url = new URL(window.location.href);
       if (url.searchParams.has('preview_loader')) {
         url.searchParams.delete('preview_loader');
-        window.history.replaceState(window.history.state, '', url.toString());
+        const nextHistoryState = currentView === 'SUPERVISOR'
+        ? { ...(window.history.state || {}), gordiyehAdminTab: activeTab }
+        : window.history.state;
+      window.history.replaceState(nextHistoryState, '', url.toString());
       }
     }
   }, []);
