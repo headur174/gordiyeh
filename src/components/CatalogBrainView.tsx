@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import * as XLSX from 'xlsx';
 import { CanonicalProduct, Currency, ProductAiSourceMode } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
@@ -213,6 +214,10 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   const [newShippingWidthCm, setNewShippingWidthCm] = useState('');
   const [newShippingHeightCm, setNewShippingHeightCm] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
+  const addProductDialogRef = useModalAccessibility<HTMLFormElement>(isAddModalOpen, () => setIsAddModalOpen(false));
+  const excelPreviewDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(excelImportPreview), () => {
+    if (!excelImporting) setExcelImportPreview(null);
+  });
 
   useEffect(() => {
     try {
@@ -2057,6 +2062,10 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
           onClick={() => setIsAddModalOpen(false)}
         >
           <form
+            ref={addProductDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="افزودن محصول جدید به کاتالوگ ووکامرس"
             onSubmit={handleCreateProductSubmit}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
@@ -2403,6 +2412,10 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
+            ref={excelPreviewDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`پیش‌نمایش ورود اکسل: ${excelImportPreview?.filename || ''}`}
             className="w-full max-w-3xl rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-4 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">

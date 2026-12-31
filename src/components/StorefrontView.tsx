@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CanonicalProduct, Currency, NetworkResilienceMode } from '../types';
 import { StorefrontHeader, StorefrontPage } from './storefront/StorefrontHeader';
 import { CategoryMegaMenu } from './storefront/CategoryMegaMenu';
@@ -456,6 +457,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   // Mobile Filter Drawer State
   const [isMobileFilterDrawerOpen, setIsMobileFilterDrawerOpen] = useState(false);
+  const customerMemoryDialogRef = useModalAccessibility(isCustomerMemoryOpen, () => setIsCustomerMemoryOpen(false));
+  const mobileFilterDialogRef = useModalAccessibility(isMobileFilterDrawerOpen, () => setIsMobileFilterDrawerOpen(false));
   const [dashboardInitialTab, setDashboardInitialTab] = useState<'overview' | 'orders' | 'chats' | 'addresses' | 'profile' | 'privacy'>('overview');
 
   const slugify = (text: string) => {
@@ -2926,7 +2929,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       {/* Customer Memory & Privacy Hub */}
       {isCustomerMemoryOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="relative max-w-3xl w-full max-h-[90vh] overflow-y-auto">
+          <div ref={customerMemoryDialogRef} role="dialog" aria-modal="true" aria-label="مرکز کنترل حریم خصوصی و حافظه مشتری" className="relative max-w-3xl w-full max-h-[90vh] overflow-y-auto">
             <PieceErrorBoundary pieceId="piece_customer_memory" pieceName="مرکز کنترل حریم خصوصی و حافظه مشتری">
               <React.Suspense fallback={<GordiyehLoader variant="inline" label="در حال بارگذاری مرکز حریم خصوصی..." />}>
                 <CustomerMemoryHubTile
@@ -2946,11 +2949,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             className="fixed inset-0 bg-black/80 backdrop-blur-sm transition-opacity"
             onClick={() => setIsMobileFilterDrawerOpen(false)}
           />
-          <div className="relative w-full max-w-sm h-full bg-[var(--bg-card)] border-r border-[var(--border-color)] shadow-2xl flex flex-col z-10 text-[var(--text-main)]">
+          <div ref={mobileFilterDialogRef}
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="mobile-product-filter-title"
+             className="relative w-full max-w-sm h-full bg-[var(--bg-card)] border-r border-[var(--border-color)] shadow-2xl flex flex-col z-10 text-[var(--text-main)]">
             <div className="p-4 border-b border-[var(--border-color)] flex items-center justify-between bg-[var(--bg-main)] shrink-0">
               <div className="flex items-center gap-2">
                 <Filter className="w-4 h-4 text-[var(--accent-text)]" />
-                <h3 className="font-bold text-[var(--text-main)] text-sm">فیلترهای محصول</h3>
+                <h3 id="mobile-product-filter-title" className="font-bold text-[var(--text-main)] text-sm">فیلترهای محصول</h3>
                 {activeFiltersCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-white text-xs font-bold tabular-nums">
                     {activeFiltersCount}
