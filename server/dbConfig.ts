@@ -62,7 +62,8 @@ export function verifyDatabaseIntegrity(targetDbPath: string, _forceCheck = fals
   }
 }
 export function createConsistentBackup(db: DatabaseSync, backupTargetFilePath: string): void {
-  if (!backupTargetFilePath || typeof backupTargetFilePath !== "string" || backupTargetFilePath.includes("\0")) throw new Error("Invalid backup target path.");
+  if (typeof backupTargetFilePath !== "string" || !backupTargetFilePath.trim()) throw new Error("Backup target must be a valid string path.");
+  if (backupTargetFilePath.includes("\0")) throw new Error("Null bytes detected in backup path.");
   const resolved = path.resolve(backupTargetFilePath), targetDir = path.dirname(resolved);
   fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   try {
