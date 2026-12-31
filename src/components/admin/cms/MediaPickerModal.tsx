@@ -371,9 +371,12 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                 onChange={handleUploadFile}
                 className="hidden"
               />
-              <div
-                onClick={() => !uploading && fileInputRef.current?.click()}
-                className="p-10 rounded-2xl border-2 border-dashed border-[var(--border-color)] hover:border-[var(--accent-primary)] bg-[var(--bg-main)] text-center space-y-3 cursor-pointer transition-colors"
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={mediaFilter === 'video' ? 'انتخاب فایل ویدیویی برای بارگذاری' : 'انتخاب تصویر یا ویدیو برای بارگذاری'}
+                className="w-full p-10 rounded-2xl border-2 border-dashed border-[var(--border-color)] hover:border-[var(--accent-primary)] bg-[var(--bg-main)] text-center space-y-3 cursor-pointer transition-colors disabled:cursor-wait disabled:opacity-70"
               >
                 <div className="w-12 h-12 rounded-2xl bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center mx-auto">
                   {uploading ? <RefreshCw className="w-6 h-6 animate-spin" /> : <Upload className="w-6 h-6" />}
@@ -386,7 +389,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                     ? 'فرمت‌های مجاز ویدیو: MP4، WebM، MOV (حداکثر ۵۰ مگابایت)'
                     : 'تصاویر JPG/PNG/WebP به‌صورت خودکار به WebP بهینه می‌شوند (حداکثر ۵ مگابایت) | ویدیوهای MP4/WebM تا ۵۰ مگابایت'}
                 </p>
-              </div>
+              </button>
               {uploadError && (
                 <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
                   {uploadError}

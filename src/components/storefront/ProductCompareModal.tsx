@@ -84,25 +84,32 @@ export const ProductCompareModal: React.FC<ProductCompareModalProps> = ({
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                        <img
-                          src={p.image}
-                          alt={p.title}
-                          referrerPolicy="no-referrer"
-                          className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer"
+                        <button
+                          type="button"
                           onClick={() => {
                             onSelectProductForDetails(p);
                             onClose();
                           }}
-                        />
-                        <span 
+                          aria-label={`نمایش جزئیات ${p.title}`}
+                          className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+                        >
+                          <img
+                            src={p.image}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)]"
+                          />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             onSelectProductForDetails(p);
                             onClose();
                           }}
-                          className="font-bold text-[var(--text-main)] hover:text-[var(--accent-primary)] cursor-pointer line-clamp-2"
+                          className="font-bold text-[var(--text-main)] hover:text-[var(--accent-text)] text-center line-clamp-2 cursor-pointer"
                         >
                           {p.title}
-                        </span>
+                        </button>
                         <div className="text-[var(--accent-primary)] tabular-nums font-bold text-[13px]">
                           {formatCurrency(p.retailPrice, currency)}
                         </div>
