@@ -412,11 +412,11 @@ export const WpSectionCodeStudio: React.FC = () => {
                           </span>
                           <span className="text-[var(--text-muted)]">·</span>
                           <span className="font-mono text-[var(--text-muted)]">{req.targetArea}</span>
-                      </button>
+                        </div>
                         <div className="text-xs font-semibold text-[var(--text-main)] line-clamp-2">
                           {req.prompt}
                         </div>
-                      </div>
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
