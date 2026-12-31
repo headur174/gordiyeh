@@ -31,6 +31,7 @@ import { GordiyehCoverFrame } from '../cms/GordiyehCoverFrame';
 import { FAQEngine } from './FAQEngine';
 import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../utils/cmsStore';
 import { SiteTextBlocksRenderer } from './SiteTextBlocksRenderer';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 
 interface ProductDetailPageProps {
   product: CanonicalProduct;
@@ -59,6 +60,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   onOpenAiSupport,
   siteConfig,
 }) => {
+  const productDialogRef = useModalAccessibility<HTMLDivElement>(!isPage, onClose);
   const pdCfg = siteConfig?.productDetailTexts;
   const pdDef = INITIAL_SITE_CONFIG.productDetailTexts!;
   const pdText = (k: keyof typeof pdDef) => pickSiteText(pdCfg?.[k], pdDef[k]);
@@ -471,7 +473,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               <span className="text-[var(--text-muted)] font-normal">کد محصول: <span className="font-mono">{product.sku}</span></span>
             </div>
 
-            <h1 className="text-[19px] sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
+            <h1 id="product-detail-modal-title" className="text-[19px] sm:text-2xl font-bold text-[var(--text-main)] leading-[1.45]">
               {product.title}
             </h1>
 
@@ -1246,10 +1248,12 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
           <div className="flex gap-4 overflow-x-auto pb-4 px-1 scrollbar-none">
             {relatedProducts.slice(0, 6).map(relProd => (
-              <div
+              <button
+                type="button"
                 key={relProd.id}
                 onClick={() => onSelectProduct ? onSelectProduct(relProd) : null}
-                className="group min-w-[220px] max-w-[220px] shrink-0 cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-3.5 shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-2.5"
+                aria-label={`نمایش محصول مرتبط ${relProd.title}`}
+                className="group min-w-[220px] max-w-[220px] shrink-0 text-right rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-3.5 shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-2.5"
               >
                 <GordiyehCoverFrame
                   imageUrl={relProd.image}
@@ -1272,7 +1276,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     {formatCurrency(relProd.retailPrice, currency)}
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -1315,7 +1319,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto animate-in fade-in duration-150">
-      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl w-full max-w-6xl shadow-2xl max-h-[95vh] overflow-y-auto my-auto text-[var(--text-main)]">
+      <div ref={productDialogRef} role="dialog" aria-modal="true" aria-labelledby="product-detail-modal-title" className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl w-full max-w-6xl shadow-2xl max-h-[95vh] overflow-y-auto my-auto text-[var(--text-main)]">
         {content}
       </div>
     </div>

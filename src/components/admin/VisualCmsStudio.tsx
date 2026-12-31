@@ -666,6 +666,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] font-medium text-[var(--text-muted)]">تیتر نمونه</label>
               <input
                 type="text"
+                aria-label="تیتر نمونه در آزمایشگاه محتوا"
                 value={sandboxDraftTitle}
                 onChange={(e) => setSandboxDraftTitle(e.target.value)}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -673,6 +674,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] font-medium text-[var(--text-muted)]">عنوان سئو</label>
               <input
                 type="text"
+                aria-label="عنوان سئوی نمونه"
                 value={sandboxSeoTitle}
                 onChange={(e) => setSandboxSeoTitle(e.target.value)}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -680,6 +682,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] font-medium text-[var(--text-muted)]">توضیحات متا</label>
               <textarea
                 rows={2}
+                aria-label="توضیحات متای نمونه"
                 value={sandboxSeoDesc}
                 onChange={(e) => setSandboxSeoDesc(e.target.value)}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -690,6 +693,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] font-medium text-[var(--text-muted)]">متن پیش‌نویس</label>
               <textarea
                 rows={6}
+                aria-label="متن پیش‌نویس برای بررسی محتوا"
                 value={sandboxPlainText}
                 onChange={(e) => setSandboxPlainText(e.target.value)}
                 className="w-full flex-1 px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] leading-relaxed"
@@ -740,6 +744,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
             <span>ساخت پرامپت استاندارد از کارت اطلاعات محصول</span>
           </div>
           <select
+            aria-label="انتخاب محصول برای تکمیل خودکار کارت اطلاعات"
             value={selectedPrefillProductId}
             onChange={(e) => applyProductToCardForm(e.target.value)}
             className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-main)] max-w-xs"
@@ -757,6 +762,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] text-[var(--text-muted)] mb-1">اسم و مدل دقیق</label>
               <input
                 type="text"
+                aria-label="اسم و مدل دقیق محصول"
                 value={productCardForm.nameAndModel}
                 onChange={(e) => setProductCardForm({ ...productCardForm, nameAndModel: e.target.value })}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -766,6 +772,7 @@ export const VisualCmsStudio: React.FC<VisualCmsStudioProps> = ({
               <label className="block text-[11px] text-[var(--text-muted)] mb-1">مهلت تست و تعویض</label>
               <input
                 type="text"
+                aria-label="مهلت تست و تعویض محصول"
                 value={productCardForm.testWindow || ''}
                 onChange={(e) => setProductCardForm({ ...productCardForm, testWindow: e.target.value })}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"

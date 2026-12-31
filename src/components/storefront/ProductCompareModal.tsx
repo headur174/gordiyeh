@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Scale, Trash2, Plus, Check, Minus, Star } from 'lucide-react';
 import { CanonicalProduct, Currency } from '../../types';
 import { formatCurrency } from '../../utils';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 
 interface ProductCompareModalProps {
   isOpen: boolean;
@@ -24,16 +25,17 @@ export const ProductCompareModal: React.FC<ProductCompareModalProps> = ({
   onSelectProductForDetails,
   currency,
 }) => {
+  const compareDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl w-full max-w-5xl shadow-2xl p-6 sm:p-8 text-[var(--text-main)] max-h-[90vh] overflow-y-auto space-y-6">
+      <div ref={compareDialogRef} role="dialog" aria-modal="true" aria-labelledby="compare-modal-title" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl w-full max-w-5xl shadow-2xl p-6 sm:p-8 text-[var(--text-main)] max-h-[90vh] overflow-y-auto space-y-6">
         <div className="flex items-center justify-between pb-4 border-b border-[var(--border-color)]">
           <div className="flex items-center gap-2.5">
             <Scale className="w-5 h-5 text-[var(--accent-primary)]" />
             <div>
-              <h3 className="text-base font-bold text-[var(--text-main)]">مقایسه‌ی محصول‌های گُردیه</h3>
+              <h3 id="compare-modal-title" className="text-base font-bold text-[var(--text-main)]">مقایسه‌ی محصول‌های گُردیه</h3>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">مقایسه‌ی قیمت، کاربرد واقعی، محدودیت‌ها و شرایط تست هر محصول</p>
             </div>
           </div>
@@ -82,25 +84,32 @@ export const ProductCompareModal: React.FC<ProductCompareModalProps> = ({
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                        <img
-                          src={p.image}
-                          alt={p.title}
-                          referrerPolicy="no-referrer"
-                          className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer"
+                        <button
+                          type="button"
                           onClick={() => {
                             onSelectProductForDetails(p);
                             onClose();
                           }}
-                        />
-                        <span 
+                          aria-label={`نمایش جزئیات ${p.title}`}
+                          className="rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+                        >
+                          <img
+                            src={p.image}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-20 h-20 rounded-xl object-cover bg-[var(--bg-card)] border border-[var(--border-color)]"
+                          />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             onSelectProductForDetails(p);
                             onClose();
                           }}
-                          className="font-bold text-[var(--text-main)] hover:text-[var(--accent-primary)] cursor-pointer line-clamp-2"
+                          className="font-bold text-[var(--text-main)] hover:text-[var(--accent-text)] text-center line-clamp-2 cursor-pointer"
                         >
                           {p.title}
-                        </span>
+                        </button>
                         <div className="text-[var(--accent-primary)] tabular-nums font-bold text-[13px]">
                           {formatCurrency(p.retailPrice, currency)}
                         </div>

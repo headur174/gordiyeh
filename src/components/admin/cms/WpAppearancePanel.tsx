@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { SlidersHorizontal, LayoutTemplate, ShieldCheck, Check } from 'lucide-react';
 import { SiteConfig, saveSiteConfig, syncSiteConfigToServer } from '../../../utils/cmsStore';
 import { CanonicalProduct } from '../../../types';
+import { useAccessibleTabs } from '../../../hooks/useAccessibleTabs';
 
 interface WpAppearancePanelProps {
   siteConfig: SiteConfig;
@@ -17,6 +18,8 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
   onNotify,
 }) => {
   const [subSection, setSubSection] = useState<'sliders' | 'hero' | 'licenses'>('sliders');
+  const appearanceTabIds = ['sliders', 'hero', 'licenses'] as const;
+  const accessibleTabs = useAccessibleTabs<(typeof appearanceTabIds)[number]>(appearanceTabIds, subSection, setSubSection, 'appearance-panel-tabs');
   const [savedPing, setSavedPing] = useState(false);
 
   const syncTimerRef = React.useRef<number | null>(null);
@@ -85,7 +88,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
       </div>
 
       {/* Sub-navigation strip */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
+      <div role="tablist" aria-label="بخش‌های تنظیمات ظاهر ویترین" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
         {[
           { id: 'sliders' as const, label: 'اسلایدرهای صفحه اصلی', icon: SlidersHorizontal },
           { id: 'hero' as const, label: 'هیرو، نوار اعلان و بنرها', icon: LayoutTemplate },
@@ -97,7 +100,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubSection(tab.id)}
+              {...accessibleTabs.getTabProps(tab.id)}
               className={`px-4 py-2.5 flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? 'border-[var(--accent-primary)] text-[var(--accent-text)] font-bold bg-[var(--bg-surface)]'
@@ -111,6 +114,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
         })}
       </div>
 
+      <div {...accessibleTabs.getPanelProps(subSection)}>
       {subSection === 'sliders' && (
         <div className="space-y-4">
           <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] overflow-hidden">
@@ -271,6 +275,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
               <label className="block font-medium text-[var(--text-muted)] mb-1">متن نوار اعلان</label>
               <input
                 type="text"
+                aria-label={"متن نوار اعلان ویترین"}
                 value={siteConfig.announcementText}
                 onChange={(e) => commitConfig({ ...siteConfig, announcementText: e.target.value })}
                 className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
@@ -282,6 +287,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <label className="block font-medium text-[var(--text-muted)] mb-1">تیتر اصلی هیرو (H1)</label>
                 <input
                   type="text"
+                  aria-label={"تیتر اصلی هیرو (H1)"}
                   value={siteConfig.heroHeadline}
                   onChange={(e) => {
                     const nextSlides = [...(siteConfig.heroSlides || [])];
@@ -295,6 +301,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <label className="block font-medium text-[var(--text-muted)] mb-1">زیرعنوان هیرو</label>
                 <input
                   type="text"
+                  aria-label={"زیرعنوان هیرو"}
                   value={siteConfig.heroSubheadline}
                   onChange={(e) => {
                     const nextSlides = [...(siteConfig.heroSlides || [])];
@@ -311,6 +318,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <div className="font-bold text-[var(--text-main)]">بنر تبلیغاتی اول</div>
                 <input
                   type="text"
+                  aria-label="عنوان بنر تبلیغاتی اول"
                   placeholder="عنوان"
                   value={siteConfig.promoBanner1.title}
                   onChange={(e) =>
@@ -323,6 +331,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 />
                 <input
                   type="text"
+                  aria-label="زیرعنوان بنر تبلیغاتی اول"
                   placeholder="زیرعنوان"
                   value={siteConfig.promoBanner1.subtitle}
                   onChange={(e) =>
@@ -339,6 +348,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <div className="font-bold text-[var(--text-main)]">بنر تبلیغاتی دوم</div>
                 <input
                   type="text"
+                  aria-label="عنوان بنر تبلیغاتی دوم"
                   placeholder="عنوان"
                   value={siteConfig.promoBanner2.title}
                   onChange={(e) =>
@@ -351,6 +361,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 />
                 <input
                   type="text"
+                  aria-label="زیرعنوان بنر تبلیغاتی دوم"
                   placeholder="زیرعنوان"
                   value={siteConfig.promoBanner2.subtitle}
                   onChange={(e) =>
@@ -381,6 +392,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://trustseal.enamad.ir/?id=...&Code=..."
+                aria-label={"نشانی استعلام اینماد"}
                 value={siteConfig.trustLicenses?.enamadUrl || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -398,6 +410,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="text"
                 dir="ltr"
                 placeholder="123456"
+                aria-label={"شناسه اینماد"}
                 value={siteConfig.trustLicenses?.enamadCode || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -415,6 +428,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://www.zarinpal.com/trustPage/..."
+                aria-label={"نشانی گواهی پرداخت زرین‌پال"}
                 value={siteConfig.trustLicenses?.zarinpalUrl || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -432,6 +446,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://logo.samandehi.ir/Verify.aspx?..."
+                aria-label={"نشانی اعتبارسنجی ساماندهی"}
                 value={siteConfig.trustLicenses?.samandehiUrl || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -445,6 +460,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

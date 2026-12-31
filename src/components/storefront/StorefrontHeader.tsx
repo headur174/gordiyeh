@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import {
   Search,
   ShoppingBag,
@@ -100,6 +101,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
   const [speechState, setSpeechState] = useState<{ status: 'idle' | 'loading' | 'speaking' | 'error'; message?: string }>({ status: 'idle' });
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const mobileNavDialogRef = useModalAccessibility<HTMLDivElement>(isMobileDrawerOpen, () => setIsMobileDrawerOpen(false));
   const [currentTheme, setCurrentTheme] = useState<GordiyehTheme>(getInitialTheme());
   const userMenuRef = useRef<HTMLDivElement>(null);
   const a11yMenuRef = useRef<HTMLDivElement>(null);
@@ -732,7 +734,13 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
             className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
           />
 
-          <div className="relative mr-auto w-4/5 max-w-xs h-full bg-[var(--bg-surface)] border-l border-[var(--border-color)] shadow-2xl flex flex-col z-10 overflow-y-auto p-4 space-y-4 text-[var(--text-main)]">
+          <div
+            ref={mobileNavDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="منوی موبایل فروشگاه گوردیه"
+            className="relative mr-auto w-4/5 max-w-xs h-full bg-[var(--bg-surface)] border-l border-[var(--border-color)] shadow-2xl flex flex-col z-10 overflow-y-auto p-4 space-y-4 text-[var(--text-main)]"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
               <div className="flex items-center gap-2">
                 <img

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { ConfirmActionDialog } from "./ConfirmActionDialog";
 import { AlertCircle, CheckCircle2, Clock3, RefreshCw, Search, Truck } from "lucide-react";
 
 type ShipmentStatus =
@@ -211,6 +212,7 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingTapinAction, setPendingTapinAction] = useState<"register" | "ready-to-send" | "cancel" | null>(null);
 
   const [carrierName, setCarrierName] = useState("");
   const [serviceName, setServiceName] = useState("");
@@ -725,17 +727,8 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
     }
   };
 
-  const runTapinAction = async (action: "register" | "ready-to-send" | "sync" | "label" | "invoice" | "cancel") => {
+  const executeTapinAction = async (action: "register" | "ready-to-send" | "sync" | "label" | "invoice" | "cancel") => {
     if (!details || details.provider !== "TAPIN") return;
-    if (action === "register" && !window.confirm(
-      "ثبت نهایی در تاپین سفارش را برای چاپ آماده می‌کند، بارکد می‌سازد و هزینه ارسال را از کیف پول Tapin کسر می‌کند. فقط در صورت تأیید اطلاعات بسته و گیرنده ادامه بده. انجام شود؟"
-    )) return;
-    if (action === "ready-to-send" && !window.confirm(
-      "با این تغییر وضعیت، تاپین مرسوله را آماده به ارسال می‌کند. بسته باید حداکثر تا ۲۴ ساعت آینده به مأمور جمع‌آوری یا نمایندگی مجاز پست تحویل شود. ادامه می‌دهی؟"
-    )) return;
-    if (action === "cancel" && !window.confirm(
-      "لغو فقط در وضعیت‌های مجاز تاپین انجام می‌شود. در برخی وضعیت‌ها هزینه کیف پول خودکار برنمی‌گردد و باید از پشتیبانی Tapin پیگیری شود. ادامه می‌دهی؟"
-    )) return;
 
     setBusy(`tapin-${action}`);
     setError("");
@@ -781,6 +774,46 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
       setBusy("");
     }
   };
+
+  type ConfirmableTapinAction = "register" | "ready-to-send" | "cancel";
+
+  const runTapinAction = (action: "register" | "ready-to-send" | "sync" | "label" | "invoice" | "cancel") => {
+    if (!details || details.provider !== "TAPIN" || busy) return;
+    if (action === "register" || action === "ready-to-send" || action === "cancel") {
+      setPendingTapinAction(action);
+      return;
+    }
+    void executeTapinAction(action);
+  };
+
+  const confirmTapinAction = async () => {
+    if (!pendingTapinAction || !details || busy) return;
+    const action = pendingTapinAction;
+    await executeTapinAction(action);
+    setPendingTapinAction(null);
+  };
+
+  const cancelTapinConfirmation = () => {
+    if (!busy) setPendingTapinAction(null);
+  };
+
+  const tapinConfirmation = pendingTapinAction === "register"
+    ? {
+        title: "تأیید ثبت نهایی مرسوله در تاپین",
+        description: "ثبت نهایی در تاپین سفارش را برای چاپ آماده می‌کند، بارکد می‌سازد و هزینه ارسال را از کیف پول Tapin کسر می‌کند. فقط در صورت تأیید اطلاعات بسته و گیرنده ادامه بده.",
+        confirmLabel: "ثبت مرسوله و کسر هزینه",
+      }
+    : pendingTapinAction === "ready-to-send"
+      ? {
+          title: "تأیید آماده‌به‌ارسال در تاپین",
+          description: "با این تغییر وضعیت، تاپین مرسوله را آماده به ارسال می‌کند. بسته باید حداکثر تا ۲۴ ساعت آینده به مأمور جمع‌آوری یا نمایندگی مجاز پست تحویل شود.",
+          confirmLabel: "تأیید آماده‌به‌ارسال",
+        }
+      : {
+          title: "تأیید لغو مرسوله در تاپین",
+          description: "لغو فقط در وضعیت‌های مجاز تاپین انجام می‌شود. در برخی وضعیت‌ها هزینه کیف پول خودکار برنمی‌گردد و باید از پشتیبانی Tapin پیگیری شود.",
+          confirmLabel: "لغو مرسوله",
+        };
 
   const submitTracking = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -834,6 +867,16 @@ export const ShippingShipmentsManager: React.FC<{ canEdit?: boolean }> = ({ canE
 
   return (
     <section className="space-y-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 sm:p-5 text-right" dir="rtl">
+      <ConfirmActionDialog
+        open={pendingTapinAction !== null}
+        title={tapinConfirmation.title}
+        description={tapinConfirmation.description}
+        confirmLabel={tapinConfirmation.confirmLabel}
+        confirmTone="danger"
+        busy={Boolean(busy && pendingTapinAction && busy === `tapin-${pendingTapinAction}`)}
+        onConfirm={confirmTapinAction}
+        onCancel={cancelTapinConfirmation}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">

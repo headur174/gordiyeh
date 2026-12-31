@@ -566,7 +566,31 @@ export const YouTubeStylePlayer: React.FC<YouTubeStylePlayerProps> = ({
         }`}
       >
         <div
-          className="relative h-1.5 group/bar hover:h-2.5 transition-all rounded-full bg-white/25 cursor-pointer"
+          role="slider"
+          aria-label="موقعیت پخش ویدیو"
+          aria-orientation="horizontal"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(duration, 0)}
+          aria-valuenow={Math.min(currentTime, duration || 0)}
+          aria-valuetext={`${formatVideoTime(currentTime)} از ${formatVideoTime(duration)}`}
+          tabIndex={duration > 0 ? 0 : -1}
+          onKeyDown={(event) => {
+            if (duration <= 0) return;
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              seekBy(-5);
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              seekBy(5);
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              if (videoRef.current) videoRef.current.currentTime = 0;
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              if (videoRef.current) videoRef.current.currentTime = duration;
+            }
+          }}
+          className="relative h-1.5 group/bar hover:h-2.5 transition-all rounded-full bg-white/25 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-300"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));

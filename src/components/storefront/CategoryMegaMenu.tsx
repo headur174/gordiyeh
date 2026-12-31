@@ -118,19 +118,21 @@ export const CategoryMegaMenu: React.FC<CategoryMegaMenuProps> = ({
             {/* Subcategories */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {currentCategory.subcategories.map((sub, idx) => (
-                <div 
+                <button
+                  type="button"
                   key={idx}
                   onClick={() => {
                     onSelectCategory(currentCategory.name, sub);
                     onClose();
                   }}
-                  className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] hover:shadow-theme-glow cursor-pointer transition-all group"
+                  aria-label={`انتخاب زیر‌دسته ${sub} از ${currentCategory.name}`}
+                  className="w-full text-right p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] hover:shadow-theme-glow cursor-pointer transition-all group"
                 >
                   <h4 className="text-xs font-bold text-[var(--text-main)] group-hover:text-[var(--accent-primary)] transition-colors">
                     {sub}
                   </h4>
                   <p className="text-[10px] text-[var(--text-muted)] mt-1">مشاهده‌ی محصول‌ها</p>
-                </div>
+                </button>
               ))}
             </div>
           </div>

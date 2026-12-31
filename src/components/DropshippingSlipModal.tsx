@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import {
   X,
   Printer,
@@ -109,6 +110,7 @@ export const DropshippingSlipModal: React.FC<DropshippingSlipModalProps> = ({
     }
   }, [isOpen, selectedOrderId, loadSlip]);
 
+  const dropshippingDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
   if (!isOpen) return null;
 
   const handleCopyText = () => {
@@ -187,14 +189,14 @@ ${(slipData.items || []).map((i: any) => `• ${i.title} (${i.quantity} عدد) 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl w-full max-w-2xl shadow-2xl p-4 sm:p-6 text-[var(--text-main)] max-h-[92vh] overflow-y-auto space-y-5">
+      <div ref={dropshippingDialogRef} role="dialog" aria-modal="true" aria-labelledby="dropshipping-slip-modal-title" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl w-full max-w-2xl shadow-2xl p-4 sm:p-6 text-[var(--text-main)] max-h-[92vh] overflow-y-auto space-y-5">
         <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-active)] flex items-center justify-center text-[var(--accent-text)] shrink-0">
               <FileText className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-[var(--text-main)] truncate">
+              <h2 id="dropshipping-slip-modal-title" className="text-sm sm:text-base font-black text-[var(--text-main)] truncate">
                 حواله ارسال مستقیم تأمین‌کننده و ثبت کد رهگیری
               </h2>
               <p className="text-xs text-[var(--text-muted)]">

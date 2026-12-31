@@ -857,10 +857,12 @@ export const BlogView: React.FC<BlogViewProps> = ({
           {/* Posts Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredPosts.map(post => (
-              <article
+              <button
+                type="button"
                 key={post.id}
                 onClick={() => handleOpenPost(post)}
-                className="group cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] overflow-hidden shadow-sm hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between"
+                aria-label={`خواندن مقاله ${post.title}`}
+                className="w-full text-right group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] overflow-hidden shadow-sm hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between"
               >
                 {/* Branded Signature Cover Frame */}
                 <GordiyehCoverFrame
@@ -906,7 +908,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     </span>
                   </div>
                 </div>
-              </article>
+              </button>
             ))}
           </div>
         </div>

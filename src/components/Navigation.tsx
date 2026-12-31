@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { filterAdminNavigationItems } from '../utils/adminNavigationSearch';
 import { Currency, MarketMode, NetworkResilienceMode } from '../types';
 import { useNetworkDiagnostics } from '../hooks/useNetworkDiagnostics';
@@ -117,6 +118,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 }) => {
   const { latencyMs, requestFailureRate, sampleCount, lastResult, isChecking, lastCheckedAt } = useNetworkDiagnostics();
   const [showNetworkModal, setShowNetworkModal] = useState<boolean>(false);
+  const networkDialogRef = useModalAccessibility<HTMLDivElement>(showNetworkModal, () => setShowNetworkModal(false));
   const [showNewMenu, setShowNewMenu] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [adminSearchOpen, setAdminSearchOpen] = useState(false);
@@ -668,21 +670,32 @@ export const Navigation: React.FC<NavigationProps> = ({
   ];
 
   const searchAliases: Record<string, string[]> = {
+    briefing: ['گزارش روزانه', 'داشبورد', 'خلاصه مدیریتی', 'وضعیت امروز', 'گزارش امروز', 'daily briefing'],
     hybrid_ops: ['سفارش', 'ارسال', 'تاپین', 'حامل', 'مرسوله', 'رهگیری', 'مرجوعی', 'بازپرداخت', 'عملیات'],
-    support_center: ['تیکت', 'چت', 'مشتری', 'پشتیبانی'],
-    catalog: ['کالا', 'محصول', 'موجودی', 'sku', 'قیمت'],
-    suppliers: ['تأمین', 'تامین', 'تأمین‌کننده', 'تامین کننده'],
-    manual_tasks: ['صف', 'کارهای دستی', 'وظایف'],
-    approvals: ['تأیید', 'تایید', 'ناظر', 'در انتظار'],
+    support_center: ['تیکت', 'چت', 'مشتری', 'پشتیبانی', 'گفتگو'],
+    catalog: ['کالا', 'محصول', 'موجودی', 'sku', 'قیمت', 'ووکامرس'],
+    suppliers: ['تأمین', 'تامین', 'تأمین‌کننده', 'تامین کننده', 'استعلام'],
+    manual_tasks: ['صف', 'کارهای دستی', 'وظایف', 'کار دستی', 'پیگیری دستی', 'عملیات آفلاین'],
+    approvals: ['تأیید', 'تایید', 'ناظر', 'در انتظار', 'تأییدیه'],
     settings: ['پیامک', 'قالب پیامک', 'درگاه پیامک', 'تنظیمات سیستم', 'اتصال'],
-    security: ['نقش', 'کاربر', 'مجوز', 'دسترسی', 'امنیت'],
-    finances: ['پرداخت', 'درگاه', 'تراکنش', 'بازپرداخت', 'مالی'],
-    campaigns: ['بازاریابی', 'تبلیغات'],
-    rules: ['قانون', 'اتوماسیون'],
-    podcast_hub: ['صوت', 'پادکست', 'رسانه'],
-    cms_posts: ['مقاله', 'محتوا', 'وبلاگ', 'سئو'],
-    cms_pages: ['صفحه', 'لندینگ'],
-    cms_media: ['تصویر', 'فایل', 'رسانه'],
+    security: ['نقش', 'کاربر', 'مجوز', 'دسترسی', 'امنیت', 'ورود'],
+    finances: ['پرداخت', 'درگاه', 'تراکنش', 'بازپرداخت', 'مالی', 'کیف پول'],
+    campaigns: ['بازاریابی', 'تبلیغات', 'تخفیف', 'کمپین فروش'],
+    rules: ['قانون', 'اتوماسیون', 'شرط', 'گردش کار'],
+    decisions: ['تصمیم', 'حافظه تصمیمات', 'تاریخچه تصمیم', 'ثبت تصمیم', 'یادداشت تصمیم'],
+    ask: ['دستیار', 'هوش مصنوعی', 'پرسش', 'پرسش از داده‌ها', 'مشاور بازرگانی', 'مغز قوانین'],
+    watchlist: ['رقبا', 'پرفروش', 'پایش بازار', 'ترند', 'استخراج محصول', 'محصولات محبوب'],
+    podcast_hub: ['صوت', 'پادکست', 'رسانه', 'تولید صدا', 'گویندگی'],
+    cms_posts: ['مقاله', 'محتوا', 'وبلاگ', 'سئو', 'نوشته'],
+    cms_pages: ['صفحه', 'لندینگ', 'برگه'],
+    cms_media: ['تصویر', 'فایل', 'رسانه', 'کتابخانه رسانه'],
+    cms_appearance: ['ظاهر', 'سفارشی‌سازی', 'رنگ', 'تم', 'نمایش سایت', 'استایل'],
+    cms_tools: ['ابزار نگارش', 'بخش‌ساز', 'ویرایشگر کد', 'کد سفارشی', 'طراحی بخش', 'ابزار محتوا'],
+    themes: ['پوسته', 'قالب سایت', 'قالب وردپرس', 'theme'],
+    elementor: ['المنتور', 'صفحه‌ساز', 'طراحی صفحه', 'سازنده صفحه'],
+    plugins: ['افزونه', 'افزونه‌های وردپرس', 'plugin'],
+    rank_math: ['رنک مث', 'rank math', 'seo', 'سئو', 'متا', 'ریدایرکت', 'تغییر مسیر'],
+    builder: ['سکشن', 'بخش‌ساز', 'کدساز', 'ویجت', 'بخش زنده'],
   };
 
   const adminQuickAccessItems: AdminQuickAccessEntry[] = menuGroups.flatMap((group) =>
@@ -1133,6 +1146,10 @@ export const Navigation: React.FC<NavigationProps> = ({
           onClick={() => setShowNetworkModal(false)}
         >
           <div
+            ref={networkDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="مرکز مدیریت تاب‌آوری شبکه و اینترنت ایران"
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4 text-[var(--text-main)] my-auto max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >

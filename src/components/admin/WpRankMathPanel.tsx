@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { CanonicalProduct } from '../../types';
 import { UnifiedDocument, derivePlainTextFromBlocks } from '../../types/cms';
+import { useAccessibleTabs } from '../../hooks/useAccessibleTabs';
 
 interface RankMathRedirectRule {
   id: string;
@@ -160,6 +161,8 @@ export const WpRankMathPanel: React.FC<WpRankMathPanelProps> = ({
   onNavigateTab,
 }) => {
   const [subTab, setSubTab] = useState<'modules' | 'analyzer' | 'titles' | 'redirects'>('modules');
+  const rankMathTabIds = ['modules', 'analyzer', 'titles', 'redirects'] as const;
+  const accessibleTabs = useAccessibleTabs<(typeof rankMathTabIds)[number]>(rankMathTabIds, subTab, setSubTab, 'rank-math-tabs');
   const [config, setConfig] = useState<RankMathConfig | null>(null);
   const [docs, setDocs] = useState<UnifiedDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -317,7 +320,7 @@ export const WpRankMathPanel: React.FC<WpRankMathPanelProps> = ({
       </div>
 
       {/* Rank Math Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
+      <div role="tablist" aria-label="بخش‌های تنظیمات رنک مث" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
         {[
           { id: 'modules' as const, label: 'ماژول‌های رنک مث', icon: SlidersHorizontal },
           { id: 'analyzer' as const, label: 'تحلیلگر سئوی سایت', icon: Search },
@@ -329,9 +332,8 @@ export const WpRankMathPanel: React.FC<WpRankMathPanelProps> = ({
           return (
             <button
               key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`px-4 py-2.5 flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap ${
+              {...accessibleTabs.getTabProps(t.id)}
+              className={`px-4 py-2.5 flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] ${
                 active
                   ? 'border-[var(--accent-primary)] text-[var(--accent-text)] font-bold bg-[var(--bg-surface)]'
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -357,6 +359,7 @@ export const WpRankMathPanel: React.FC<WpRankMathPanelProps> = ({
         </div>
       )}
 
+      <div {...accessibleTabs.getPanelProps(subTab)}>
       {loading || !config ? (
         <div className="p-8 text-center text-xs text-[var(--text-muted)]">
           در حال بارگذاری ماژول‌های رنک مث...
@@ -843,6 +846,7 @@ export const WpRankMathPanel: React.FC<WpRankMathPanelProps> = ({
           )}
         </>
       )}
+      </div>
     </div>
   );
 };

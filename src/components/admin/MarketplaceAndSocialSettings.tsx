@@ -431,7 +431,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                   type="text"
                   readOnly
                   dir="ltr"
-                  value={data?.feedUrl || `/api/v1/integrations/${key}/feed`}
+                  aria-label={`نشانی فید محصول ${key}`}
+value={data?.feedUrl || `/api/v1/integrations/${key}/feed`}
                   className="flex-1 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px] font-mono text-[var(--text-main)]"
                 />
                 <button
@@ -534,7 +535,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                   <input
                     type="password"
                     dir="ltr"
-                    value={ch.token}
+                    aria-label={`توکن دسترسی ${ch.title}`}
+                       value={ch.token}
                     onChange={(e) => ch.setToken(e.target.value)}
                     placeholder={ch.status?.hasToken ? 'برای تغییر توکن جدید وارد کنید' : 'Bot / API Token'}
                     className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -542,7 +544,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                   <input
                     type="text"
                     dir="ltr"
-                    value={ch.chat}
+                    aria-label={`شناسه مقصد ${ch.title}`}
+                       value={ch.chat}
                     onChange={(e) => ch.setChat(e.target.value)}
                     placeholder={ch.chatPlaceholder}
                     className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -576,7 +579,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                 <input
                   type="password"
                   dir="ltr"
-                  value={igToken}
+                  aria-label="توکن دسترسی اینستاگرام"
+                       value={igToken}
                   onChange={(e) => setIgToken(e.target.value)}
                   placeholder={socialStatus?.instagram?.hasToken ? 'Access Token جدید (اختیاری)' : 'Page Access Token'}
                   className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -584,7 +588,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                 <input
                   type="text"
                   dir="ltr"
-                  value={igUserId}
+                  aria-label="شناسه کاربر تجاری اینستاگرام"
+                       value={igUserId}
                   onChange={(e) => setIgUserId(e.target.value)}
                   placeholder="IG Business User ID"
                   className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -645,14 +650,16 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
           <div className="space-y-2.5">
             <input
               type="text"
-              value={postTitle}
+              aria-label="عنوان پست یا نام محصول"
+                       value={postTitle}
               onChange={(e) => setPostTitle(e.target.value)}
               placeholder="عنوان پست یا نام محصول (اختیاری)"
               className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]"
             />
             <textarea
               rows={3}
-              value={postCaption}
+              aria-label="متن کامل یا کپشن انتشار"
+                       value={postCaption}
               onChange={(e) => setPostCaption(e.target.value)}
               placeholder="متن کامل یا کپشن جهت انتشار در کانال‌ها..."
               className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)]"
@@ -661,7 +668,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
               <input
                 type="text"
                 dir="ltr"
-                value={postTargetUrl}
+                aria-label="لینک مقصد پست"
+                       value={postTargetUrl}
                 onChange={(e) => setPostTargetUrl(e.target.value)}
                 placeholder="/product/mini-shaker-blender یا لینک"
                 className="px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -669,7 +677,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
               <input
                 type="url"
                 dir="ltr"
-                value={postImageUrl}
+                aria-label="نشانی HTTPS تصویر پست"
+                       value={postImageUrl}
                 onChange={(e) => setPostImageUrl(e.target.value)}
                 placeholder="HTTPS Image URL (الزامی برای اینستاگرام)"
                 className="px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px]"
@@ -680,7 +689,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
               <input
                 type="datetime-local"
                 dir="ltr"
-                value={postScheduleAt}
+                aria-label="زمان‌بندی انتشار پست"
+                       value={postScheduleAt}
                 onChange={(e) => setPostScheduleAt(e.target.value)}
                 className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px]"
               />
@@ -775,7 +785,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
             <input
               type="password"
               dir="ltr"
-              value={dkApiKeyInput}
+              aria-label="توکن پنل فروشندگان دیجی‌کالا"
+                       value={dkApiKeyInput}
               onChange={(e) => setDkApiKeyInput(e.target.value)}
               placeholder={dkStatus?.hasApiKey ? 'برای تغییر توکن جدید وارد کنید' : 'توکن پنل فروشندگان دیجی‌کالا'}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono"
@@ -787,7 +798,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
             <input
               type="url"
               dir="ltr"
-              value={dkBaseUrl}
+              aria-label="نشانی پایه API دیجی‌کالا"
+                       value={dkBaseUrl}
               onChange={(e) => setDkBaseUrl(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-mono"
             />
@@ -810,7 +822,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
           <div className="font-bold text-[var(--text-main)]">نگاشت محصولات فروشگاه به Variant ID دیجی‌کالا (تبدیل خودکار تومان ← ریال)</div>
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             <select
-              value={newMapProductId}
+              aria-label="انتخاب محصول فروشگاه برای نگاشت دیجی‌کالا"
+                       value={newMapProductId}
               onChange={(e) => setNewMapProductId(e.target.value)}
               className="sm:col-span-5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)]"
             >
@@ -823,7 +836,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
             <input
               type="number"
               dir="ltr"
-              value={newMapVariantId}
+              aria-label="شناسه Variant در دیجی‌کالا"
+                       value={newMapVariantId}
               onChange={(e) => setNewMapVariantId(e.target.value)}
               placeholder="Variant ID (مثلا 1482921)"
               className="sm:col-span-3 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono"
@@ -831,7 +845,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
             <input
               type="text"
               dir="ltr"
-              value={newMapDkp}
+              aria-label="کد DKP محصول در دیجی‌کالا"
+                       value={newMapDkp}
               onChange={(e) => setNewMapDkp(e.target.value)}
               placeholder="DKP (اختیاری)"
               className="sm:col-span-2 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono"

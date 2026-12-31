@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApprovalItem } from '../types';
 import { 
@@ -50,6 +51,9 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
 
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const editApprovalDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(editingItem), () => setEditingItem(null));
+  const rememberRuleDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(rememberRuleItem), () => setRememberRuleItem(null));
 
   const filteredApprovals = approvals.filter((item) => {
     if (filter === 'ALL') return true;
@@ -415,6 +419,10 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            ref={editApprovalDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="ویرایش پارامترهای قیمت و بودجه پیش از تأیید"
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4"
           >
             <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
@@ -474,6 +482,10 @@ export const ApprovalQueueView: React.FC<ApprovalQueueViewProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            ref={rememberRuleDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="تأیید مورد و ثبت پیش‌نویس سیاست غیرفعال"
             className="bg-[var(--bg-surface)] border border-[var(--border-active)] rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5 text-[var(--text-main)]"
           >
             <div className="flex items-center gap-2.5">

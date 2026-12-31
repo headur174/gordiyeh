@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { useAccessibleTabs } from '../../hooks/useAccessibleTabs';
 import {
   REPORT_CATEGORIES_LIST,
   SupportLiveAvailability,
@@ -173,6 +174,8 @@ export const SupportCenterView: React.FC = () => {
       setSubTab(visibleSubTabs[0].id);
     }
   }, [visibleSubTabs, subTab]);
+
+  const accessibleTabs = useAccessibleTabs<SubTab>(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'support-center-tabs');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -759,17 +762,15 @@ export const SupportCenterView: React.FC = () => {
       )}
 
       {/* 5 Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3 text-xs font-bold">
+      <div role="tablist" aria-label="بخش‌های مرکز پشتیبانی" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3 text-xs font-bold">
         {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
             <button
               key={tab.id}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => setSubTab(tab.id)}
-              className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+              {...accessibleTabs.getTabProps(tab.id)}
+              className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] ${
                 active
                   ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[var(--accent-primary)]'
@@ -787,6 +788,7 @@ export const SupportCenterView: React.FC = () => {
         })}
       </div>
 
+      <div {...accessibleTabs.getPanelProps(subTab)}>
       {/* SUB-TAB 1: UNIFIED SUPPORT INBOX */}
       {subTab === 'inbox' && (
         <div className="space-y-4">
@@ -830,6 +832,7 @@ export const SupportCenterView: React.FC = () => {
             {inboxSubView === 'tickets' && (
               <div className="flex flex-wrap items-center gap-2">
                 <select
+                  aria-label="فیلتر وضعیت تیکت‌ها"
                   value={ticketStatusFilter}
                   onChange={(e) => setTicketStatusFilter(e.target.value)}
                   className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold"
@@ -842,6 +845,7 @@ export const SupportCenterView: React.FC = () => {
                   ))}
                 </select>
                 <select
+                  aria-label="فیلتر منبع تیکت‌ها"
                   value={ticketSourceFilter}
                   onChange={(e) => setTicketSourceFilter(e.target.value)}
                   className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold"
@@ -918,6 +922,7 @@ export const SupportCenterView: React.FC = () => {
 
                       <div className="flex items-center gap-2">
                         <select
+                          aria-label={`وضعیت تیکت ${selectedTicket.ticketNumber}`}
                           value={selectedTicket.status}
                           disabled={!canEditSupport || busyId === `tkt_${selectedTicket.id}`}
                           onChange={(e) =>
@@ -932,6 +937,7 @@ export const SupportCenterView: React.FC = () => {
                           ))}
                         </select>
                         <select
+                          aria-label={`اولویت تیکت ${selectedTicket.ticketNumber}`}
                           value={selectedTicket.priority}
                           disabled={busyId === `tkt_${selectedTicket.id}`}
                           onChange={(e) =>
@@ -1009,6 +1015,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`پاسخ به مشتری در تیکت ${selectedTicket.ticketNumber}`}
                           value={ticketReplyDraft}
                           onChange={(e) => setTicketReplyDraft(e.target.value)}
                           placeholder="پاسخ کارشناس پشتیبانی..."
@@ -1038,6 +1045,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`یادداشت داخلی تیکت ${selectedTicket.ticketNumber}`}
                           value={ticketNotesDraft}
                           onChange={(e) => setTicketNotesDraft(e.target.value)}
                           placeholder="ثبت یادداشت بررسی داخلی..."
@@ -1168,6 +1176,7 @@ export const SupportCenterView: React.FC = () => {
                       <input
                         type="text"
                         disabled={!canEditSupport}
+                        aria-label="متن پاسخ مستقیم به گفت‌وگوی پشتیبانی"
                         value={sessionReplyDraft}
                         onChange={(e) => setSessionReplyDraft(e.target.value)}
                         placeholder="ارسال پاسخ مستقیم پشتیبان انسانی به همین گفتگو..."
@@ -1210,6 +1219,7 @@ export const SupportCenterView: React.FC = () => {
                       </div>
                     </div>
                     <select
+                      aria-label={`وضعیت درخواست تأمین ${req.productName}`}
                       value={req.status}
                       disabled={!canEditSupport || busyId === `src_${req.id}`}
                       onChange={(e) => void handleUpdateSourcingStatus(req.id, e.target.value)}
@@ -1281,6 +1291,7 @@ export const SupportCenterView: React.FC = () => {
                     <div className="flex flex-col sm:flex-row gap-2 pt-1">
                       <input
                         type="text"
+                        aria-label={`توضیح تصمیم مالک برای ${dec.customerName || dec.id}`}
                         value={decisionNoteById[dec.id] || ''}
                         onChange={(e) =>
                           setDecisionNoteById((prev) => ({ ...prev, [dec.id]: e.target.value }))
@@ -1328,6 +1339,7 @@ export const SupportCenterView: React.FC = () => {
             </div>
             <div className="flex flex-wrap gap-2">
               <select
+                aria-label="فیلتر دسته‌بندی گزارش‌ها"
                 value={reportCategoryFilter}
                 onChange={(e) => setReportCategoryFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1340,6 +1352,7 @@ export const SupportCenterView: React.FC = () => {
                 ))}
               </select>
               <select
+                aria-label="فیلتر وضعیت گزارش‌ها"
                 value={reportStatusFilter}
                 onChange={(e) => setReportStatusFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1351,6 +1364,7 @@ export const SupportCenterView: React.FC = () => {
                 <option value="DISMISSED">بسته‌شده / غیروارد</option>
               </select>
               <select
+                aria-label="فیلتر شدت گزارش‌ها"
                 value={reportSeverityFilter}
                 onChange={(e) => setReportSeverityFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1412,6 +1426,7 @@ export const SupportCenterView: React.FC = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       <select
                         disabled={!canEditSupport}
+                        aria-label={`وضعیت گزارش ${rpt.id}`}
                         value={draft.status}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1429,6 +1444,7 @@ export const SupportCenterView: React.FC = () => {
 
                       <select
                         disabled={!canEditSupport}
+                        aria-label={`شدت گزارش ${rpt.id}`}
                         value={draft.severity}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1447,6 +1463,7 @@ export const SupportCenterView: React.FC = () => {
                       <input
                         type="text"
                         disabled={!canEditSupport}
+                        aria-label={`یادداشت بررسی گزارش ${rpt.id}`}
                         value={draft.internalNotes}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1462,6 +1479,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`اقدام اصلاحی گزارش ${rpt.id}`}
                           value={draft.correctiveAction}
                           onChange={(e) =>
                             setReportDrafts((prev) => ({
@@ -1552,6 +1570,7 @@ export const SupportCenterView: React.FC = () => {
                         disabled={!canEditConfigure}
                         min={1}
                         max={6}
+                        aria-label={"آستانه تعداد تلاش ناموفق پیش از ارجاع خودکار"}
                         value={Number(aiConfig.escalationFailureThreshold || 2)}
                         onChange={(e) =>
                           setAiConfig({
@@ -1601,6 +1620,7 @@ export const SupportCenterView: React.FC = () => {
                     <textarea
                       rows={2}
                       disabled={!canEditConfigure}
+                      aria-label={"متن اعلان شفافیت و یادگیری هوش مصنوعی"}
                       value={aiConfig.learningDisclosureText || ''}
                       onChange={(e) =>
                         setAiConfig({ ...aiConfig, learningDisclosureText: e.target.value })
@@ -1632,6 +1652,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"عنوان مدخل جدید پایگاه دانش"}
                     value={newKbTitle}
                     onChange={(e) => setNewKbTitle(e.target.value)}
                     placeholder="عنوان موضوع (مثلاً زمان ارسال تهران)"
@@ -1640,6 +1661,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"کلیدواژه‌های مدخل جدید پایگاه دانش"}
                     value={newKbTags}
                     onChange={(e) => setNewKbTags(e.target.value)}
                     placeholder="کلیدواژه‌ها با ویرگول (ارسال، پست، تحویل)"
@@ -1649,6 +1671,7 @@ export const SupportCenterView: React.FC = () => {
                     <input
                       type="text"
                       disabled={!canEditConfigure}
+                    aria-label={"پاسخ تأییدشده مدخل جدید پایگاه دانش"}
                     value={newKbContent}
                       onChange={(e) => setNewKbContent(e.target.value)}
                       placeholder="پاسخ رسمی تاییدشده..."
@@ -1757,6 +1780,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"عنوان سند حقوقی جدید"}
                     value={legalEditTitle}
                     onChange={(e) => setLegalEditTitle(e.target.value)}
                     placeholder="عنوان سند"
@@ -1766,6 +1790,7 @@ export const SupportCenterView: React.FC = () => {
                     type="text"
                     dir="ltr"
                     disabled={!canEditConfigure}
+                    aria-label={"شماره نسخه سند حقوقی جدید"}
                     value={legalEditVersion}
                     onChange={(e) => setLegalEditVersion(e.target.value)}
                     placeholder="1.0.1"
@@ -1774,6 +1799,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"شرح تغییرات نسخه جدید سند حقوقی"}
                     value={legalEditChangeNote}
                     onChange={(e) => setLegalEditChangeNote(e.target.value)}
                     placeholder="توضیح تغییرات این نسخه..."
@@ -1784,6 +1810,7 @@ export const SupportCenterView: React.FC = () => {
                 <textarea
                   rows={2}
                   disabled={!canEditConfigure}
+                    aria-label={"خلاصه نسخه جدید سند حقوقی"}
                     value={legalEditSummary}
                   onChange={(e) => setLegalEditSummary(e.target.value)}
                   placeholder="خلاصه سند..."
@@ -1794,6 +1821,7 @@ export const SupportCenterView: React.FC = () => {
                   rows={6}
                   dir="ltr"
                   disabled={!canEditConfigure}
+                    aria-label={"محتوای JSON نسخه جدید سند حقوقی"}
                     value={legalEditBodyJson}
                   onChange={(e) => setLegalEditBodyJson(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] outline-none font-mono text-[11px]"
@@ -1881,6 +1909,7 @@ export const SupportCenterView: React.FC = () => {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 };

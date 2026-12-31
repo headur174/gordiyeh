@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CalendarEvent, CanonicalProduct, Currency } from '../types';
 import { formatCurrency, formatPercent } from '../utils/formatters';
 import { 
@@ -51,6 +52,7 @@ export const CampaignSimulatorView: React.FC<CampaignSimulatorViewProps> = ({
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id || '');
   const [activeTab, setActiveTab] = useState<'SIMULATOR' | 'PLANNER' | 'AB_TEST'>('SIMULATOR');
   const [isAddCampaignOpen, setIsAddCampaignOpen] = useState(false);
+  const addCampaignDialogRef = useModalAccessibility<HTMLFormElement>(isAddCampaignOpen, () => setIsAddCampaignOpen(false));
   const [campTitle, setCampTitle] = useState('');
   const [campDateStr, setCampDateStr] = useState('');
   const [campDaysRemaining, setCampDaysRemaining] = useState(14);
@@ -914,6 +916,10 @@ export const CampaignSimulatorView: React.FC<CampaignSimulatorViewProps> = ({
           onClick={() => setIsAddCampaignOpen(false)}
         >
           <form
+            ref={addCampaignDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="افزودن کمپین یا رویداد جدید"
             onSubmit={async (e) => {
               e.preventDefault();
               if (!campTitle.trim()) return;

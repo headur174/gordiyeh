@@ -27,6 +27,7 @@ import {
   PLAYBACK_SPEED_OPTIONS,
   PodcastAudioSpaceEngine,
 } from '../../../utils/podcastAudioMixer';
+import { useModalAccessibility } from '../../../hooks/useModalAccessibility';
 
 interface ArticleAudioStudioModalProps {
   isOpen: boolean;
@@ -128,6 +129,7 @@ export const ArticleAudioStudioModal: React.FC<ArticleAudioStudioModalProps> = (
     isTestingSpace,
   ]);
 
+  const audioStudioDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
   if (!isOpen) return null;
 
   const updateCfg = (patch: Partial<PodcastConfig>) => {
@@ -257,7 +259,7 @@ export const ArticleAudioStudioModal: React.FC<ArticleAudioStudioModalProps> = (
       dir="rtl"
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 font-sans"
     >
-      <div className="w-full max-w-5xl max-h-[92vh] bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-right">
+      <div ref={audioStudioDialogRef} role="dialog" aria-modal="true" aria-labelledby="article-audio-modal-title" className="w-full max-w-5xl max-h-[92vh] bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-right">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-[var(--border-color)] bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -265,7 +267,7 @@ export const ArticleAudioStudioModal: React.FC<ArticleAudioStudioModalProps> = (
               <Headphones className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-[var(--text-main)]">
+              <h2 id="article-audio-modal-title" className="text-sm sm:text-base font-bold text-[var(--text-main)]">
                 استودیوی هوشمند تبدیل مقاله به پادکست صوتی
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">

@@ -15,6 +15,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { CanonicalProduct } from '../../types';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 
 interface SocialPublisherModalProps {
   isOpen: boolean;
@@ -27,14 +28,13 @@ export const SocialPublisherModal: React.FC<SocialPublisherModalProps> = ({
   onClose,
   product,
 }) => {
-  if (!isOpen) return null;
-
   const [activeChannel, setActiveChannel] = useState<'INSTAGRAM' | 'TELEGRAM' | 'EITAA' | 'RUBIKA' | 'X'>('INSTAGRAM');
   const [activeFormat, setActiveFormat] = useState<'POST' | 'STORY' | 'CAROUSEL'>('POST');
   const [customOffer, setCustomOffer] = useState('ارسال رایگان + مهلت تست ۷ روزه');
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishedStatus, setPublishedStatus] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const socialPublisherDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
 
   const title = product?.title || 'محصول ویژه فروشگاه';
   const rawPrice = product?.retailPrice || (product as any)?.sellPrice;
@@ -76,9 +76,11 @@ export const SocialPublisherModal: React.FC<SocialPublisherModalProps> = ({
     }, 1200);
   };
 
+  if (!isOpen) return null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[var(--text-main)]">
+      <div ref={socialPublisherDialogRef} role="dialog" aria-modal="true" aria-labelledby="social-publisher-modal-title" className="relative w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[var(--text-main)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[var(--border-color)] bg-[var(--bg-card)]">
           <div className="flex items-center gap-3 min-w-0">
@@ -86,7 +88,7 @@ export const SocialPublisherModal: React.FC<SocialPublisherModalProps> = ({
               <Share2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-[var(--text-main)] flex items-center gap-2 flex-wrap">
+              <h2 id="social-publisher-modal-title" className="text-sm sm:text-base font-bold text-[var(--text-main)] flex items-center gap-2 flex-wrap">
                 <span>استودیوی انتشار خودکار در شبکه‌های اجتماعی</span>
                 <span className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-active)]">
                   Multi-Channel Publisher

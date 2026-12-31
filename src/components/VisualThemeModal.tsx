@@ -1,4 +1,5 @@
 import React from 'react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { Palette, X, Check, Monitor, Sparkles, Layout, Shield } from 'lucide-react';
 
 export type AccentTheme = 'forest' | 'emerald' | 'amber' | 'rose';
@@ -24,6 +25,7 @@ export const VisualThemeModal: React.FC<VisualThemeModalProps> = ({
   config,
   onChangeConfig,
 }) => {
+  const visualThemeDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
   if (!isOpen) return null;
 
   const accentOptions: { id: AccentTheme; name: string; color: string; desc: string }[] = [
@@ -59,6 +61,10 @@ export const VisualThemeModal: React.FC<VisualThemeModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={visualThemeDialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="شخصی‌سازی طراحی بصری و محیط کاربری"
         className="w-full max-w-lg bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-3xl p-5 sm:p-7 space-y-5 sm:space-y-6 shadow-2xl relative overflow-hidden my-auto max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
