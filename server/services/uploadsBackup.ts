@@ -8,11 +8,17 @@ import type { FileHandle } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { createConsistentBackup } from "../dbConfig";
 import { withUploadsDirectoryLock } from "./uploadsDirectoryLock";
+import {
+  assertBackupDiskCapacity,
+  assertFullStoreBackupDiskCapacity,
+  assertUploadsFileWithinLimits,
+  estimateBackupAdditionalBytes,
+  hasOffsiteBackupConfigured,
+  readUploadsBackupLimits,
+  type UploadsBackupLimits,
+} from "./backupCapacity";
 
 const MAGIC = Buffer.from("GORDIYEH-UPLOADS-V1\n", "ascii");
-const MAX_FILES = 100_000;
-const MAX_TOTAL_BYTES = 50 * 1024 * 1024 * 1024;
-const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_HEADER_BYTES = 64 * 1024;
 
 export interface UploadsArchiveResult {
@@ -42,7 +48,8 @@ function syncDirectory(directory: string) {
 async function* walkFiles(
   directory: string,
   relative: string,
-  counts: { fileCount: number; totalBytes: number }
+  counts: { fileCount: number; totalBytes: number },
+  limits: UploadsBackupLimits
 ): AsyncGenerator<{ relativePath: string; fullPath: string; stat: fs.Stats }> {
   const entries = await fs.promises.readdir(directory, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name, "en"));
@@ -57,26 +64,22 @@ async function* walkFiles(
     const stat = await fs.promises.lstat(fullPath);
     if (stat.isSymbolicLink()) throw new Error("Uploads backup refuses symbolic links: " + relativePath);
     if (stat.isDirectory()) {
-      yield* walkFiles(fullPath, relativePath, counts);
+      yield* walkFiles(fullPath, relativePath, counts, limits);
       continue;
     }
     if (!stat.isFile()) throw new Error("Uploads backup refuses non-regular files: " + relativePath);
-    if (stat.size > MAX_FILE_BYTES) throw new Error("Uploads file exceeds the 2 GiB per-file backup limit: " + relativePath);
-    counts.fileCount += 1;
-    counts.totalBytes += stat.size;
-    if (counts.fileCount > MAX_FILES || counts.totalBytes > MAX_TOTAL_BYTES) {
-      throw new Error("Uploads directory exceeds the configured backup entry/size limits.");
-    }
+    assertUploadsFileWithinLimits(relativePath, stat.size, counts, limits);
     yield { relativePath, fullPath, stat };
   }
 }
 
 async function* buildArchive(
   uploadsDirectory: string,
-  counts: { fileCount: number; totalBytes: number }
+  counts: { fileCount: number; totalBytes: number },
+  limits: UploadsBackupLimits
 ): AsyncGenerator<Buffer> {
   yield MAGIC;
-  for await (const entry of walkFiles(uploadsDirectory, "", counts)) {
+  for await (const entry of walkFiles(uploadsDirectory, "", counts, limits)) {
     const digest = await hashFile(entry.fullPath);
     const header = Buffer.from(JSON.stringify({
       path: entry.relativePath,
@@ -132,10 +135,17 @@ async function createArchiveWithinLock(uploadsDirectory: string, archivePath: st
   }
 
   const temporary = path.join(parent, "." + path.basename(destination) + "." + crypto.randomUUID() + ".tmp");
+  const limits = readUploadsBackupLimits();
+  const scanned = { fileCount: 0, totalBytes: 0 };
+  for await (const _entry of walkFiles(root, "", scanned, limits)) { /* Validate the complete input before writing. */ }
+  await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, scanned.totalBytes));
   const counts = { fileCount: 0, totalBytes: 0 };
   try {
-    await pipeline(Readable.from(buildArchive(root, counts)), createGzip({ level: 6 }),
+    await pipeline(Readable.from(buildArchive(root, counts, limits)), createGzip({ level: 6 }),
       createWriteStream(temporary, { flags: "wx", mode: 0o600 }));
+    if (counts.fileCount !== scanned.fileCount || counts.totalBytes !== scanned.totalBytes) {
+      throw new Error("Uploads directory changed after disk-capacity preflight; retry the backup.");
+    }
     await fs.promises.chmod(temporary, 0o600);
     syncFile(temporary);
     await fs.promises.link(temporary, destination);
@@ -178,6 +188,30 @@ export async function createFullStoreBackup(
   return withUploadsDirectoryLock(uploadsDirectory, async () => {
     let dbCreated = false;
     try {
+      const uploadsRootStat = await fs.promises.lstat(uploadsRoot).catch((error: any) => {
+        if (error?.code === "ENOENT") return null;
+        throw error;
+      });
+      if (uploadsRootStat && (!uploadsRootStat.isDirectory() || uploadsRootStat.isSymbolicLink())) {
+        throw new Error("UPLOADS_DIR must be a real directory, not a symlink.");
+      }
+      if (!uploadsRootStat) await fs.promises.mkdir(uploadsRoot, { recursive: true, mode: 0o700 });
+      const limits = readUploadsBackupLimits();
+      const scanned = { fileCount: 0, totalBytes: 0 };
+      for await (const _entry of walkFiles(uploadsRoot, "", scanned, limits)) { /* Validate before creating the DB snapshot. */ }
+      const pageCount = Number((database.prepare("PRAGMA page_count").get() as any)?.page_count || 0);
+      const pageSize = Number((database.prepare("PRAGMA page_size").get() as any)?.page_size || 0);
+      const databaseBytes = pageCount * pageSize;
+      if (!Number.isSafeInteger(databaseBytes) || databaseBytes < 0) {
+        throw new Error("Could not estimate the SQLite backup size safely.");
+      }
+      await assertFullStoreBackupDiskCapacity(
+        databaseBackupPath,
+        uploadsArchivePath,
+        databaseBytes,
+        scanned.totalBytes,
+        hasOffsiteBackupConfigured()
+      );
       createConsistentBackup(database, databaseBackupPath);
       dbCreated = true;
       return await createArchiveWithinLock(uploadsDirectory, uploadsArchivePath);
@@ -245,7 +279,7 @@ async function writeAll(handle: FileHandle, data: Buffer) {
   }
 }
 
-async function extractArchive(archivePath: string, destination: string): Promise<{ fileCount: number; totalBytes: number }> {
+async function extractArchive(archivePath: string, destination: string, limits: UploadsBackupLimits): Promise<{ fileCount: number; totalBytes: number }> {
   const gunzip = createGunzip();
   const source = createReadStream(archivePath);
   source.pipe(gunzip);
@@ -269,7 +303,7 @@ async function extractArchive(archivePath: string, destination: string): Promise
         throw new Error("Uploads archive metadata is invalid.");
       }
       if (!record || typeof record.path !== "string" ||
-          !Number.isSafeInteger(record.size) || record.size < 0 || record.size > MAX_FILE_BYTES ||
+          !Number.isSafeInteger(record.size) || record.size < 0 ||
           !/^[a-f0-9]{64}$/.test(String(record.sha256 || "")) ||
           typeof record.executable !== "boolean") {
         throw new Error("Uploads archive contains an invalid file record.");
@@ -277,9 +311,10 @@ async function extractArchive(archivePath: string, destination: string): Promise
       const relativePath = validateArchivePath(record.path);
       if (seen.has(relativePath)) throw new Error("Uploads archive contains a duplicate path.");
       seen.add(relativePath);
-      totalBytes += record.size;
-      fileCount += 1;
-      if (fileCount > MAX_FILES || totalBytes > MAX_TOTAL_BYTES) throw new Error("Uploads archive exceeds the configured restore limits.");
+      const counts = { fileCount, totalBytes };
+      assertUploadsFileWithinLimits(relativePath, record.size, counts, limits);
+      fileCount = counts.fileCount;
+      totalBytes = counts.totalBytes;
       const target = path.resolve(destination, ...relativePath.split("/"));
       if (!target.startsWith(path.resolve(destination) + path.sep)) throw new Error("Uploads archive entry escaped the staging directory.");
       await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -319,10 +354,13 @@ export async function restoreUploadsBackupArchive(
   if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) throw new Error("Uploads archive source must be a regular file.");
   const parent = path.dirname(destination);
   await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 });
+  if (expected?.totalBytes !== undefined) {
+    await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, expected.totalBytes));
+  }
   const temporary = path.join(parent, "." + path.basename(destination) + "." + crypto.randomUUID() + ".extract");
   await fs.promises.mkdir(temporary, { recursive: false, mode: 0o700 });
   try {
-    const restored = await extractArchive(source, temporary);
+    const restored = await extractArchive(source, temporary, readUploadsBackupLimits());
     if ((expected?.fileCount !== undefined && restored.fileCount !== expected.fileCount) ||
         (expected?.totalBytes !== undefined && restored.totalBytes !== expected.totalBytes)) {
       throw new Error("Restored uploads file count/size does not match the backup manifest.");
