@@ -40,7 +40,7 @@ test("cart dialog traps focus, closes with Escape, and restores focus to its tri
   await cartTrigger.focus();
   await cartTrigger.click();
 
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", { name: /سبد خرید/ });
   await expect(dialog).toBeVisible();
 
   const focusable = dialog.locator(
