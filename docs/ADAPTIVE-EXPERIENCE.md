@@ -18,8 +18,8 @@ This feature adds a shared browser-environment observer and a common responsive 
 - The browser does not reliably expose the physical display diagonal or model.
 - The observer does not claim to detect a connected physical keyboard.
 - Virtual-keyboard presence is not guessed. VisualViewport dimensions are observed instead.
-- A TV, signage screen or kiosk purpose is not inferred from resolution or input hardware.
-- Purpose profiles such as commerce, display/signage and kiosk must be explicitly selected/configured in a future phase.
+- A TV, signage screen or kiosk purpose is never inferred from resolution or input hardware.
+- Purpose is currently selected explicitly per display URL using `?experience=commerce`, `?experience=display` or `?experience=kiosk`. Missing or invalid values safely fall back to commerce. This is a URL-level profile selector, not yet a centrally managed admin setting.
 
 ## Shared layout contract
 
@@ -47,12 +47,21 @@ The observer is throttled to one animation frame and cleans up all event and med
 
 tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/split-screen overflow safety, and hybrid input tracking in Chromium. Real TV remotes, mobile virtual keyboards, foldable hinge areas and physical hybrid devices still require device-level QA.
 
-## Future phases
+## Purpose profiles and remote navigation
 
-1. Add an explicit experience-purpose setting (commerce, display/signage, kiosk) with safe defaults and authorized admin control.
-2. Add remote-friendly focus navigation and kiosk session reset/timeout policies.
-3. Add signage scheduling/content rotation and idle-state behavior.
-4. Expand device/browser matrix testing before enabling those modes in production.
+- `/?experience=commerce` is the default standard storefront profile.
+- `/?experience=display` marks a display/signage session and enables a stronger visible focus treatment.
+- `/?experience=kiosk` marks a public kiosk session and enables the same remote focus treatment.
+- The profile is published as `data-adaptive-purpose` on the root HTML element. Invalid values never enable a restricted profile.
+- In display/kiosk profiles, arrow keys move focus to the nearest visible interactive control in the requested direction. Native Enter/Space activation remains intact. Arrow keys inside text inputs, selects, dialogs and editable controls are not intercepted.
+- The implementation does not trap focus, disable browser escape/back, or claim to secure a kiosk. These are deliberate fail-safe choices.
+
+## Remaining production work
+
+1. Add centrally managed, permission-checked admin settings and a server-delivered profile configuration instead of relying only on a per-screen URL parameter.
+2. Build a real signage playlist/editor with approved media, schedule windows, dwell times, transition rules, offline fallback and accessibility controls. Existing homepage sliders are not a signage scheduler.
+3. Define and implement a kiosk inactivity policy with explicit exclusions for checkout/payment/account flows, then test privacy-safe cart/session cleanup. No customer data or cart is cleared by this phase.
+4. Add device-level QA for common TV remotes, browser back/escape behavior, mobile virtual keyboards, foldables, and split-screen configurations before production activation.
 
 ## Rollback
 
