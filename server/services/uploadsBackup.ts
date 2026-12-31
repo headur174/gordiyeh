@@ -138,7 +138,7 @@ async function createArchiveWithinLock(uploadsDirectory: string, archivePath: st
   const limits = readUploadsBackupLimits();
   const scanned = { fileCount: 0, totalBytes: 0 };
   for await (const _entry of walkFiles(root, "", scanned, limits)) { /* Validate the complete input before writing. */ }
-  await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, scanned.totalBytes));
+  await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, scanned.totalBytes, false, scanned.fileCount));
   const counts = { fileCount: 0, totalBytes: 0 };
   try {
     await pipeline(Readable.from(buildArchive(root, counts, limits)), createGzip({ level: 6 }),
@@ -210,7 +210,8 @@ export async function createFullStoreBackup(
         uploadsArchivePath,
         databaseBytes,
         scanned.totalBytes,
-        hasOffsiteBackupConfigured()
+        hasOffsiteBackupConfigured(),
+        scanned.fileCount
       );
       createConsistentBackup(database, databaseBackupPath);
       dbCreated = true;
@@ -355,7 +356,7 @@ export async function restoreUploadsBackupArchive(
   const parent = path.dirname(destination);
   await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 });
   if (expected?.totalBytes !== undefined) {
-    await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, expected.totalBytes));
+    await assertBackupDiskCapacity(parent, estimateBackupAdditionalBytes(0, expected.totalBytes, false, expected.fileCount || 0));
   }
   const temporary = path.join(parent, "." + path.basename(destination) + "." + crypto.randomUUID() + ".extract");
   await fs.promises.mkdir(temporary, { recursive: false, mode: 0o700 });
