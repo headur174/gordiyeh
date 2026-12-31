@@ -408,6 +408,7 @@ try {
       bucket: "gordiyeh-backups-test",
       accessKeyId: "mock-access-key",
       secretAccessKey: "mock-secret-key-not-real",
+      serverSideEncryption: true,
     }, backupPath, "forbidden.db", async (_input, init) => {
       await consumeMockBody(init?.body);
       return new Response("mock-secret-key-not-real is invalid", { status: 403 });
