@@ -7,6 +7,7 @@ import { downloadFileFromS3CompatibleStorage, hashFileSha256, type S3CompatibleB
 import { decryptBackupFile } from "../server/services/backupFileEncryption";
 import { restoreUploadsBackupArchive } from "../server/services/uploadsBackup";
 import { pathsOverlap, resolveUploadsDir } from "../server/storagePaths";
+import { assertBackupDiskCapacity, estimateBackupAdditionalBytes } from "../server/services/backupCapacity";
 
 type RestoreSource = {
   databasePath: string;
@@ -185,6 +186,16 @@ async function main() {
 
   try {
     const source = await resolveBackupSource(backupSource, workDirectory);
+    const expectedDatabaseBytes = Number(source.manifest.sizeBytes);
+    const expectedMediaBytes = Number(source.manifest.uploadsTotalBytes);
+    const expectedMediaFiles = Number(source.manifest.uploadsFileCount);
+    const estimatedRestoreBytes = estimateBackupAdditionalBytes(
+      expectedDatabaseBytes * 2,
+      expectedMediaBytes,
+      false,
+      expectedMediaFiles
+    );
+    await assertBackupDiskCapacity(workDirectory, estimatedRestoreBytes);
     const stagingDatabase = path.join(workDirectory, "commerce.db");
     const stagingUploads = path.join(workDirectory, "uploads");
     const databaseCopy = path.join(workDirectory, "source-for-restore.db");
