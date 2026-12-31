@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { AdaptiveExperienceConfig } from "../../types/adaptiveExperience";
-import { getActiveAdaptivePlaylist } from "../../utils/adaptiveExperience";
 export const AdaptiveDisplayView: React.FC<{ config: AdaptiveExperienceConfig }> = ({ config }) => {
-  const playlist = useMemo(() => getActiveAdaptivePlaylist(config), [config]);
+  const playlist = useMemo(() => config.display.enabled ? config.display.playlist.filter((item) => item.enabled) : [], [config]);
   const [activeIndex, setActiveIndex] = useState(0);
   useEffect(() => { setActiveIndex(0); }, [playlist.map((item) => item.id).join("|")]);
   const current = playlist.length ? playlist[activeIndex % playlist.length] : null;
