@@ -2021,6 +2021,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <input
                       type="text"
                       dir="ltr"
+                      aria-label={`مسیر یا مقصد کاشی اعتماد ${idx + 1}`}
                       value={tile.actionTarget || ''}
                       onChange={(e) => {
                         const next = [...(draft.footerTexts?.trustTiles || [])];
@@ -2116,6 +2117,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-[var(--accent-text)]">باکس #{idx + 1}</span>
                         <select
+                          aria-label={`جایگاه نمایش باکس متنی ${idx + 1}`}
                           value={block.slot}
                           onChange={(e) => {
                             const next = [...(draft.sectionTextBlocks || [])];
