@@ -66,7 +66,19 @@ export function useAdaptiveExperience(): { purpose: ExperiencePurpose; config: A
     const key = (event: KeyboardEvent) => {
       if (event.isComposing || ["Alt","Control","Meta","Shift","CapsLock"].includes(event.key)) return;
       input = "keyboard"; const profile = root.dataset.adaptivePurpose;
-      if ((profile === "display" || profile === "kiosk") && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key) && !isEditableTarget(event.target) && moveRemoteFocus(event.key)) event.preventDefault();
+      if ((profile === "display" || profile === "kiosk") && !isEditableTarget(event.target)) {
+        const remoteBack = ["BrowserBack", "GoBack", "Backspace"].includes(event.key) ||
+          ["BrowserBack", "GoBack"].includes(event.code);
+        if (remoteBack) {
+          event.preventDefault();
+          if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          }
+          schedule();
+          return;
+        }
+        if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key) && moveRemoteFocus(event.key)) event.preventDefault();
+      }
       schedule();
     };
     const navigation = () => setPurpose(resolveAdaptivePurpose(configRef.current, window.location.search));
