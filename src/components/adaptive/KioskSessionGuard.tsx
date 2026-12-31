@@ -35,7 +35,11 @@ export const KioskSessionGuard: React.FC<Props> = ({ enabled, config, children }
         warningTimer = window.setTimeout(() => { if (isProtectedCustomerFlow()) scheduleIdle(15); else resetSession(); }, config.warningSeconds * 1000);
       }, Math.max(1, delaySeconds) * 1000);
     };
-    const onActivity = () => scheduleIdle();
+    const onActivity = (event?: Event) => {
+      const target = event?.target;
+      if (target instanceof Element && target.closest('[data-kiosk-warning]')) return;
+      scheduleIdle();
+    };
     const onVisibility = () => { if (document.visibilityState === "visible") scheduleIdle(); else { clearTimers(); setWarningVisible(false); } };
     const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "touchstart", "scroll", "click"];
     events.forEach((name) => window.addEventListener(name, onActivity, { passive: true }));
