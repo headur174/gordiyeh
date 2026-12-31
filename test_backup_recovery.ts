@@ -40,6 +40,13 @@ assert.throws(
   () => assertUploadsFileWithinLimits("two.bin", 129, configuredCounts, configuredLimits),
   /BACKUP_UPLOADS_MAX_FILE_BYTES/
 );
+const totalOnlyCounts = { fileCount: 0, totalBytes: 0 };
+const totalOnlyLimits = { maxFiles: 0, maxFileBytes: 0, maxTotalBytes: 128 };
+assertUploadsFileWithinLimits("one.bin", 128, totalOnlyCounts, totalOnlyLimits);
+assert.throws(
+  () => assertUploadsFileWithinLimits("two.bin", 1, totalOnlyCounts, totalOnlyLimits),
+  /BACKUP_UPLOADS_MAX_TOTAL_BYTES/
+);
 assert.throws(
   () => readUploadsBackupLimits({ ...process.env, BACKUP_UPLOADS_MAX_TOTAL_BYTES: "-1" }),
   /BACKUP_UPLOADS_MAX_TOTAL_BYTES/
