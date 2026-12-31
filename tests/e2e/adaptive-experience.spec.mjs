@@ -83,3 +83,14 @@ test("remote navigation does not hijack arrow keys inside editable controls", as
   const position = await page.locator("#remote-input").evaluate((element) => element.selectionStart);
   expect(position).toBe(3);
 });
+
+
+test("remote focus stays inside the active dialog", async ({ page }) => {
+  await page.goto("/?experience=kiosk");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<main><button id="outside">Outside</button><section role="dialog" aria-modal="true"><button id="dialog-a" style="position:absolute;left:20px;top:80px">A</button><button id="dialog-b" style="position:absolute;left:220px;top:80px">B</button></section></main>';
+    document.getElementById("dialog-a")?.focus();
+  });
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#dialog-b")).toBeFocused();
+});
