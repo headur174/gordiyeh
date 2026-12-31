@@ -13,6 +13,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { CanonicalProduct } from '../../types';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 
 interface ContentStudioModalProps {
   isOpen: boolean;
@@ -31,8 +32,6 @@ export const ContentStudioModal: React.FC<ContentStudioModalProps> = ({
   onApplyGeneratedContent,
   onOpenSocialPublisher,
 }) => {
-  if (!isOpen) return null;
-
   const [delegation, setDelegation] = useState({
     seoTitle: true,
     review: true,
@@ -50,6 +49,7 @@ export const ContentStudioModal: React.FC<ContentStudioModalProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'matrix' | 'results' | 'webhook'>('matrix');
+  const contentStudioDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
 
   const [generatedResult, setGeneratedResult] = useState<{
     seoTitle?: string;
@@ -142,9 +142,11 @@ export const ContentStudioModal: React.FC<ContentStudioModalProps> = ({
     }
   };
 
+  if (!isOpen) return null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[var(--text-main)]">
+      <div ref={contentStudioDialogRef} role="dialog" aria-modal="true" aria-labelledby="content-studio-modal-title" className="relative w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[var(--text-main)]">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[var(--border-color)] bg-[var(--bg-card)]">
           <div className="flex items-center gap-3 min-w-0">
@@ -152,7 +154,7 @@ export const ContentStudioModal: React.FC<ContentStudioModalProps> = ({
               <Sparkles className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-[var(--text-main)] flex items-center gap-2 flex-wrap">
+              <h2 id="content-studio-modal-title" className="text-sm sm:text-base font-bold text-[var(--text-main)] flex items-center gap-2 flex-wrap">
                 <span>استودیوی هوشمند تولید و تفویض محتوا</span>
                 <span className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--border-active)]">
                   AI & Custom Generator

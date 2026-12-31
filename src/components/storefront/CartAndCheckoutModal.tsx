@@ -38,6 +38,7 @@ import {
 } from '../../utils/supportChatStore';
 import { SiteConfig, INITIAL_SITE_CONFIG, pickSiteText } from '../../utils/cmsStore';
 import { SiteTextBlocksRenderer } from './SiteTextBlocksRenderer';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 
 export interface CartItem {
   product: CanonicalProduct;
@@ -436,6 +437,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
       });
     }
   }, [isOpen]);
+
+  const checkoutDialogRef = useModalAccessibility<HTMLDivElement>(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -857,13 +860,13 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/65 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-3xl w-full max-w-4xl shadow-2xl p-5 sm:p-7 text-[var(--text-main)] max-h-[92vh] overflow-y-auto space-y-6">
+      <div ref={checkoutDialogRef} role="dialog" aria-modal="true" aria-labelledby="checkout-modal-title" className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-3xl w-full max-w-4xl shadow-2xl p-5 sm:p-7 text-[var(--text-main)] max-h-[92vh] overflow-y-auto space-y-6">
         
         {/* Header with step breadcrumbs */}
         <div className="flex items-center justify-between pb-4 border-b border-[var(--border-color)]">
           <div className="flex items-center gap-3">
             <ShoppingCart className="w-5 h-5 text-[var(--accent-primary)]" />
-            <div className="text-sm font-bold text-[var(--text-main)]">
+            <div id="checkout-modal-title" className="text-sm font-bold text-[var(--text-main)]">
               {step === 'cart' && cartStepTitle}
               {step === 'address' && addressStepTitle}
               {step === 'payment' && paymentStepTitle}

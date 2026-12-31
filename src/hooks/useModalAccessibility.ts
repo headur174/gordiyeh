@@ -1,0 +1,88 @@
+import { useEffect, useRef } from 'react';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]', 'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])', 'textarea:not([disabled])', '[contenteditable="true"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/** Contains keyboard focus in an open dialog and restores the page state when it closes. */
+export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
+  open: boolean,
+  onClose?: () => void
+) {
+  const dialogRef = useRef<T | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    const previousTabIndex = dialog.getAttribute('tabindex');
+    const inertState: Array<{ element: HTMLElement; inert: boolean }> = [];
+    const boundary = document.getElementById('root') || document.body;
+    let branch: Element = dialog;
+
+    // Make sibling branches inert, but retain the branch containing this dialog.
+    while (branch.parentElement) {
+      const parent = branch.parentElement;
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
+        if (inertState.some((item) => item.element === sibling)) continue;
+        inertState.push({ element: sibling, inert: sibling.inert });
+        sibling.inert = true;
+      }
+      if (parent === boundary) break;
+      branch = parent;
+    }
+
+    document.body.style.overflow = 'hidden';
+    if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
+
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+      .filter((item) => !item.hidden && item.getAttribute('aria-hidden') !== 'true' && item.getAttribute('disabled') === null);
+    const focusFirst = () => (focusable()[0] || dialog).focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && onCloseRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items.length) { event.preventDefault(); dialog.focus(); return; }
+      const first = items[0], last = items[items.length - 1], active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialog.contains(active))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialog.contains(event.target)) focusFirst();
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    focusFirst();
+
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.body.style.overflow = previousOverflow;
+      inertState.forEach(({ element, inert }) => { element.inert = inert; });
+      if (previousTabIndex === null) dialog.removeAttribute('tabindex');
+      else dialog.setAttribute('tabindex', previousTabIndex);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [open]);
+
+  return dialogRef;
+}

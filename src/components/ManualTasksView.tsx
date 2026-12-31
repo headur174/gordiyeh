@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ManualTask, ManualTaskCategory, ManualTaskPriority, ManualTaskStatus } from '../types';
 import { useAccessibleTabs } from '../hooks/useAccessibleTabs';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { 
   CreditCard, 
   MessageSquare, 
@@ -53,6 +54,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
 
   // New Task Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const addTaskDialogRef = useModalAccessibility<HTMLDivElement>(isAddModalOpen, () => setIsAddModalOpen(false));
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCategory, setNewTaskCategory] = useState<ManualTaskCategory>('CARD_TO_CARD');
   const [newTaskPriority, setNewTaskPriority] = useState<ManualTaskPriority>('HIGH');
@@ -488,13 +490,14 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
       {/* Add New Task Modal */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div ref={addTaskDialogRef} role="dialog" aria-modal="true" aria-labelledby="manual-task-modal-title" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
-              <h3 className="text-base font-black text-[var(--text-main)] flex items-center gap-2">
+              <h3 id="manual-task-modal-title" className="text-base font-black text-[var(--text-main)] flex items-center gap-2">
                 <Plus className="w-5 h-5 text-[var(--accent-text)]" />
                 <span>ثبت کار دستی جدید در صف اختلال شبکه</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setIsAddModalOpen(false)}
                 className="text-[var(--text-muted)] hover:text-[var(--text-main)] text-lg font-mono cursor-pointer"
               >
