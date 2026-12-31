@@ -99,11 +99,13 @@
 
   --text-main: #182B22;
   --text-secondary: #34473E;
-  --text-muted: #58685F;
+  --text-muted: #53645B;
 
   --accent-primary: #1E4635;
   --accent-secondary: #2D6A4F;
   --accent-text: #1E4635;
+  --accent-on-primary: #F7F3EA;
+  --accent-on-secondary: #F7F3EA;
   --accent-soft: #D7E2CE;
   --accent-glow: #2D6A4F;
   --accent-gradient: linear-gradient(135deg, #1E4635 0%, #2D6A4F 100%);
@@ -134,6 +136,8 @@
   --accent-primary: #1F7A54;
   --accent-secondary: #2A9D6F;
   --accent-text: #6EE7B7;
+  --accent-on-primary: #F7F3EA;
+  --accent-on-secondary: #09120E;
   --accent-soft: rgba(16, 185, 129, 0.16);
   --accent-glow: #34D399;
   --accent-gradient: linear-gradient(135deg, #1F7A54 0%, #10B981 100%);
@@ -473,6 +477,8 @@ html[data-a11y-contrast="high"] {
   --accent-primary: #FACC15 !important;
   --accent-secondary: #EAB308 !important;
   --accent-text: #FACC15 !important;
+  --accent-on-primary: #000000 !important;
+  --accent-on-secondary: #000000 !important;
   --accent-soft: #1F1B00 !important;
   --border-color: #FFFFFF !important;
   --border-active: #FACC15 !important;
@@ -557,7 +563,7 @@ html[data-a11y-motion="reduced"] *::after {
 }
 .admin-workspace :where(input, select, textarea)::placeholder {
   color: var(--text-muted);
-  opacity: 0.82;
+  opacity: 1;
 }
 .admin-workspace :where(button:disabled, input:disabled, select:disabled, textarea:disabled) {
   cursor: not-allowed;
@@ -658,4 +664,17 @@ html[data-a11y-motion="reduced"] *::after {
   .admin-workspace :where(button, input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
     min-height: 44px;
   }
+}
+
+/* Contrast-safe foregrounds for controls that use semantic accent backgrounds. */
+:where(button, a)[class*="bg-[var(--accent-primary)]"] {
+  color: var(--accent-on-primary, #F7F3EA) !important;
+}
+:where(button, a)[class*="bg-[var(--accent-secondary)]"] {
+  color: var(--accent-on-secondary, #F7F3EA) !important;
+}
+
+/* Text-only accents use the dedicated foreground token, not the decorative fill color. */
+:where([class*="text-[var(--accent-primary)]"], [class*="text-[var(--accent-secondary)]"]) {
+  color: var(--accent-text) !important;
 }
