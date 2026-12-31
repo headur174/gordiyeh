@@ -414,10 +414,11 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
             const currentVal = typeof currentObj[spec.key] === 'string' ? currentObj[spec.key] : String(defaultsObj?.[spec.key] ?? '');
             const defaultVal = String(defaultsObj?.[spec.key] ?? '');
             const isCleared = currentVal === '';
+            const fieldId = `site-text-${sectionKey}-${spec.key}`;
             return (
               <div key={spec.key} className={spec.multiline ? 'md:col-span-2' : ''}>
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="text-xs font-semibold text-[var(--text-main)]">{spec.label}</label>
+                  <label htmlFor={fieldId} className="text-xs font-semibold text-[var(--text-main)]">{spec.label}</label>
                   <div className="flex items-center gap-2 shrink-0">
                     {currentVal !== defaultVal && (
                       <button
@@ -444,6 +445,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                 </div>
                 {spec.multiline ? (
                   <textarea
+                    id={fieldId}
                     rows={2}
                     dir={spec.dir || 'rtl'}
                     value={currentVal}
@@ -453,6 +455,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   />
                 ) : (
                   <input
+                    id={fieldId}
                     type="text"
                     dir={spec.dir || 'rtl'}
                     value={currentVal}
@@ -472,10 +475,11 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
   const renderTopLevelField = (label: string, key: keyof SiteConfig, multiline = false, dir: 'rtl' | 'ltr' = 'rtl') => {
     const currentVal = String(draft[key] ?? '');
     const defaultVal = String(INITIAL_SITE_CONFIG[key] ?? '');
+    const fieldId = `site-config-${String(key)}`;
     return (
       <div key={String(key)} className={multiline ? 'md:col-span-2' : ''}>
         <div className="flex items-center justify-between gap-2 mb-1">
-          <label className="text-xs font-semibold text-[var(--text-main)]">{label}</label>
+          <label htmlFor={fieldId} className="text-xs font-semibold text-[var(--text-main)]">{label}</label>
           <div className="flex items-center gap-2 shrink-0">
             {currentVal !== defaultVal && (
               <button
@@ -500,6 +504,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
         </div>
         {multiline ? (
           <textarea
+            id={fieldId}
             rows={2}
             dir={dir}
             value={currentVal}
@@ -508,6 +513,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
           />
         ) : (
           <input
+            id={fieldId}
             type="text"
             dir={dir}
             value={currentVal}
