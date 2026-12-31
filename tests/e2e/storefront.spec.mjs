@@ -89,10 +89,13 @@ test("checkout validation focuses the invalid field and clears the error after c
   const cartTrigger = page.locator("header").getByRole("button", { name: /سبد خرید/ });
   await cartTrigger.click();
 
-  const dialog = page.getByRole("dialog", { name: /سبد خرید/ });
+  const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(/سبد خرید/);
   await dialog.getByRole("button", { name: "ادامه و ثبت آدرس" }).click();
 
+  // The dialog stays open, but its accessible name changes with the active step.
+  await expect(dialog).toContainText("اطلاعات ارسال");
   const nameField = dialog.getByRole("textbox", { name: "نام و نام خانوادگی تحویل‌گیرنده" });
   const phoneField = dialog.getByRole("textbox", { name: "شماره موبایل تحویل‌گیرنده" });
   await expect(nameField).toBeVisible();
