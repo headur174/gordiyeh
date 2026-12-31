@@ -53,7 +53,7 @@ tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/spl
 - `/?experience=display` marks a display/signage session and enables a stronger visible focus treatment.
 - `/?experience=kiosk` marks a public kiosk session and enables the same remote focus treatment.
 - The profile is published as `data-adaptive-purpose` on the root HTML element. Invalid values never enable a restricted profile.
-- In display/kiosk profiles, arrow keys move focus to the nearest visible interactive control in the requested direction. Native Enter/Space activation remains intact. Arrow keys inside text inputs, selects, dialogs and editable controls are not intercepted.
+- In display/kiosk profiles, arrow keys move focus to the nearest visible interactive control in the requested direction. Native Enter/Space activation remains intact. Arrow keys inside text inputs, selects and editable controls are not intercepted; when focus is inside a dialog, navigation is scoped to that dialog so focus cannot escape it.
 - The implementation does not trap focus, disable browser escape/back, or claim to secure a kiosk. These are deliberate fail-safe choices.
 
 ## Remaining production work
