@@ -1346,6 +1346,7 @@ value={block.title || ''}
                                 </div>
                                 <input
                                   type="text"
+                                  aria-label={"کلمه کلیدی کانونی سند"}
                                   value={focusKeyword}
                                   onChange={(e) => setFocusKeyword(e.target.value)}
                                   placeholder="مثلاً: راهنمای خرید پروژکتور خانگی"
@@ -1364,6 +1365,7 @@ value={block.title || ''}
                                   </div>
                                   <input
                                     type="text"
+                                    aria-label={"عنوان سئوی سند"}
                                     value={editingDoc.seoTitle || ''}
                                     onChange={(e) => onChangeDocument({ ...editingDoc, seoTitle: e.target.value })}
                                     placeholder={editingDoc.title}
@@ -1392,6 +1394,7 @@ value={block.title || ''}
                                   </div>
                                   <textarea
                                     rows={2}
+                                    aria-label={"توضیحات متای سند"}
                                     value={editingDoc.seoDescription || ''}
                                     onChange={(e) => onChangeDocument({ ...editingDoc, seoDescription: e.target.value })}
                                     placeholder="خلاصه روشن ۱۲۰ تا ۱۵۵ کاراکتری برای موتورهای جستجو..."
@@ -1511,6 +1514,7 @@ value={block.title || ''}
                                   <input
                                     type="text"
                                     dir="ltr"
+                                    aria-label={"نشانی canonical سند"}
                                     value={editingDoc.canonicalUrl || ''}
                                     onChange={(e) => onChangeDocument({ ...editingDoc, canonicalUrl: e.target.value })}
                                     placeholder={`https://gordiyeh.ir${publicPath}`}
@@ -1532,6 +1536,7 @@ value={block.title || ''}
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <label className="font-bold text-[var(--text-main)]">نوع اسکیمای ساختاریافته (Rich Snippet Schema):</label>
                                 <select
+                                  aria-label={"نوع اسکیمای ساختاریافته سند"}
                                   value={schemaType}
                                   onChange={(e) => setSchemaType(e.target.value as any)}
                                   className="px-3 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
@@ -1581,6 +1586,7 @@ value={block.title || ''}
                                   <label className="block font-medium text-[var(--text-muted)] mb-1">عنوان اشتراک‌گذاری (OG Title)</label>
                                   <input
                                     type="text"
+                                    aria-label={"عنوان کارت اشتراک‌گذاری شبکه‌های اجتماعی"}
                                     value={ogTitle}
                                     onChange={(e) => setOgTitle(e.target.value)}
                                     placeholder={seoTitleVal || editingDoc.title}
@@ -1591,6 +1597,7 @@ value={block.title || ''}
                                   <label className="block font-medium text-[var(--text-muted)] mb-1">توضیح کارت شبکه اجتماعی</label>
                                   <input
                                     type="text"
+                                    aria-label={"توضیح کارت اشتراک‌گذاری شبکه‌های اجتماعی"}
                                     value={ogDescription}
                                     onChange={(e) => setOgDescription(e.target.value)}
                                     placeholder={seoDescVal}
@@ -1717,6 +1724,7 @@ value={editingDoc.author}
                         <input
                           type="text"
                           dir="ltr"
+                          aria-label={"بخش انگلیسی نشانی سند (Slug)"}
                           value={editingDoc.slug}
                           onChange={(e) =>
                             onChangeDocument({
@@ -1950,6 +1958,7 @@ value={editingDoc.coverImage || ''}
                               {currentPodcastConfig.speakerMode === 'dual' ? 'صدای گوینده اول (مهرسا)' : 'انتخاب صدای گوینده'}
                             </label>
                             <select
+                              aria-label={currentPodcastConfig.speakerMode === 'dual' ? "صدای گوینده اول (مهرسا)" : "انتخاب صدای گوینده"}
                               value={currentPodcastConfig.voiceName}
                               onChange={(e) => updatePodcastConfig({ voiceName: e.target.value })}
                               className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
@@ -1968,6 +1977,7 @@ value={editingDoc.coverImage || ''}
                                 صدای گوینده دوم (کیان)
                               </label>
                               <select
+                                aria-label={"صدای گوینده دوم پادکست (کیان)"}
                                 value={currentPodcastConfig.secondaryVoiceName || 'Puck'}
                                 onChange={(e) => updatePodcastConfig({ secondaryVoiceName: e.target.value })}
                                 className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
@@ -2374,6 +2384,7 @@ value={selectedBlock.url}
                             <label className="block font-medium text-[var(--text-muted)] mb-1">متن جایگزین (Alt سئو) *</label>
                             <input
                               type="text"
+                              aria-label={"متن جایگزین تصویر بلوک"}
                               value={selectedBlock.alt}
                               onChange={(e) =>
                                 updateBlockAt(selectedBlockIndex, { ...selectedBlock, alt: e.target.value })
@@ -2385,6 +2396,7 @@ value={selectedBlock.url}
                             <label className="block font-medium text-[var(--text-muted)] mb-1">توضیح زیر تصویر (Caption)</label>
                             <input
                               type="text"
+                              aria-label={"توضیح زیر تصویر بلوک"}
                               value={selectedBlock.caption || ''}
                               onChange={(e) =>
                                 updateBlockAt(selectedBlockIndex, { ...selectedBlock, caption: e.target.value })
@@ -2397,6 +2409,7 @@ value={selectedBlock.url}
                               <label className="block text-[11px] text-[var(--text-muted)] mb-1">عرض (px)</label>
                               <input
                                 type="number"
+                                aria-label={"عرض تصویر بلوک بر حسب پیکسل"}
                                 value={selectedBlock.width}
                                 onChange={(e) =>
                                   updateBlockAt(selectedBlockIndex, {
@@ -2411,6 +2424,7 @@ value={selectedBlock.url}
                               <label className="block text-[11px] text-[var(--text-muted)] mb-1">ارتفاع (px)</label>
                               <input
                                 type="number"
+                                aria-label={"ارتفاع تصویر بلوک بر حسب پیکسل"}
                                 value={selectedBlock.height}
                                 onChange={(e) =>
                                   updateBlockAt(selectedBlockIndex, {
@@ -2429,6 +2443,7 @@ value={selectedBlock.url}
                         <div className="space-y-2">
                           <label className="block font-medium text-[var(--text-muted)]">انتخاب محصول متصل</label>
                           <select
+                            aria-label={"محصول متصل به بلوک محصول"}
                             value={selectedBlock.productId}
                             onChange={(e) =>
                               updateBlockAt(selectedBlockIndex, { ...selectedBlock, productId: e.target.value })

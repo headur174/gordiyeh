@@ -1544,6 +1544,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               <div className="space-y-1">
                 <label className="text-xs font-bold block">بازه زمانی اجرای خودکار</label>
                 <select
+                  aria-label={"بازه زمانی اجرای خودکار دیده‌بان"}
                   value={SCHEDULE_PRESETS.some((p) => p.minutes === targetScheduleMinutes) ? targetScheduleMinutes : 'custom'}
                   onChange={(e) => {
                     const val = e.target.value;

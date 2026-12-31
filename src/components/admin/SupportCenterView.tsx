@@ -1015,6 +1015,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`پاسخ به مشتری در تیکت ${selectedTicket.ticketNumber}`}
                           value={ticketReplyDraft}
                           onChange={(e) => setTicketReplyDraft(e.target.value)}
                           placeholder="پاسخ کارشناس پشتیبانی..."
@@ -1044,6 +1045,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`یادداشت داخلی تیکت ${selectedTicket.ticketNumber}`}
                           value={ticketNotesDraft}
                           onChange={(e) => setTicketNotesDraft(e.target.value)}
                           placeholder="ثبت یادداشت بررسی داخلی..."
@@ -1618,6 +1620,7 @@ export const SupportCenterView: React.FC = () => {
                     <textarea
                       rows={2}
                       disabled={!canEditConfigure}
+                      aria-label={"متن اعلان شفافیت و یادگیری هوش مصنوعی"}
                       value={aiConfig.learningDisclosureText || ''}
                       onChange={(e) =>
                         setAiConfig({ ...aiConfig, learningDisclosureText: e.target.value })
@@ -1649,6 +1652,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"عنوان مدخل جدید پایگاه دانش"}
                     value={newKbTitle}
                     onChange={(e) => setNewKbTitle(e.target.value)}
                     placeholder="عنوان موضوع (مثلاً زمان ارسال تهران)"
@@ -1657,6 +1661,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"کلیدواژه‌های مدخل جدید پایگاه دانش"}
                     value={newKbTags}
                     onChange={(e) => setNewKbTags(e.target.value)}
                     placeholder="کلیدواژه‌ها با ویرگول (ارسال، پست، تحویل)"
@@ -1666,6 +1671,7 @@ export const SupportCenterView: React.FC = () => {
                     <input
                       type="text"
                       disabled={!canEditConfigure}
+                    aria-label={"پاسخ تأییدشده مدخل جدید پایگاه دانش"}
                     value={newKbContent}
                       onChange={(e) => setNewKbContent(e.target.value)}
                       placeholder="پاسخ رسمی تاییدشده..."
@@ -1774,6 +1780,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"عنوان سند حقوقی جدید"}
                     value={legalEditTitle}
                     onChange={(e) => setLegalEditTitle(e.target.value)}
                     placeholder="عنوان سند"
@@ -1783,6 +1790,7 @@ export const SupportCenterView: React.FC = () => {
                     type="text"
                     dir="ltr"
                     disabled={!canEditConfigure}
+                    aria-label={"شماره نسخه سند حقوقی جدید"}
                     value={legalEditVersion}
                     onChange={(e) => setLegalEditVersion(e.target.value)}
                     placeholder="1.0.1"
@@ -1791,6 +1799,7 @@ export const SupportCenterView: React.FC = () => {
                   <input
                     type="text"
                     disabled={!canEditConfigure}
+                    aria-label={"شرح تغییرات نسخه جدید سند حقوقی"}
                     value={legalEditChangeNote}
                     onChange={(e) => setLegalEditChangeNote(e.target.value)}
                     placeholder="توضیح تغییرات این نسخه..."

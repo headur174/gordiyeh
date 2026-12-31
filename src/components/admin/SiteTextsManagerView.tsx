@@ -639,6 +639,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            aria-label={"جستجو در متن‌های سایت"}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="جستجو در تمام متن‌های سایت (تیترها، دکمه‌ها، سوالات متداول، فوتر، بلاگ...)"
@@ -1074,6 +1075,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">برچسب کارت</label>
                     <input
                       type="text"
+                      aria-label={`برچسب کارت معرفی ${idx + 1}`}
                       value={card.tag}
                       onChange={(e) => {
                         const list = [...(draft.spotlightCards || [])];
@@ -1087,6 +1089,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">عنوان کارت</label>
                     <input
                       type="text"
+                      aria-label={`عنوان کارت معرفی ${idx + 1}`}
                       value={card.title}
                       onChange={(e) => {
                         const list = [...(draft.spotlightCards || [])];
@@ -1100,6 +1103,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">متن دکمه</label>
                     <input
                       type="text"
+                      aria-label={`متن دکمه کارت معرفی ${idx + 1}`}
                       value={card.ctaLabel}
                       onChange={(e) => {
                         const list = [...(draft.spotlightCards || [])];
@@ -1186,6 +1190,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <input
                       type="text"
                       placeholder="برچسب"
+                      aria-label={`برچسب بنر اصلی ${idx + 1}`}
                       value={banner.badge}
                       onChange={(e) => setDraft((p) => ({ ...p, [bKey]: { ...p[bKey], badge: e.target.value } }))}
                       className="rounded bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
@@ -1193,6 +1198,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <input
                       type="text"
                       placeholder="عنوان بنر"
+                      aria-label={`عنوان بنر اصلی ${idx + 1}`}
                       value={banner.title}
                       onChange={(e) => setDraft((p) => ({ ...p, [bKey]: { ...p[bKey], title: e.target.value } }))}
                       className="rounded bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
@@ -1200,6 +1206,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <input
                       type="text"
                       placeholder="زیرعنوان"
+                      aria-label={`زیرعنوان بنر اصلی ${idx + 1}`}
                       value={banner.subtitle}
                       onChange={(e) => setDraft((p) => ({ ...p, [bKey]: { ...p[bKey], subtitle: e.target.value } }))}
                       className="rounded bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
@@ -1208,6 +1215,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       type="text"
                       dir="ltr"
                       placeholder="/product/..."
+                      aria-label={`نشانی مقصد بنر اصلی ${idx + 1}`}
                       value={banner.linkUrl}
                       onChange={(e) => setDraft((p) => ({ ...p, [bKey]: { ...p[bKey], linkUrl: e.target.value } }))}
                       className="rounded bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
@@ -1239,6 +1247,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <input
                     type="text"
                     placeholder="برچسب"
+                    aria-label={`برچسب بنر اضافی ${idx + 1}`}
                     value={banner.badge}
                     onChange={(e) => {
                       const list = [...(draft.extraPromoBanners || [])];
@@ -1250,6 +1259,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <input
                     type="text"
                     placeholder="عنوان بنر"
+                    aria-label={`عنوان بنر اضافی ${idx + 1}`}
                     value={banner.title}
                     onChange={(e) => {
                       const list = [...(draft.extraPromoBanners || [])];
@@ -1261,6 +1271,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <input
                     type="text"
                     placeholder="زیرعنوان"
+                    aria-label={`زیرعنوان بنر اضافی ${idx + 1}`}
                     value={banner.subtitle}
                     onChange={(e) => {
                       const list = [...(draft.extraPromoBanners || [])];
@@ -1273,6 +1284,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     type="text"
                     dir="ltr"
                     placeholder="/product/... یا نشانی"
+                    aria-label={`نشانی مقصد بنر اضافی ${idx + 1}`}
                     value={banner.linkUrl}
                     onChange={(e) => {
                       const list = [...(draft.extraPromoBanners || [])];
@@ -1351,6 +1363,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">نام دسته</label>
                     <input
                       type="text"
+                      aria-label={`نام دسته ${idx + 1}`}
                       value={tile.name}
                       onChange={(e) => {
                         const list = [...(draft.categoryTiles || [])];
@@ -1364,6 +1377,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">برچسب تمرکز</label>
                     <input
                       type="text"
+                      aria-label={`برچسب تمرکز دسته ${idx + 1}`}
                       value={tile.focusLabel}
                       onChange={(e) => {
                         const list = [...(draft.categoryTiles || [])];
@@ -1377,6 +1391,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">توضیح کوتاه</label>
                     <input
                       type="text"
+                      aria-label={`توضیح کوتاه دسته ${idx + 1}`}
                       value={tile.shortDesc}
                       onChange={(e) => {
                         const list = [...(draft.categoryTiles || [])];
@@ -1448,6 +1463,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">عنوان کاربرد</label>
                     <input
                       type="text"
+                      aria-label={`عنوان کاربرد ${idx + 1}`}
                       value={sit.title}
                       onChange={(e) => {
                         const list = [...(draft.situationalTiles || [])];
@@ -1461,6 +1477,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">برچسب</label>
                     <input
                       type="text"
+                      aria-label={`برچسب کاربرد ${idx + 1}`}
                       value={sit.tag}
                       onChange={(e) => {
                         const list = [...(draft.situationalTiles || [])];
@@ -1474,6 +1491,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">دکمه</label>
                     <input
                       type="text"
+                      aria-label={`متن دکمه کاربرد ${idx + 1}`}
                       value={sit.ctaLabel}
                       onChange={(e) => {
                         const list = [...(draft.situationalTiles || [])];
@@ -1547,6 +1565,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">برچسب بالایی</label>
                     <input
                       type="text"
+                      aria-label={`برچسب بالایی ستون اعتماد ${idx + 1}`}
                       value={pillar.tag || ''}
                       onChange={(e) => {
                         const list = [...(draft.trustPillars || [])];
@@ -1560,6 +1579,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">عنوان</label>
                     <input
                       type="text"
+                      aria-label={`عنوان ستون اعتماد ${idx + 1}`}
                       value={pillar.title}
                       onChange={(e) => {
                         const list = [...(draft.trustPillars || [])];
@@ -1573,6 +1593,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[11px] text-[var(--text-muted)] block mb-1">توضیح</label>
                     <textarea
                       rows={2}
+                      aria-label={`توضیح ستون اعتماد ${idx + 1}`}
                       value={pillar.text}
                       onChange={(e) => {
                         const list = [...(draft.trustPillars || [])];
@@ -1922,6 +1943,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <div className="sm:col-span-3">
                         <input
                           type="text"
+                          aria-label={`مقصد لینک فوتر ${idx + 1} در ${listKey}`}
                           value={item.actionTarget || ''}
                           onChange={(e) => {
                             const next = [...links];
@@ -2198,6 +2220,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <input
                         type="text"
                         placeholder="برچسب بالای تیتر (اختیاری)"
+                        aria-label={`برچسب بالایی باکس متنی ${idx + 1}`}
                         value={block.eyebrow || ''}
                         onChange={(e) => {
                           const next = [...(draft.sectionTextBlocks || [])];
@@ -2209,6 +2232,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <input
                         type="text"
                         placeholder="عنوان باکس متنی"
+                        aria-label={`عنوان باکس متنی ${idx + 1}`}
                         value={block.title}
                         onChange={(e) => {
                           const next = [...(draft.sectionTextBlocks || [])];
@@ -2221,6 +2245,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                         <textarea
                           rows={3}
                           placeholder="متن کامل..."
+                          aria-label={`متن باکس متنی ${idx + 1}`}
                           value={block.body}
                           onChange={(e) => {
                             const next = [...(draft.sectionTextBlocks || [])];
@@ -2233,6 +2258,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <input
                         type="text"
                         placeholder="متن دکمه لینک (اختیاری)"
+                        aria-label={`متن دکمه لینک باکس متنی ${idx + 1}`}
                         value={block.ctaLabel || ''}
                         onChange={(e) => {
                           const next = [...(draft.sectionTextBlocks || [])];
@@ -2245,6 +2271,7 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                         type="text"
                         dir="ltr"
                         placeholder="نشانی لینک دکمه (/blog یا https://...)"
+                        aria-label={`نشانی دکمه لینک باکس متنی ${idx + 1}`}
                         value={block.ctaUrl || ''}
                         onChange={(e) => {
                           const next = [...(draft.sectionTextBlocks || [])];

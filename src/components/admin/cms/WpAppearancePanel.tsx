@@ -275,6 +275,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
               <label className="block font-medium text-[var(--text-muted)] mb-1">متن نوار اعلان</label>
               <input
                 type="text"
+                aria-label={"متن نوار اعلان ویترین"}
                 value={siteConfig.announcementText}
                 onChange={(e) => commitConfig({ ...siteConfig, announcementText: e.target.value })}
                 className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
@@ -286,6 +287,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <label className="block font-medium text-[var(--text-muted)] mb-1">تیتر اصلی هیرو (H1)</label>
                 <input
                   type="text"
+                  aria-label={"تیتر اصلی هیرو (H1)"}
                   value={siteConfig.heroHeadline}
                   onChange={(e) => {
                     const nextSlides = [...(siteConfig.heroSlides || [])];
@@ -299,6 +301,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <label className="block font-medium text-[var(--text-muted)] mb-1">زیرعنوان هیرو</label>
                 <input
                   type="text"
+                  aria-label={"زیرعنوان هیرو"}
                   value={siteConfig.heroSubheadline}
                   onChange={(e) => {
                     const nextSlides = [...(siteConfig.heroSlides || [])];
@@ -389,6 +392,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://trustseal.enamad.ir/?id=...&Code=..."
+                aria-label={"نشانی استعلام اینماد"}
                 value={siteConfig.trustLicenses?.enamadUrl || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -406,6 +410,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="text"
                 dir="ltr"
                 placeholder="123456"
+                aria-label={"شناسه اینماد"}
                 value={siteConfig.trustLicenses?.enamadCode || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -423,6 +428,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://www.zarinpal.com/trustPage/..."
+                aria-label={"نشانی گواهی پرداخت زرین‌پال"}
                 value={siteConfig.trustLicenses?.zarinpalUrl || ''}
                 onChange={(e) =>
                   commitConfig({
@@ -440,6 +446,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 type="url"
                 dir="ltr"
                 placeholder="https://logo.samandehi.ir/Verify.aspx?..."
+                aria-label={"نشانی اعتبارسنجی ساماندهی"}
                 value={siteConfig.trustLicenses?.samandehiUrl || ''}
                 onChange={(e) =>
                   commitConfig({
