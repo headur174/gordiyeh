@@ -32,6 +32,7 @@ import type { ThemeConfig } from './components/VisualThemeModal';
 import { SiteConfig, loadSiteConfig, saveSiteConfig, mergeSiteConfig, syncSiteConfigToServer } from './utils/cmsStore';
 
 import { AdminAccessGate } from './components/admin/AdminAccessGate';
+import { useAdaptiveExperience } from './hooks/useAdaptiveExperience';
 
 const DailyBriefing = React.lazy(() => import('./components/DailyBriefing').then(m => ({ default: m.DailyBriefing })));
 const HybridOperationsView = React.lazy(() => import('./components/admin/HybridOperationsView').then(m => ({ default: m.HybridOperationsView })));
@@ -92,6 +93,8 @@ const ADMIN_TAB_TITLES: Record<string, string> = {
 };
 
 export default function App() {
+  // Observe the real browser environment once for both storefront and admin.
+  useAdaptiveExperience();
   // Read initial view & active tab from URL or LocalStorage
   // Read initial view & active tab from URL pathname or params
   const getInitialNavigation = () => {
@@ -1328,7 +1331,7 @@ export default function App() {
             id="admin-main-content"
             tabIndex={-1}
             aria-label="محتوای اصلی پنل مدیریت"
-            className="admin-workspace flex-1 w-full max-w-[1440px] mx-auto p-4 sm:p-6"
+            className="admin-workspace gordiyeh-adaptive-container flex-1 w-full p-4 sm:p-6"
           >
             {!canAccessAdminTab(activeTab) ? (
               <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">

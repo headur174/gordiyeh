@@ -483,7 +483,7 @@ export const LiveSupportWidget: React.FC<LiveSupportWidgetProps> = ({
 
       {/* Unified Single-Screen Support Chatbot Window */}
       {isOpen && (
-        <div className="w-[390px] sm:w-[450px] h-[610px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-7.5rem)] md:max-h-[82vh] bg-[var(--bg-main)] border border-[var(--border-color)] rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200 text-right text-[var(--text-main)]">
+        <div className="w-[390px] sm:w-[450px] h-[610px] max-w-[calc(100vw-2rem)] gordiyeh-adaptive-visual-viewport-panel bg-[var(--bg-main)] border border-[var(--border-color)] rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200 text-right text-[var(--text-main)]">
           {/* Unified Header */}
           <div className="px-4 py-3 bg-[var(--accent-primary)] text-[#F7F3EA] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">

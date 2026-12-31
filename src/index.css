@@ -689,3 +689,38 @@ html[data-a11y-motion="reduced"] *::after {
   font-size: 0.8125rem !important;
   line-height: 1.65 !important;
 }
+
+/* ========================================================
+   Gordiyeh Adaptive Experience — shared layout tokens
+   ======================================================== */
+:root {
+  --gordiyeh-adaptive-content-max: 80rem;
+  --gordiyeh-visual-viewport-height: 100dvh;
+}
+
+@media (min-width: 1536px) { :root { --gordiyeh-adaptive-content-max: 90rem; } }
+@media (min-width: 1920px) { :root { --gordiyeh-adaptive-content-max: 100rem; } }
+@media (min-width: 2560px) { :root { --gordiyeh-adaptive-content-max: 120rem; } }
+@media (min-width: 3200px) { :root { --gordiyeh-adaptive-content-max: 128rem; } }
+
+.gordiyeh-adaptive-container {
+  width: 100%;
+  max-width: var(--gordiyeh-adaptive-content-max);
+  margin-inline: auto;
+}
+
+.gordiyeh-adaptive-product-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+@media (min-width: 1536px) {
+  .gordiyeh-adaptive-hero { min-height: clamp(27rem, 34vw, 40rem); }
+}
+
+.gordiyeh-adaptive-visual-viewport-panel {
+  max-height: min(82vh, calc(var(--gordiyeh-visual-viewport-height, 100dvh) - 7.5rem));
+}
+
+@media (any-pointer: coarse) {
+  .gordiyeh-adaptive-touch-target { min-width: 44px; min-height: 44px; }
+}

@@ -1295,7 +1295,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       />
 
       {/* 2. MAIN CONTENT AREA */}
-      <main id="main-content" tabIndex={-1} className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 focus:outline-none">
+      <main id="main-content" tabIndex={-1} className="gordiyeh-adaptive-container w-full px-4 sm:px-6 py-6 flex-1 focus:outline-none">
         <SiteTextBlocksRenderer config={siteConfig} slot="TOP_BAR" className="mb-5" />
         {paymentReturnBanner && (
           <div
@@ -1516,7 +1516,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  <div className="gordiyeh-adaptive-product-grid grid gap-4">
                     {paginatedProducts.map(product => (
                       <ProductCard
                         key={product.id}
@@ -1607,7 +1607,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             {activeHeroSlide && (
               <div className="space-y-5">
                 <section
-                  className="gordiyeh-hero-section relative rounded-[28px] overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] shadow-sm min-h-[380px] lg:min-h-[430px] flex items-end justify-between"
+                  className="gordiyeh-hero-section gordiyeh-adaptive-hero relative rounded-[28px] overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] shadow-sm min-h-[380px] lg:min-h-[430px] flex items-end justify-between"
                   onMouseEnter={() => setIsHeroPaused(true)}
                   onMouseLeave={() => setIsHeroPaused(false)}
                 >
@@ -2545,7 +2545,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
       {/* 3. GORDIYEH FOOTER */}
       <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)] mt-14 pt-10 pb-16 md:pb-5 text-[var(--text-muted)] text-xs transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
+        <div className="gordiyeh-adaptive-container px-4 sm:px-6 space-y-10">
           <SiteTextBlocksRenderer config={siteConfig} slot="FOOTER_TOP" />
 
           {/* Top Newsletter / Offers Banner */}
