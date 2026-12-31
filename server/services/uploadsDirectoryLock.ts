@@ -85,9 +85,21 @@ export async function withUploadsDirectoryLock<T>(
     }
   }
 
+  const heartbeat = setInterval(() => {
+    try {
+      const current = JSON.parse(fs.readFileSync(lockPath, "utf8")) as Partial<LockRecord>;
+      if (current.token === token && current.pid === process.pid && current.host === os.hostname()) {
+        const now = new Date();
+        fs.utimesSync(lockPath, now, now);
+      }
+    } catch {}
+  }, 60 * 1000);
+  heartbeat.unref?.();
+
   try {
     return await operation();
   } finally {
+    clearInterval(heartbeat);
     if (descriptor !== null) {
       try { fs.closeSync(descriptor); } catch {}
     }

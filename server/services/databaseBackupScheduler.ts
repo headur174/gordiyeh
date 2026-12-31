@@ -76,6 +76,8 @@ export class DatabaseBackupScheduler {
   private readonly lockStaleMs: number;
   private readonly enabled: boolean;
   private readonly uploadsDir: string;
+  private activeSchedulerLockToken: string | null = null;
+  private schedulerLockHeartbeat: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: DatabaseBackupSchedulerOptions) {
     this.intervalMs = Math.max(60 * 60 * 1000, Math.trunc(options.intervalMs || 24 * 60 * 60 * 1000));
@@ -145,13 +147,28 @@ export class DatabaseBackupScheduler {
     };
   }
 
+  private startSchedulerLockHeartbeat(lockPath: string, token: string) {
+    this.activeSchedulerLockToken = token;
+    this.schedulerLockHeartbeat = setInterval(() => {
+      try {
+        const current = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { pid?: number; host?: string; token?: string };
+        if (current.token === token && current.pid === process.pid && current.host === os.hostname()) {
+          const now = new Date();
+          fs.utimesSync(lockPath, now, now);
+        }
+      } catch {}
+    }, 60 * 1000);
+    this.schedulerLockHeartbeat.unref?.();
+  }
+
   private acquireLock(): string | null {
     fs.mkdirSync(this.options.backupDir, { recursive: true, mode: 0o700 });
     try {
       fs.chmodSync(this.options.backupDir, 0o700);
     } catch {}
     const lockPath = path.join(this.options.backupDir, ".scheduler.lock");
-    const payload = JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString() });
+    const token = randomUUID();
+    const payload = JSON.stringify({ pid: process.pid, host: os.hostname(), token, startedAt: new Date().toISOString() });
     try {
       const descriptor = fs.openSync(lockPath, "wx", 0o600);
       try {
@@ -160,6 +177,7 @@ export class DatabaseBackupScheduler {
       } finally {
         fs.closeSync(descriptor);
       }
+      this.startSchedulerLockHeartbeat(lockPath, token);
       return lockPath;
     } catch (error: any) {
       if (error?.code !== "EEXIST") throw error;
@@ -185,6 +203,7 @@ export class DatabaseBackupScheduler {
         } finally {
           fs.closeSync(descriptor);
         }
+        this.startSchedulerLockHeartbeat(lockPath, token);
         return lockPath;
       } catch {
         return null;
@@ -436,7 +455,16 @@ export class DatabaseBackupScheduler {
       return { status: "FAILED", error: message };
     } finally {
       if (lockPath) {
-        try { fs.unlinkSync(lockPath); } catch {}
+        if (this.schedulerLockHeartbeat) clearInterval(this.schedulerLockHeartbeat);
+        this.schedulerLockHeartbeat = null;
+        try {
+          const current = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { pid?: number; host?: string; token?: string };
+          if (current.token === this.activeSchedulerLockToken &&
+              current.pid === process.pid && current.host === os.hostname()) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {}
+        this.activeSchedulerLockToken = null;
       }
       this.running = false;
     }
