@@ -159,3 +159,13 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_customer_accounts_v1"))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_orders"))).toBeNull();
 });
+
+
+test("adaptive experience public feed is available without admin credentials", async ({ page }) => {
+  const response = await page.request.get("/api/v1/adaptive-experience");
+  expect(response.status()).toBe(200);
+  const payload = await response.json();
+  expect(payload.success).toBe(true);
+  expect(payload.config.defaultPurpose).toBe("commerce");
+  expect(payload.config.display.playlist).toEqual([]);
+});
