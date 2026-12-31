@@ -83,7 +83,7 @@ export function resolveAdaptivePurpose(config: AdaptiveExperienceConfig, search:
   const params = new URLSearchParams(search), hasOverride = params.has("experience"), override = params.get("experience");
   if (hasOverride && !["commerce", "display", "kiosk"].includes(String(override))) return "commerce";
   const requested = (hasOverride ? override : config.defaultPurpose) as ExperiencePurpose;
-  if (requested === "display") return config.display.enabled && getActiveAdaptivePlaylist(config).length > 0 ? "display" : "commerce";
+  if (requested === "display") return config.display.enabled ? "display" : "commerce";
   if (requested === "kiosk") return config.kiosk.enabled ? "kiosk" : "commerce";
   return "commerce";
 }
