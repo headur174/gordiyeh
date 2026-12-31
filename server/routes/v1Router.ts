@@ -7,7 +7,8 @@ import { commerceRepo } from "../core/repository";
 import { eventBus } from "../core/eventBus";
 import { getArchitectureCharterStatus } from "../core/charter";
 import { GoogleGenAI, Type } from "@google/genai";
-import { podcastsDir } from "../mediaHandler";
+import { podcastsDir, uploadsDir } from "../mediaHandler";
+import { withUploadsDirectoryLock } from "../services/uploadsDirectoryLock";
 import { outboxProcessor, paymentStateMachine, CommerceDB } from "../db";
 import { INITIAL_SITE_CONFIG, mergeSiteConfig } from "../../src/utils/cmsStore";
 import { hybridRouter, shippingDomainService, checkoutShippingRecipientFingerprint } from "./hybridRouter";
@@ -8020,7 +8021,7 @@ v1Router.post("/admin/cms/podcast/generate", requirePermission(["podcast.edit", 
     }
 
     const wavBuffer = Buffer.from(base64Audio, "base64");
-    await fs.promises.writeFile(targetPath, wavBuffer);
+    await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(targetPath, wavBuffer));
 
     recordPodcastApiUsage({
       episodeId: String(body.episodeId || "cms_legacy"),

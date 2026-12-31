@@ -31,6 +31,7 @@ import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
 import { AdminSmsEventSettings } from './admin/AdminSmsEventSettings';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
+import { DatabaseBackupManager } from './admin/DatabaseBackupManager';
 import { NOTIFICATION_EVENT_CATALOG, type NotificationEventKey } from '../../server/services/notificationEventCatalog';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
@@ -743,6 +744,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
             </div>
           )}
 
+          {canManageSystem && <DatabaseBackupManager />}
           {canViewSystem && !canManageSystem && <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-6 text-amber-800 dark:text-amber-200">این حساب فقط مجوز مشاهدهٔ تنظیمات را دارد؛ تمام کنترل‌های تغییر و ذخیره غیرفعال‌اند. برای ویرایش به <code>settings.system / EDIT</code> نیاز است.</div>}
           {canViewSystem && <fieldset disabled={!canManageSystem} className="space-y-6 border-0 p-0 m-0 min-w-0">
           {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}

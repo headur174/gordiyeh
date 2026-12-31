@@ -18,12 +18,14 @@ import { startPodcastWorkerLoop } from "./server/services/podcastStudioService";
 import { startWatchlistSchedulerLoop, stopWatchlistSchedulerLoop } from "./server/services/watchlistHunterService";
 
 import { outboxProcessor, CommerceDB } from "./server/db";
+import { startDatabaseBackupScheduler } from "./server/services/databaseBackupScheduler";
 
 dotenv.config();
 
 async function startServer() {
   // Fail fast if administrator credentials are missing or weak (production) before opening any port.
   initAdminAuth();
+  const backupScheduler = startDatabaseBackupScheduler(uploadsDir);
 
   const app = express();
   app.disable("x-powered-by");
@@ -417,6 +419,7 @@ async function startServer() {
     clearInterval(socialSchedulerTimer);
     clearInterval(orderExpiryTimer);
     stopWatchlistSchedulerLoop();
+    backupScheduler.stop();
     outboxProcessor.stop();
     const forceExit = setTimeout(() => {
       console.warn("Graceful shutdown timed out; exiting.");
