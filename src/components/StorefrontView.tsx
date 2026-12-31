@@ -1724,10 +1724,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 {spotlightCards.length > 0 && (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     {spotlightCards.map((card, idx) => (
-                      <div
+                      <button
                         key={card.id || idx}
+                        aria-label={card.cta ? `${card.title || 'پیشنهاد ویژه'}، ${card.cta}` : (card.title || 'مشاهده پیشنهاد ویژه')}
                         onClick={card.action}
-                        className="relative rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[205px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
+                        className="relative w-full rounded-2xl overflow-hidden min-h-[195px] sm:min-h-[205px] bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--border-active)] shadow-sm hover:-translate-y-0.5 transition-all flex items-end justify-between gap-3 p-5 text-right group cursor-pointer"
                       >
                         <img
                           src={card.image}
@@ -1760,7 +1761,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                             <span>{card.cta}</span>
                           </span>
                         )}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}

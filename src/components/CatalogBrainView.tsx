@@ -1016,8 +1016,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                         return (
                           <tr
                             key={p.id}
-                            onClick={() => setSelectedProductId(p.id)}
-                            className={`group cursor-pointer transition-colors ${
+                                                        className={`group cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-[var(--accent-soft)]/50'
                                 : 'hover:bg-[var(--bg-main)]'
@@ -1032,9 +1031,15 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                               />
                             </td>
                             <td className="py-2.5 px-3 align-top">
-                              <div className="font-bold text-[var(--text-main)] leading-snug">
+                              <button
+                                type="button"
+                                aria-pressed={isSelected}
+                                aria-label={`انتخاب محصول ${p.title} در کاتالوگ`}
+                                onClick={() => setSelectedProductId(p.id)}
+                                className="text-right font-bold text-[var(--text-main)] leading-snug hover:text-[var(--accent-text)] focus-visible:underline cursor-pointer"
+                              >
                                 {p.title}
-                              </div>
+                              </button>
                               <div className="text-[11px] text-[var(--text-muted)] mt-0.5 flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono">{p.sku}</span>
                                 {p.winnerScore > 85 && !isKill && (
@@ -1181,10 +1186,12 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                 const activeOffer = p.supplierOffers.find((o) => o.id === p.selectedOfferId) || p.supplierOffers[0];
 
                 return (
-                  <div
+                  <button
                     key={p.id}
+                    aria-pressed={isSelected}
+                    aria-label={`انتخاب محصول ${p.title} در کاتالوگ`}
                     onClick={() => setSelectedProductId(p.id)}
-                    className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
+                    className={`w-full text-right p-3.5 rounded-lg border cursor-pointer transition-all ${
                       isSelected
                         ? 'bg-[var(--accent-soft)]/50 border-[var(--border-active)]'
                         : 'bg-[var(--bg-surface)] border-[var(--border-color)] hover:border-[var(--border-active)]'
@@ -1211,7 +1218,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               }}
             />
