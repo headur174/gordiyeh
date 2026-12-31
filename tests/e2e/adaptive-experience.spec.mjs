@@ -46,3 +46,40 @@ test("adaptive layout stays within narrow, standard and split-screen viewports",
     expect(metrics.document).toBeLessThanOrEqual(metrics.viewport);
   }
 });
+
+test("experience purpose is explicit and defaults to commerce", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "commerce");
+
+  await page.goto("/?experience=display");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "display");
+
+  await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
+
+  await page.goto("/?experience=unknown");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "commerce");
+});
+
+test("TV remote arrow keys move focus spatially in kiosk mode", async ({ page }) => {
+  await page.goto("/?experience=kiosk");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<main><button id="remote-a" style="position:absolute;left:20px;top:20px">A</button><button id="remote-b" style="position:absolute;left:220px;top:20px">B</button></main>';
+    document.getElementById("remote-a")?.focus();
+  });
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#remote-b")).toBeFocused();
+});
+
+test("remote navigation does not hijack arrow keys inside editable controls", async ({ page }) => {
+  await page.goto("/?experience=kiosk");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<input id="remote-input" value="abcd" />';
+    const input = document.getElementById("remote-input");
+    input?.focus();
+    if (input instanceof HTMLInputElement) input.setSelectionRange(2, 2);
+  });
+  await page.keyboard.press("ArrowRight");
+  const position = await page.locator("#remote-input").evaluate((element) => (element as HTMLInputElement).selectionStart);
+  expect(position).toBe(3);
+});
