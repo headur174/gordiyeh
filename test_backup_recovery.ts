@@ -17,6 +17,7 @@ import { createFullStoreBackup, createUploadsBackupArchive, restoreUploadsBackup
 import {
   assertBackupDiskBudget,
   assertUploadsFileWithinLimits,
+  estimateBackupAdditionalBytes,
   readUploadsBackupLimits,
 } from "./server/services/backupCapacity";
 
@@ -24,6 +25,10 @@ import {
 const diskPolicy = { minimumFreeBytes: 128 * 1024 * 1024, minimumFreePercent: 10 };
 const acceptedDiskBudget = assertBackupDiskBudget(4 * 1024 ** 3, 20 * 1024 ** 3, 1024 ** 3, diskPolicy);
 assert.equal(acceptedDiskBudget.reserveBytes, 2 * 1024 ** 3);
+assert.ok(
+  estimateBackupAdditionalBytes(0, 0, false, 100_000) >= 100_000 * 4 * 1024,
+  "Disk estimate must include metadata overhead for many small/empty files."
+);
 assert.throws(
   () => assertBackupDiskBudget(2.5 * 1024 ** 3, 20 * 1024 ** 3, 1024 ** 3, diskPolicy),
   /Insufficient free disk space/
