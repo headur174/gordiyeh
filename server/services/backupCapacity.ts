@@ -85,16 +85,20 @@ export function assertUploadsFileWithinLimits(
 export function estimateBackupAdditionalBytes(
   databaseBytes: number,
   mediaBytes: number,
-  includeTemporaryOffsiteCopy = false
+  includeTemporaryOffsiteCopy = false,
+  mediaFileCount = 0
 ): number {
   const baseBytes = databaseBytes + mediaBytes;
-  if (![databaseBytes, mediaBytes, baseBytes].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+  if (![databaseBytes, mediaBytes, baseBytes, mediaFileCount].every((value) => Number.isSafeInteger(value) && value >= 0)) {
     throw new Error("Backup size estimate is outside the safe integer range.");
   }
   const copies = includeTemporaryOffsiteCopy ? 2 : 1;
   const payloadBytes = baseBytes * copies;
   if (!Number.isSafeInteger(payloadBytes)) throw new Error("Backup size estimate is too large.");
-  const overheadBytes = Math.max(16 * MIB, Math.ceil(payloadBytes * 0.02));
+  // Include a conservative allowance for each path/metadata record, including empty files.
+  const metadataBytes = mediaFileCount * 4 * 1024 * copies;
+  if (!Number.isSafeInteger(metadataBytes)) throw new Error("Backup metadata estimate is too large.");
+  const overheadBytes = Math.max(16 * MIB, Math.ceil(payloadBytes * 0.02), metadataBytes);
   const result = payloadBytes + overheadBytes;
   if (!Number.isSafeInteger(result)) throw new Error("Backup size estimate is too large.");
   return result;
@@ -158,7 +162,8 @@ export async function assertFullStoreBackupDiskCapacity(
   uploadsArchivePath: string,
   databaseBytes: number,
   mediaBytes: number,
-  includeTemporaryOffsiteCopy = false
+  includeTemporaryOffsiteCopy = false,
+  mediaFileCount = 0
 ): Promise<void> {
   const databaseDirectory = path.dirname(path.resolve(databaseBackupPath));
   const uploadsDirectory = path.dirname(path.resolve(uploadsArchivePath));
@@ -170,7 +175,7 @@ export async function assertFullStoreBackupDiskCapacity(
   if (databaseDevice === uploadsDevice) {
     await assertBackupDiskCapacity(
       databaseDirectory,
-      estimateBackupAdditionalBytes(databaseBytes, mediaBytes, includeTemporaryOffsiteCopy)
+      estimateBackupAdditionalBytes(databaseBytes, mediaBytes, includeTemporaryOffsiteCopy, mediaFileCount)
     );
     return;
   }
@@ -182,6 +187,6 @@ export async function assertFullStoreBackupDiskCapacity(
   );
   await assertBackupDiskCapacity(
     uploadsDirectory,
-    estimateBackupAdditionalBytes(0, mediaBytes * copies)
+    estimateBackupAdditionalBytes(0, mediaBytes * copies, false, mediaFileCount * copies)
   );
 }
