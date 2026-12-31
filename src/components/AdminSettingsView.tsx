@@ -31,6 +31,7 @@ import { MultiAiRouterPanel } from './admin/MultiAiRouterPanel';
 import { PronunciationDictionaryTab } from './admin/PronunciationDictionaryTab';
 import { AdminSmsEventSettings } from './admin/AdminSmsEventSettings';
 import { EditorialRbacTab } from './admin/EditorialRbacTab';
+import { AdaptiveExperiencePanel } from './admin/AdaptiveExperiencePanel';
 import { NOTIFICATION_EVENT_CATALOG, type NotificationEventKey } from '../../server/services/notificationEventCatalog';
 
 type PaymentProviderType = 'zarinpal' | 'zibal' | 'idpay' | 'sandbox';
@@ -747,6 +748,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({ onPreviewL
           {canViewSystem && <fieldset disabled={!canManageSystem} className="space-y-6 border-0 p-0 m-0 min-w-0">
           {/* SECTION 0: MULTI-PROVIDER AI ROUTER & PRIORITY FALLBACK */}
           <MultiAiRouterPanel />
+          <AdaptiveExperiencePanel />
 
       {/* SECTION 1: CUSTOMER PROFILE FIELD CONTROLS */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4 shadow-sm">
