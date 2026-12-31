@@ -24,6 +24,7 @@ import {
   Send,
   Lightbulb,
 } from 'lucide-react';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import {
   WatchlistFinding,
   WatchlistRewrittenContent,
@@ -628,6 +629,11 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       );
     });
   }, [findings, filterTargetId, activeTab, searchQuery]);
+
+  const urlImportDialogRef = useModalAccessibility<HTMLFormElement>(urlImportModalOpen, () => setUrlImportModalOpen(false));
+  const targetDialogRef = useModalAccessibility<HTMLFormElement>(targetModalOpen, () => setTargetModalOpen(false));
+  const ingestDialogRef = useModalAccessibility<HTMLFormElement>(Boolean(ingestTarget), () => setIngestTarget(null));
+  const rewriteDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(editingFinding), () => setEditingFinding(null));
 
   return (
     <div className="space-y-6 text-[var(--text-main)] pb-12" dir="rtl">
@@ -1363,6 +1369,10 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {urlImportModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <form
+            ref={urlImportDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="ایمپورت مستقیم یک محصول با لینک"
             onSubmit={(e) => void handleImportByUrl(e)}
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl"
           >
@@ -1472,6 +1482,10 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {targetModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <form
+            ref={targetDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingTargetId ? 'ویرایش سایت دیده‌بان' : 'افزودن سایت یا دسته‌بندی به دیده‌بان'}
             onSubmit={(e) => void handleSaveTarget(e)}
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-xl p-5 space-y-4 shadow-2xl"
           >
@@ -1670,6 +1684,10 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {ingestTarget && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <form
+            ref={ingestDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`ثبت دستی فهرست پرفروش‌های ${ingestTarget?.name || ''}`}
             onSubmit={(e) => void handleSubmitManualIngest(e)}
             className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl"
           >
@@ -1728,7 +1746,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {/* Editorial Rewrite & Import Drawer */}
       {editingFinding && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-2xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto my-auto">
+          <div ref={rewriteDialogRef} role="dialog" aria-modal="true" aria-label="بازنویسی اختصاصی گُردیه و ایمپورت نهایی" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-2xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
               <div className="space-y-0.5">
                 <h3 className="text-sm font-bold flex items-center gap-2">
