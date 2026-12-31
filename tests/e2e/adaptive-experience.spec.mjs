@@ -80,6 +80,6 @@ test("remote navigation does not hijack arrow keys inside editable controls", as
     if (input instanceof HTMLInputElement) input.setSelectionRange(2, 2);
   });
   await page.keyboard.press("ArrowRight");
-  const position = await page.locator("#remote-input").evaluate((element) => (element as HTMLInputElement).selectionStart);
+  const position = await page.locator("#remote-input").evaluate((element) => element.selectionStart);
   expect(position).toBe(3);
 });
