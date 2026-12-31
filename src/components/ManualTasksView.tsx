@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ManualTask, ManualTaskCategory, ManualTaskPriority, ManualTaskStatus } from '../types';
+import { useAccessibleTabs } from '../hooks/useAccessibleTabs';
 import { 
   CreditCard, 
   MessageSquare, 
@@ -21,6 +22,16 @@ import {
   ChevronDown
 } from 'lucide-react';
 
+const MANUAL_TASK_CATEGORY_TABS = [
+  { id: 'ALL', label: 'همه دسته‌ها' },
+  { id: 'CARD_TO_CARD', label: '💳 کارت‌به‌کارت' },
+  { id: 'SMS_DISPATCH', label: '💬 پیامک و بومی' },
+  { id: 'SUPPLIER_CALL', label: '📞 تماس تامین‌کننده' },
+  { id: 'OFFLINE_ORDER_SYNC', label: '📦 سفارشات آفلاین' },
+  { id: 'OFFLINE_INVOICE', label: '📄 فاکتور مودیان' },
+] as const;
+type ManualTaskCategoryTab = (typeof MANUAL_TASK_CATEGORY_TABS)[number]['id'];
+
 interface ManualTasksViewProps {
   tasks: ManualTask[];
   onCompleteTask: (id: string, note?: string) => void;
@@ -35,6 +46,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
   onAddTask,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const accessibleTabs = useAccessibleTabs(MANUAL_TASK_CATEGORY_TABS.map((tab) => tab.id), selectedCategory as ManualTaskCategoryTab, setSelectedCategory, 'manual-task-category-tabs');
   const [selectedStatus, setSelectedStatus] = useState<string>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -222,19 +234,12 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
       {/* Filter and Control Bar */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
-          {[
-            { id: 'ALL', label: 'همه دسته‌ها' },
-            { id: 'CARD_TO_CARD', label: '💳 کارت‌به‌کارت' },
-            { id: 'SMS_DISPATCH', label: '💬 پیامک و بومی' },
-            { id: 'SUPPLIER_CALL', label: '📞 تماس تامین‌کننده' },
-            { id: 'OFFLINE_ORDER_SYNC', label: '📦 سفارشات آفلاین' },
-            { id: 'OFFLINE_INVOICE', label: '📄 فاکتور مودیان' },
-          ].map(tab => (
+        <div role="tablist" aria-label="فیلتر دسته‌بندی وظایف" aria-orientation="horizontal" dir="rtl" className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          {MANUAL_TASK_CATEGORY_TABS.map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setSelectedCategory(tab.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              {...accessibleTabs.getTabProps(tab.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] ${
                 selectedCategory === tab.id
                   ? 'bg-[var(--accent-primary)] text-[#F7F3EA] shadow-sm'
                   : 'bg-[var(--bg-card)] text-[var(--text-main)] border border-[var(--border-color)] hover:bg-[var(--bg-card-hover)]'
@@ -247,8 +252,10 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
 
         {/* Status Toggle & Search Input */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <div className="flex items-center bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-0.5 shrink-0">
+          <div role="group" aria-label="فیلتر وضعیت وظایف" className="flex items-center bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-0.5 shrink-0">
             <button
+              type="button"
+              aria-pressed={selectedStatus === 'PENDING'}
               onClick={() => setSelectedStatus('PENDING')}
               className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 selectedStatus === 'PENDING'
@@ -259,6 +266,8 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
               در انتظار ({pendingCount})
             </button>
             <button
+              type="button"
+              aria-pressed={selectedStatus === 'COMPLETED'}
               onClick={() => setSelectedStatus('COMPLETED')}
               className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 selectedStatus === 'COMPLETED'
@@ -269,6 +278,8 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
               انجام شده
             </button>
             <button
+              type="button"
+              aria-pressed={selectedStatus === 'ALL'}
               onClick={() => setSelectedStatus('ALL')}
               className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 selectedStatus === 'ALL'
@@ -286,6 +297,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="جستجو در وظایف"
               placeholder="جستجو در وظایف..."
               className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl pr-8 pl-3 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--border-active)]"
             />
@@ -294,6 +306,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
       </div>
 
       {/* Task List */}
+      <div {...accessibleTabs.getPanelProps(selectedCategory as ManualTaskCategoryTab)}>
       <div className="space-y-3">
         {filteredTasks.length === 0 ? (
           <div className="text-center py-12 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl px-4">
@@ -469,6 +482,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
             );
           })
         )}
+      </div>
       </div>
 
       {/* Add New Task Modal */}

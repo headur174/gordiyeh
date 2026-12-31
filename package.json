@@ -23,13 +23,14 @@
     "test:podcast": "tsx test_podcast_studio.ts",
     "test:hybrid": "tsx test_hybrid_operations.ts",
     "test:support": "tsx test_support_ecosystem.ts",
-    "test:all": "npm run test:security && npm run test:e2e && npm run test:seo && npm run test:cms && npm run test:hardening && npm run test:integrations && npm run test:podcast && npm run test:sms-events && npm run test:admin-search && npm run test:sms-presets && npm run test:customer-commerce && npm run test:shipping && npm run test:tapin && npm run test:hybrid && npm run test:support && npm run test:watchlist",
+    "test:all": "npm run test:security && npm run test:e2e && npm run test:seo && npm run test:cms && npm run test:hardening && npm run test:integrations && npm run test:podcast && npm run test:sms-events && npm run test:admin-search && npm run test:accessibility-tabs && npm run test:sms-presets && npm run test:customer-commerce && npm run test:shipping && npm run test:tapin && npm run test:hybrid && npm run test:support && npm run test:watchlist",
     "test:watchlist": "tsx test_watchlist_hunter.ts",
     "test:sms-events": "tsx test_sms_event_templates.ts",
     "test:customer-commerce": "tsx test_customer_commerce.ts",
     "test:shipping": "tsx test_shipping_domain.ts",
     "test:tapin": "tsx test_tapin_api_client.ts",
     "test:admin-search": "tsx test_admin_navigation_search.ts",
+    "test:accessibility-tabs": "tsx test_accessible_tabs.ts",
     "test:sms-presets": "tsx test_sms_template_presets.ts"
   },
   "dependencies": {

@@ -16,6 +16,7 @@ import {
   FileCode2,
 } from 'lucide-react';
 import { A11yBlindIcon } from '../storefront/A11yBlindIcon';
+import { useAccessibleTabs } from '../../hooks/useAccessibleTabs';
 import {
   CustomStorefrontSection,
   SiteConfig,
@@ -107,6 +108,8 @@ export const WpSectionCodeStudio: React.FC = () => {
   };
 
   const customSections = siteConfig.customSections || [];
+  const studioTabIds = ['code_ai', 'live_sections'] as const;
+  const accessibleTabs = useAccessibleTabs(studioTabIds, studioTab, setStudioTab, 'code-studio-tabs');
 
   const handleGenerateCodeAndSpec = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -237,10 +240,10 @@ export const WpSectionCodeStudio: React.FC = () => {
           </p>
         </div>
 
-        <div className="inline-flex rounded border border-[var(--border-color)] bg-[var(--bg-surface)] p-0.5 text-xs shrink-0">
+        <div role="tablist" aria-label="بخش‌های کدساز و ویترین" aria-orientation="horizontal" dir="rtl" className="inline-flex rounded border border-[var(--border-color)] bg-[var(--bg-surface)] p-0.5 text-xs shrink-0">
           <button
             type="button"
-            onClick={() => setStudioTab('code_ai')}
+            {...accessibleTabs.getTabProps('code_ai')}
             className={`px-3 py-1.5 rounded font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               studioTab === 'code_ai'
                 ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
@@ -252,7 +255,7 @@ export const WpSectionCodeStudio: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setStudioTab('live_sections')}
+            {...accessibleTabs.getTabProps('live_sections')}
             className={`px-3 py-1.5 rounded font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
               studioTab === 'live_sections'
                 ? 'bg-[var(--accent-primary)] text-[#F7F3EA]'
@@ -282,6 +285,7 @@ export const WpSectionCodeStudio: React.FC = () => {
         </div>
       )}
 
+      <div {...accessibleTabs.getPanelProps(studioTab)}>
       {studioTab === 'code_ai' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Request Form + Saved Requests List (5 cols) */}
@@ -765,6 +769,7 @@ export const WpSectionCodeStudio: React.FC = () => {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

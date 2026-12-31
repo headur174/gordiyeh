@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { SlidersHorizontal, LayoutTemplate, ShieldCheck, Check } from 'lucide-react';
 import { SiteConfig, saveSiteConfig, syncSiteConfigToServer } from '../../../utils/cmsStore';
 import { CanonicalProduct } from '../../../types';
+import { useAccessibleTabs } from '../../../hooks/useAccessibleTabs';
 
 interface WpAppearancePanelProps {
   siteConfig: SiteConfig;
@@ -17,6 +18,8 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
   onNotify,
 }) => {
   const [subSection, setSubSection] = useState<'sliders' | 'hero' | 'licenses'>('sliders');
+  const appearanceTabIds = ['sliders', 'hero', 'licenses'] as const;
+  const accessibleTabs = useAccessibleTabs(appearanceTabIds, subSection, setSubSection, 'appearance-panel-tabs');
   const [savedPing, setSavedPing] = useState(false);
 
   const syncTimerRef = React.useRef<number | null>(null);
@@ -85,7 +88,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
       </div>
 
       {/* Sub-navigation strip */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
+      <div role="tablist" aria-label="بخش‌های تنظیمات ظاهر ویترین" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap items-center gap-1 border-b border-[var(--border-color)] text-xs">
         {[
           { id: 'sliders' as const, label: 'اسلایدرهای صفحه اصلی', icon: SlidersHorizontal },
           { id: 'hero' as const, label: 'هیرو، نوار اعلان و بنرها', icon: LayoutTemplate },
@@ -97,7 +100,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubSection(tab.id)}
+              {...accessibleTabs.getTabProps(tab.id)}
               className={`px-4 py-2.5 flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                 active
                   ? 'border-[var(--accent-primary)] text-[var(--accent-text)] font-bold bg-[var(--bg-surface)]'
@@ -111,6 +114,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
         })}
       </div>
 
+      <div {...accessibleTabs.getPanelProps(subSection)}>
       {subSection === 'sliders' && (
         <div className="space-y-4">
           <div className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] overflow-hidden">
@@ -445,6 +449,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

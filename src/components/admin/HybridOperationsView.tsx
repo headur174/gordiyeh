@@ -30,6 +30,7 @@ import {
 } from '../../types';
 import { ShippingOriginsManager } from './ShippingOriginsManager';
 import { ShippingShipmentsManager } from './ShippingShipmentsManager';
+import { useAccessibleTabs } from '../../hooks/useAccessibleTabs';
 
 type SubTab = 'orders' | 'shipping' | 'notifications' | 'refunds' | 'customer_commerce' | 'audit';
 
@@ -462,6 +463,8 @@ export const HybridOperationsView: React.FC = () => {
     }
   }, [visibleSubTabs, subTab]);
 
+  const accessibleTabs = useAccessibleTabs(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'hybrid-operations-tabs');
+
   const handleCopy = (id: string, text: string) => {
     navigator.clipboard?.writeText(text);
     setCopiedId(id);
@@ -736,16 +739,15 @@ export const HybridOperationsView: React.FC = () => {
       </div>
 
       {/* Sub-navigation tabs */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div role="tablist" aria-label="بخش‌های عملیات ترکیبی" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap items-center gap-2">
         {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
             <button
               key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id as SubTab)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition-colors cursor-pointer ${
+              {...accessibleTabs.getTabProps(tab.id)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] ${
                 active
                   ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border-color)] hover:bg-[var(--bg-card)]'
@@ -771,6 +773,7 @@ export const HybridOperationsView: React.FC = () => {
         </div>
       )}
 
+      <div {...accessibleTabs.getPanelProps(subTab)}>
       {/* TAB 1: ORDERS WORKBENCH */}
       {subTab === 'orders' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -2219,6 +2222,7 @@ export const HybridOperationsView: React.FC = () => {
           </table>
         </div>
       )}
+      </div>
     </div>
   );
 };

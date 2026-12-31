@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { useAccessibleTabs } from '../../hooks/useAccessibleTabs';
 import {
   REPORT_CATEGORIES_LIST,
   SupportLiveAvailability,
@@ -173,6 +174,8 @@ export const SupportCenterView: React.FC = () => {
       setSubTab(visibleSubTabs[0].id);
     }
   }, [visibleSubTabs, subTab]);
+
+  const accessibleTabs = useAccessibleTabs(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'support-center-tabs');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -759,17 +762,15 @@ export const SupportCenterView: React.FC = () => {
       )}
 
       {/* 5 Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3 text-xs font-bold">
+      <div role="tablist" aria-label="بخش‌های مرکز پشتیبانی" aria-orientation="horizontal" dir="rtl" className="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3 text-xs font-bold">
         {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
             <button
               key={tab.id}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => setSubTab(tab.id)}
-              className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+              {...accessibleTabs.getTabProps(tab.id)}
+              className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] ${
                 active
                   ? 'bg-[var(--accent-primary)] text-[#F7F3EA] border-[var(--accent-primary)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[var(--accent-primary)]'
@@ -787,6 +788,7 @@ export const SupportCenterView: React.FC = () => {
         })}
       </div>
 
+      <div {...accessibleTabs.getPanelProps(subTab)}>
       {/* SUB-TAB 1: UNIFIED SUPPORT INBOX */}
       {subTab === 'inbox' && (
         <div className="space-y-4">
@@ -1881,6 +1883,7 @@ export const SupportCenterView: React.FC = () => {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 };
