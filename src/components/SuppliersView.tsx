@@ -512,7 +512,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="افزودن تأمین‌کننده جدید"
-            onSubmit={async (e) => {}
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!supName.trim()) return;
               const created: Supplier = {
