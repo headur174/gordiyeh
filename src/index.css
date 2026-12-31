@@ -678,3 +678,14 @@ html[data-a11y-motion="reduced"] *::after {
 :where([class*="text-[var(--accent-primary)]"], [class*="text-[var(--accent-secondary)]"]) {
   color: var(--accent-text) !important;
 }
+
+/* Readable minimum type scale inside the dense admin workspace. */
+.admin-workspace [class~="text-[10px]"],
+.admin-workspace [class~="text-[11px]"] {
+  font-size: 0.75rem !important;
+  line-height: 1.6 !important;
+}
+.admin-workspace .text-xs {
+  font-size: 0.8125rem !important;
+  line-height: 1.65 !important;
+}

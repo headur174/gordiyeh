@@ -87,3 +87,7 @@ assert.match(css, /::placeholder\s*\{[^}]*opacity:\s*1;/s);
 assert.match(css, /--accent-on-primary/);
 assert.match(css, /--accent-on-secondary/);
 console.log("Accessibility contrast checks passed for all three contrast profiles.");
+
+assert.match(css, /\.admin-workspace \\[class~="text-\\[10px\\]"\\]/);
+assert.match(css, /\.admin-workspace \\[class~="text-\\[11px\\]"\\]/);
+assert.match(css, /\.admin-workspace \.text-xs \\{/);
