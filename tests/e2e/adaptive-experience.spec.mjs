@@ -169,3 +169,29 @@ test("adaptive experience public feed is available without admin credentials", a
   expect(payload.config.defaultPurpose).toBe("commerce");
   expect(payload.config.display.playlist).toEqual([]);
 });
+
+
+test("TV remote Back key cannot leave display or kiosk profiles accidentally", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
+  await page.goto("/?experience=kiosk");
+  const prevented = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", { key: "BrowserBack", code: "BrowserBack", bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(prevented).toBe(true);
+  await expect(page).toHaveURL(/experience=kiosk/);
+});
+
+test("Backspace remains available while editing text in kiosk mode", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
+  await page.goto("/?experience=kiosk");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<input id="remote-back-input" value="abcd" />';
+    const input = document.getElementById("remote-back-input");
+    input?.focus();
+    if (input instanceof HTMLInputElement) input.setSelectionRange(4, 4);
+  });
+  await page.keyboard.press("Backspace");
+  await expect(page.locator("#remote-back-input")).toHaveValue("abc");
+});
