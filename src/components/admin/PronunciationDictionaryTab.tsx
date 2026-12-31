@@ -265,6 +265,7 @@ export const PronunciationDictionaryTab: React.FC = () => {
 
         <textarea
           rows={2}
+          aria-label="متن نمونه برای آزمایش نرمال‌سازی و تلفظ"
           value={sampleText}
           onChange={(e) => setSampleText(e.target.value)}
           placeholder="متن نمونه شامل کلمات تخصصی یا برندها را وارد کنید..."
@@ -322,6 +323,7 @@ export const PronunciationDictionaryTab: React.FC = () => {
           <div className="md:col-span-3">
             <input
               type="text"
+              aria-label="عبارت یا مخفف جدید"
               value={newTerm}
               onChange={(e) => setNewTerm(e.target.value)}
               placeholder="عبارت در متن (مثلاً OLED یا USB-C)"
@@ -331,6 +333,7 @@ export const PronunciationDictionaryTab: React.FC = () => {
           <div className="md:col-span-4">
             <input
               type="text"
+              aria-label="تلفظ گفتاری فارسی"
               value={newSpoken}
               onChange={(e) => setNewSpoken(e.target.value)}
               placeholder="تلفظ گفتاری فارسی (مثلاً اُ لِد)"
@@ -340,6 +343,7 @@ export const PronunciationDictionaryTab: React.FC = () => {
           <div className="md:col-span-3">
             <input
               type="text"
+              aria-label="توضیح کوتاه واژه (اختیاری)"
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               placeholder="توضیح کوتاه (اختیاری)"
@@ -369,7 +373,8 @@ export const PronunciationDictionaryTab: React.FC = () => {
             <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              value={searchQuery}
+              aria-label="جستجو در واژگان فرهنگ تلفظ"
+               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="جستجو در عبارت یا تلفظ..."
               className="w-full pr-8 pl-3 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] text-xs"
@@ -386,7 +391,8 @@ export const PronunciationDictionaryTab: React.FC = () => {
               <div className="md:col-span-3">
                 <input
                   type="text"
-                  value={entry.term}
+                  aria-label={`عبارت اصلی واژه ${entry.term}`}
+                   value={entry.term}
                   onChange={(e) => handleUpdateField(entry.id, { term: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-mono font-bold"
                 />
@@ -394,7 +400,8 @@ export const PronunciationDictionaryTab: React.FC = () => {
               <div className="md:col-span-4">
                 <input
                   type="text"
-                  value={entry.spokenForm}
+                  aria-label={`تلفظ فارسی واژه ${entry.term}`}
+                   value={entry.spokenForm}
                   onChange={(e) => handleUpdateField(entry.id, { spokenForm: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]"
                 />
@@ -402,7 +409,8 @@ export const PronunciationDictionaryTab: React.FC = () => {
               <div className="md:col-span-3">
                 <input
                   type="text"
-                  value={entry.notes || ''}
+                  aria-label={`یادداشت واژه ${entry.term}`}
+                   value={entry.notes || ''}
                   placeholder="یادداشت..."
                   onChange={(e) => handleUpdateField(entry.id, { notes: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-muted)]"

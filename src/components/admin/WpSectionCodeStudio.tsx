@@ -307,6 +307,7 @@ export const WpSectionCodeStudio: React.FC = () => {
                     کدام بخش سایت؟
                   </label>
                   <select
+                    aria-label="کدام بخش سایت؟"
                     value={targetArea}
                     onChange={(e) => setTargetArea(e.target.value)}
                     className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -352,6 +353,7 @@ export const WpSectionCodeStudio: React.FC = () => {
                   <textarea
                     rows={5}
                     required
+                    aria-label="شرح دقیق تغییر موردنیاز در بخش سایت"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                     placeholder="مثال: توی صفحه اصلی زیر بنر قهرمان، یک بخش مقایسه سریع ۳ گجت پرفروش با جدول ساده و توضیح صوتی برای نابینایان اضافه بشه..."
@@ -561,7 +563,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                 <input
                   type="text"
                   required
-                  value={newSecTitle}
+                  aria-label="عنوان بخش زنده جدید"
+                   value={newSecTitle}
                   onChange={(e) => setNewSecTitle(e.target.value)}
                   placeholder="مثلاً: چرا گُردیه قبل از خرید محدودیت‌ها را هم می‌نویسد؟"
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -574,7 +577,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                 </label>
                 <textarea
                   rows={2}
-                  value={newSecSubtitle}
+                  aria-label="زیرعنوان یا توضیح کوتاه بخش زنده جدید"
+                   value={newSecSubtitle}
                   onChange={(e) => setNewSecSubtitle(e.target.value)}
                   placeholder="توضیحی که زیر عنوان نمایش داده می‌شود..."
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
@@ -586,7 +590,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                   قالب نمایش
                 </label>
                 <select
-                  value={newSecKind}
+                  aria-label="قالب نمایش بخش زنده جدید"
+                   value={newSecKind}
                   onChange={(e) => setNewSecKind(e.target.value as 'callout' | 'cards' | 'checklist')}
                   className="w-full px-3 py-2 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
                 >
@@ -614,7 +619,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
-                        value={it.title}
+                        aria-label={`عنوان آیتم ${idx + 1} در بخش جدید`}
+                         value={it.title}
                         onChange={(e) =>
                           setNewSecItems(
                             newSecItems.map((row, rIdx) =>
@@ -639,7 +645,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                     </div>
                     <input
                       type="text"
-                      value={it.text}
+                      aria-label={`متن آیتم ${idx + 1} در بخش جدید`}
+                       value={it.text}
                       onChange={(e) =>
                         setNewSecItems(
                           newSecItems.map((row, rIdx) =>
@@ -659,7 +666,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                   <label className="block text-[11px] text-[var(--text-muted)] mb-1">متن دکمه</label>
                   <input
                     type="text"
-                    value={newSecCtaLabel}
+                    aria-label="متن دکمه فراخوان بخش جدید"
+                     value={newSecCtaLabel}
                     onChange={(e) => setNewSecCtaLabel(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)]"
                   />
@@ -669,7 +677,8 @@ export const WpSectionCodeStudio: React.FC = () => {
                   <input
                     type="text"
                     dir="ltr"
-                    value={newSecCtaUrl}
+                    aria-label="مسیر لینک دکمه فراخوان بخش جدید"
+                     value={newSecCtaUrl}
                     onChange={(e) => setNewSecCtaUrl(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[var(--text-main)] text-left"
                   />

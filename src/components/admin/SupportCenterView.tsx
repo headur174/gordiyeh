@@ -832,6 +832,7 @@ export const SupportCenterView: React.FC = () => {
             {inboxSubView === 'tickets' && (
               <div className="flex flex-wrap items-center gap-2">
                 <select
+                  aria-label="فیلتر وضعیت تیکت‌ها"
                   value={ticketStatusFilter}
                   onChange={(e) => setTicketStatusFilter(e.target.value)}
                   className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold"
@@ -844,6 +845,7 @@ export const SupportCenterView: React.FC = () => {
                   ))}
                 </select>
                 <select
+                  aria-label="فیلتر منبع تیکت‌ها"
                   value={ticketSourceFilter}
                   onChange={(e) => setTicketSourceFilter(e.target.value)}
                   className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold"
@@ -1170,6 +1172,7 @@ export const SupportCenterView: React.FC = () => {
                       <input
                         type="text"
                         disabled={!canEditSupport}
+                        aria-label="متن پاسخ مستقیم به گفت‌وگوی پشتیبانی"
                         value={sessionReplyDraft}
                         onChange={(e) => setSessionReplyDraft(e.target.value)}
                         placeholder="ارسال پاسخ مستقیم پشتیبان انسانی به همین گفتگو..."
@@ -1330,6 +1333,7 @@ export const SupportCenterView: React.FC = () => {
             </div>
             <div className="flex flex-wrap gap-2">
               <select
+                aria-label="فیلتر دسته‌بندی گزارش‌ها"
                 value={reportCategoryFilter}
                 onChange={(e) => setReportCategoryFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1342,6 +1346,7 @@ export const SupportCenterView: React.FC = () => {
                 ))}
               </select>
               <select
+                aria-label="فیلتر وضعیت گزارش‌ها"
                 value={reportStatusFilter}
                 onChange={(e) => setReportStatusFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1353,6 +1358,7 @@ export const SupportCenterView: React.FC = () => {
                 <option value="DISMISSED">بسته‌شده / غیروارد</option>
               </select>
               <select
+                aria-label="فیلتر شدت گزارش‌ها"
                 value={reportSeverityFilter}
                 onChange={(e) => setReportSeverityFilter(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-color)] font-bold"
@@ -1449,6 +1455,7 @@ export const SupportCenterView: React.FC = () => {
                       <input
                         type="text"
                         disabled={!canEditSupport}
+                        aria-label={`یادداشت بررسی گزارش ${rpt.id}`}
                         value={draft.internalNotes}
                         onChange={(e) =>
                           setReportDrafts((prev) => ({
@@ -1464,6 +1471,7 @@ export const SupportCenterView: React.FC = () => {
                         <input
                           type="text"
                           disabled={!canEditSupport}
+                          aria-label={`اقدام اصلاحی گزارش ${rpt.id}`}
                           value={draft.correctiveAction}
                           onChange={(e) =>
                             setReportDrafts((prev) => ({
