@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, RefreshCw, Save, Search, Send, ShieldCheck, Smartphone } from "lucide-react";
 import { NOTIFICATION_EVENT_CATALOG } from "../../../server/services/notificationEventCatalog";
 import { getSmsTemplatePreset } from "../../../server/services/smsTemplatePresets";
+import { ConfirmActionDialog } from "./ConfirmActionDialog";
 
 type ProviderKey = "SMS_IR" | "KAVENEGAR" | "MELIPAYAMAK" | "IPPANEL" | "CUSTOM";
 type RecipientType = "CUSTOMER" | "ADMIN";
@@ -118,6 +119,7 @@ export const AdminSmsEventSettings: React.FC = () => {
 
   const [testPhone, setTestPhone] = useState("");
   const [testParameters, setTestParameters] = useState('{"OrderNumber":"TEST-001","CustomerName":"آزمایش","Amount":"100000","EventLabel":"آزمایش قالب"}');
+  const [showTestSmsConfirm, setShowTestSmsConfirm] = useState(false);
 
   const providerDefinition = useMemo(() => PROVIDERS.find((item) => item.key === provider)!, [provider]);
   const credentialStatus = providers.find((item) => item.provider === credentialProvider);
@@ -286,9 +288,14 @@ export const AdminSmsEventSettings: React.FC = () => {
     }
   };
 
-  const sendTest = async (event: React.FormEvent) => {
+  const sendTest = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!window.confirm("این اقدام یک پیامک واقعی به شماره واردشده ارسال می‌کند. ارسال شود؟")) return;
+    if (!testPhone.trim() || busy) return;
+    setShowTestSmsConfirm(true);
+  };
+
+  const confirmSendTest = async () => {
+    if (busy) return;
     setBusy("test");
     setNotice(null);
     try {
@@ -311,6 +318,7 @@ export const AdminSmsEventSettings: React.FC = () => {
       setNotice({ ok: false, message: error?.message || "ارسال تست ناموفق بود." });
     } finally {
       setBusy("");
+      setShowTestSmsConfirm(false);
     }
   };
 
@@ -469,6 +477,16 @@ export const AdminSmsEventSettings: React.FC = () => {
           </div>
         </>
       )}
+      <ConfirmActionDialog
+        open={showTestSmsConfirm}
+        title="تأیید ارسال پیامک واقعی"
+        description={`این اقدام یک پیامک واقعی به شماره ${testPhone} ارسال می‌کند و ممکن است هزینه داشته باشد. شماره و رویداد انتخاب‌شده را بررسی کن؛ فقط با تأیید صریح تو ارسال انجام می‌شود.`}
+        confirmLabel="ارسال پیامک واقعی"
+        confirmTone="danger"
+        busy={busy === "test"}
+        onConfirm={confirmSendTest}
+        onCancel={() => setShowTestSmsConfirm(false)}
+      />
     </section>
   );
 };

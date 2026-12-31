@@ -83,7 +83,7 @@ for (const theme of themes) {
   console.log(`${theme.name}: contrast tokens passed.`);
 }
 
-assert.match(css, /placeholder:text-muted/);
+assert.match(css, /::placeholder\s*\{[^}]*opacity:\s*1;/s);
 assert.match(css, /--accent-on-primary/);
 assert.match(css, /--accent-on-secondary/);
 console.log("Accessibility contrast checks passed for all three contrast profiles.");
