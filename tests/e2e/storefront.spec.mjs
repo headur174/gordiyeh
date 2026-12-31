@@ -32,3 +32,27 @@ test("opens the mobile navigation drawer", async ({ page }) => {
   await page.getByRole("button", { name: "منوی دسته‌بندی و صفحات" }).click();
   await expect(page.getByText("حالت نمایش فراست")).toBeVisible();
 });
+
+test("cart dialog traps focus, closes with Escape, and restores focus to its trigger", async ({ page }) => {
+  await page.goto("/");
+
+  const cartTrigger = page.locator("header").getByRole("button", { name: /سبد خرید/ });
+  await cartTrigger.focus();
+  await cartTrigger.click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+
+  const focusable = dialog.locator(
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
+  ).filter({ visible: true });
+
+  await expect(focusable.first()).toBeFocused();
+  await focusable.last().focus();
+  await page.keyboard.press("Tab");
+  await expect(focusable.first()).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(cartTrigger).toBeFocused();
+});

@@ -83,3 +83,44 @@ test("admin command search opens with Ctrl+K and navigates to matching accessibl
   await expect(page.getByRole("dialog", { name: "جست‌وجوی سریع مدیریت" })).toHaveCount(0);
   await expect(page.locator("#tab-hybrid_ops")).toHaveAttribute("aria-current", "page");
 });
+
+test("hybrid operation tabs support RTL arrow keys and Home/End navigation", async ({ page }) => {
+  await page.route("**/api/v1/admin/me", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        actor: { id: "qa-admin", username: "qa-admin", displayName: "مدیر آزمایشی", role: "SUPER_ADMIN" },
+        isSuperAdmin: true,
+        permissions: [],
+        permissionDetails: {},
+      }),
+    });
+  });
+
+  await page.goto("/admin");
+  await page.keyboard.press("Control+k");
+
+  const searchInput = page.getByRole("combobox", { name: "جست‌وجوی مدیریت" });
+  await expect(searchInput).toBeFocused();
+  await searchInput.fill("تاپین");
+  await page.getByRole("option", { name: /عملیات سفارش هیبریدی/ }).click();
+
+  const tabList = page.getByRole("tablist", { name: "بخش‌های عملیات ترکیبی" });
+  const tabs = tabList.getByRole("tab");
+  await expect(tabs).toHaveCount(6);
+  await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+
+  await tabs.nth(0).press("ArrowLeft");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("End");
+  await expect(tabs.last()).toBeFocused();
+  await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(tabs.first()).toBeFocused();
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+});

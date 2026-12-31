@@ -55,7 +55,11 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
     if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
 
     const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-      .filter((item) => !item.hidden && item.getAttribute('aria-hidden') !== 'true' && item.getAttribute('disabled') === null);
+      .filter((item) => {
+        if (item.hidden || item.getAttribute('aria-hidden') === 'true' || item.getAttribute('disabled') !== null) return false;
+        const style = window.getComputedStyle(item);
+        return style.display !== 'none' && style.visibility !== 'hidden' && item.getClientRects().length > 0;
+      });
     const focusFirst = () => (focusable()[0] || dialog).focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
