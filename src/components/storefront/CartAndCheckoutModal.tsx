@@ -177,6 +177,12 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [addressErrorField, setAddressErrorField] = useState<CheckoutAddressErrorField>(null);
+  const clearAddressFieldError = (field: CheckoutAddressErrorField) => {
+    if (addressErrorField === field) {
+      setAddressError(null);
+      setAddressErrorField(null);
+    }
+  };
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [isSandboxReceipt, setIsSandboxReceipt] = useState(false);
@@ -482,6 +488,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
   const amountDueAfterWallet = Math.max(0, finalPayable - walletAmount);
 
   const updateCheckoutShippingChoice = (originId: string, key: keyof CheckoutShippingChoice, value: string) => {
+    clearAddressFieldError('shippingOptions');
     setCheckoutShippingChoices((current) => ({
       ...current,
       [originId]: {
@@ -1113,7 +1120,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   aria-invalid={addressErrorField === 'customerName'}
                   aria-describedby={addressErrorField === 'customerName' ? 'checkout-address-error' : undefined}
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value);
+                    clearAddressFieldError('customerName');
+                  }}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none placeholder-[var(--text-muted)]"
                 />
               </div>
@@ -1131,7 +1141,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   aria-invalid={addressErrorField === 'customerPhone'}
                   aria-describedby={addressErrorField === 'customerPhone' ? 'checkout-address-error' : undefined}
                   value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  onChange={(e) => {
+                    setCustomerPhone(e.target.value);
+                    clearAddressFieldError('customerPhone');
+                  }}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none tabular-nums placeholder-[var(--text-muted)]"
                 />
               </div>
@@ -1162,7 +1175,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       aria-invalid={addressErrorField === 'email' || (email.trim().length > 0 && !isValidEmail(email))}
                       aria-describedby={addressErrorField === 'email' ? 'checkout-address-error' : undefined}
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearAddressFieldError('email');
+                    }}
                       className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none placeholder-[var(--text-muted)] ${
                         email.trim().length > 0 && !isValidEmail(email)
                           ? 'border-rose-500'
@@ -1198,7 +1214,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       aria-invalid={addressErrorField === 'nationalId' || (nationalId.trim().length > 0 && !isValidIranianNationalId(nationalId))}
                       aria-describedby={addressErrorField === 'nationalId' ? 'checkout-address-error' : undefined}
                       value={nationalId}
-                      onChange={(e) => setNationalId(e.target.value)}
+                      onChange={(e) => {
+                      setNationalId(e.target.value);
+                      clearAddressFieldError('nationalId');
+                    }}
                       className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none tabular-nums placeholder-[var(--text-muted)] ${
                         nationalId.trim().length > 0 && !isValidIranianNationalId(nationalId)
                           ? 'border-rose-500'
@@ -1222,6 +1241,8 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   disabled={checkoutTapinOptionsLoading || !checkoutTapinOptions?.provinces?.length}
                   onChange={(event) => {
                     const value = event.target.value;
+                    clearAddressFieldError('destinationProvince');
+                    clearAddressFieldError('destinationCity');
                     const selected = checkoutTapinOptions?.provinces.find((item) => String(item.code) === value);
                     setCheckoutDestinationProvinceCode(value);
                     setCheckoutDestinationCityCode('');
@@ -1250,6 +1271,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   disabled={!checkoutDestinationProvinceCode}
                   onChange={(event) => {
                     const value = event.target.value;
+                    clearAddressFieldError('destinationCity');
                     const selectedProvince = checkoutTapinOptions?.provinces.find((item) => String(item.code) === checkoutDestinationProvinceCode);
                     const selectedCity = selectedProvince?.cities.find((item) => String(item.code) === value);
                     setCheckoutDestinationCityCode(value);
@@ -1299,7 +1321,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 aria-invalid={addressErrorField === 'address'}
                 aria-describedby={addressErrorField === 'address' ? 'checkout-address-error' : undefined}
                 value={address}
-                onChange={(e) => setAddress(e.target.value)}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  clearAddressFieldError('address');
+                }}
                 className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-3 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none leading-relaxed placeholder-[var(--text-muted)]"
               />
             </div>
@@ -1330,7 +1355,10 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                   aria-invalid={addressErrorField === 'postalCode' || (postalCode.trim().length > 0 && !isValidIranianPostalCode(postalCode))}
                   aria-describedby={addressErrorField === 'postalCode' ? 'checkout-address-error' : undefined}
                   value={postalCode}
-                  onChange={(e) => setPostalCode(e.target.value)}
+                  onChange={(e) => {
+                    setPostalCode(e.target.value);
+                    clearAddressFieldError('postalCode');
+                  }}
                   className={`w-full bg-[var(--bg-main)] border rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:outline-none tabular-nums placeholder-[var(--text-muted)] ${
                     postalCode.trim().length > 0 && !isValidIranianPostalCode(postalCode)
                       ? 'border-rose-500'
@@ -1390,14 +1418,14 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-bold text-[var(--text-muted)]">بسته موجود در حساب تاپین</span>
-                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.boxId} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'boxId', event.target.value)}>
+                        <select aria-invalid={addressErrorField === 'shippingOptions' && !choice.boxId} aria-describedby={addressErrorField === 'shippingOptions' && !choice.boxId ? 'checkout-address-error' : undefined} className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.boxId} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'boxId', event.target.value)}>
                           <option value="">انتخاب بسته (بدون پیش‌فرض)</option>
                           {group.boxes.map((box) => <option key={box.pk} value={box.pk}>{box.title} · {box.length}×{box.width}×{box.height} cm</option>)}
                         </select>
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-bold text-[var(--text-muted)]">نوع بسته‌بندی</span>
-                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.packetType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'packetType', event.target.value)}>
+                        <select aria-invalid={addressErrorField === 'shippingOptions' && !choice.packetType} aria-describedby={addressErrorField === 'shippingOptions' && !choice.packetType ? 'checkout-address-error' : undefined} className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.packetType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'packetType', event.target.value)}>
                           <option value="">انتخاب نوع بسته</option>
                           <option value="1">پاکت</option>
                           <option value="2">بسته</option>
@@ -1406,7 +1434,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-bold text-[var(--text-muted)]">سرویس پستی</span>
-                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.orderType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'orderType', event.target.value)}>
+                        <select aria-invalid={addressErrorField === 'shippingOptions' && !choice.orderType} aria-describedby={addressErrorField === 'shippingOptions' && !choice.orderType ? 'checkout-address-error' : undefined} className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.orderType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'orderType', event.target.value)}>
                           <option value="">انتخاب سرویس</option>
                           <option value="1">پیشتاز</option>
                           <option value="3">ویژه</option>
@@ -1415,7 +1443,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-bold text-[var(--text-muted)]">محتوای مرسوله</span>
-                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.contentType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'contentType', event.target.value)}>
+                        <select aria-invalid={addressErrorField === 'shippingOptions' && !choice.contentType} aria-describedby={addressErrorField === 'shippingOptions' && !choice.contentType ? 'checkout-address-error' : undefined} className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.contentType} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'contentType', event.target.value)}>
                           <option value="">انتخاب محتوای مرسوله</option>
                           <option value="1">عادی</option>
                           <option value="2">شکستنی</option>
@@ -1424,7 +1452,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-bold text-[var(--text-muted)]">بیمه مرسوله</span>
-                        <select className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.hasInsurance} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'hasInsurance', event.target.value)}>
+                        <select aria-invalid={addressErrorField === 'shippingOptions' && choice.hasInsurance === ''} aria-describedby={addressErrorField === 'shippingOptions' && choice.hasInsurance === '' ? 'checkout-address-error' : undefined} className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-2.5 py-2 text-xs" value={choice.hasInsurance} onChange={(event) => updateCheckoutShippingChoice(group.originId, 'hasInsurance', event.target.value)}>
                           <option value="">انتخاب وضعیت بیمه</option>
                           <option value="true">بیمه تاپین</option>
                           <option value="false">بیمه پست</option>
