@@ -695,18 +695,43 @@ html[data-a11y-motion="reduced"] *::after {
    ======================================================== */
 :root {
   --gordiyeh-adaptive-content-max: 80rem;
+  --gordiyeh-adaptive-admin-max: 90rem;
   --gordiyeh-visual-viewport-height: 100dvh;
 }
 
-@media (min-width: 1536px) { :root { --gordiyeh-adaptive-content-max: 90rem; } }
-@media (min-width: 1920px) { :root { --gordiyeh-adaptive-content-max: 100rem; } }
-@media (min-width: 2560px) { :root { --gordiyeh-adaptive-content-max: 120rem; } }
-@media (min-width: 3200px) { :root { --gordiyeh-adaptive-content-max: 128rem; } }
+@media (min-width: 1536px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 90rem;
+    --gordiyeh-adaptive-admin-max: 100rem;
+  }
+}
+@media (min-width: 1920px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 100rem;
+    --gordiyeh-adaptive-admin-max: 112rem;
+  }
+}
+@media (min-width: 2560px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 120rem;
+    --gordiyeh-adaptive-admin-max: 128rem;
+  }
+}
+@media (min-width: 3200px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 128rem;
+    --gordiyeh-adaptive-admin-max: 144rem;
+  }
+}
 
 .gordiyeh-adaptive-container {
   width: 100%;
   max-width: var(--gordiyeh-adaptive-content-max);
   margin-inline: auto;
+}
+
+.gordiyeh-adaptive-container--admin {
+  max-width: var(--gordiyeh-adaptive-admin-max);
 }
 
 .gordiyeh-adaptive-product-grid {
@@ -721,6 +746,3 @@ html[data-a11y-motion="reduced"] *::after {
   max-height: min(82vh, calc(var(--gordiyeh-visual-viewport-height, 100dvh) - 7.5rem));
 }
 
-@media (any-pointer: coarse) {
-  .gordiyeh-adaptive-touch-target { min-width: 44px; min-height: 44px; }
-}

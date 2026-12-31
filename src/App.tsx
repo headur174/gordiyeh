@@ -1331,7 +1331,7 @@ export default function App() {
             id="admin-main-content"
             tabIndex={-1}
             aria-label="محتوای اصلی پنل مدیریت"
-            className="admin-workspace gordiyeh-adaptive-container flex-1 w-full p-4 sm:p-6"
+            className="admin-workspace gordiyeh-adaptive-container gordiyeh-adaptive-container--admin flex-1 w-full p-4 sm:p-6"
           >
             {!canAccessAdminTab(activeTab) ? (
               <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-amber-500/35 text-right space-y-3">

@@ -25,13 +25,15 @@ This feature adds a shared browser-environment observer and a common responsive 
 
 The gordiyeh-adaptive-container class is shared by the storefront header, main content, footer and authenticated admin workspace.
 
-| CSS viewport width | Maximum shared content width |
-| --- | ---: |
-| Below 1536px | 1280px |
-| 1536px and above | 1440px |
-| 1920px and above | 1600px |
-| 2560px and above | 1920px |
-| 3200px and above | 2048px |
+The storefront shell and admin workspace preserve their existing baseline widths while using separate, synchronized growth tokens.
+
+| CSS viewport width | Storefront maximum | Admin maximum |
+| --- | ---: | ---: |
+| Below 1536px | 1280px | 1440px |
+| 1536px and above | 1440px | 1600px |
+| 1920px and above | 1600px | 1792px |
+| 2560px and above | 1920px | 2048px |
+| 3200px and above | 2048px | 2304px |
 
 The catalog product grid uses available local width and a minimum 256px card track, rather than assuming a fixed number of columns. The hero height increases gradually only on wide CSS viewports. The support chat panel uses VisualViewport height when exposed by the browser.
 
