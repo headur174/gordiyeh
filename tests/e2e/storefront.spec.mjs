@@ -59,3 +59,38 @@ test("cart dialog traps focus, closes with Escape, and restores focus to its tri
   await expect(dialog).toHaveCount(0);
   await expect(cartTrigger).toBeFocused();
 });
+
+test("checkout validation focuses the invalid field and clears the error after correction", async ({ page }) => {
+  await page.goto("/");
+
+  const addToCart = page.getByRole("button", { name: "افزودن به سبد", exact: true }).first();
+  await expect(addToCart).toBeVisible();
+  await addToCart.click();
+
+  const cartTrigger = page.locator("header").getByRole("button", { name: /سبد خرید/ });
+  await cartTrigger.click();
+
+  const dialog = page.getByRole("dialog", { name: /سبد خرید/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "ادامه و ثبت آدرس" }).click();
+
+  const nameField = dialog.getByRole("textbox", { name: "نام و نام خانوادگی تحویل‌گیرنده" });
+  const phoneField = dialog.getByRole("textbox", { name: "شماره موبایل تحویل‌گیرنده" });
+  await expect(nameField).toBeVisible();
+  await nameField.fill("کاربر آزمایشی");
+  await phoneField.fill("123");
+
+  const continueButton = dialog.getByRole("button", { name: "استعلام ارسال و ادامه پرداخت" });
+  await expect(continueButton).toBeEnabled();
+  await continueButton.click();
+
+  const addressError = dialog.locator("#checkout-address-error");
+  await expect(addressError).toContainText("شماره موبایل معتبر");
+  await expect(phoneField).toHaveAttribute("aria-invalid", "true");
+  await expect(phoneField).toHaveAttribute("aria-describedby", "checkout-address-error");
+  await expect(phoneField).toBeFocused();
+
+  await phoneField.fill("09123456789");
+  await expect(phoneField).toHaveAttribute("aria-invalid", "false");
+  await expect(addressError).toHaveCount(0);
+});
