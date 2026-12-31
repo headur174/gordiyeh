@@ -175,7 +175,7 @@ export const SupportCenterView: React.FC = () => {
     }
   }, [visibleSubTabs, subTab]);
 
-  const accessibleTabs = useAccessibleTabs(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'support-center-tabs');
+  const accessibleTabs = useAccessibleTabs<SubTab>(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'support-center-tabs');
 
   const loadAll = useCallback(async () => {
     setLoading(true);

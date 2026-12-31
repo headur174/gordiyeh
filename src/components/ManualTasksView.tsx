@@ -46,7 +46,7 @@ export const ManualTasksView: React.FC<ManualTasksViewProps> = ({
   onAddTask,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const accessibleTabs = useAccessibleTabs(MANUAL_TASK_CATEGORY_TABS.map((tab) => tab.id), selectedCategory as ManualTaskCategoryTab, setSelectedCategory, 'manual-task-category-tabs');
+  const accessibleTabs = useAccessibleTabs<ManualTaskCategoryTab>(MANUAL_TASK_CATEGORY_TABS.map((tab) => tab.id), selectedCategory as ManualTaskCategoryTab, setSelectedCategory, 'manual-task-category-tabs');
   const [selectedStatus, setSelectedStatus] = useState<string>('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);

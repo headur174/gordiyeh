@@ -463,7 +463,7 @@ export const HybridOperationsView: React.FC = () => {
     }
   }, [visibleSubTabs, subTab]);
 
-  const accessibleTabs = useAccessibleTabs(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'hybrid-operations-tabs');
+  const accessibleTabs = useAccessibleTabs<SubTab>(visibleSubTabs.map((tab) => tab.id), subTab, setSubTab, 'hybrid-operations-tabs');
 
   const handleCopy = (id: string, text: string) => {
     navigator.clipboard?.writeText(text);

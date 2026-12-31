@@ -109,7 +109,7 @@ export const WpSectionCodeStudio: React.FC = () => {
 
   const customSections = siteConfig.customSections || [];
   const studioTabIds = ['code_ai', 'live_sections'] as const;
-  const accessibleTabs = useAccessibleTabs(studioTabIds, studioTab, setStudioTab, 'code-studio-tabs');
+  const accessibleTabs = useAccessibleTabs<(typeof studioTabIds)[number]>(studioTabIds, studioTab, setStudioTab, 'code-studio-tabs');
 
   const handleGenerateCodeAndSpec = async (e: React.FormEvent) => {
     e.preventDefault();

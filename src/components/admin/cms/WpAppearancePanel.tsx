@@ -19,7 +19,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
 }) => {
   const [subSection, setSubSection] = useState<'sliders' | 'hero' | 'licenses'>('sliders');
   const appearanceTabIds = ['sliders', 'hero', 'licenses'] as const;
-  const accessibleTabs = useAccessibleTabs(appearanceTabIds, subSection, setSubSection, 'appearance-panel-tabs');
+  const accessibleTabs = useAccessibleTabs<(typeof appearanceTabIds)[number]>(appearanceTabIds, subSection, setSubSection, 'appearance-panel-tabs');
   const [savedPing, setSavedPing] = useState(false);
 
   const syncTimerRef = React.useRef<number | null>(null);
