@@ -7,7 +7,7 @@ function isEditableTarget(target: EventTarget | null): boolean { return target i
 function moveRemoteFocus(key: string): boolean {
   const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const selector = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-  const dialog = current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]:not([data-kiosk-warning])');
+  const dialog = current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
   const scope: ParentNode = dialog || document;
   const candidates = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter((el) => {
     if (el === current || el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
