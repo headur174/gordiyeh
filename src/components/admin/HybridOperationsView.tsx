@@ -1709,6 +1709,7 @@ export const HybridOperationsView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
+                          aria-label={`توضیح بررسی مدیر برای درخواست بازپرداخت ${rf.id}`}
                           value={inp.note || ''}
                           onChange={(e) => patchInp({ note: e.target.value })}
                           placeholder="توضیح بررسی مدیر (الزامی)"
@@ -1792,6 +1793,7 @@ export const HybridOperationsView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
+                          aria-label={`توضیح تسویه نهایی برای درخواست بازپرداخت ${rf.id}`}
                           value={inp.note || ''}
                           onChange={(e) => patchInp({ note: e.target.value })}
                           placeholder="تاییدیه نهایی تسویه از صورت‌حساب بانکی (الزامی)"

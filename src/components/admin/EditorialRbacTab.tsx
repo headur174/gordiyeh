@@ -1458,13 +1458,15 @@ export const EditorialRbacTab: React.FC = () => {
                         <div className="space-y-2">
                           <input
                             type="text"
-                            value={editRoleLabel}
+                            aria-label={`نام نقش ${r.label}`}
+value={editRoleLabel}
                             onChange={(e) => setEditRoleLabel(e.target.value)}
                             className="w-full px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold"
                           />
                           <input
                             type="text"
-                            value={editRoleDesc}
+                            aria-label={`توضیح نقش ${r.label}`}
+value={editRoleDesc}
                             onChange={(e) => setEditRoleDesc(e.target.value)}
                             className="w-full px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)]"
                           />
@@ -1557,7 +1559,8 @@ export const EditorialRbacTab: React.FC = () => {
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <select
-                                  value={reassignRoleOnDelete}
+                                  aria-label={`نقش مقصد برای انتقال همکاران نقش ${r.label} در زمان حذف`}
+value={reassignRoleOnDelete}
                                   onChange={(e) => setReassignRoleOnDelete(e.target.value)}
                                   className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold"
                                 >
@@ -1706,7 +1709,8 @@ export const EditorialRbacTab: React.FC = () => {
                               تنظیم بخش‌های این فرد
                             </button>
                             <select
-                              value={u.role}
+                              aria-label={`نقش دسترسی کاربر ${u.username}`}
+value={u.role}
                               onChange={(e) => void handleChangeStaffRole(u, e.target.value)}
                               className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] font-bold"
                             >

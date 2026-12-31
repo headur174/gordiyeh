@@ -805,7 +805,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                 <div className="space-y-2 pb-4 border-b border-[var(--border-color)]">
                   <input
                     type="text"
-                    value={editingDoc.title}
+                    aria-label={"عنوان نوشته یا برگه"}
+value={editingDoc.title}
                     onChange={(e) => onChangeDocument({ ...editingDoc, title: e.target.value })}
                     placeholder="افزودن عنوان..."
                     className="w-full bg-transparent text-xl sm:text-2xl font-bold text-[var(--text-main)] placeholder:text-[var(--text-muted)]/60 focus:outline-none"
@@ -987,6 +988,7 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                         {block.type === 'heading' && (
                           <input
                             type="text"
+                            aria-label={`تیتر بلوک ${idx + 1}`}
                             value={block.text}
                             onChange={(e) => updateBlockAt(idx, { ...block, text: e.target.value })}
                             placeholder="تیتر بخش را بنویسید..."
@@ -999,7 +1001,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                         {block.type === 'paragraph' && (
                           <textarea
                             rows={Math.max(2, Math.min(8, Math.ceil(block.html.length / 80)))}
-                            value={block.html}
+                            aria-label={`متن پاراگراف بلوک ${idx + 1}`}
+value={block.html}
                             onChange={(e) => updateBlockAt(idx, { ...block, html: e.target.value })}
                             placeholder="شروع به نوشتن متن کنید..."
                             className="w-full bg-transparent text-xs sm:text-sm text-[var(--text-main)] leading-relaxed focus:outline-none resize-y"
@@ -1015,7 +1018,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                                 </span>
                                 <input
                                   type="text"
-                                  value={item}
+                                  aria-label={`آیتم ${itemIdx + 1} از فهرست بلوک ${idx + 1}`}
+value={item}
                                   onChange={(e) => {
                                     const nextItems = [...block.items];
                                     nextItems[itemIdx] = e.target.value;
@@ -1112,12 +1116,14 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           <div className="p-3 rounded bg-[var(--bg-subtle)] border border-[var(--border-color)] space-y-1.5">
                             <input
                               type="text"
-                              value={block.title || ''}
+                              aria-label={`عنوان کادر نکته بلوک ${idx + 1}`}
+value={block.title || ''}
                               onChange={(e) => updateBlockAt(idx, { ...block, title: e.target.value })}
                               placeholder="عنوان کادر نکته..."
                               className="w-full bg-transparent text-xs font-bold text-[var(--text-main)] focus:outline-none"
                             />
                             <textarea
+                              aria-label={`متن کادر نکته یا هشدار بلوک ${idx + 1}`}
                               rows={2}
                               value={block.text}
                               onChange={(e) => updateBlockAt(idx, { ...block, text: e.target.value })}
@@ -1643,7 +1649,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[var(--text-muted)]">وضعیت</span>
                           <select
-                            value={editingDoc.status}
+                            aria-label={"وضعیت انتشار سند"}
+value={editingDoc.status}
                             onChange={(e) =>
                               onChangeDocument({ ...editingDoc, status: e.target.value as DocumentStatus })
                             }
@@ -1657,7 +1664,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[var(--text-muted)]">نوع سند</span>
                           <select
-                            value={editingDoc.kind}
+                            aria-label={"نوع سند: نوشته یا برگه"}
+value={editingDoc.kind}
                             onChange={(e) =>
                               onChangeDocument({ ...editingDoc, kind: e.target.value as DocumentKind })
                             }
@@ -1672,7 +1680,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           <label className="block text-[var(--text-muted)] mb-1">نویسنده</label>
                           <input
                             type="text"
-                            value={editingDoc.author}
+                            aria-label={"نام نویسنده سند"}
+value={editingDoc.author}
                             onChange={(e) => onChangeDocument({ ...editingDoc, author: e.target.value })}
                             className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-xs text-[var(--text-main)]"
                           />
@@ -1743,7 +1752,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                         <input
                           type="text"
                           dir="ltr"
-                          value={editingDoc.coverImage || ''}
+                          aria-label={"نشانی تصویر شاخص سند"}
+value={editingDoc.coverImage || ''}
                           onChange={(e) => onChangeDocument({ ...editingDoc, coverImage: e.target.value })}
                           placeholder="https://... یا /uploads/..."
                           className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] font-mono text-[11px] text-[var(--text-main)]"
@@ -1984,7 +1994,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           </div>
                           <input
                             type="text"
-                            value={currentPodcastConfig.stylePrompt}
+                            aria-label={"توضیح لحن دلخواه گوینده پادکست"}
+value={currentPodcastConfig.stylePrompt}
                             onChange={(e) => updatePodcastConfig({ stylePrompt: e.target.value })}
                             placeholder="توضیح لحن دلخواه گوینده..."
                             className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-main)] border border-[var(--border-color)] text-[11px] text-[var(--text-main)]"
@@ -2015,7 +2026,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           </div>
 
                           <select
-                            value={currentPodcastConfig.backgroundSpace || 'warm-lounge'}
+                            aria-label={"فضای موسیقی پس‌زمینه پادکست"}
+value={currentPodcastConfig.backgroundSpace || 'warm-lounge'}
                             onChange={(e) =>
                               updatePodcastConfig({
                                 backgroundSpace: e.target.value as PodcastBackgroundSpace,
@@ -2060,7 +2072,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                           </div>
                           <textarea
                             rows={5}
-                            value={currentPodcastConfig.script}
+                            aria-label={"متن گفتار پادکست مقاله"}
+value={currentPodcastConfig.script}
                             onChange={(e) => updatePodcastConfig({ script: e.target.value })}
                             placeholder={
                               currentPodcastConfig.speakerMode === 'dual'
@@ -2340,7 +2353,8 @@ export const WpGutenbergEditor: React.FC<WpGutenbergEditorProps> = ({
                             <input
                               type="text"
                               dir="ltr"
-                              value={selectedBlock.url}
+                              aria-label={"نشانی فایل تصویری بلوک انتخاب‌شده"}
+value={selectedBlock.url}
                               onChange={(e) =>
                                 updateBlockAt(selectedBlockIndex, { ...selectedBlock, url: e.target.value })
                               }

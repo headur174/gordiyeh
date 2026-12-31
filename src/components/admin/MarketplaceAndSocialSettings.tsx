@@ -431,7 +431,8 @@ export const MarketplaceAndSocialSettings: React.FC<Props> = ({ onAuthRequired }
                   type="text"
                   readOnly
                   dir="ltr"
-                  value={data?.feedUrl || `/api/v1/integrations/${key}/feed`}
+                  aria-label={`نشانی فید محصول ${key}`}
+value={data?.feedUrl || `/api/v1/integrations/${key}/feed`}
                   className="flex-1 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px] font-mono text-[var(--text-main)]"
                 />
                 <button

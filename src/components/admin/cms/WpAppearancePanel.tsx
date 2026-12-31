@@ -315,6 +315,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <div className="font-bold text-[var(--text-main)]">بنر تبلیغاتی اول</div>
                 <input
                   type="text"
+                  aria-label="عنوان بنر تبلیغاتی اول"
                   placeholder="عنوان"
                   value={siteConfig.promoBanner1.title}
                   onChange={(e) =>
@@ -327,6 +328,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 />
                 <input
                   type="text"
+                  aria-label="زیرعنوان بنر تبلیغاتی اول"
                   placeholder="زیرعنوان"
                   value={siteConfig.promoBanner1.subtitle}
                   onChange={(e) =>
@@ -343,6 +345,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 <div className="font-bold text-[var(--text-main)]">بنر تبلیغاتی دوم</div>
                 <input
                   type="text"
+                  aria-label="عنوان بنر تبلیغاتی دوم"
                   placeholder="عنوان"
                   value={siteConfig.promoBanner2.title}
                   onChange={(e) =>
@@ -355,6 +358,7 @@ export const WpAppearancePanel: React.FC<WpAppearancePanelProps> = ({
                 />
                 <input
                   type="text"
+                  aria-label="زیرعنوان بنر تبلیغاتی دوم"
                   placeholder="زیرعنوان"
                   value={siteConfig.promoBanner2.subtitle}
                   onChange={(e) =>
