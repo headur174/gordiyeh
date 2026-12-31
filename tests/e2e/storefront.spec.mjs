@@ -48,7 +48,10 @@ test("cart dialog traps focus, closes with Escape, and restores focus to its tri
   ).filter({ visible: true });
 
   await expect(focusable.first()).toBeFocused();
-  await focusable.last().focus();
+
+  await page.keyboard.press("Shift+Tab");
+  await expect(focusable.last()).toBeFocused();
+
   await page.keyboard.press("Tab");
   await expect(focusable.first()).toBeFocused();
 

@@ -99,6 +99,36 @@ test("hybrid operation tabs support RTL arrow keys and Home/End navigation", asy
     });
   });
 
+  await page.route("**/api/v1/admin/hybrid-operations/status", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        currentActor: {
+          id: "qa-admin",
+          username: "qa-admin",
+          displayName: "مدیر آزمایشی",
+          role: "SUPER_ADMIN",
+          permissions: [],
+          permissionDetails: {},
+        },
+        capabilities: [],
+        gatewayReadiness: {},
+        counts: {},
+        recentOperations: [],
+      }),
+    });
+  });
+
+  await page.route("**/api/v1/orders", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ success: true, orders: [] }),
+    });
+  });
+
   await page.goto("/admin");
   await expect(page.getByRole("button", { name: "جست‌وجوی سریع مدیریت" })).toBeVisible();
   await page.keyboard.press("Control+k");
@@ -109,6 +139,7 @@ test("hybrid operation tabs support RTL arrow keys and Home/End navigation", asy
   await page.getByRole("option", { name: /عملیات سفارش هیبریدی/ }).click();
 
   const tabList = page.getByRole("tablist", { name: "بخش‌های عملیات ترکیبی" });
+  await expect(tabList).toBeVisible();
   const tabs = tabList.getByRole("tab");
   await expect(tabs).toHaveCount(6);
   await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
