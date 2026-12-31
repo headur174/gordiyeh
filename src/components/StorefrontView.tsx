@@ -1725,6 +1725,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     {spotlightCards.map((card, idx) => (
                       <button
+                        type="button"
                         key={card.id || idx}
                         aria-label={card.cta ? `${card.title || 'پیشنهاد ویژه'}، ${card.cta}` : (card.title || 'مشاهده پیشنهاد ویژه')}
                         onClick={card.action}

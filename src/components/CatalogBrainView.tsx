@@ -1016,7 +1016,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                         return (
                           <tr
                             key={p.id}
-                                                        className={`group cursor-pointer transition-colors ${
+                            className={`group transition-colors ${
                               isSelected
                                 ? 'bg-[var(--accent-soft)]/50'
                                 : 'hover:bg-[var(--bg-main)]'
@@ -1187,6 +1187,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
 
                 return (
                   <button
+                    type="button"
                     key={p.id}
                     aria-pressed={isSelected}
                     aria-label={`انتخاب محصول ${p.title} در کاتالوگ`}
