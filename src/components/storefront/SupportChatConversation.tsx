@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useModalAccessibility } from '../../hooks/useModalAccessibility';
 import {
   Send,
   ShoppingCart,
@@ -114,6 +115,10 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
     ok: boolean;
     text: string;
   } | null>(null);
+  const reportDialogRef = useModalAccessibility<HTMLDivElement>(
+    reportModalOpen,
+    () => { if (!reportSubmitting) setReportModalOpen(false); }
+  );
 
   // Offline / Manual Human Handoff Ticket Modal
   const [handoffTicketModalOpen, setHandoffTicketModalOpen] = useState(false);
@@ -126,6 +131,14 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
     ticketNumber?: string;
     text: string;
   } | null>(null);
+  const handoffDialogRef = useModalAccessibility<HTMLDivElement>(
+    handoffTicketModalOpen,
+    () => { if (!ticketSubmitting) setHandoffTicketModalOpen(false); }
+  );
+  const lightboxDialogRef = useModalAccessibility<HTMLDivElement>(
+    Boolean(lightboxUrl),
+    () => setLightboxUrl(null)
+  );
 
   // Sourcing Request Inline State (Scenario C)
   const [sourcingProductByMsg, setSourcingProductByMsg] = useState<Record<string, string>>({});
@@ -1050,7 +1063,9 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
           onClick={() => setReportModalOpen(false)}
         >
           <div
+            ref={reportDialogRef}
             role="dialog"
+            aria-modal="true"
             aria-label="گزارش مشکل در گفتگوی پشتیبانی"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl p-5 space-y-4 text-right text-xs"
@@ -1111,10 +1126,12 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">
+                  <label htmlFor="support-report-note" className="font-bold text-[var(--text-main)] block">
                     توضیحات تکمیلی (اختیاری)
                   </label>
                   <textarea
+                    id="support-report-note"
+                    aria-label="توضیحات تکمیلی گزارش"
                     rows={2}
                     value={reportNote}
                     onChange={(e) => setReportNote(e.target.value)}
@@ -1158,7 +1175,9 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
           onClick={() => setHandoffTicketModalOpen(false)}
         >
           <div
+            ref={handoffDialogRef}
             role="dialog"
+            aria-modal="true"
             aria-label="ثبت تیکت ارتباط با گوردیه"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl p-5 space-y-4 text-right text-xs"
@@ -1197,8 +1216,10 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
                 </p>
 
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">موضوع درخواست</label>
+                  <label htmlFor="support-ticket-subject" className="font-bold text-[var(--text-main)] block">موضوع درخواست</label>
                   <input
+                    id="support-ticket-subject"
+                    aria-label="موضوع تیکت ارتباط با گوردیه"
                     type="text"
                     required
                     value={ticketSubject}
@@ -1208,8 +1229,10 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">شرح درخواست</label>
+                  <label htmlFor="support-ticket-message" className="font-bold text-[var(--text-main)] block">شرح درخواست</label>
                   <textarea
+                    id="support-ticket-message"
+                    aria-label="شرح تیکت ارتباط با گوردیه"
                     rows={3}
                     required
                     value={ticketMessage}
@@ -1219,10 +1242,12 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-bold text-[var(--text-main)] block">
+                  <label htmlFor="support-ticket-contact" className="font-bold text-[var(--text-main)] block">
                     شماره تماس یا ایمیل جهت پیگیری (اختیاری)
                   </label>
                   <input
+                    id="support-ticket-contact"
+                    aria-label="شماره تماس یا ایمیل برای پیگیری تیکت"
                     type="text"
                     dir="ltr"
                     value={ticketContact}
@@ -1263,6 +1288,10 @@ export const SupportChatConversation: React.FC<SupportChatConversationProps> = (
       {/* Image Preview Lightbox */}
       {lightboxUrl && (
         <div
+          ref={lightboxDialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="پیش‌نمایش تصویر پیوست در گفت‌وگوی پشتیبانی"
           className="fixed inset-0 z-[110] bg-black/80 flex items-center justify-center p-4"
           onClick={() => setLightboxUrl(null)}
         >
