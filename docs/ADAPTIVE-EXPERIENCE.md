@@ -19,7 +19,7 @@ This feature adds a shared browser-environment observer and a common responsive 
 - The observer does not claim to detect a connected physical keyboard.
 - Virtual-keyboard presence is not guessed. VisualViewport dimensions are observed instead.
 - A TV, signage screen or kiosk purpose is never inferred from resolution or input hardware.
-- Purpose is currently selected explicitly per display URL using `?experience=commerce`, `?experience=display` or `?experience=kiosk`. Missing or invalid values safely fall back to commerce. This is a URL-level profile selector, not yet a centrally managed admin setting.
+- The default purpose is centrally configured in Admin Settings using `settings.system / VIEW` and `settings.system / EDIT`. A URL parameter can override the purpose for an individual screen, but a disabled display/kiosk profile always falls back to commerce.
 
 ## Shared layout contract
 
@@ -53,15 +53,18 @@ tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/spl
 - `/?experience=display` marks a display/signage session and enables a stronger visible focus treatment.
 - `/?experience=kiosk` marks a public kiosk session and enables the same remote focus treatment.
 - The profile is published as `data-adaptive-purpose` on the root HTML element. Invalid values never enable a restricted profile.
+- Settings and the playlist are persisted in the existing SQLite KV store (no schema migration). The public read API exposes only enabled playlist entries within their time window; admin read/write APIs require `settings.system / VIEW` and `settings.system / EDIT` respectively.
+- The playlist supports up to 24 image/video items, a duration per item, start/end dates, enable/disable and manual ordering. The display view rotates items and fetches updated public configuration every 60 seconds. Media accepts HTTPS URLs or internal `/uploads/` paths only.
 - In display/kiosk profiles, arrow keys move focus to the nearest visible interactive control in the requested direction. Native Enter/Space activation remains intact. Arrow keys inside text inputs, selects and editable controls are not intercepted; when focus is inside a dialog, navigation is scoped to that dialog so focus cannot escape it.
 - The implementation does not trap focus, disable browser escape/back, or claim to secure a kiosk. These are deliberate fail-safe choices.
+- Kiosk inactivity displays a warning first, then reloads the kiosk start route and clears browser-local customer profile/support caches and local order summaries. It does not remove server orders, server customer accounts or administrator cookies. It pauses while the page is hidden and defers while customer dialogs or checkout/payment flows are active.
 
 ## Remaining production work
 
-1. Add centrally managed, permission-checked admin settings and a server-delivered profile configuration instead of relying only on a per-screen URL parameter.
-2. Build a real signage playlist/editor with approved media, schedule windows, dwell times, transition rules, offline fallback and accessibility controls. Existing homepage sliders are not a signage scheduler.
-3. Define and implement a kiosk inactivity policy with explicit exclusions for checkout/payment/account flows, then test privacy-safe cart/session cleanup. No customer data or cart is cleared by this phase.
-4. Add device-level QA for common TV remotes, browser back/escape behavior, mobile virtual keyboards, foldables, and split-screen configurations before production activation.
+1. Run device-level QA on representative TV browsers/remotes, Android/iOS kiosk browsers, mobile virtual keyboards, foldables and split-screen configurations.
+2. Verify target media codecs, image/video sizes and reliable delivery for the actual signage screens.
+3. Decide whether public kiosk deployment requires managed-device browser lockdown or operating-system kiosk enrollment; browser code cannot prevent browser/OS exit.
+4. Review venue-specific privacy/retention requirements before enabling kiosk session cleanup on shared devices.
 
 ## Rollback
 
