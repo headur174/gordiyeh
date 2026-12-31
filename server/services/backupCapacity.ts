@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -159,8 +160,8 @@ export async function assertFullStoreBackupDiskCapacity(
   mediaBytes: number,
   includeTemporaryOffsiteCopy = false
 ): Promise<void> {
-  const databaseDirectory = databaseBackupPath.replace(/[\\/][^\\/]+$/, "") || ".";
-  const uploadsDirectory = uploadsArchivePath.replace(/[\\/][^\\/]+$/, "") || ".";
+  const databaseDirectory = path.dirname(path.resolve(databaseBackupPath));
+  const uploadsDirectory = path.dirname(path.resolve(uploadsArchivePath));
   await fs.promises.mkdir(databaseDirectory, { recursive: true, mode: 0o700 });
   await fs.promises.mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
 
