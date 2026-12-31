@@ -10,7 +10,10 @@ async function mockAdaptiveConfig(page, config) {
 const enabledProfiles = {
   schemaVersion: 1,
   defaultPurpose: "commerce",
-  display: { enabled: true, playlist: [{ id: "ad-test", title: "بنر آزمایشی نمایشگاه", mediaUrl: "/uploads/test.webp", mediaType: "image", durationSeconds: 12, enabled: true }] },
+  display: { enabled: true, playlist: [
+    { id: "ad-test", title: "بنر آزمایشی نمایشگاه", mediaUrl: "/uploads/test.webp", mediaType: "image", durationSeconds: 12, enabled: true },
+    { id: "ad-test-2", title: "اسلاید دوم کمپین", mediaUrl: "/uploads/test-2.webp", mediaType: "image", durationSeconds: 12, enabled: true },
+  ] },
   kiosk: { enabled: true, inactivityTimeoutSeconds: 60, warningSeconds: 5, resetOnIdle: true },
 };
 
@@ -89,6 +92,7 @@ test("TV remote arrow keys move focus spatially in kiosk mode", async ({ page })
 });
 
 test("remote navigation does not hijack arrow keys inside editable controls", async ({ page }) => {
+  await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<input id="remote-input" value="abcd" />';
@@ -114,12 +118,27 @@ test("remote focus stays inside the active dialog", async ({ page }) => {
 });
 
 
-test("display profile renders and cycles the server playlist", async ({ page }) => {
+test("display profile rotates active playlist entries after each dwell time", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-31T12:00:00Z") });
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=display");
   await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "display");
   await expect(page.getByTestId("adaptive-display-view")).toBeVisible();
   await expect(page.getByRole("heading", { name: "بنر آزمایشی نمایشگاه" })).toBeVisible();
+  await page.clock.fastForward(12_000);
+  await expect(page.getByRole("heading", { name: "اسلاید دوم کمپین" })).toBeVisible();
+});
+
+test("disabled display or kiosk profiles cannot be enabled by a URL override", async ({ page }) => {
+  await mockAdaptiveConfig(page, {
+    schemaVersion: 1, defaultPurpose: "commerce",
+    display: { enabled: false, playlist: [] },
+    kiosk: { enabled: false, inactivityTimeoutSeconds: 300, warningSeconds: 20, resetOnIdle: true },
+  });
+  await page.goto("/?experience=display");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "commerce");
+  await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "commerce");
 });
 
 test("kiosk idle warning resets only browser-local customer context", async ({ page }) => {
