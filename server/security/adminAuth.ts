@@ -897,6 +897,7 @@ export const PUBLIC_RULES: readonly Rule[] = [
   rule(["POST"], "/customer/commerce/coupon/quote"),
   rule(["GET"], "/settings/store-features"),
   rule(["GET"], "/site-config"),
+  rule(["GET"], "/adaptive-experience"),
   rule(["GET"], "/documents"),
   rule(["GET"], `/documents/${SEG}`),
   rule(["GET"], "/torob/feed"),
