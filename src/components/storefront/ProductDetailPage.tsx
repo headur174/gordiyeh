@@ -1248,10 +1248,12 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
           <div className="flex gap-4 overflow-x-auto pb-4 px-1 scrollbar-none">
             {relatedProducts.slice(0, 6).map(relProd => (
-              <div
+              <button
+                type="button"
                 key={relProd.id}
                 onClick={() => onSelectProduct ? onSelectProduct(relProd) : null}
-                className="group min-w-[220px] max-w-[220px] shrink-0 cursor-pointer rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-3.5 shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-2.5"
+                aria-label={`نمایش محصول مرتبط ${relProd.title}`}
+                className="group min-w-[220px] max-w-[220px] shrink-0 text-right rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] hover:border-[var(--border-active)] p-3.5 shadow-sm hover:-translate-y-0.5 transition-all flex flex-col justify-between gap-2.5"
               >
                 <GordiyehCoverFrame
                   imageUrl={relProd.image}
@@ -1274,7 +1276,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     {formatCurrency(relProd.retailPrice, currency)}
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </section>

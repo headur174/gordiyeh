@@ -832,16 +832,25 @@ value={editingDoc.title}
                     return (
                       <div
                         key={block.id}
-                        onClick={() => {
-                          setSelectedBlockId(block.id);
-                          setSidebarTab('block');
-                        }}
                         className={`rounded-md p-3 transition-colors border ${
                           isSelected
                             ? 'border-[var(--accent-primary)] bg-[var(--bg-main)]/50'
                             : 'border-transparent hover:border-[var(--border-color)]'
                         }`}
                       >
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          aria-label={`انتخاب بلوک ${idx + 1} از نوع ${block.type}`}
+                          onClick={() => {
+                            setSelectedBlockId(block.id);
+                            setSidebarTab('block');
+                          }}
+                          className="mb-2 rounded-lg border border-[var(--border-color)] px-2.5 py-1 text-[10px] font-bold text-[var(--text-main)] hover:border-[var(--border-active)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+                        >
+                          انتخاب بلوک #{idx + 1}
+                        </button>
+
                         {/* Gutenberg Block Mini-Toolbar (shown on active block) */}
                         {isSelected && (
                           <div className="mb-2.5 pb-2 border-b border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
