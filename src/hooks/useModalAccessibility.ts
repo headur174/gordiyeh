@@ -73,11 +73,20 @@ export function useModalAccessibility<T extends HTMLElement = HTMLElement>(
       if (event.key !== 'Tab') return;
       const items = focusable();
       if (!items.length) { event.preventDefault(); dialog.focus(); return; }
-      const first = items[0], last = items[items.length - 1], active = document.activeElement;
-      if (event.shiftKey && (active === first || !dialog.contains(active))) {
-        event.preventDefault(); last.focus();
-      } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
-        event.preventDefault(); first.focus();
+      const first = items[0], last = items[items.length - 1];
+      const activeIndex = items.indexOf(document.activeElement as HTMLElement);
+
+      // Focus may land on a visible widget that became hidden/disabled or is
+      // otherwise absent from the current tabbable list after a state update.
+      if (activeIndex === -1) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && activeIndex === 0) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && activeIndex === items.length - 1) {
+        event.preventDefault();
+        first.focus();
       }
     };
     const onFocusIn = (event: FocusEvent) => {

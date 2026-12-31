@@ -100,6 +100,7 @@ test("hybrid operation tabs support RTL arrow keys and Home/End navigation", asy
   });
 
   await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "جست‌وجوی سریع مدیریت" })).toBeVisible();
   await page.keyboard.press("Control+k");
 
   const searchInput = page.getByRole("combobox", { name: "جست‌وجوی مدیریت" });
