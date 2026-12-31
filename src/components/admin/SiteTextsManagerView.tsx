@@ -778,7 +778,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[10px] text-[var(--text-muted)] block mb-1">عنوان منو</label>
                     <input
                       type="text"
-                      value={link.label}
+                      aria-label="عنوان منو"
+                       value={link.label}
                       onChange={(e) => {
                         const list = [...(draft.headerTexts?.navLinks || [])];
                         list[idx] = { ...link, label: e.target.value };
@@ -790,7 +791,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                   <div className="sm:col-span-3">
                     <label className="text-[10px] text-[var(--text-muted)] block mb-1">نوع مقصد</label>
                     <select
-                      value={link.targetType}
+                      aria-label="نوع مقصد لینک منو"
+                       value={link.targetType}
                       onChange={(e) => {
                         const list = [...(draft.headerTexts?.navLinks || [])];
                         list[idx] = { ...link, targetType: e.target.value as SiteNavLink['targetType'] };
@@ -808,7 +810,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                     <label className="text-[10px] text-[var(--text-muted)] block mb-1">مقصد (نام دسته یا مسیر)</label>
                     <input
                       type="text"
-                      value={link.targetValue || ''}
+                      aria-label="مقصد لینک منو (نام دسته یا مسیر)"
+                       value={link.targetValue || ''}
                       onChange={(e) => {
                         const list = [...(draft.headerTexts?.navLinks || [])];
                         list[idx] = { ...link, targetValue: e.target.value };
@@ -967,7 +970,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <label className="text-[11px] text-[var(--text-muted)] block mb-1">برچسب بالای تیتر</label>
                       <input
                         type="text"
-                        value={slide.badge}
+                        aria-label={`برچسب بالای تیتر اسلاید ${idx + 1}`}
+                         value={slide.badge}
                         onChange={(e) => updateHeroSlideAt(idx, { badge: e.target.value })}
                         className="w-full rounded bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
                       />
@@ -976,7 +980,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <label className="text-[11px] text-[var(--text-muted)] block mb-1">متن دکمه اقدام (CTA)</label>
                       <input
                         type="text"
-                        value={slide.ctaLabel}
+                        aria-label={`متن دکمهٔ اقدام اسلاید ${idx + 1}`}
+                         value={slide.ctaLabel}
                         onChange={(e) => updateHeroSlideAt(idx, { ctaLabel: e.target.value })}
                         className="w-full rounded bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
                       />
@@ -985,7 +990,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <label className="text-[11px] text-[var(--text-muted)] block mb-1">عنوان اصلی اسلاید</label>
                       <input
                         type="text"
-                        value={slide.title}
+                        aria-label={`عنوان اصلی اسلاید ${idx + 1}`}
+                         value={slide.title}
                         onChange={(e) => updateHeroSlideAt(idx, { title: e.target.value })}
                         className="w-full rounded bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs font-bold"
                       />
@@ -994,7 +1000,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <label className="text-[11px] text-[var(--text-muted)] block mb-1">توضیح اسلاید</label>
                       <textarea
                         rows={2}
-                        value={slide.subtitle}
+                        aria-label={`توضیح اسلاید ${idx + 1}`}
+                         value={slide.subtitle}
                         onChange={(e) => updateHeroSlideAt(idx, { subtitle: e.target.value })}
                         className="w-full rounded bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
                       />
@@ -1004,7 +1011,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                       <input
                         type="text"
                         dir="ltr"
-                        value={slide.imageUrl}
+                        aria-label={`نشانی تصویر اسلاید ${idx + 1}`}
+                         value={slide.imageUrl}
                         onChange={(e) => updateHeroSlideAt(idx, { imageUrl: e.target.value })}
                         className="w-full rounded bg-[var(--bg-main)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
                       />
@@ -1015,7 +1023,8 @@ export const SiteTextsManagerView: React.FC<SiteTextsManagerViewProps> = ({
                         type="text"
                         dir="ltr"
                         placeholder="/product/... یا ALL"
-                        value={slide.ctaUrl || slide.category || ''}
+                        aria-label={`لینک مقصد یا دستهٔ اسلاید ${idx + 1}`}
+                         value={slide.ctaUrl || slide.category || ''}
                         onChange={(e) => {
                           const v = e.target.value;
                           if (v.startsWith('/') || v.startsWith('http')) {
