@@ -457,8 +457,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
   // Mobile Filter Drawer State
   const [isMobileFilterDrawerOpen, setIsMobileFilterDrawerOpen] = useState(false);
-  const customerMemoryDialogRef = useModalAccessibility(isCustomerMemoryOpen, () => setIsCustomerMemoryOpen(false));
-  const mobileFilterDialogRef = useModalAccessibility(isMobileFilterDrawerOpen, () => setIsMobileFilterDrawerOpen(false));
+  const customerMemoryDialogRef = useModalAccessibility<HTMLDivElement>(isCustomerMemoryOpen, () => setIsCustomerMemoryOpen(false));
+  const mobileFilterDialogRef = useModalAccessibility<HTMLDivElement>(isMobileFilterDrawerOpen, () => setIsMobileFilterDrawerOpen(false));
   const [dashboardInitialTab, setDashboardInitialTab] = useState<'overview' | 'orders' | 'chats' | 'addresses' | 'profile' | 'privacy'>('overview');
 
   const slugify = (text: string) => {
