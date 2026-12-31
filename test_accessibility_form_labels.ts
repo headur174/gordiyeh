@@ -14,6 +14,7 @@ const auditedFiles = [
   "src/components/admin/PronunciationDictionaryTab.tsx",
   "src/components/admin/VisualCmsStudio.tsx",
   "src/components/admin/EditorialRbacTab.tsx",
+  "src/components/storefront/CartAndCheckoutModal.tsx",
 ];
 
 const tagName = (tag: ts.JsxTagNameExpression): string => tag.getText();

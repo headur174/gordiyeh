@@ -1293,6 +1293,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <input
                   type="text"
                   placeholder="مثلاً ۱۲"
+                  aria-label="پلاک نشانی تحویل"
                   value={plaque}
                   onChange={(e) => setPlaque(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
@@ -1304,6 +1305,7 @@ export const CartAndCheckoutModal: React.FC<CartAndCheckoutModalProps> = ({
                 <input
                   type="text"
                   placeholder="مثلاً ۴"
+                  aria-label="واحد نشانی تحویل"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
                   className="w-full bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-main)] focus:border-[var(--accent-primary)] focus:outline-none"
