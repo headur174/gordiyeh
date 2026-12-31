@@ -961,8 +961,7 @@ export const CoverDesignStudio: React.FC<CoverDesignStudioProps> = ({
                   return (
                     <div
                       key={item.id}
-                      onClick={() => setPreviewItemId(item.id)}
-                      className={`px-3 py-2.5 flex items-start gap-2.5 cursor-pointer transition-colors ${
+                      className={`px-3 py-2.5 flex items-start gap-2.5 transition-colors ${
                         isPreviewing ? 'bg-[var(--accent-soft)]/50' : 'hover:bg-[var(--bg-surface)]'
                       }`}
                     >
@@ -996,7 +995,13 @@ export const CoverDesignStudio: React.FC<CoverDesignStudioProps> = ({
                         </div>
                       )}
 
-                      <div className="min-w-0 flex-1 space-y-0.5">
+                      <button
+                        type="button"
+                        aria-pressed={isPreviewing}
+                        aria-label={`پیش‌نمایش تصویر ${item.title}`}
+                        onClick={() => setPreviewItemId(item.id)}
+                        className="min-w-0 flex-1 space-y-0.5 text-right rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)]"
+                      >
                         <div className="text-xs font-bold text-[var(--text-main)] truncate">
                           {item.title}
                         </div>
@@ -1043,7 +1048,7 @@ export const CoverDesignStudio: React.FC<CoverDesignStudioProps> = ({
                             <span className="truncate">{st.message}</span>
                           </div>
                         )}
-                      </div>
+                      </button>
                     </div>
                   );
                 })
