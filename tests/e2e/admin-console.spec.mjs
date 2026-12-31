@@ -202,7 +202,7 @@ test("admin navigation updates page title and supports browser Back/Forward", as
     });
   });
 
-  await page.goto("/admin");
+  await page.goto("/admin?tab=briefing");
   await expect(page.getByRole("button", { name: "جست‌وجوی سریع مدیریت" })).toBeVisible();
   await page.keyboard.press("Control+k");
   const searchInput = page.getByRole("combobox", { name: "جست‌وجوی مدیریت" });
