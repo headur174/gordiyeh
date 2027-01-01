@@ -702,9 +702,30 @@ async function runTests(): Promise<void> {
     assert(
       Boolean(singleJsonItem) &&
         singleJsonItem!.sourceTitle.includes("MDZ36") &&
-        singleJsonItem!.sourcePrice === 2850000,
+        singleJsonItem!.sourcePrice === 2850000 &&
+        singleJsonItem!.sourceCurrency === "TOMAN",
       "WL-URL-01",
-      "Single-product JSON extractor parses direct product title & rial price"
+      "Single-product JSON extractor parses direct product title & rial price as Toman"
+    );
+
+    const foreignSingleJsonPayload = JSON.stringify({
+      product: {
+        name: "Compact USB-C Travel Hub",
+        price: "49.99",
+        image: "https://www.geekbuying.com/images/hub.jpg",
+      },
+    });
+    const foreignSingleJsonItem = extractSingleProductFromUrlPayload(
+      foreignSingleJsonPayload,
+      "https://www.geekbuying.com/item/usb-c-hub",
+      "Gadgets"
+    );
+    assert(
+      Boolean(foreignSingleJsonItem) &&
+        foreignSingleJsonItem!.sourcePrice === 49.99 &&
+        foreignSingleJsonItem!.sourceCurrency === "USD",
+      "WL-CURRENCY-10",
+      "Direct foreign product URL defaults to USD and preserves decimal price when currency metadata is absent"
     );
 
     const singleHtmlPayload = `
