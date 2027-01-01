@@ -696,8 +696,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
         kind: 'success',
         text:
           mode === 'IN_STOCK'
-            ? `محصول «${data.product?.title || finding.sourceTitle}» با موجودی تأمین‌کننده و محتوای اختصاصی در فروشگاه منتشر شد.`
-            : `محصول «${data.product?.title || finding.sourceTitle}» با برچسب و دکمه «به‌زودی» در فروشگاه منتشر شد.`,
+            ? `پیش‌نویس «${data.product?.title || finding.sourceTitle}» در کاتالوگ ذخیره شد؛ تا تأیید دستی مدیر در سایت نمایش داده نمی‌شود.`
+            : `پیش‌نویس «${data.product?.title || finding.sourceTitle}» با وضعیت «به‌زودی» ذخیره شد؛ انتشار آن نیازمند تأیید دستی مدیر است.`,
       });
       await loadOverview(true);
       onCatalogUpdated?.();
@@ -1323,11 +1323,17 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
           <div className="space-y-3">
             {filteredFindings.map((finding) => {
               const hasDraft = Boolean(finding.rewrittenDraft?.title && finding.rewrittenDraft?.description);
-              const isImported =
-                finding.importStatus === 'IMPORTED_IN_STOCK' || finding.importStatus === 'IMPORTED_COMING_SOON';
+              const isImported = [
+                'IMPORTED_IN_STOCK',
+                'IMPORTED_COMING_SOON',
+                'PUBLISHED_IN_STOCK',
+                'PUBLISHED_COMING_SOON',
+              ].includes(finding.importStatus);
+              const isPublished = finding.importStatus === 'PUBLISHED_IN_STOCK' || finding.importStatus === 'PUBLISHED_COMING_SOON';
+              const comparableSourcePriceToman = finding.sourceCurrency === 'TOMAN' ? finding.sourcePrice : 0;
               const estMarginPercent =
-                finding.sourcePrice > 0 && finding.bestSupplierCost > 0
-                  ? Math.round(((finding.sourcePrice - finding.bestSupplierCost) / finding.sourcePrice) * 100)
+                comparableSourcePriceToman > 0 && finding.bestSupplierCost > 0
+                  ? Math.round(((comparableSourcePriceToman - finding.bestSupplierCost) / comparableSourcePriceToman) * 100)
                   : null;
 
               return (
@@ -1354,16 +1360,16 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                             رتبه #{finding.sourceRank} · {finding.targetName}
                           </span>
                           <span className="text-[var(--text-muted)]">{finding.sourceCategory}</span>
-                          {finding.importStatus === 'IMPORTED_IN_STOCK' && (
+                          {(finding.importStatus === 'IMPORTED_IN_STOCK' || finding.importStatus === 'PUBLISHED_IN_STOCK') && (
                             <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold inline-flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3" />
-                              ایمپورت‌شده (موجود)
+                              {isPublished ? 'منتشرشده در فروشگاه' : 'پیش‌نویس موجودی‌دار · در انتظار تأیید مدیر'}
                             </span>
                           )}
-                          {finding.importStatus === 'IMPORTED_COMING_SOON' && (
+                          {(finding.importStatus === 'IMPORTED_COMING_SOON' || finding.importStatus === 'PUBLISHED_COMING_SOON') && (
                             <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold inline-flex items-center gap-1">
                               <Clock className="w-3 h-3" />
-                              ایمپورت‌شده (به‌زودی)
+                              {finding.importStatus === 'PUBLISHED_COMING_SOON' ? 'منتشرشده · به‌زودی' : 'پیش‌نویس به‌زودی · در انتظار تأیید مدیر'}
                             </span>
                           )}
                         </div>
@@ -1471,8 +1477,8 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                           <PackageCheck className="w-3.5 h-3.5" />
                           <span>
                             {finding.matchStatus === 'SIMILAR_SUPPLIER'
-                              ? 'تأیید مشابه و ایمپورت با موجودی'
-                              : 'ایمپورت با موجودی'}
+                              ? 'ساخت پیش‌نویس مشابه'
+                              : 'ساخت پیش‌نویس موجودی‌دار'}
                           </span>
                         </button>
                       )}
@@ -1489,7 +1495,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                           className="px-3 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Clock className="w-3.5 h-3.5" />
-                          <span>ایمپورت با دکمه «به‌زودی»</span>
+                          <span>ساخت پیش‌نویس «به‌زودی»</span>
                         </button>
                       )}
 
@@ -2064,12 +2070,12 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {/* Editorial Rewrite & Import Drawer */}
       {editingFinding && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div ref={rewriteDialogRef} role="dialog" aria-modal="true" aria-label="بازنویسی اختصاصی گُردیه و ایمپورت نهایی" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-2xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto my-auto">
+          <div ref={rewriteDialogRef} role="dialog" aria-modal="true" aria-label="بازنویسی اختصاصی گُردیه و آماده‌سازی پیش‌نویس برای تأیید مدیر" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-2xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
               <div className="space-y-0.5">
                 <h3 className="text-sm font-bold flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-[var(--accent-primary)]" />
-                  <span>بازنویسی اختصاصی گُردیه و ایمپورت نهایی</span>
+                  <span>بازنویسی اختصاصی گُردیه و آماده‌سازی پیش‌نویس برای تأیید مدیر</span>
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   منبع مرجع: {editingFinding.sourceTitle}
@@ -2226,7 +2232,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                   className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
                   <Clock className="w-3.5 h-3.5" />
-                  <span>ایمپورت با دکمه «به‌زودی»</span>
+                  <span>ساخت پیش‌نویس «به‌زودی»</span>
                 </button>
 
                 {editingFinding.matchedSuppliers && editingFinding.matchedSuppliers.length > 0 && (
@@ -2244,7 +2250,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <PackageCheck className="w-3.5 h-3.5" />
-                    <span>ایمپورت با موجودی تأمین‌کننده</span>
+                    <span>ذخیره پیش‌نویس موجودی‌دار</span>
                   </button>
                 )}
               </div>
