@@ -30,6 +30,7 @@ async function runTests() {
   assert(typeof torobData.count === 'number' && torobData.count > 0, 'Torob feed includes numeric count');
   assert(typeof torobData.max_pages === 'number' && torobData.max_pages >= 1, 'Torob feed includes max_pages');
   assert(Array.isArray(torobData.products) && torobData.products.length <= 5, 'Torob pagination limit respected');
+  assert(!Object.prototype.hasOwnProperty.call(torobData, 'excluded_summary'), 'Torob public feed does not reveal excluded or unpublished product details');
   const firstTorob = torobData.products[0];
   assert(Boolean(firstTorob?.page_unique), 'Torob item has page_unique');
   assert(
