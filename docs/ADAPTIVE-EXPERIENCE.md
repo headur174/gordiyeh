@@ -45,7 +45,7 @@ The observer is throttled to one animation frame and cleans up all event and med
 
 ## Test coverage
 
-tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/split-screen overflow safety, and hybrid input tracking in Chromium. Real TV remotes, mobile virtual keyboards, foldable hinge areas and physical hybrid devices still require device-level QA.
+tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/split-screen overflow safety, hybrid input tracking, kiosk cookie cleanup and fail-closed behavior when server logout fails in Chromium. Real TV remotes, mobile virtual keyboards, foldable hinge areas and physical hybrid devices still require device-level QA.
 
 ## Purpose profiles and remote navigation
 
@@ -57,7 +57,7 @@ tests/e2e/adaptive-experience.spec.mjs verifies wide viewport sizing, narrow/spl
 - The playlist supports up to 24 image/video items, a duration per item, start/end dates, enable/disable and manual ordering. The display view rotates items and fetches updated public configuration every 60 seconds. Media accepts HTTPS URLs or internal `/uploads/` paths only.
 - In display/kiosk profiles, arrow keys move focus to the nearest visible interactive control in the requested direction. Native Enter/Space activation remains intact. Arrow keys inside text inputs, selects and editable controls are not intercepted; when focus is inside a dialog, navigation is scoped to that dialog so focus cannot escape it. Browser Back keys are blocked in display/kiosk mode to avoid accidental exit; within an active dialog they are translated to Escape. Backspace remains native inside editable controls.
 - The web app only handles Back key events that the browser exposes to JavaScript. It cannot block OS-level Home/Back navigation, browser chrome, or force kiosk lockdown; those controls require managed-device/OS configuration.
-- Kiosk inactivity displays a warning first, then reloads the kiosk start route and clears browser-local customer profile/support caches and local order summaries. It does not remove server orders, server customer accounts or administrator cookies. It pauses while the page is hidden and defers while customer dialogs or checkout/payment flows are active.
+- Kiosk inactivity displays a warning first. At expiry, it calls the existing session-logout endpoint to revoke the current verified customer session and expire both `HttpOnly` customer and guest cookies. Only after the server confirms the logout response does it clear browser-local customer/support caches, local order summaries, checkout idempotency state and order-scoped payment-verification tokens, then reload the kiosk start route. If server logout fails, the kiosk remains blocked and offers a retry; local customer data is not cleared before server confirmation. It does not delete server orders or server customer accounts, and it never clears administrator cookies. The timer pauses while the page is hidden and defers while customer dialogs or checkout/payment flows are active.
 
 ## Remaining production work
 
