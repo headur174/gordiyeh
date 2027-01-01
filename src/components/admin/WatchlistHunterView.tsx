@@ -739,7 +739,15 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
         body: JSON.stringify({
           productUrl: directUrl.trim(),
           overrideTitle: directTitle.trim() || undefined,
-          overridePrice: directPrice ? Number(directPrice.replace(/[^\d]/g, '')) : undefined,
+          overridePrice: directPrice
+            ? Number(
+                directPrice
+                  .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+                  .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+                  .replace(/[,٬\s]/g, '')
+                  .replace(/[^0-9.]/g, '')
+              )
+            : undefined,
           categoryHint: directCategory.trim() || undefined,
           autoRewrite: directAutoRewrite,
         }),
@@ -1662,15 +1670,16 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
 
               <div className="space-y-1">
                 <label className="text-xs font-bold block">
-                  قیمت مرجع دلخواه (اختیاری - تومان)
+                  قیمت مرجع دلخواه (واحد بر اساس سایت مرجع)
                 </label>
+                <p className="text-[10px] text-[var(--text-muted)]">سایت ایرانی: تومان؛ سایت خارجی: دلار؛ ارز صریح صفحه در اولویت است.</p>
                 <input
                   type="text"
                   dir="ltr"
-                  aria-label="قیمت مرجع دلخواه محصول به تومان"
+                  aria-label="قیمت مرجع دلخواه محصول با واحد ارز سایت مرجع"
                        value={directPrice}
                   onChange={(e) => setDirectPrice(e.target.value)}
-                  placeholder="مثلاً 3500000"
+                  placeholder="مثلاً 3500000 یا 49.99"
                   className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs tabular-nums"
                 />
               </div>
