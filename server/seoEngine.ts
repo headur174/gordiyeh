@@ -112,6 +112,12 @@ export function getSiteUrl(req?: any): string {
 export function getRobotsTxt(siteUrl: string): string {
   return `User-agent: *
 Disallow: /api
+# Explicit exceptions: public content feeds listed in llms.txt.
+Allow: /api/v1/torob/feed
+Allow: /api/v1/integrations/torob/feed
+Allow: /api/v1/emalls/feed
+Allow: /api/v1/integrations/emalls/feed
+Allow: /api/v1/podcast/rss.xml
 Disallow: /cart
 Disallow: /checkout
 Disallow: /receipt
