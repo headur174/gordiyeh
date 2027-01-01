@@ -173,6 +173,12 @@ export interface CanonicalProduct {
   targetMargin: number; // %
   minMargin: number; // %
   status: 'PUBLISHED' | 'UNPUBLISHED' | 'OUT_OF_STOCK' | 'KILL_LIST';
+  /** Explicit human publication decision; absent until a manager approves a draft. */
+  publicationApproval?: {
+    approvedBy: string;
+    approvedAt: string;
+    note: string;
+  };
   availabilityStatus?: 'IN_STOCK' | 'COMING_SOON' | 'OUT_OF_STOCK';
   comingSoonNote?: string;
   sourceWatchlistId?: string;
@@ -222,10 +228,18 @@ export interface WatchlistCategoryTarget {
   url: string;
 }
 
+export type WatchlistSourceType =
+  | 'MARKETPLACE'
+  | 'SPECIALTY_STORE'
+  | 'PRICE_COMPARISON'
+  | 'OFFICIAL_BRAND'
+  | 'GENERAL_STORE';
+
 export interface WatchlistTarget {
   id: string;
   name: string;
   siteUrl: string;
+  sourceType: WatchlistSourceType;
   scope: 'FULL_SITE' | 'CATEGORIES';
   categoryUrls: WatchlistCategoryTarget[];
   scheduleMinutes: number;
@@ -286,6 +300,7 @@ export interface WatchlistFinding {
   sourceTitle: string;
   sourceCategory: string;
   sourcePrice: number;
+  sourceCurrency?: string;
   sourceImage: string;
   sourceRank: number;
   sourceSalesBadge: string;
@@ -295,7 +310,13 @@ export interface WatchlistFinding {
   supplierCount: number;
   bestSupplierCost: number;
   totalSupplierStock: number;
-  importStatus: 'PENDING' | 'IMPORTED_IN_STOCK' | 'IMPORTED_COMING_SOON' | 'DISMISSED';
+  importStatus:
+    | 'PENDING'
+    | 'IMPORTED_IN_STOCK'
+    | 'IMPORTED_COMING_SOON'
+    | 'PUBLISHED_IN_STOCK'
+    | 'PUBLISHED_COMING_SOON'
+    | 'DISMISSED';
   importedProductId?: string | null;
   rewrittenDraft?: WatchlistRewrittenContent | null;
   similarStrategyAdvice?: SimilarStrategyAdvice[];

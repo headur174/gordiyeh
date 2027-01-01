@@ -905,7 +905,11 @@ v1Router.get("/bootstrap", async (req, res) => {
       return res.json({
         success: true,
         data: {
-          products: Array.isArray(data.products) ? data.products.map(sanitizeProductForPublic) : [],
+          products: Array.isArray(data.products)
+            ? data.products
+                .filter((product: any) => product?.status !== "UNPUBLISHED" && product?.status !== "KILL_LIST")
+                .map(sanitizeProductForPublic)
+            : [],
           siteConfig: data.siteConfig,
           categories: data.categories,
         },
@@ -925,7 +929,11 @@ v1Router.get("/bootstrap", async (req, res) => {
 v1Router.get("/products", async (req, res) => {
   try {
     const list = await commerceRepo.products.getProducts();
-    const products = isAdminRequest(req) ? list : list.map(sanitizeProductForPublic);
+    const products = isAdminRequest(req)
+      ? list
+      : list
+          .filter((product: any) => product?.status !== "UNPUBLISHED" && product?.status !== "KILL_LIST")
+          .map(sanitizeProductForPublic);
     res.json({ success: true, products });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to read products" });
@@ -935,7 +943,7 @@ v1Router.get("/products", async (req, res) => {
 v1Router.get("/products/:id", async (req, res) => {
   try {
     const product = await commerceRepo.products.getProductById(req.params.id);
-    if (!product) {
+    if (!product || (!isAdminRequest(req) && (product.status === "UNPUBLISHED" || product.status === "KILL_LIST"))) {
       return res.status(404).json({ error: "محصول یافت نشد" });
     }
     res.json({ success: true, product: isAdminRequest(req) ? product : sanitizeProductForPublic(product) });
@@ -947,10 +955,15 @@ v1Router.get("/products/:id", async (req, res) => {
 v1Router.put("/products/:id", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     const prevProduct = await commerceRepo.products.getProductById(req.params.id).catch(() => null);
-    await commerceRepo.products.saveProduct(req.body);
+    if (!prevProduct) return res.status(404).json({ error: "محصول یافت نشد." });
+    if (prevProduct.status === "UNPUBLISHED" && req.body?.status !== "UNPUBLISHED") {
+      return res.status(409).json({ error: "پیش‌نویس فقط از مسیر تأیید دستی مدیر قابل انتشار است." });
+    }
+    const updatedProduct = { ...req.body, id: req.params.id, status: prevProduct.status === "UNPUBLISHED" ? "UNPUBLISHED" : req.body?.status };
+    await commerceRepo.products.saveProduct(updatedProduct);
 
     try {
-      const updated = req.body;
+      const updated = updatedProduct;
       const rules = await commerceRepo.rules.getRules().catch(() => []);
       const priceRule = rules.find((r: any) => r.id === "rule_max_price_change");
       const priceThreshold = Number(priceRule?.thresholdValue) || 15;
@@ -1034,7 +1047,7 @@ v1Router.put("/products/:id", requirePermission("catalog.manage", "EDIT"), async
       // Non-blocking telemetry
     }
 
-    res.json({ success: true, product: req.body });
+    res.json({ success: true, product: updatedProduct });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to update product" });
   }
@@ -8656,12 +8669,15 @@ v1Router.get("/admin/watchlist/overview", requirePermission("catalog.manage", "V
       exactSupplierCount: findings.filter((f) => f.matchStatus === "EXACT_SUPPLIER").length,
       similarSupplierCount: findings.filter((f) => f.matchStatus === "SIMILAR_SUPPLIER").length,
       noSupplierCount: findings.filter((f) => f.matchStatus === "NO_SUPPLIER").length,
-      importedInStockCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK").length,
-      importedComingSoonCount: findings.filter((f) => f.importStatus === "IMPORTED_COMING_SOON").length,
+      importedInStockCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK" || f.importStatus === "PUBLISHED_IN_STOCK").length,
+      importedComingSoonCount: findings.filter((f) => f.importStatus === "IMPORTED_COMING_SOON" || f.importStatus === "PUBLISHED_COMING_SOON").length,
+      pendingApprovalCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK" || f.importStatus === "IMPORTED_COMING_SOON").length,
+      publishedFromWatchlistCount: findings.filter((f) => f.importStatus === "PUBLISHED_IN_STOCK" || f.importStatus === "PUBLISHED_COMING_SOON").length,
       stockAlertsWaitingCount: stockAlerts.length,
     };
 
-    return res.json({ success: true, targets, findings, runs, stockAlerts, summary });
+    const marketAnalytics = CommerceDB.getWatchlistMarketAnalytics(30);
+    return res.json({ success: true, targets, findings, runs, stockAlerts, summary, marketAnalytics });
   } catch (err: any) {
     console.error("Watchlist overview error:", err);
     return res.status(500).json({ error: "خطا در خواندن اطلاعات دیده‌بان پرفروش‌ها." });
@@ -8713,6 +8729,9 @@ v1Router.post("/admin/watchlist/targets", requirePermission("catalog.manage", "E
       name: name.slice(0, 120),
       siteUrl,
       scope,
+      sourceType: ["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND", "GENERAL_STORE"].includes(String(req.body?.sourceType))
+        ? String(req.body.sourceType) as "MARKETPLACE" | "SPECIALTY_STORE" | "PRICE_COMPARISON" | "OFFICIAL_BRAND" | "GENERAL_STORE"
+        : "GENERAL_STORE",
       categoryUrls,
       scheduleMinutes,
       enabled,
@@ -8723,6 +8742,135 @@ v1Router.post("/admin/watchlist/targets", requirePermission("catalog.manage", "E
   } catch (err: any) {
     console.error("Save watchlist target error:", err);
     return res.status(500).json({ error: "خطا در ذخیره هدف دیده‌بان." });
+  }
+});
+
+v1Router.post("/admin/watchlist/import-targets", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const rawRows = Array.isArray(req.body?.sources) ? req.body.sources : [];
+    if (!rawRows.length) return res.status(400).json({ error: "فایل یا فهرست واردشده خالی است." });
+    if (rawRows.length > 300) return res.status(413).json({ error: "در هر بار حداکثر ۳۰۰ ردیف منبع قابل ورود است." });
+
+    const allowedTypes = ["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND", "GENERAL_STORE"];
+    const groups = new Map<string, any>();
+    const rowErrors: Array<{ row: number; error: string }> = [];
+
+    for (let index = 0; index < rawRows.length; index++) {
+      const row = rawRows[index] || {};
+      const name = String(row.name || row.siteName || "").trim().slice(0, 120);
+      const siteUrl = String(row.siteUrl || row.url || "").trim();
+      const sourceType = allowedTypes.includes(String(row.sourceType)) ? String(row.sourceType) : "GENERAL_STORE";
+      if (name.length < 2 || !siteUrl) {
+        rowErrors.push({ row: index + 2, error: "نام منبع یا آدرس سایت خالی است." });
+        continue;
+      }
+
+      let parsedSite: URL;
+      try { parsedSite = new URL(siteUrl); }
+      catch {
+        rowErrors.push({ row: index + 2, error: "آدرس سایت معتبر نیست." });
+        continue;
+      }
+      const siteCheck = await validateWebhookUrlAsync(siteUrl);
+      if (!siteCheck.isSafe) {
+        rowErrors.push({ row: index + 2, error: `آدرس سایت رد شد: ${siteCheck.reason || "نشانی غیرمجاز"}` });
+        continue;
+      }
+
+      const categoryUrl = String(row.categoryUrl || "").trim();
+      if (categoryUrl) {
+        const categoryCheck = await validateWebhookUrlAsync(categoryUrl);
+        if (!categoryCheck.isSafe) {
+          rowErrors.push({ row: index + 2, error: `آدرس دسته رد شد: ${categoryCheck.reason || "نشانی غیرمجاز"}` });
+          continue;
+        }
+        try {
+          const parsedCategory = new URL(categoryUrl);
+          if (parsedCategory.hostname.toLowerCase().replace(/^www\./, "") !== parsedSite.hostname.toLowerCase().replace(/^www\./, "")) {
+            rowErrors.push({ row: index + 2, error: "آدرس دسته‌بندی باید متعلق به همان دامنه منبع باشد." });
+            continue;
+          }
+        } catch {
+          rowErrors.push({ row: index + 2, error: "آدرس دسته‌بندی معتبر نیست." });
+          continue;
+        }
+      }
+
+      const normalizedHost = parsedSite.hostname.toLowerCase().replace(/^www\./, "");
+      const groupKey = `${normalizedHost}::${sourceType}`;
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, {
+          name, siteUrl, sourceType,
+          scope: row.scope === "CATEGORIES" ? "CATEGORIES" : "FULL_SITE",
+          scheduleMinutes: Math.max(5, Math.min(43200, Math.round(Number(row.scheduleMinutes || 1440)))),
+          maxItemsPerScan: Math.max(1, Math.min(40, Math.round(Number(row.maxItemsPerScan || 25)))),
+          enabled: row.enabled === true || String(row.enabled).toLowerCase() === "true" || String(row.enabled) === "1",
+          categories: [], rows: 0,
+        });
+      }
+      const group = groups.get(groupKey);
+      group.rows++;
+      if (row.scope === "CATEGORIES") group.scope = "CATEGORIES";
+      if (categoryUrl) {
+        const key = categoryUrl.replace(/\/$/, "").toLowerCase();
+        if (!group.categories.some((category: any) => category.url.replace(/\/$/, "").toLowerCase() === key)) {
+          group.categories.push({
+            id: `wcat_${crypto.randomUUID().slice(0, 8)}`,
+            label: String(row.categoryLabel || row.category || "صفحه محصولات").trim().slice(0, 80),
+            url: categoryUrl,
+          });
+        }
+      }
+    }
+
+    const existingTargets = CommerceDB.listWatchlistTargets() as any[];
+    let createdCount = 0;
+    let updatedCount = 0;
+    let importedRows = 0;
+    const savedTargets: any[] = [];
+
+    for (const group of groups.values()) {
+      const host = new URL(group.siteUrl).hostname.toLowerCase().replace(/^www\./, "");
+      const existing = existingTargets.find((target) => {
+        try {
+          const targetHost = new URL(target.siteUrl).hostname.toLowerCase().replace(/^www\./, "");
+          return targetHost === host && target.sourceType === group.sourceType;
+        } catch { return false; }
+      });
+      const mergedCategories = [...(Array.isArray(existing?.categoryUrls) ? existing.categoryUrls : [])];
+      for (const category of group.categories) {
+        if (!mergedCategories.some((old: any) => String(old.url || "").replace(/\/$/, "").toLowerCase() === category.url.replace(/\/$/, "").toLowerCase())) {
+          mergedCategories.push(category);
+        }
+      }
+      if (group.scope === "CATEGORIES" && mergedCategories.length === 0) {
+        mergedCategories.push({ id: `wcat_${crypto.randomUUID().slice(0, 8)}`, label: "صفحه اصلی منبع", url: group.siteUrl });
+      }
+      const target = CommerceDB.saveWatchlistTarget({
+        id: existing?.id || `wt_${crypto.randomUUID().slice(0, 10)}`,
+        name: existing?.name || group.name,
+        siteUrl: existing?.siteUrl || group.siteUrl,
+        sourceType: group.sourceType,
+        scope: existing?.scope === "FULL_SITE" && group.scope !== "CATEGORIES" ? "FULL_SITE" : group.scope,
+        categoryUrls: mergedCategories.slice(0, 12),
+        scheduleMinutes: existing?.scheduleMinutes || group.scheduleMinutes,
+        enabled: existing ? Boolean(existing.enabled) : group.enabled,
+        maxItemsPerScan: existing?.maxItemsPerScan || group.maxItemsPerScan,
+      });
+      if (existing) updatedCount++;
+      else createdCount++;
+      importedRows += group.rows;
+      savedTargets.push(target);
+    }
+
+    return res.status(200).json({
+      success: true, createdCount, updatedCount, importedRows, groupCount: groups.size,
+      rejectedRows: rowErrors.length, rowErrors: rowErrors.slice(0, 100), targets: savedTargets,
+      note: "منابع جدید ذخیره شدند؛ اسکن خودکار فقط برای منبعی اجرا می‌شود که مدیر آن را فعال کرده باشد.",
+    });
+  } catch (err: any) {
+    console.error("Bulk watchlist import error:", err);
+    return res.status(500).json({ error: "ورود گروهی منابع دیده‌بان ناموفق بود." });
   }
 });
 
@@ -8754,7 +8902,7 @@ v1Router.post("/admin/watchlist/targets/:id/ingest", requirePermission("catalog.
   try {
     const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
     const rawLines = typeof req.body?.rawText === "string" ? req.body.rawText : "";
-    const parsedItems: Array<{ title: string; url?: string; category?: string; price?: number; image?: string }> = [...rawItems];
+    const parsedItems: Array<{ title: string; url?: string; category?: string; price?: number; image?: string; currency?: string }> = [...rawItems];
 
     if (parsedItems.length === 0 && rawLines.trim()) {
       const lines = rawLines
@@ -8766,11 +8914,35 @@ v1Router.post("/admin/watchlist/targets/:id/ingest", requirePermission("catalog.
         // Supports formats: "عنوان | قیمت | لینک | دسته‌بندی" or simple title
         const parts = line.split("|").map((p: string) => p.trim());
         const title = parts[0] || "";
-        const priceNum = parts[1] ? Number(String(parts[1]).replace(/[^\d]/g, "")) : 0;
+        const rawPriceText = String(parts[1] || "");
+        const normalizedPrice = rawPriceText
+          .replace(/[۰-۹]/g, (d: string) => String(d.charCodeAt(0) - 0x06f0))
+          .replace(/[٠-٩]/g, (d: string) => String(d.charCodeAt(0) - 0x0660))
+          .replace(/[,٬\s]/g, "")
+          .replace(/[^0-9.]/g, "");
+        const parsedPrice = Number(normalizedPrice);
+        const priceNum = Number.isFinite(parsedPrice) && parsedPrice > 0
+          ? Math.round(parsedPrice * 100) / 100
+          : 0;
+        const currency = /ریال|\bIRR\b|\bRIAL\b/i.test(rawPriceText)
+          ? "IRR"
+          : /تومان|تومن|\bIRT\b|\bTOMAN\b/i.test(rawPriceText)
+          ? "TOMAN"
+          : /\bUSD\b|dollars?|دلار|\$/i.test(rawPriceText)
+          ? "USD"
+          : /\bEUR\b|euros?|€/i.test(rawPriceText)
+          ? "EUR"
+          : /\bGBP\b|pounds?|£/i.test(rawPriceText)
+          ? "GBP"
+          : /\bCNY\b|yuan|¥/i.test(rawPriceText)
+          ? "CNY"
+          : /\bAED\b|درهم/i.test(rawPriceText)
+          ? "AED"
+          : undefined;
         const url = parts[2] || undefined;
         const category = parts[3] || String(req.body?.defaultCategory || "عمومی");
         if (title.length >= 3) {
-          parsedItems.push({ title, price: Number.isFinite(priceNum) ? priceNum : 0, url, category });
+          parsedItems.push({ title, price: priceNum, url, category, ...(currency ? { currency } : {}) });
         }
       }
     }
@@ -8875,10 +9047,71 @@ v1Router.post("/admin/watchlist/findings/:id/import", requirePermission("catalog
   }
 });
 
+v1Router.post("/admin/products/:id/approve-publication", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const product = await commerceRepo.products.getProductById(req.params.id);
+    if (!product) return res.status(404).json({ error: "محصول پیش‌نویس یافت نشد." });
+    if (product.status !== "UNPUBLISHED") {
+      return res.status(409).json({ error: "فقط پیش‌نویسِ در انتظار تأیید قابل انتشار است." });
+    }
+
+    const reviewNote = String(req.body?.reviewNote || "").trim().slice(0, 500);
+    if (req.body?.confirmReview !== true || reviewNote.length < 4) {
+      return res.status(400).json({ error: "برای انتشار، تأیید صریح و یادداشت بررسی مدیر الزامی است." });
+    }
+    if (!["IN_STOCK", "COMING_SOON"].includes(String(product.availabilityStatus || ""))) {
+      return res.status(400).json({ error: "وضعیت موجودی باید پیش از انتشار به‌صورت دستی مشخص شود." });
+    }
+    if (String(product.title || "").trim().length < 3 ||
+        String(product.description || "").trim().length < 10 ||
+        String(product.category || "").trim().length < 2 ||
+        !Number.isFinite(Number(product.retailPrice)) || Number(product.retailPrice) < 10000) {
+      return res.status(400).json({ error: "عنوان، توضیحات، دسته‌بندی و قیمت نهایی باید پیش از تأیید کامل شوند." });
+    }
+
+    const actor = getRequestAuthActor(req);
+    const approvedBy = String(actor?.username || actor?.displayName || "مدیر").slice(0, 120);
+    const approvedAt = new Date().toISOString();
+
+    if (product.availabilityStatus === "IN_STOCK") {
+      const activeOffer = (Array.isArray(product.supplierOffers) ? product.supplierOffers : [])
+        .find((offer: any) => offer.id === product.selectedOfferId);
+      if (!activeOffer || activeOffer.isActive === false || Number(activeOffer.stock || 0) <= 0 ||
+          Number(activeOffer.offerPrice || activeOffer.costPrice || 0) <= 0) {
+        return res.status(400).json({ error: "برای انتشار با وضعیت موجود، آفر انتخاب‌شده باید قیمت و موجودی معتبر داشته باشد." });
+      }
+      product.supplierOffers = product.supplierOffers.map((offer: any) => offer.id === activeOffer.id
+        ? { ...offer, verificationSource: "MANUAL", verifiedBy: approvedBy, lastCheckedAt: approvedAt, verificationNote: reviewNote }
+        : offer);
+    } else if (product.availabilityStatus === "COMING_SOON") {
+      product.supplierOffers = (product.supplierOffers || []).map((offer: any) => ({ ...offer, isActive: false }));
+    }
+
+    product.status = "PUBLISHED";
+    product.publicationApproval = { approvedBy, approvedAt, note: reviewNote };
+    product.updatedAt = approvedAt;
+    await commerceRepo.products.saveProduct(product);
+
+    if (product.sourceWatchlistId) {
+      const finding = CommerceDB.getWatchlistFinding(product.sourceWatchlistId);
+      if (finding) {
+        CommerceDB.upsertWatchlistFinding({
+          ...finding,
+          importStatus: product.availabilityStatus === "COMING_SOON" ? "PUBLISHED_COMING_SOON" : "PUBLISHED_IN_STOCK",
+        });
+      }
+    }
+    return res.json({ success: true, product });
+  } catch (err: any) {
+    console.error("Manual product publication approval failed:", err);
+    return res.status(500).json({ error: "ثبت تأیید و انتشار محصول ناموفق بود." });
+  }
+});
+
 v1Router.post("/products/:id/stock-alert", (req, res) => {
   try {
     const product = CommerceDB.getProductById(req.params.id);
-    if (!product) {
+    if (!product || product.status === "UNPUBLISHED" || product.status === "KILL_LIST") {
       return res.status(404).json({ error: "محصول یافت نشد." });
     }
     const contact = normalizeDigits(String(req.body?.contact || "")).trim();

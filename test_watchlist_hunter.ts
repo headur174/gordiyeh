@@ -18,6 +18,7 @@ import { assertSafeTestEnvironment } from "./test_support_auth";
 import {
   extractSingleProductFromUrlPayload,
   extractTrendingProductsFromPayload,
+  getComparableSourcePriceToman,
 } from "./server/services/watchlistHunterService";
 
 async function findFreePort(): Promise<number> {
@@ -152,10 +153,81 @@ async function runTests(): Promise<void> {
   ]);
   const extractedJson = extractTrendingProductsFromPayload(sampleWooJson, "https://woo.example.com/wp-json/wc/store/products", "اسپیکر", 5);
   assert(
-    extractedJson.length === 1 && extractedJson[0].sourceTitle.includes("G2000") && extractedJson[0].sourcePrice === 5200000,
+    extractedJson.length === 1 && extractedJson[0].sourceTitle.includes("G2000") &&
+      extractedJson[0].sourcePrice === 5200000 && extractedJson[0].sourceCurrency === "TOMAN",
     "WL-EXTRACT-02",
     "WooCommerce Store JSON extractor normalizes rials/price cleanly"
   );
+
+  const sampleUsdJson = JSON.stringify([
+    { name: "Compact Travel Gadget", permalink: "https://woo.example.com/p/usb-gadget", price: "49.99", currency_code: "USD" },
+  ]);
+  const extractedUsd = extractTrendingProductsFromPayload(sampleUsdJson, "https://woo.example.com/shop", "Gadgets", 5);
+  assert(
+    extractedUsd.length === 1 && extractedUsd[0].sourcePrice === 49.99 && extractedUsd[0].sourceCurrency === "USD",
+    "WL-EXTRACT-03",
+    "Foreign source prices preserve their currency and are not classified as Toman"
+  );
+
+  const extractedIranianDefault = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "کابل شارژ سریع", permalink: "https://www.higajet.com/p/fast-cable", price: "1850000" }]),
+    "https://www.higajet.com/",
+    "لوازم جانبی",
+    5
+  );
+  assert(
+    extractedIranianDefault.length === 1 &&
+      extractedIranianDefault[0].sourcePrice === 1850000 &&
+      extractedIranianDefault[0].sourceCurrency === "TOMAN",
+    "WL-CURRENCY-04",
+    "Known Iranian .com sources default to Toman when the API omits currency metadata"
+  );
+
+  const extractedIranianIrDomain = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "پایه نگهدارنده موبایل", price: "740000" }]),
+    "https://gadgetim.ir/shop/",
+    "گجت",
+    5
+  );
+  assert(
+    extractedIranianIrDomain.length === 1 &&
+      extractedIranianIrDomain[0].sourcePrice === 740000 &&
+      extractedIranianIrDomain[0].sourceCurrency === "TOMAN",
+    "WL-CURRENCY-05",
+    "Iranian .ir sources default to Toman"
+  );
+
+  const extractedForeignDefault = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "USB-C Travel Hub", permalink: "https://www.geekbuying.com/item/usb-hub", price: "49.99" }]),
+    "https://www.geekbuying.com/bestselling",
+    "Gadgets",
+    5
+  );
+  assert(
+    extractedForeignDefault.length === 1 &&
+      extractedForeignDefault[0].sourcePrice === 49.99 &&
+      extractedForeignDefault[0].sourceCurrency === "USD",
+    "WL-CURRENCY-06",
+    "Foreign sources default to USD when currency metadata is absent"
+  );
+
+  const extractedExplicitEur = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "European Gadget", price: "39.95", currency_code: "EUR" }]),
+    "https://www.geekbuying.com/shop",
+    "Gadgets",
+    5
+  );
+  assert(
+    extractedExplicitEur.length === 1 &&
+      extractedExplicitEur[0].sourcePrice === 39.95 &&
+      extractedExplicitEur[0].sourceCurrency === "EUR",
+    "WL-CURRENCY-07",
+    "A source-declared non-USD currency takes precedence over the country default"
+  );
+
+  assert(getComparableSourcePriceToman(5200000, "TOMAN") === 5200000, "WL-CURRENCY-01", "Toman source price can be compared to local supplier cost");
+  assert(getComparableSourcePriceToman(49.99, "USD") === 0, "WL-CURRENCY-02", "USD source price is excluded from local supplier cost estimation until a real FX conversion is available");
+  assert(getComparableSourcePriceToman(0, "UNKNOWN") === 0, "WL-CURRENCY-03", "Unknown currency cannot be used for supplier cost or margin estimates");
 
   // 2. Real HTTP server + CLI --port precedence over PORT=8080
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-watchlist-"));
@@ -280,6 +352,34 @@ async function runTests(): Promise<void> {
       "Created FULL_SITE watchlist target with 720m schedule"
     );
 
+    // 6b. Bulk source import groups multiple category rows and remains idempotent.
+    const bulkSources = [
+      { name: "مثال گجت", siteUrl: "https://example.com/", sourceType: "SPECIALTY_STORE", scope: "CATEGORIES", categoryLabel: "پاوربانک", categoryUrl: "https://example.com/category/powerbank", scheduleMinutes: 1440, maxItemsPerScan: 20, enabled: false },
+      { name: "مثال گجت", siteUrl: "https://www.example.com/", sourceType: "SPECIALTY_STORE", scope: "CATEGORIES", categoryLabel: "اسپیکر", categoryUrl: "https://www.example.com/category/speaker", scheduleMinutes: 1440, maxItemsPerScan: 20, enabled: false },
+    ];
+    const bulkImportRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/import-targets`, {
+      method: "POST", headers: adminHeaders, body: JSON.stringify({ sources: bulkSources }),
+    });
+    const bulkImportData = await bulkImportRes.json();
+    const bulkTarget = (bulkImportData.targets || []).find((target: any) => target.name === "مثال گجت");
+    assert(
+      bulkImportRes.status === 200 && bulkImportData.createdCount === 1 &&
+        bulkTarget?.categoryUrls?.length === 2 && bulkTarget?.sourceType === "SPECIALTY_STORE" &&
+        bulkTarget?.enabled === false,
+      "WL-BULK-01",
+      "Bulk import groups same-host categories, persists source type and leaves new sources paused"
+    );
+    const repeatedBulkRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/import-targets`, {
+      method: "POST", headers: adminHeaders, body: JSON.stringify({ sources: bulkSources }),
+    });
+    const repeatedBulkData = await repeatedBulkRes.json();
+    assert(
+      repeatedBulkRes.status === 200 && repeatedBulkData.createdCount === 0 &&
+        repeatedBulkData.updatedCount === 1 && repeatedBulkData.targets?.[0]?.categoryUrls?.length === 2,
+      "WL-BULK-02",
+      "Repeated import merges the existing source and avoids duplicate category URLs"
+    );
+
     // Inspect bootstrap catalog so we pick an exact seeded catalog product for deterministic EXACT vs SIMILAR tests
     const bootRes = await fetch(`${baseUrl}/api/bootstrap`);
     const bootJson = await bootRes.json();
@@ -298,18 +398,21 @@ async function runTests(): Promise<void> {
           {
             title: firstCatalogTitle,
             price: 3900000,
+            currency: "TOMAN",
             category: firstCatalogProd?.category || "کالای دیجیتال",
             url: "https://example.com/item-exact",
           },
           {
             title: `${partialPhrase} مسافرتی نسل آلومینیومی صنعتی مدل Z9`,
             price: 2900000,
+            currency: "TOMAN",
             category: firstCatalogProd?.category || "لوازم تخصصی",
             url: "https://example.com/item-similar",
           },
           {
             title: "تلسکوپ لیزری کوانتومی فرابنفش مدل Q998877",
             price: 4500000,
+            currency: "TOMAN",
             category: "تجهیزات فضایی",
             url: "https://example.com/item-none",
           },
@@ -318,6 +421,63 @@ async function runTests(): Promise<void> {
     });
     const ingestData = await ingestRes.json();
     assert(ingestRes.status === 200 && ingestData.findings?.length === 3, "WL-INGEST-01", "Ingested 3 findings cleanly");
+
+    const foreignManualRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets/${encodeURIComponent(bulkTarget.id)}/ingest`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        rawText: "USB-C Travel Hub | 49.99 | https://www.geekbuying.com/item/usb-hub | Gadgets",
+      }),
+    });
+    const foreignManualData = await foreignManualRes.json();
+    assert(
+      foreignManualRes.status === 200 &&
+        foreignManualData.findings?.[0]?.sourcePrice === 49.99 &&
+        foreignManualData.findings?.[0]?.sourceCurrency === "USD",
+      "WL-CURRENCY-08",
+      "Manual foreign-source imports preserve decimal USD prices"
+    );
+
+    const iranianTargetRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        name: "فروشگاه ایرانی برای تست ارز",
+        siteUrl: "https://higajet.com/",
+        scope: "FULL_SITE",
+        scheduleMinutes: 1440,
+        enabled: false,
+      }),
+    });
+    const iranianTargetData = await iranianTargetRes.json();
+    const iranianManualRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets/${encodeURIComponent(iranianTargetData.target.id)}/ingest`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        rawText: "کابل شارژ سریع | 1,850,000 تومان | https://higajet.com/p/fast-cable | لوازم جانبی\nپایه نگهدارنده | 18,500,000 ریال | https://higajet.com/p/phone-stand | گجت",
+      }),
+    });
+    const iranianManualData = await iranianManualRes.json();
+    assert(
+      iranianTargetRes.status === 201 &&
+        iranianManualRes.status === 200 &&
+        iranianManualData.findings?.length === 2 &&
+        iranianManualData.findings[0].sourcePrice === 1850000 &&
+        iranianManualData.findings[0].sourceCurrency === "TOMAN" &&
+        iranianManualData.findings[1].sourcePrice === 1850000 &&
+        iranianManualData.findings[1].sourceCurrency === "TOMAN",
+      "WL-CURRENCY-09",
+      "Iranian manual entries default to Toman and normalize explicit Rials by 10"
+    );
+
+    const overviewWithSnapshotsRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders });
+    const overviewWithSnapshots = await overviewWithSnapshotsRes.json();
+    assert(
+      overviewWithSnapshotsRes.status === 200 && overviewWithSnapshots.marketAnalytics?.snapshotCount >= 3 &&
+        overviewWithSnapshots.marketAnalytics?.trackedProductsCount >= 3,
+      "WL-SNAPSHOT-01",
+      "Manual product imports create history snapshots surfaced in market analytics"
+    );
 
     const exactFinding = ingestData.findings.find((f: any) => f.sourceTitle === firstCatalogTitle);
     const similarFinding = ingestData.findings.find((f: any) => f.sourceUrl.endsWith("item-similar"));
@@ -406,9 +566,10 @@ async function runTests(): Promise<void> {
     assert(
       importInStockRes.status === 201 &&
         importInStockData.product?.availabilityStatus === "IN_STOCK" &&
+        importInStockData.product?.status === "UNPUBLISHED" &&
         importInStockData.product?.supplierOffers?.[0]?.stock > 0,
       "WL-IMPORT-01",
-      "Imported List 1 product as IN_STOCK with matched supplier offers and positive stock"
+      "Imported List 1 as an unpublished draft with matched supplier offers and positive stock"
     );
 
     // 11. Import List 2 (NO_SUPPLIER) as COMING_SOON ("به‌زودی")
@@ -434,19 +595,58 @@ async function runTests(): Promise<void> {
     assert(
       importComingRes.status === 201 &&
         importComingData.product?.availabilityStatus === "COMING_SOON" &&
+        importComingData.product?.status === "UNPUBLISHED" &&
         importComingData.product?.supplierOffers?.[0]?.stock === 0,
       "WL-IMPORT-02",
-      "Imported List 2 product with COMING_SOON ('به‌زودی') status and 0 stock"
+      "Imported List 2 as an unpublished COMING_SOON draft with 0 stock"
     );
 
-    // Verify public bootstrap keeps availabilityStatus='COMING_SOON'
+    // Unpublished drafts must stay hidden from public APIs until a manager approves them.
+    const pendingBootRes = await fetch(`${baseUrl}/api/bootstrap`);
+    const pendingBootJson = await pendingBootRes.json();
+    const pendingDraft = (pendingBootJson.data?.products || []).find((p: any) => p.id === comingSoonProdId);
+    const pendingProductDetail = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(comingSoonProdId)}`);
+    assert(
+      !pendingDraft && pendingProductDetail.status === 404,
+      "WL-PUB-01",
+      "Unpublished draft is absent from public bootstrap and direct product detail APIs"
+    );
+
+    const bypassDraft = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(comingSoonProdId)}`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({ id: comingSoonProdId, status: "PUBLISHED" }),
+    });
+    const stillPrivateDraft = await fetch(`${baseUrl}/api/bootstrap`);
+    const stillPrivateJson = await stillPrivateDraft.json();
+    assert(
+      bypassDraft.status === 409 &&
+        !(stillPrivateJson.data?.products || []).some((product: any) => product.id === comingSoonProdId),
+      "WL-PUB-04",
+      "Generic product updates cannot bypass the explicit manager publication approval route"
+    );
+
+    const approvalRes = await fetch(`${baseUrl}/api/v1/admin/products/${encodeURIComponent(comingSoonProdId)}/approve-publication`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ confirmReview: true, reviewNote: "محتوا، قیمت و وضعیت به‌زودی بررسی شد." }),
+    });
+    const approvalData = await approvalRes.json();
+    assert(
+      approvalRes.status === 200 &&
+        approvalData.product?.status === "PUBLISHED" &&
+        approvalData.product?.publicationApproval?.note === "محتوا، قیمت و وضعیت به‌زودی بررسی شد.",
+      "WL-PUB-02",
+      "Explicit manager approval publishes the draft and records an approval note"
+    );
+
     const postBootRes = await fetch(`${baseUrl}/api/bootstrap`);
     const postBootJson = await postBootRes.json();
     const publicComingSoon = (postBootJson.data?.products || []).find((p: any) => p.id === comingSoonProdId);
     assert(
-      publicComingSoon?.availabilityStatus === "COMING_SOON",
-      "WL-PUB-01",
-      "Public storefront bootstrap preserves availabilityStatus='COMING_SOON' badge"
+      publicComingSoon?.availabilityStatus === "COMING_SOON" && publicComingSoon?.status === "PUBLISHED",
+      "WL-PUB-03",
+      "Only the manually approved COMING_SOON product appears on the public storefront"
     );
 
     // 12. Customer Stock Alert ("خبرم کن") validation and persistence
@@ -502,9 +702,30 @@ async function runTests(): Promise<void> {
     assert(
       Boolean(singleJsonItem) &&
         singleJsonItem!.sourceTitle.includes("MDZ36") &&
-        singleJsonItem!.sourcePrice === 2850000,
+        singleJsonItem!.sourcePrice === 2850000 &&
+        singleJsonItem!.sourceCurrency === "TOMAN",
       "WL-URL-01",
-      "Single-product JSON extractor parses direct product title & rial price"
+      "Single-product JSON extractor parses direct product title & rial price as Toman"
+    );
+
+    const foreignSingleJsonPayload = JSON.stringify({
+      product: {
+        name: "Compact USB-C Travel Hub",
+        price: "49.99",
+        image: "https://www.geekbuying.com/images/hub.jpg",
+      },
+    });
+    const foreignSingleJsonItem = extractSingleProductFromUrlPayload(
+      foreignSingleJsonPayload,
+      "https://www.geekbuying.com/item/usb-c-hub",
+      "Gadgets"
+    );
+    assert(
+      Boolean(foreignSingleJsonItem) &&
+        foreignSingleJsonItem!.sourcePrice === 49.99 &&
+        foreignSingleJsonItem!.sourceCurrency === "USD",
+      "WL-CURRENCY-10",
+      "Direct foreign product URL defaults to USD and preserves decimal price when currency metadata is absent"
     );
 
     const singleHtmlPayload = `
@@ -544,7 +765,7 @@ async function runTests(): Promise<void> {
       body: JSON.stringify({
         productUrl: "https://example.com/product/direct-curated-item",
         overrideTitle: `${partialPhrase} مسافرتی مدل اختصاصی لینک مستقیم`,
-        overridePrice: 3250000,
+        overridePrice: 49.99,
         categoryHint: firstCatalogProd?.category || "لوازم تخصصی",
       }),
     });
@@ -552,7 +773,8 @@ async function runTests(): Promise<void> {
     assert(
       urlImportRes.status === 201 &&
         urlImportData.finding?.targetId === "wt_direct_links" &&
-        urlImportData.finding?.sourcePrice === 3250000 &&
+        urlImportData.finding?.sourcePrice === 49.99 &&
+        urlImportData.finding?.sourceCurrency === "USD" &&
         Array.isArray(urlImportData.similarStrategyAdvice) &&
         urlImportData.similarStrategyAdvice.length === 3,
       "WL-URL-04",
@@ -637,7 +859,7 @@ async function runTests(): Promise<void> {
       }
     );
     const queuedSurgeData = await queuedSurgeRes.json();
-    const queuedProdCheckRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const queuedProdCheckRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const queuedProdCheck = await queuedProdCheckRes.json();
     assert(
       queuedSurgeRes.status === 201 &&
@@ -672,7 +894,7 @@ async function runTests(): Promise<void> {
         }),
       }
     );
-    const afterInvalidApproveRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const afterInvalidApproveRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const afterInvalidApprove = await afterInvalidApproveRes.json();
     assert(
       invalidPriceApproveRes.status === 400 &&
@@ -746,7 +968,7 @@ async function runTests(): Promise<void> {
       }
     );
     const autoSurgeData = await autoSurgeRes.json();
-    const afterAutoProdRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const afterAutoProdRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const afterAutoProd = await afterAutoProdRes.json();
     assert(
       autoSurgeRes.status === 201 &&

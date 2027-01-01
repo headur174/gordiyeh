@@ -145,6 +145,7 @@ export function matchFindingAgainstSuppliers(input: {
   sourceTitle: string;
   sourceCategory?: string;
   sourcePrice?: number;
+  sourceCurrency?: string;
 }): {
   matchStatus: "EXACT_SUPPLIER" | "SIMILAR_SUPPLIER" | "NO_SUPPLIER";
   matchedSuppliers: WatchlistSupplierMatch[];
@@ -158,6 +159,7 @@ export function matchFindingAgainstSuppliers(input: {
 
   const candidates: WatchlistSupplierMatch[] = [];
   const seenKeys = new Set<string>();
+  const sourcePriceToman = getComparableSourcePriceToman(input.sourcePrice, input.sourceCurrency);
 
   // 1. Match against live Catalog Products & their attached SupplierOffers
   for (const prod of products) {
@@ -251,8 +253,7 @@ export function matchFindingAgainstSuppliers(input: {
     );
     if (alreadyInCatalog) continue;
 
-    const estimatedCost =
-      input.sourcePrice && input.sourcePrice > 0 ? Math.round(input.sourcePrice * 0.72) : 0;
+    const estimatedCost = sourcePriceToman > 0 ? Math.round(sourcePriceToman * 0.72) : 0;
 
     candidates.push({
       supplierId: supId,
@@ -291,7 +292,7 @@ export function matchFindingAgainstSuppliers(input: {
       matchType: "SIMILAR",
       similarityScore: Math.min(0.58, sim.score),
       matchedTerms: sim.matchedTerms,
-      purchasePrice: input.sourcePrice && input.sourcePrice > 0 ? Math.round(input.sourcePrice * 0.74) : 0,
+      purchasePrice: sourcePriceToman > 0 ? Math.round(sourcePriceToman * 0.74) : 0,
       estimatedStock: 10,
       leadTimeHours: sup.avgDispatchHours || 24,
       phone: sup.phone,
@@ -382,6 +383,48 @@ function safeExternalUrl(raw: unknown, baseOrigin: string): string {
   return "";
 }
 
+export function getDefaultSourceCurrency(sourceUrl: string): "TOMAN" | "USD" {
+  try {
+    const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
+    const iranianCommercialDomains = [
+      "digikala.com",
+      "technolife.com",
+      "torob.com",
+      "higajet.com",
+      "gajetlife.com",
+    ];
+    const isIranianSource =
+      host.endsWith(".ir") ||
+      iranianCommercialDomains.some((domain) => host === domain || host.endsWith("." + domain));
+    return isIranianSource ? "TOMAN" : "USD";
+  } catch {
+    return "USD";
+  }
+}
+
+function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown, fallbackCurrency = "UNKNOWN"): string {
+  const explicit = String(explicitCurrency || "").trim().toUpperCase();
+  if (explicit) {
+    if (["IRT", "IRR", "TOMAN", "RIAL", "RIYAL"].includes(explicit)) return "TOMAN";
+    if (/^[A-Z]{3}$/.test(explicit)) return explicit;
+  }
+  const raw = String(rawPrice || "");
+  if (/تومان|تومن|ریال|\bIRR\b/i.test(raw)) return "TOMAN";
+  if (/\bUSD\b|dollars?|\$/i.test(raw)) return "USD";
+  if (/\bEUR\b|euros?|€/i.test(raw)) return "EUR";
+  if (/\bGBP\b|pounds?|£/i.test(raw)) return "GBP";
+  if (/\bCNY\b|yuan|¥/i.test(raw)) return "CNY";
+  if (/\bAED\b|درهم/i.test(raw)) return "AED";
+  return fallbackCurrency;
+}
+
+export function getComparableSourcePriceToman(price: number | undefined, currency: string | undefined): number {
+  const amount = Number(price || 0);
+  return String(currency || "").toUpperCase() === "TOMAN" && Number.isFinite(amount) && amount > 0
+    ? Math.round(amount)
+    : 0;
+}
+
 function parsePersianOrLatinPrice(raw: unknown): number {
   const normalized = String(raw || "")
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
@@ -391,11 +434,29 @@ function parsePersianOrLatinPrice(raw: unknown): number {
   if (!m) return 0;
   let val = parseInt(m[0], 10);
   if (!Number.isFinite(val) || val <= 0) return 0;
-  // Heuristic: if price appears in Rials on Iranian portals (e.g. >= 5,000,000 when typical gadget, or explicit ريال)
-  if (/ریال|IRR/i.test(String(raw || "")) && val >= 10000) {
-    val = Math.round(val / 10);
-  }
+  if (/ریال|IRR/i.test(String(raw || "")) && val >= 10000) val = Math.round(val / 10);
   return val;
+}
+
+function parsePriceWithCurrency(raw: unknown, currency?: unknown): number {
+  const code = String(currency || "").trim().toUpperCase();
+  if (code && !["IRR", "IRT", "TOMAN"].includes(code)) {
+    const normalized = String(raw || "")
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[,٬\s]/g, "")
+      .replace(/[^0-9.]/g, "");
+    const amount = Number(normalized);
+    return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0;
+  }
+  const plain = String(raw || "").replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[,٬\s]/g, "");
+  if (!code && /^\d+\.\d{1,2}$/.test(plain)) {
+    const amount = Number(plain);
+    return Number.isFinite(amount) && amount > 0 ? amount : 0;
+  }
+  return parsePersianOrLatinPrice(raw);
 }
 
 export interface ExtractedTrendProduct {
@@ -403,10 +464,13 @@ export interface ExtractedTrendProduct {
   sourceTitle: string;
   sourceCategory: string;
   sourcePrice: number;
+  sourceCurrency?: string;
   sourceImage: string;
   sourceRank: number;
   sourceSalesBadge: string;
   sourceSpecs: string[];
+  sourceStock?: number | null;
+  sourceAvailability?: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN";
 }
 
 /**
@@ -477,6 +541,7 @@ export function extractTrendingProductsFromPayload(
   maxItems: number
 ): ExtractedTrendProduct[] {
   const origin = new URL(pageUrl).origin;
+  const defaultCurrency = getDefaultSourceCurrency(pageUrl);
   const results: ExtractedTrendProduct[] = [];
   const seenUrls = new Set<string>();
 
@@ -492,11 +557,16 @@ export function extractTrendingProductsFromPayload(
       sourceUrl: cleanUrl,
       sourceTitle: cleanTitle,
       sourceCategory: stripHtmlTags(item.sourceCategory || categoryHint || "عمومی").slice(0, 80),
-      sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0))),
+      sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0) * 100) / 100),
+      sourceCurrency: detectSourceCurrency(item.sourceCurrency, item.sourcePrice, defaultCurrency),
       sourceImage: safeImageUrl(item.sourceImage, origin),
-      sourceRank: results.length + 1,
-      sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "پرفروش دیده‌بان").slice(0, 60),
+      sourceRank: Math.max(1, Math.round(Number(item.sourceRank || results.length + 1))),
+      sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "ترتیب استخراج صفحه؛ فروش واقعی تأیید نشده").slice(0, 120),
       sourceSpecs: (item.sourceSpecs || []).map((s) => stripHtmlTags(s)).filter(Boolean).slice(0, 6),
+      sourceStock: item.sourceStock === null || item.sourceStock === undefined || !Number.isFinite(Number(item.sourceStock))
+        ? null
+        : Math.max(0, Math.round(Number(item.sourceStock))),
+      sourceAvailability: item.sourceAvailability || "UNKNOWN",
     });
   };
 
@@ -519,6 +589,16 @@ export function extractTrendingProductsFromPayload(
         if (!node || typeof node !== "object") continue;
         const title = node.name || node.title || node.title_fa || node.headline;
         if (!title) continue;
+        const stockRaw = node.stock_quantity ?? node.stockQuantity ?? node.inventory_quantity ?? node.stock;
+        const stockNumber = stockRaw === null || stockRaw === undefined || stockRaw === "" ? null : Number(stockRaw);
+        const availabilityRaw = String(node.stock_status ?? node.availability ?? "").toLowerCase();
+        const sourceAvailability = node.is_in_stock === true || availabilityRaw.includes("instock") || availabilityRaw.includes("in_stock")
+          ? "IN_STOCK"
+          : node.is_in_stock === false || availabilityRaw.includes("outofstock") || availabilityRaw.includes("out_of_stock")
+          ? "OUT_OF_STOCK"
+          : stockNumber !== null && Number.isFinite(stockNumber)
+          ? stockNumber > 0 ? "IN_STOCK" : "OUT_OF_STOCK"
+          : "UNKNOWN";
         const rawPrice =
           node.prices?.price ??
           node.price ??
@@ -526,21 +606,27 @@ export function extractTrendingProductsFromPayload(
           node.retailPrice ??
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
-        const numericPrice = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
-        const finalPrice =
-          node.currency_code === "IRR" ||
-          node.prices?.currency_code === "IRR" ||
-          node.default_variant?.price?.selling_price
-            ? Math.round(numericPrice / 10)
-            : numericPrice;
+        const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
+          node.default_variant?.price?.currency_code || "").toUpperCase();
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice, defaultCurrency);
+        const parsedPrice = typeof rawPrice === "number" ? rawPrice : parsePriceWithCurrency(rawPrice, rawCurrency || sourceCurrency);
+        const numericPrice = Math.round((parsedPrice / priceDivisor) * 100) / 100;
+        const finalPrice = rawCurrency === "IRR" && !/ریال|IRR/i.test(String(rawPrice))
+          ? Math.round((numericPrice / 10) * 100) / 100
+          : numericPrice;
         pushCandidate({
           sourceTitle: String(title),
           sourceUrl: String(node.permalink || node.url?.uri || node.url || pageUrl),
           sourceCategory: node.categories?.[0]?.name || node.category || categoryHint,
           sourcePrice: finalPrice,
+          sourceCurrency,
           sourceImage: node.images?.[0]?.src || node.images?.main?.url?.[0] || node.image || "",
-          sourceSalesBadge: node.total_sales ? `${node.total_sales} فروش ثبت‌شده` : "پرفروش API",
+          sourceSalesBadge: node.total_sales
+            ? `${node.total_sales} فروش اعلام‌شده در API`
+            : "ترتیب بازگشتی API؛ فروش واقعی تأیید نشده",
           sourceSpecs: node.short_description ? [stripHtmlTags(node.short_description)] : [],
+          sourceStock: stockNumber !== null && Number.isFinite(stockNumber) ? stockNumber : null,
+          sourceAvailability,
         });
       }
       if (results.length > 0) return results.slice(0, maxItems);
@@ -566,25 +652,46 @@ export function extractTrendingProductsFromPayload(
             const name = itemObj?.name || el?.name;
             if (!name) continue;
             const offer = Array.isArray(itemObj?.offers) ? itemObj.offers[0] : itemObj?.offers;
+            const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
+            const currency = String(offer?.priceCurrency || "").toUpperCase();
+            const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice, defaultCurrency);
+            const parsedOfferPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
+            const normalizedOfferPrice = currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
+              ? Math.round((parsedOfferPrice / 10) * 100) / 100
+              : parsedOfferPrice;
             pushCandidate({
               sourceTitle: String(name),
               sourceUrl: String(itemObj?.url || el?.url || pageUrl),
               sourceCategory: itemObj?.category || categoryHint,
-              sourcePrice: parsePersianOrLatinPrice(
-                offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0
-              ),
+              sourcePrice: normalizedOfferPrice,
+              sourceCurrency,
               sourceImage: Array.isArray(itemObj?.image) ? itemObj.image[0] : itemObj?.image || "",
-              sourceSalesBadge: `رتبه ${el?.position || results.length + 1} پرفروش‌ها`,
+              sourceRank: Math.max(1, Number(el?.position || results.length + 1)),
+              sourceSalesBadge: `موقعیت ${el?.position || results.length + 1} در فهرست؛ فروش واقعی تأیید نشده`,
               sourceSpecs: itemObj?.description ? [String(itemObj.description).slice(0, 160)] : [],
+              sourceAvailability: String(offer?.availability || "").toLowerCase().includes("instock")
+                ? "IN_STOCK"
+                : String(offer?.availability || "").toLowerCase().includes("outofstock")
+                ? "OUT_OF_STOCK"
+                : "UNKNOWN",
+              sourceStock: Number.isFinite(Number(offer?.inventoryLevel?.value)) ? Number(offer.inventoryLevel.value) : null,
             });
           }
         } else if (node["@type"] === "Product" && node.name) {
           const offer = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+          const rawOfferPrice = offer?.price || offer?.lowPrice || 0;
+          const currency = String(offer?.priceCurrency || "").toUpperCase();
+          const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice, defaultCurrency);
+          const parsedOfferPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
+          const sourcePrice = currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
+            ? Math.round((parsedOfferPrice / 10) * 100) / 100
+            : parsedOfferPrice;
           pushCandidate({
             sourceTitle: String(node.name),
             sourceUrl: String(node.url || pageUrl),
             sourceCategory: node.category || categoryHint,
-            sourcePrice: parsePersianOrLatinPrice(offer?.price || offer?.lowPrice || 0),
+            sourcePrice,
+            sourceCurrency,
             sourceImage: Array.isArray(node.image) ? node.image[0] : node.image || "",
             sourceSalesBadge: "کالای پرفروش صفحه",
             sourceSpecs: node.description ? [String(node.description).slice(0, 160)] : [],
@@ -614,9 +721,17 @@ export function extractTrendingProductsFromPayload(
         sourceTitle: titleMatch[1],
         sourceUrl: hrefMatch ? hrefMatch[1] : pageUrl,
         sourceCategory: categoryHint,
-        sourcePrice: priceMatch ? parsePersianOrLatinPrice(priceMatch[1]) : 0,
+        sourceCurrency: detectSourceCurrency("", priceMatch?.[1], defaultCurrency),
+        sourcePrice: priceMatch
+          ? parsePriceWithCurrency(priceMatch[1], detectSourceCurrency("", priceMatch?.[1], defaultCurrency))
+          : 0,
         sourceImage: imgMatch ? imgMatch[1] : "",
-        sourceSalesBadge: "استخراج کارت فروشگاه",
+        sourceSalesBadge: "ترتیب استخراج کارت؛ فروش واقعی تأیید نشده",
+        sourceAvailability: /ناموجود|اتمام موجودی|out of stock|sold out/i.test(chunk)
+          ? "OUT_OF_STOCK"
+          : /موجود|in stock|available/i.test(chunk)
+          ? "IN_STOCK"
+          : "UNKNOWN",
       });
     }
   }
@@ -639,7 +754,8 @@ export function extractTrendingProductsFromPayload(
       sourceTitle: ogTitle,
       sourceUrl: pageUrl,
       sourceCategory: categoryHint,
-      sourcePrice: parsePersianOrLatinPrice(ogPrice),
+      sourcePrice: parsePriceWithCurrency(ogPrice, detectSourceCurrency("", ogPrice, defaultCurrency)),
+      sourceCurrency: detectSourceCurrency("", ogPrice, defaultCurrency),
       sourceImage: ogImg || "",
       sourceSalesBadge: "استخراج صفحه محصول",
       sourceSpecs: ogDesc ? [ogDesc.slice(0, 180)] : [],
@@ -668,18 +784,22 @@ export function extractSingleProductFromUrlPayload(
           node.price ??
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
-        const numeric = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
-        const finalPrice =
-          node.currency_code === "IRR" ||
-          node.prices?.currency_code === "IRR" ||
-          node.default_variant?.price?.selling_price
-            ? Math.round(numeric / 10)
-            : numeric;
+        const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
+          node.default_variant?.price?.currency_code || "").toUpperCase();
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice, getDefaultSourceCurrency(pageUrl));
+        const parsedPrice = typeof rawPrice === "number"
+          ? rawPrice
+          : parsePriceWithCurrency(rawPrice, rawCurrency || sourceCurrency);
+        const numeric = parsedPrice / priceDivisor;
+        const finalPrice = rawCurrency === "IRR" && !/ریال|IRR/i.test(String(rawPrice))
+          ? Math.round((numeric / 10) * 100) / 100
+          : Math.round(numeric * 100) / 100;
         return {
           sourceUrl: pageUrl,
           sourceTitle: stripHtmlTags(String(singleTitle)).slice(0, 180),
           sourceCategory: stripHtmlTags(String(node.category?.title_fa || node.categories?.[0]?.name || categoryHint)).slice(0, 80),
           sourcePrice: Math.max(0, finalPrice),
+          sourceCurrency,
           sourceImage: safeImageUrl(node.images?.main?.url?.[0] || node.images?.[0]?.src || node.image, new URL(pageUrl).origin),
           sourceRank: 1,
           sourceSalesBadge: "ورود با لینک مستقیم",
@@ -776,6 +896,7 @@ export async function scanWatchlistTarget(
       sourceTitle: item.sourceTitle,
       sourceCategory: item.sourceCategory,
       sourcePrice: item.sourcePrice,
+      sourceCurrency: item.sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -807,6 +928,21 @@ export async function scanWatchlistTarget(
     }) as WatchlistFinding;
 
     savedFindings.push(saved);
+    CommerceDB.recordWatchlistSnapshot({
+      findingId: saved.id,
+      productKey: normalizeTextForMatch(item.sourceTitle),
+      targetId: target.id,
+      targetName: target.name,
+      sourceTitle: item.sourceTitle,
+      sourceCategory: item.sourceCategory,
+      sourceUrl: item.sourceUrl,
+      sourcePrice: item.sourcePrice,
+      sourceCurrency: item.sourceCurrency,
+      sourceRank: item.sourceRank,
+      sourceStock: item.sourceStock,
+      sourceAvailability: item.sourceAvailability,
+      sourceSalesBadge: item.sourceSalesBadge,
+    });
   }
 
   const finishedAt = new Date().toISOString();
@@ -873,6 +1009,7 @@ export function ingestWatchlistManualItems(
     image?: string;
     salesBadge?: string;
     specs?: string[];
+    currency?: string;
   }>
 ): WatchlistFinding[] {
   const target = CommerceDB.getWatchlistTarget(targetId) as WatchlistTarget | null;
@@ -896,12 +1033,21 @@ export function ingestWatchlistManualItems(
       safeExternalUrl(raw.url || "", origin) ||
       `${origin}/trending/${encodeURIComponent(cleanTitle.slice(0, 40))}#${i + 1}`;
     const cleanCategory = stripHtmlTags(raw.category || "عمومی").slice(0, 80);
-    const cleanPrice = Math.max(0, Math.round(Number(raw.price || 0)));
+    const rawAmount = Number(raw.price || 0);
+    const rawCurrency = String(raw.currency || "").trim().toUpperCase();
+    const sourceCurrency = rawCurrency
+      ? detectSourceCurrency(rawCurrency, undefined, getDefaultSourceCurrency(cleanUrl))
+      : getDefaultSourceCurrency(cleanUrl);
+    const isRialAmount = ["IRR", "RIAL", "RIYAL", "ریال"].includes(rawCurrency);
+    const cleanPrice = sourceCurrency === "TOMAN"
+      ? Math.max(0, Math.round(isRialAmount ? rawAmount / 10 : rawAmount))
+      : Math.max(0, Math.round(rawAmount * 100) / 100);
 
     const match = matchFindingAgainstSuppliers({
       sourceTitle: cleanTitle,
       sourceCategory: cleanCategory,
       sourcePrice: cleanPrice,
+      sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -921,6 +1067,7 @@ export function ingestWatchlistManualItems(
       sourceTitle: cleanTitle,
       sourceCategory: cleanCategory,
       sourcePrice: cleanPrice,
+      sourceCurrency,
       sourceImage: safeImageUrl(raw.image || "", origin),
       sourceRank: i + 1,
       sourceSalesBadge: stripHtmlTags(raw.salesBadge || "ثبت از لیست دیده‌بان").slice(0, 60),
@@ -933,6 +1080,19 @@ export function ingestWatchlistManualItems(
     }) as WatchlistFinding;
 
     savedFindings.push(saved);
+    CommerceDB.recordWatchlistSnapshot({
+      findingId: saved.id,
+      productKey: normalizeTextForMatch(cleanTitle),
+      targetId: target.id,
+      targetName: target.name,
+      sourceTitle: cleanTitle,
+      sourceCategory: cleanCategory,
+      sourceUrl: cleanUrl,
+      sourcePrice: cleanPrice,
+      sourceCurrency,
+      sourceRank: i + 1,
+      sourceAvailability: "UNKNOWN",
+    });
   }
 
   const finishedAt = new Date().toISOString();
@@ -973,6 +1133,7 @@ export function rematchAllFindingsWithSuppliers(): { updatedCount: number; exact
       sourceTitle: f.sourceTitle,
       sourceCategory: f.sourceCategory,
       sourcePrice: f.sourcePrice,
+      sourceCurrency: f.sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -1024,8 +1185,8 @@ export async function rewriteFindingWithGemini(findingId: string): Promise<{
   const prompt = [
     `عنوان منبع مرجع (کپی نکن، مفهوم را بازنویسی کن): ${finding.sourceTitle}`,
     `دسته‌بندی: ${finding.sourceCategory}`,
-    `قیمت مشاهده‌شده در بازار: ${finding.sourcePrice ? `${finding.sourcePrice.toLocaleString("en-US")} تومان` : "نامشخص"}`,
-    finding.bestSupplierCost > 0 ? `کمترین هزینه تأمین ثبت‌شده: ${finding.bestSupplierCost.toLocaleString("en-US")} تومان` : "",
+    `قیمت مشاهده‌شده در بازار: ${finding.sourcePrice > 0 ? `${finding.sourcePrice.toLocaleString("en-US")} ${finding.sourceCurrency || "واحد پول نامشخص"}` : "نامشخص"}`,
+    finding.bestSupplierCost > 0 ? `کمترین هزینه تأمین ثبت‌شده در گوردیه: ${finding.bestSupplierCost.toLocaleString("en-US")} تومان` : "",
     finding.sourceSpecs.length > 0 ? `نکات مرجع: ${finding.sourceSpecs.join(" | ")}` : "",
   ]
     .filter(Boolean)
@@ -1082,11 +1243,14 @@ export async function rewriteFindingWithGemini(findingId: string): Promise<{
   }
 
   const parsed = JSON.parse(rawJson);
-  const baseCost = finding.bestSupplierCost > 0 ? finding.bestSupplierCost : Math.round((finding.sourcePrice || 1200000) * 0.72);
+  const comparableSourcePriceToman = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
+  const baseCost = Math.max(0, finding.bestSupplierCost || 0);
   const suggestedRetailPrice =
-    finding.sourcePrice > 0
-      ? finding.sourcePrice
-      : Math.max(baseCost + 150000, Math.round(baseCost * 1.32));
+    comparableSourcePriceToman > 0
+      ? comparableSourcePriceToman
+      : baseCost > 0
+      ? Math.max(baseCost + 150000, Math.round(baseCost * 1.32))
+      : 0;
 
   const draft: WatchlistRewrittenContent = {
     title: String(parsed.title || finding.sourceTitle).trim().slice(0, 140),
@@ -1164,22 +1328,22 @@ export function importWatchlistFindingToCatalog(input: {
     (input.selectedSupplierId && matchedList.find((m) => m.supplierId === input.selectedSupplierId)) ||
     matchedList[0];
 
+  const comparableSourcePriceToman = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
   const baseCost = isComingSoon
-    ? Math.max(0, finding.bestSupplierCost || Math.round((finding.sourcePrice || 0) * 0.72))
-    : Math.max(1000, Number(chosenSupplier?.purchasePrice || finding.bestSupplierCost || Math.round((finding.sourcePrice || 1000000) * 0.72)));
+    ? Math.max(0, finding.bestSupplierCost || (comparableSourcePriceToman > 0 ? Math.round(comparableSourcePriceToman * 0.72) : 0))
+    : Math.max(0, Number(chosenSupplier?.purchasePrice || finding.bestSupplierCost || (comparableSourcePriceToman > 0 ? Math.round(comparableSourcePriceToman * 0.72) : 0)));
 
-  const retailPrice = Math.max(
-    10000,
-    Math.round(
-      Number(
-        input.retailPrice ||
-          override.suggestedRetailPrice ||
-          baseDraft?.suggestedRetailPrice ||
-          finding.sourcePrice ||
-          Math.round(baseCost * 1.32)
-      )
-    )
+  const proposedRetailPrice = Number(
+    input.retailPrice ||
+    override.suggestedRetailPrice ||
+    baseDraft?.suggestedRetailPrice ||
+    comparableSourcePriceToman ||
+    (baseCost > 0 ? Math.round(baseCost * 1.32) : 0)
   );
+  if (!Number.isFinite(proposedRetailPrice) || proposedRetailPrice < 10000) {
+    throw new Error("قیمت فروش معتبر به تومان وارد کنید؛ قیمت منبع خارجی بدون نرخ تبدیل معتبر برای قیمت‌گذاری گوردیه استفاده نمی‌شود.");
+  }
+  const retailPrice = Math.round(proposedRetailPrice);
 
   const productId = finding.importedProductId || `prod_wl_${crypto.randomUUID().slice(0, 8)}`;
   const slug =
@@ -1204,8 +1368,7 @@ export function importWatchlistFindingToCatalog(input: {
           returnRate: 0,
           complaintRate: 0,
           isActive: true,
-          verificationSource: "MANUAL" as const,
-          verificationNote: "واردشده از دیده‌بان با وضعیت به‌زودی",
+          verificationNote: "پیش‌نویس دیده‌بان؛ نیازمند بررسی و تأیید دستی مدیر",
         },
       ]
     : matchedList.map((m, idx) => ({
@@ -1222,11 +1385,10 @@ export function importWatchlistFindingToCatalog(input: {
         returnRate: 1.5,
         complaintRate: 0.5,
         isActive: true,
-        verificationSource: "MANUAL" as const,
         verificationNote:
           m.matchType === "EXACT"
-            ? `تطبیق مستقیم با منبع (${Math.round(m.similarityScore * 100)}٪)`
-            : `تطبیق مشابه با منبع (${Math.round(m.similarityScore * 100)}٪)`,
+            ? `تطبیق خودکار اولیه با منبع (${Math.round(m.similarityScore * 100)}٪)؛ نیازمند تأیید دستی مدیر`
+            : `تطبیق مشابه خودکار با منبع (${Math.round(m.similarityScore * 100)}٪)؛ نیازمند تأیید دستی مدیر`,
       }));
 
   const selectedOfferId = supplierOffers[0].id;
@@ -1247,7 +1409,7 @@ export function importWatchlistFindingToCatalog(input: {
     baseCost,
     targetMargin: 28,
     minMargin: 15,
-    status: "PUBLISHED",
+    status: "UNPUBLISHED",
     availabilityStatus: isComingSoon ? "COMING_SOON" : "IN_STOCK",
     comingSoonNote: isComingSoon ? "این محصول به‌زودی توسط تیم تأمین گُردیه موجود می‌شود." : undefined,
     sourceWatchlistId: finding.id,
@@ -1326,7 +1488,7 @@ export function buildSimilarProductAdvice(finding: WatchlistFinding): SimilarStr
   const best = finding.matchedSuppliers[0];
   const advice: SimilarStrategyAdvice[] = [];
 
-  const refPrice = finding.sourcePrice > 0 ? finding.sourcePrice : best.purchasePrice * 1.35;
+  const refPrice = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
   const estMargin =
     refPrice > 0 && best.purchasePrice > 0
       ? Math.round(((refPrice - best.purchasePrice) / refPrice) * 100)
@@ -1412,7 +1574,17 @@ export async function importWatchlistProductByUrl(input: {
   }
 
   const overrideTitle = String(input.overrideTitle || "").trim();
-  const overridePrice = Math.max(0, Math.round(Number(input.overridePrice || 0)));
+  const rawOverridePrice = Number(input.overridePrice || 0);
+  const overrideCurrency =
+    extracted?.sourceCurrency && extracted.sourceCurrency !== "UNKNOWN"
+      ? extracted.sourceCurrency
+      : getDefaultSourceCurrency(url);
+  const overridePrice =
+    Number.isFinite(rawOverridePrice) && rawOverridePrice > 0
+      ? overrideCurrency === "TOMAN"
+        ? Math.round(rawOverridePrice)
+        : Math.round(rawOverridePrice * 100) / 100
+      : 0;
 
   if (!extracted && overrideTitle.length >= 3) {
     extractionSource = "MANUAL_FALLBACK";
@@ -1421,6 +1593,7 @@ export async function importWatchlistProductByUrl(input: {
       sourceTitle: overrideTitle.slice(0, 180),
       sourceCategory: String(input.categoryHint || "کالای دیجیتال").slice(0, 80),
       sourcePrice: overridePrice,
+      sourceCurrency: overridePrice > 0 ? overrideCurrency : "UNKNOWN",
       sourceImage: "",
       sourceRank: 1,
       sourceSalesBadge: "ورود با لینک مستقیم",
@@ -1440,13 +1613,17 @@ export async function importWatchlistProductByUrl(input: {
   }
 
   if (overrideTitle.length >= 3) extracted.sourceTitle = overrideTitle.slice(0, 180);
-  if (overridePrice > 0) extracted.sourcePrice = overridePrice;
+  if (overridePrice > 0) {
+    extracted.sourcePrice = overridePrice;
+    extracted.sourceCurrency = overrideCurrency;
+  }
   if (input.categoryHint) extracted.sourceCategory = input.categoryHint.slice(0, 80);
 
   const match = matchFindingAgainstSuppliers({
     sourceTitle: extracted.sourceTitle,
     sourceCategory: extracted.sourceCategory,
     sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency,
   });
 
   const existing = CommerceDB.getWatchlistFindingBySourceUrl(target.id, extracted.sourceUrl) as WatchlistFinding | null;
@@ -1458,6 +1635,7 @@ export async function importWatchlistProductByUrl(input: {
     sourceTitle: extracted.sourceTitle,
     sourceCategory: extracted.sourceCategory,
     sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency || "UNKNOWN",
     sourceImage: extracted.sourceImage,
     sourceRank: 1,
     sourceSalesBadge: extracted.sourceSalesBadge,
@@ -1472,6 +1650,22 @@ export async function importWatchlistProductByUrl(input: {
     rewrittenDraft: existing?.rewrittenDraft || null,
     discoveredAt: existing?.discoveredAt || new Date().toISOString(),
   }) as WatchlistFinding;
+
+  CommerceDB.recordWatchlistSnapshot({
+    findingId: savedFinding.id,
+    productKey: normalizeTextForMatch(extracted.sourceTitle),
+    targetId: target.id,
+    targetName: target.name,
+    sourceTitle: extracted.sourceTitle,
+    sourceCategory: extracted.sourceCategory,
+    sourceUrl: extracted.sourceUrl,
+    sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency || "UNKNOWN",
+    sourceRank: 1,
+    sourceAvailability: extracted.sourceAvailability || "UNKNOWN",
+    sourceStock: extracted.sourceStock ?? null,
+    sourceSalesBadge: extracted.sourceSalesBadge,
+  });
 
   let autoRewritten = false;
   if (input.autoRewrite && process.env.GEMINI_API_KEY) {

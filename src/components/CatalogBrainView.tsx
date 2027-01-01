@@ -46,6 +46,7 @@ interface CatalogBrainViewProps {
   onRepriceProduct: (productId: string, newPrice: number) => void;
   onAddProduct?: (product: CanonicalProduct) => void;
   onUpdateProduct?: (product: CanonicalProduct) => void;
+  onApproveProduct?: (productId: string, reviewNote: string) => Promise<boolean>;
   onBulkImportProducts?: (imported: CanonicalProduct[]) => void;
   onRefreshState?: () => void;
 }
@@ -56,7 +57,7 @@ function getInitialFilters() {
   if (typeof window !== 'undefined') {
     const urlParams = new URLSearchParams(window.location.search);
     const q = urlParams.get('q');
-    const status = urlParams.get('status') as 'ALL' | 'PUBLISHED' | 'KILL_LIST' | 'WINNERS' | null;
+    const status = urlParams.get('status') as 'ALL' | 'PUBLISHED' | 'UNPUBLISHED' | 'KILL_LIST' | 'WINNERS' | null;
     const supplier = urlParams.get('supplier');
     const sort = urlParams.get('sort') as 'WINNER_SCORE' | 'MARGIN' | 'PRICE_ASC' | 'PRICE_DESC' | null;
 
@@ -64,7 +65,7 @@ function getInitialFilters() {
       return {
         searchTerm: q || '',
         statusFilter:
-          status === 'PUBLISHED' || status === 'KILL_LIST' || status === 'WINNERS' ? status : 'ALL',
+          status === 'PUBLISHED' || status === 'UNPUBLISHED' || status === 'KILL_LIST' || status === 'WINNERS' ? status : 'ALL',
         selectedSupplierId: supplier || 'ALL',
         sortBy:
           sort === 'WINNER_SCORE' || sort === 'MARGIN' || sort === 'PRICE_ASC' || sort === 'PRICE_DESC'
@@ -115,12 +116,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
   onRepriceProduct,
   onAddProduct,
   onUpdateProduct,
+  onApproveProduct,
   onBulkImportProducts,
   onRefreshState,
 }) => {
   const initial = useMemo(() => getInitialFilters(), []);
   const [searchTerm, setSearchTerm] = useState(initial.searchTerm);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'KILL_LIST' | 'WINNERS'>(
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'UNPUBLISHED' | 'KILL_LIST' | 'WINNERS'>(
     initial.statusFilter
   );
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -163,6 +165,8 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     shippingHeightCm: string;
   } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [publicationApprovalNote, setPublicationApprovalNote] = useState('');
+  const [approvingProductId, setApprovingProductId] = useState<string | null>(null);
   const [shippingProfileError, setShippingProfileError] = useState<string | null>(null);
   const [manualVideoInput, setManualVideoInput] = useState('');
   const [adBudgetDraft, setAdBudgetDraft] = useState<number>(500000);
@@ -280,6 +284,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
         }
 
         if (statusFilter === 'PUBLISHED' && p.status !== 'PUBLISHED') return false;
+        if (statusFilter === 'UNPUBLISHED' && p.status !== 'UNPUBLISHED') return false;
         if (statusFilter === 'KILL_LIST' && p.status !== 'KILL_LIST') return false;
         if (statusFilter === 'WINNERS' && p.winnerScore <= 85) return false;
 
@@ -312,6 +317,7 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
     }
     setIsEditingPrice(false);
     setSurgeFeedback(null);
+    setPublicationApprovalNote('');
     setAdBudgetDraft(selectedProduct.adBudgetDaily ?? 500000);
     setMaxPriceCapDraft(selectedProduct.autoSurgeMaxPricePercent ?? 15);
     setMaxAdCapDraft(selectedProduct.autoSurgeMaxAdPercent ?? 35);
@@ -864,6 +870,11 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
             {[
               { id: 'ALL' as const, label: 'همه', count: products.length },
               {
+                id: 'UNPUBLISHED' as const,
+                label: 'در انتظار تأیید',
+                count: products.filter((p) => p.status === 'UNPUBLISHED').length,
+              },
+              {
                 id: 'PUBLISHED' as const,
                 label: 'منتشرشده',
                 count: products.filter((p) => p.status === 'PUBLISHED').length,
@@ -1238,8 +1249,18 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                     <span>·</span>
                     <span>{selectedProduct.category}</span>
                     <span>·</span>
-                    <span className={selectedProduct.status === 'PUBLISHED' ? 'text-emerald-700 dark:text-emerald-400 font-bold' : 'text-rose-600 dark:text-rose-400 font-bold'}>
-                      {selectedProduct.status === 'PUBLISHED' ? 'منتشرشده' : 'متوقف در Kill List'}
+                    <span className={
+                      selectedProduct.status === 'PUBLISHED'
+                        ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                        : selectedProduct.status === 'UNPUBLISHED'
+                        ? 'text-amber-700 dark:text-amber-400 font-bold'
+                        : 'text-rose-600 dark:text-rose-400 font-bold'
+                    }>
+                      {selectedProduct.status === 'PUBLISHED'
+                        ? 'منتشرشده'
+                        : selectedProduct.status === 'UNPUBLISHED'
+                        ? 'پیش‌نویس · منتظر تأیید مدیر'
+                        : 'متوقف در Kill List'}
                     </span>
                   </div>
                   <h2 className="text-sm font-bold text-[var(--text-main)] mt-1">{selectedProduct.title}</h2>
@@ -2026,8 +2047,47 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                   </div>
                 )}
 
-                {/* Footer Save & Kill-List Controls */}
+                {/* Footer Save, Manual Publication Approval & Kill-List Controls */}
                 <div className="pt-3 border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2">
+                  {selectedProduct.status === 'UNPUBLISHED' && onApproveProduct && (
+                    <div className="w-full rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+                      <p className="text-[11px] text-[var(--text-muted)] leading-6">
+                        این محصول فقط پیش‌نویس کاتالوگ است و در سایت عمومی نمایش داده نمی‌شود. پیش از انتشار، عنوان و توضیحات، قیمت، آفر انتخاب‌شده و موجودی را دستی بررسی کن.
+                      </p>
+                      <label className="block text-[11px] font-bold text-[var(--text-main)]">
+                        یادداشت تأیید مدیر (الزامی)
+                        <textarea
+                          rows={2}
+                          value={publicationApprovalNote}
+                          onChange={(event) => setPublicationApprovalNote(event.target.value)}
+                          placeholder="مثلاً قیمت روز، موجودی و شرایط تأمین با فروشنده بررسی شد."
+                          className="mt-1 w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-main)] px-3 py-2 text-xs leading-6"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={approvingProductId === selectedProduct.id || publicationApprovalNote.trim().length < 4}
+                        onClick={async () => {
+                          if (approvingProductId || publicationApprovalNote.trim().length < 4) return;
+                          setApprovingProductId(selectedProduct.id);
+                          const approved = await onApproveProduct(selectedProduct.id, publicationApprovalNote.trim());
+                          setApprovingProductId(null);
+                          if (approved) {
+                            setPublicationApprovalNote('');
+                            setStatusFilter('ALL');
+                            setSaveNotice('تأیید دستی ثبت شد و محصول در فروشگاه منتشر شد.');
+                          } else {
+                            setSaveNotice('تأیید و انتشار انجام نشد؛ وضعیت محصول و مجوز حساب را بررسی کن.');
+                          }
+                        }}
+                        className="w-full px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        {approvingProductId === selectedProduct.id ? 'در حال ثبت تأیید...' : 'تأیید دستی و انتشار در فروشگاه'}
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onToggleKillList(selectedProduct.id)}
@@ -2038,7 +2098,13 @@ export const CatalogBrainView: React.FC<CatalogBrainViewProps> = ({
                     }`}
                   >
                     <EyeOff className="w-3.5 h-3.5" />
-                    <span>{selectedProduct.status === 'KILL_LIST' ? 'انتشار مجدد' : 'توقف فروش'}</span>
+                    <span>{
+                      selectedProduct.status === 'KILL_LIST'
+                        ? 'انتشار مجدد'
+                        : selectedProduct.status === 'UNPUBLISHED'
+                        ? 'رد پیش‌نویس و توقف'
+                        : 'توقف فروش'
+                    }</span>
                   </button>
 
                   {onUpdateProduct && editDraft && (
