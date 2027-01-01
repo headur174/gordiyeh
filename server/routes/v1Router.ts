@@ -8887,7 +8887,7 @@ v1Router.post("/admin/watchlist/targets/:id/ingest", requirePermission("catalog.
   try {
     const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
     const rawLines = typeof req.body?.rawText === "string" ? req.body.rawText : "";
-    const parsedItems: Array<{ title: string; url?: string; category?: string; price?: number; image?: string }> = [...rawItems];
+    const parsedItems: Array<{ title: string; url?: string; category?: string; price?: number; image?: string; currency?: string }> = [...rawItems];
 
     if (parsedItems.length === 0 && rawLines.trim()) {
       const lines = rawLines

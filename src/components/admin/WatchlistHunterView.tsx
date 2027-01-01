@@ -80,6 +80,22 @@ const formatToman = (value: number): string => {
   return `${Math.round(num).toLocaleString('fa-IR')} تومان`;
 };
 
+const formatSourcePrice = (value: number, currency?: string): string => {
+  const num = Number(value || 0);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  const code = String(currency || 'UNKNOWN').toUpperCase();
+  const faAmount = Math.round(num).toLocaleString('fa-IR');
+  const enAmount = Math.round(num).toLocaleString('en-US');
+  if (code === 'TOMAN') return `${faAmount} تومان`;
+  if (code === 'IRR') return `${faAmount} ریال`;
+  if (code === 'USD') return `${enAmount}`;
+  if (code === 'EUR') return `€${enAmount}`;
+  if (code === 'GBP') return `£${enAmount}`;
+  if (code === 'CNY') return `¥${enAmount}`;
+  if (code === 'AED') return `${faAmount} درهم`;
+  return `${faAmount} · واحد پول نامشخص`;
+};
+
 const formatRelativeDate = (iso?: string | null): string => {
   if (!iso) return '—';
   try {
@@ -385,12 +401,54 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
     }
   };
 
-  const handleUseStarterSources = async () => {
-    await submitBulkSources(WATCHLIST_STARTER_SOURCES.map((source) => ({ ...source })));
+  const handleUseStarterSources = () => {
+    setBulkImportFilename("فهرست منتخب ایران و جهان");
+    setBulkImportRows(WATCHLIST_STARTER_SOURCES.map((source) => ({ ...source })));
   };
 
   const handleImportPreview = async () => {
     if (bulkImportRows.length) await submitBulkSources(bulkImportRows);
+  };
+
+  const exportWatchlistReport = () => {
+    const workbook = XLSX.utils.book_new();
+    const productsSheet = XLSX.utils.json_to_sheet(findings.map((finding) => ({
+      title: finding.sourceTitle,
+      category: finding.sourceCategory,
+      source: finding.targetName,
+      sourceUrl: finding.sourceUrl,
+      sourcePrice: finding.sourcePrice,
+      sourceCurrency: finding.sourceCurrency || "UNKNOWN",
+      sourceRank: finding.sourceRank,
+      matchStatus: finding.matchStatus,
+      supplierCount: finding.supplierCount,
+      bestSupplierCostToman: finding.bestSupplierCost,
+      sourceSalesBadge: finding.sourceSalesBadge,
+      observedAt: finding.updatedAt,
+    })));
+    const trendsSheet = XLSX.utils.json_to_sheet((marketAnalytics?.risingProducts || []).map((product: any) => ({
+      title: product.title,
+      category: product.category,
+      sourcesCount: product.sourcesCount,
+      observations: product.observations,
+      rankImprovements: product.rankImprovements,
+      averagePriceChangePercent: product.averagePriceChangePercent,
+      currencies: Object.keys(product.latestPricesByCurrency || {}).join(", "),
+    })));
+    const sourcesSheet = XLSX.utils.json_to_sheet(targets.map((target) => ({
+      name: target.name,
+      siteUrl: target.siteUrl,
+      sourceType: target.sourceType,
+      scope: target.scope,
+      enabled: target.enabled,
+      scheduleMinutes: target.scheduleMinutes,
+      lastStatus: target.lastStatus,
+      lastRunAt: target.lastRunAt || "",
+    })));
+    XLSX.utils.book_append_sheet(workbook, productsSheet, "Products");
+    XLSX.utils.book_append_sheet(workbook, trendsSheet, "Rising Trends");
+    XLSX.utils.book_append_sheet(workbook, sourcesSheet, "Sources");
+    XLSX.writeFile(workbook, "gordiyeh-market-watch-report.xlsx");
   };
 
   const handleDeleteTarget = async (target: WatchlistTarget) => {
@@ -758,6 +816,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
   }, [findings, filterTargetId, activeTab, searchQuery]);
 
   const urlImportDialogRef = useModalAccessibility<HTMLFormElement>(urlImportModalOpen, () => setUrlImportModalOpen(false));
+  const bulkImportDialogRef = useModalAccessibility<HTMLDivElement>(bulkImportOpen, () => setBulkImportOpen(false));
   const targetDialogRef = useModalAccessibility<HTMLFormElement>(targetModalOpen, () => setTargetModalOpen(false));
   const ingestDialogRef = useModalAccessibility<HTMLFormElement>(Boolean(ingestTarget), () => setIngestTarget(null));
   const rewriteDialogRef = useModalAccessibility<HTMLDivElement>(Boolean(editingFinding), () => setEditingFinding(null));
@@ -805,6 +864,14 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
             <span>تطبیق مجدد با تأمین‌کنندگان</span>
           </button>
 
+          <button
+            type="button"
+            onClick={exportWatchlistReport}
+            className="px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-xs font-bold text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>خروجی گزارش Excel</span>
+          </button>
           <button
             type="button"
             onClick={() => setBulkImportOpen(true)}
@@ -1319,7 +1386,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
 
                         <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
                           <span>
-                            قیمت سایت مرجع: <strong className="text-[var(--text-main)]">{formatToman(finding.sourcePrice)}</strong>
+                            قیمت سایت مرجع: <strong className="text-[var(--text-main)]">{formatSourcePrice(finding.sourcePrice, finding.sourceCurrency)}</strong>
                           </span>
 
                           {finding.supplierCount > 0 && (
@@ -1649,7 +1716,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       {/* Bulk Source Import Modal */}
       {bulkImportOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div role="dialog" aria-modal="true" aria-label="ورود گروهی منابع دیده‌بان" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-4xl p-4 sm:p-5 space-y-4 shadow-2xl">
+          <div ref={bulkImportDialogRef} role="dialog" aria-modal="true" aria-label="ورود گروهی منابع دیده‌بان" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-4xl p-4 sm:p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] pb-3">
               <div>
                 <h3 className="text-sm font-black text-[var(--text-main)]">ورود گروهی منابع بازار</h3>
