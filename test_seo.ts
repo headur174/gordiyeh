@@ -160,6 +160,15 @@ async function runSeoTests() {
     assert(txtRobots.includes('Disallow: /api'), 'robots.txt keeps non-public API routes disallowed');
     assert(txtRobots.includes('Disallow: /admin'), 'robots.txt keeps admin routes disallowed');
 
+    // LLM discovery guide must advertise the canonical, publicly-readable feeds.
+    const llmsResponse = await fetch(`${baseUrl}/llms.txt`);
+    assert(llmsResponse.status === 200, 'llms.txt returns status 200');
+    const llmsText = await llmsResponse.text();
+    assert(llmsText.includes('/api/v1/integrations/torob/feed'), 'llms.txt lists canonical Torob feed');
+    assert(llmsText.includes('/api/v1/integrations/emalls/feed'), 'llms.txt lists canonical Emalls feed');
+    assert(llmsText.includes('/api/v1/podcast/public'), 'llms.txt lists public podcast API');
+    assert(llmsText.includes('AI assistants'), 'llms.txt explicitly documents public AI usage');
+
     // 9. X-Robots-Tag on private routes
     console.log('\n9. Testing X-Robots-Tag on /cart');
     const resCart = await fetch(`${baseUrl}/cart`);
