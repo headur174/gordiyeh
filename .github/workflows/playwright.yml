@@ -181,6 +181,7 @@ jobs:
             "Allow: /api/v1/integrations/emalls/feed" \
             "Allow: /api/v1/podcast/rss.xml" \
             "Allow: /api/v1/podcast/public" \
+            "Allow: /api/v1/podcast/public/" \
             "Disallow: /api" \
             "Disallow: /admin" \
             "Disallow: /cart" \
