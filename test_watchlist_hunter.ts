@@ -280,6 +280,34 @@ async function runTests(): Promise<void> {
       "Created FULL_SITE watchlist target with 720m schedule"
     );
 
+    // 6b. Bulk source import groups multiple category rows and remains idempotent.
+    const bulkSources = [
+      { name: "مثال گجت", siteUrl: "https://example.com/", sourceType: "SPECIALTY_STORE", scope: "CATEGORIES", categoryLabel: "پاوربانک", categoryUrl: "https://example.com/category/powerbank", scheduleMinutes: 1440, maxItemsPerScan: 20, enabled: false },
+      { name: "مثال گجت", siteUrl: "https://www.example.com/", sourceType: "SPECIALTY_STORE", scope: "CATEGORIES", categoryLabel: "اسپیکر", categoryUrl: "https://www.example.com/category/speaker", scheduleMinutes: 1440, maxItemsPerScan: 20, enabled: false },
+    ];
+    const bulkImportRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/import-targets`, {
+      method: "POST", headers: adminHeaders, body: JSON.stringify({ sources: bulkSources }),
+    });
+    const bulkImportData = await bulkImportRes.json();
+    const bulkTarget = (bulkImportData.targets || []).find((target: any) => target.name === "مثال گجت");
+    assert(
+      bulkImportRes.status === 200 && bulkImportData.createdCount === 1 &&
+        bulkTarget?.categoryUrls?.length === 2 && bulkTarget?.sourceType === "SPECIALTY_STORE" &&
+        bulkTarget?.enabled === false,
+      "WL-BULK-01",
+      "Bulk import groups same-host categories, persists source type and leaves new sources paused"
+    );
+    const repeatedBulkRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/import-targets`, {
+      method: "POST", headers: adminHeaders, body: JSON.stringify({ sources: bulkSources }),
+    });
+    const repeatedBulkData = await repeatedBulkRes.json();
+    assert(
+      repeatedBulkRes.status === 200 && repeatedBulkData.createdCount === 0 &&
+        repeatedBulkData.updatedCount === 1 && repeatedBulkData.targets?.[0]?.categoryUrls?.length === 2,
+      "WL-BULK-02",
+      "Repeated import merges the existing source and avoids duplicate category URLs"
+    );
+
     // Inspect bootstrap catalog so we pick an exact seeded catalog product for deterministic EXACT vs SIMILAR tests
     const bootRes = await fetch(`${baseUrl}/api/bootstrap`);
     const bootJson = await bootRes.json();
@@ -318,6 +346,14 @@ async function runTests(): Promise<void> {
     });
     const ingestData = await ingestRes.json();
     assert(ingestRes.status === 200 && ingestData.findings?.length === 3, "WL-INGEST-01", "Ingested 3 findings cleanly");
+    const overviewWithSnapshotsRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders });
+    const overviewWithSnapshots = await overviewWithSnapshotsRes.json();
+    assert(
+      overviewWithSnapshotsRes.status === 200 && overviewWithSnapshots.marketAnalytics?.snapshotCount >= 3 &&
+        overviewWithSnapshots.marketAnalytics?.trackedProductsCount >= 3,
+      "WL-SNAPSHOT-01",
+      "Manual product imports create history snapshots surfaced in market analytics"
+    );
 
     const exactFinding = ingestData.findings.find((f: any) => f.sourceTitle === firstCatalogTitle);
     const similarFinding = ingestData.findings.find((f: any) => f.sourceUrl.endsWith("item-similar"));

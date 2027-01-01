@@ -222,10 +222,18 @@ export interface WatchlistCategoryTarget {
   url: string;
 }
 
+export type WatchlistSourceType =
+  | 'MARKETPLACE'
+  | 'SPECIALTY_STORE'
+  | 'PRICE_COMPARISON'
+  | 'OFFICIAL_BRAND'
+  | 'GENERAL_STORE';
+
 export interface WatchlistTarget {
   id: string;
   name: string;
   siteUrl: string;
+  sourceType: WatchlistSourceType;
   scope: 'FULL_SITE' | 'CATEGORIES';
   categoryUrls: WatchlistCategoryTarget[];
   scheduleMinutes: number;

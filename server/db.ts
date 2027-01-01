@@ -669,6 +669,7 @@ function initSchema() {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       site_url TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'GENERAL_STORE',
       scope TEXT NOT NULL DEFAULT 'CATEGORIES',
       category_urls_json TEXT NOT NULL DEFAULT '[]',
       schedule_minutes INTEGER NOT NULL DEFAULT 360,
@@ -725,6 +726,27 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_watchlist_runs_target ON watchlist_runs(target_id, started_at DESC);
 
+    CREATE TABLE IF NOT EXISTS watchlist_finding_snapshots (
+      id TEXT PRIMARY KEY,
+      finding_id TEXT NOT NULL,
+      product_key TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      target_name TEXT NOT NULL,
+      source_title TEXT NOT NULL,
+      source_category TEXT NOT NULL DEFAULT 'عمومی',
+      source_url TEXT NOT NULL,
+      source_price INTEGER NOT NULL DEFAULT 0,
+      source_rank INTEGER NOT NULL DEFAULT 0,
+      source_stock INTEGER,
+      source_availability TEXT NOT NULL DEFAULT 'UNKNOWN',
+      source_sales_badge TEXT NOT NULL DEFAULT '',
+      captured_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_watchlist_snapshots_product_time
+      ON watchlist_finding_snapshots(product_key, captured_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_watchlist_snapshots_target_time
+      ON watchlist_finding_snapshots(target_id, captured_at DESC);
+
     CREATE TABLE IF NOT EXISTS product_stock_alerts (
       id TEXT PRIMARY KEY,
       product_id TEXT NOT NULL,
@@ -736,6 +758,13 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_product_stock_alerts_pid ON product_stock_alerts(product_id, created_at DESC);
   `);
+
+  // Additive migration for source classification on existing watchlist databases.
+  try {
+    db.exec("ALTER TABLE watchlist_targets ADD COLUMN source_type TEXT NOT NULL DEFAULT 'GENERAL_STORE';");
+  } catch {
+    // Column already exists.
+  }
 
   // Migration guard for supplier_confirmations.verified_by_role
   try {
@@ -5304,6 +5333,9 @@ export const CommerceDB = {
       id: String(r.id),
       name: String(r.name),
       siteUrl: String(r.site_url),
+      sourceType: (["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND"].includes(String(r.source_type))
+        ? String(r.source_type)
+        : "GENERAL_STORE") as "MARKETPLACE" | "SPECIALTY_STORE" | "PRICE_COMPARISON" | "OFFICIAL_BRAND" | "GENERAL_STORE",
       scope: (r.scope === "FULL_SITE" ? "FULL_SITE" : "CATEGORIES") as "FULL_SITE" | "CATEGORIES",
       categoryUrls: (() => {
         try {
@@ -5332,6 +5364,9 @@ export const CommerceDB = {
       id: String(row.id),
       name: String(row.name),
       siteUrl: String(row.site_url),
+      sourceType: (["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND"].includes(String(row.source_type))
+        ? String(row.source_type)
+        : "GENERAL_STORE") as "MARKETPLACE" | "SPECIALTY_STORE" | "PRICE_COMPARISON" | "OFFICIAL_BRAND" | "GENERAL_STORE",
       scope: (row.scope === "FULL_SITE" ? "FULL_SITE" : "CATEGORIES") as "FULL_SITE" | "CATEGORIES",
       categoryUrls: (() => {
         try {
@@ -5357,6 +5392,7 @@ export const CommerceDB = {
     id: string;
     name: string;
     siteUrl: string;
+    sourceType?: "MARKETPLACE" | "SPECIALTY_STORE" | "PRICE_COMPARISON" | "OFFICIAL_BRAND" | "GENERAL_STORE";
     scope: "FULL_SITE" | "CATEGORIES";
     categoryUrls: Array<{ id: string; label: string; url: string }>;
     scheduleMinutes: number;
@@ -5381,12 +5417,13 @@ export const CommerceDB = {
 
     db.prepare(`
       INSERT INTO watchlist_targets (
-        id, name, site_url, scope, category_urls_json, schedule_minutes,
+        id, name, site_url, source_type, scope, category_urls_json, schedule_minutes,
         enabled, max_items_per_scan, last_run_at, next_run_at, last_status, last_error, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         site_url = excluded.site_url,
+        source_type = excluded.source_type,
         scope = excluded.scope,
         category_urls_json = excluded.category_urls_json,
         schedule_minutes = excluded.schedule_minutes,
@@ -5401,6 +5438,7 @@ export const CommerceDB = {
       target.id,
       target.name,
       target.siteUrl,
+      target.sourceType || existing?.sourceType || "GENERAL_STORE",
       target.scope,
       JSON.stringify(target.categoryUrls || []),
       scheduleMinutes,
@@ -5417,10 +5455,132 @@ export const CommerceDB = {
   },
 
   deleteWatchlistTarget(id: string) {
+    db.prepare(`DELETE FROM watchlist_finding_snapshots WHERE target_id = ?`).run(id);
     db.prepare(`DELETE FROM watchlist_findings WHERE target_id = ?`).run(id);
     db.prepare(`DELETE FROM watchlist_runs WHERE target_id = ?`).run(id);
     const info = db.prepare(`DELETE FROM watchlist_targets WHERE id = ?`).run(id);
     return Number(info.changes || 0) > 0;
+  },
+
+  recordWatchlistSnapshot(snapshot: {
+    findingId: string;
+    productKey: string;
+    targetId: string;
+    targetName: string;
+    sourceTitle: string;
+    sourceCategory: string;
+    sourceUrl: string;
+    sourcePrice: number;
+    sourceRank: number;
+    sourceStock?: number | null;
+    sourceAvailability?: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN";
+    sourceSalesBadge?: string;
+    capturedAt?: string;
+  }) {
+    const capturedAt = snapshot.capturedAt || new Date().toISOString();
+    db.prepare(`
+      INSERT INTO watchlist_finding_snapshots (
+        id, finding_id, product_key, target_id, target_name, source_title,
+        source_category, source_url, source_price, source_rank, source_stock,
+        source_availability, source_sales_badge, captured_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `wfs_${crypto.randomUUID().slice(0, 16)}`,
+      snapshot.findingId,
+      String(snapshot.productKey || snapshot.sourceTitle).slice(0, 220),
+      snapshot.targetId,
+      snapshot.targetName,
+      snapshot.sourceTitle,
+      snapshot.sourceCategory || "عمومی",
+      snapshot.sourceUrl,
+      Math.max(0, Math.round(Number(snapshot.sourcePrice || 0))),
+      Math.max(0, Math.round(Number(snapshot.sourceRank || 0))),
+      snapshot.sourceStock === null || snapshot.sourceStock === undefined
+        ? null
+        : Math.max(0, Math.round(Number(snapshot.sourceStock))),
+      snapshot.sourceAvailability || "UNKNOWN",
+      String(snapshot.sourceSalesBadge || "").slice(0, 120),
+      capturedAt
+    );
+  },
+
+  getWatchlistMarketAnalytics(days = 30) {
+    const windowDays = Math.max(1, Math.min(365, Math.round(days)));
+    const since = new Date(Date.now() - windowDays * 86400_000).toISOString();
+    const rows = db.prepare(`
+      SELECT product_key, target_id, target_name, source_title, source_category,
+        source_url, source_price, source_rank, source_stock, source_availability,
+        source_sales_badge, captured_at
+      FROM watchlist_finding_snapshots
+      WHERE captured_at >= ?
+      ORDER BY captured_at ASC
+      LIMIT 20000
+    `).all(since) as any[];
+
+    const groups = new Map<string, any>();
+    for (const row of rows) {
+      const key = String(row.product_key || row.source_title);
+      if (!groups.has(key)) groups.set(key, {
+        productKey: key, title: String(row.source_title), category: String(row.source_category || "عمومی"),
+        observations: 0, sources: new Map<string, any[]>(), latestCapturedAt: String(row.captured_at),
+      });
+      const group = groups.get(key);
+      group.observations++;
+      group.latestCapturedAt = String(row.captured_at);
+      const sourceKey = String(row.target_id);
+      if (!group.sources.has(sourceKey)) group.sources.set(sourceKey, []);
+      group.sources.get(sourceKey).push({
+        targetId: sourceKey, targetName: String(row.target_name), sourceUrl: String(row.source_url),
+        price: Number(row.source_price || 0), rank: Number(row.source_rank || 0),
+        stock: row.source_stock === null ? null : Number(row.source_stock),
+        availability: String(row.source_availability || "UNKNOWN"),
+        capturedAt: String(row.captured_at), salesBadge: String(row.source_sales_badge || ""),
+      });
+    }
+
+    const products = Array.from(groups.values()).map((group) => {
+      const priceChanges: number[] = [];
+      let rankImprovements = 0;
+      let comparableSources = 0;
+      const latestPrices: number[] = [];
+      for (const observations of group.sources.values()) {
+        if (!observations.length) continue;
+        const first = observations[0], last = observations[observations.length - 1];
+        if (first.price > 0 && last.price > 0) {
+          latestPrices.push(last.price);
+          if (observations.length > 1) priceChanges.push(((last.price - first.price) / first.price) * 100);
+        }
+        if (observations.length > 1 && first.rank > 0 && last.rank > 0) {
+          comparableSources++;
+          if (last.rank < first.rank) rankImprovements++;
+        }
+      }
+      const averagePriceChangePercent = priceChanges.length
+        ? Math.round((priceChanges.reduce((sum, value) => sum + value, 0) / priceChanges.length) * 10) / 10
+        : null;
+      return {
+        productKey: group.productKey, title: group.title, category: group.category,
+        observations: group.observations, sourcesCount: group.sources.size, latestCapturedAt: group.latestCapturedAt,
+        latestPriceMin: latestPrices.length ? Math.min(...latestPrices) : null,
+        latestPriceMax: latestPrices.length ? Math.max(...latestPrices) : null,
+        averagePriceChangePercent, rankImprovements, comparableSources,
+        trendSignal: rankImprovements > 0 ? "RANK_IMPROVING" : "NOT_ENOUGH_EVIDENCE",
+      };
+    });
+    const repeatObserved = products.filter((product) => product.observations > 1);
+    const risingProducts = repeatObserved
+      .filter((product) => product.rankImprovements > 0)
+      .sort((a, b) => b.rankImprovements - a.rankImprovements || b.sourcesCount - a.sourcesCount)
+      .slice(0, 10);
+    return {
+      days: windowDays,
+      snapshotCount: rows.length,
+      trackedProductsCount: products.length,
+      repeatObservedCount: repeatObserved.length,
+      rankingImprovedCount: repeatObserved.filter((product) => product.rankImprovements > 0).length,
+      productsWithPriceHistory: repeatObserved.filter((product) => product.averagePriceChangePercent !== null).length,
+      risingProducts,
+    };
   },
 
   listWatchlistFindings(filters?: { targetId?: string; matchStatus?: string; importStatus?: string }) {

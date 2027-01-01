@@ -407,6 +407,8 @@ export interface ExtractedTrendProduct {
   sourceRank: number;
   sourceSalesBadge: string;
   sourceSpecs: string[];
+  sourceStock?: number | null;
+  sourceAvailability?: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN";
 }
 
 /**
@@ -494,9 +496,13 @@ export function extractTrendingProductsFromPayload(
       sourceCategory: stripHtmlTags(item.sourceCategory || categoryHint || "عمومی").slice(0, 80),
       sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0))),
       sourceImage: safeImageUrl(item.sourceImage, origin),
-      sourceRank: results.length + 1,
-      sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "پرفروش دیده‌بان").slice(0, 60),
+      sourceRank: Math.max(1, Math.round(Number(item.sourceRank || results.length + 1))),
+      sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "ترتیب استخراج صفحه؛ فروش واقعی تأیید نشده").slice(0, 120),
       sourceSpecs: (item.sourceSpecs || []).map((s) => stripHtmlTags(s)).filter(Boolean).slice(0, 6),
+      sourceStock: item.sourceStock === null || item.sourceStock === undefined || !Number.isFinite(Number(item.sourceStock))
+        ? null
+        : Math.max(0, Math.round(Number(item.sourceStock))),
+      sourceAvailability: item.sourceAvailability || "UNKNOWN",
     });
   };
 
@@ -519,6 +525,16 @@ export function extractTrendingProductsFromPayload(
         if (!node || typeof node !== "object") continue;
         const title = node.name || node.title || node.title_fa || node.headline;
         if (!title) continue;
+        const stockRaw = node.stock_quantity ?? node.stockQuantity ?? node.inventory_quantity ?? node.stock;
+        const stockNumber = stockRaw === null || stockRaw === undefined || stockRaw === "" ? null : Number(stockRaw);
+        const availabilityRaw = String(node.stock_status ?? node.availability ?? "").toLowerCase();
+        const sourceAvailability = node.is_in_stock === true || availabilityRaw.includes("instock") || availabilityRaw.includes("in_stock")
+          ? "IN_STOCK"
+          : node.is_in_stock === false || availabilityRaw.includes("outofstock") || availabilityRaw.includes("out_of_stock")
+          ? "OUT_OF_STOCK"
+          : stockNumber !== null && Number.isFinite(stockNumber)
+          ? stockNumber > 0 ? "IN_STOCK" : "OUT_OF_STOCK"
+          : "UNKNOWN";
         const rawPrice =
           node.prices?.price ??
           node.price ??
@@ -539,8 +555,12 @@ export function extractTrendingProductsFromPayload(
           sourceCategory: node.categories?.[0]?.name || node.category || categoryHint,
           sourcePrice: finalPrice,
           sourceImage: node.images?.[0]?.src || node.images?.main?.url?.[0] || node.image || "",
-          sourceSalesBadge: node.total_sales ? `${node.total_sales} فروش ثبت‌شده` : "پرفروش API",
+          sourceSalesBadge: node.total_sales
+            ? `${node.total_sales} فروش اعلام‌شده در API`
+            : "ترتیب بازگشتی API؛ فروش واقعی تأیید نشده",
           sourceSpecs: node.short_description ? [stripHtmlTags(node.short_description)] : [],
+          sourceStock: stockNumber !== null && Number.isFinite(stockNumber) ? stockNumber : null,
+          sourceAvailability,
         });
       }
       if (results.length > 0) return results.slice(0, maxItems);
@@ -574,8 +594,15 @@ export function extractTrendingProductsFromPayload(
                 offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0
               ),
               sourceImage: Array.isArray(itemObj?.image) ? itemObj.image[0] : itemObj?.image || "",
-              sourceSalesBadge: `رتبه ${el?.position || results.length + 1} پرفروش‌ها`,
+              sourceRank: Math.max(1, Number(el?.position || results.length + 1)),
+              sourceSalesBadge: `موقعیت ${el?.position || results.length + 1} در فهرست؛ فروش واقعی تأیید نشده`,
               sourceSpecs: itemObj?.description ? [String(itemObj.description).slice(0, 160)] : [],
+              sourceAvailability: String(offer?.availability || "").toLowerCase().includes("instock")
+                ? "IN_STOCK"
+                : String(offer?.availability || "").toLowerCase().includes("outofstock")
+                ? "OUT_OF_STOCK"
+                : "UNKNOWN",
+              sourceStock: Number.isFinite(Number(offer?.inventoryLevel?.value)) ? Number(offer.inventoryLevel.value) : null,
             });
           }
         } else if (node["@type"] === "Product" && node.name) {
@@ -616,7 +643,12 @@ export function extractTrendingProductsFromPayload(
         sourceCategory: categoryHint,
         sourcePrice: priceMatch ? parsePersianOrLatinPrice(priceMatch[1]) : 0,
         sourceImage: imgMatch ? imgMatch[1] : "",
-        sourceSalesBadge: "استخراج کارت فروشگاه",
+        sourceSalesBadge: "ترتیب استخراج کارت؛ فروش واقعی تأیید نشده",
+        sourceAvailability: /ناموجود|اتمام موجودی|out of stock|sold out/i.test(chunk)
+          ? "OUT_OF_STOCK"
+          : /موجود|in stock|available/i.test(chunk)
+          ? "IN_STOCK"
+          : "UNKNOWN",
       });
     }
   }
@@ -807,6 +839,20 @@ export async function scanWatchlistTarget(
     }) as WatchlistFinding;
 
     savedFindings.push(saved);
+    CommerceDB.recordWatchlistSnapshot({
+      findingId: saved.id,
+      productKey: normalizeTextForMatch(item.sourceTitle),
+      targetId: target.id,
+      targetName: target.name,
+      sourceTitle: item.sourceTitle,
+      sourceCategory: item.sourceCategory,
+      sourceUrl: item.sourceUrl,
+      sourcePrice: item.sourcePrice,
+      sourceRank: item.sourceRank,
+      sourceStock: item.sourceStock,
+      sourceAvailability: item.sourceAvailability,
+      sourceSalesBadge: item.sourceSalesBadge,
+    });
   }
 
   const finishedAt = new Date().toISOString();
@@ -933,6 +979,18 @@ export function ingestWatchlistManualItems(
     }) as WatchlistFinding;
 
     savedFindings.push(saved);
+    CommerceDB.recordWatchlistSnapshot({
+      findingId: saved.id,
+      productKey: normalizeTextForMatch(cleanTitle),
+      targetId: target.id,
+      targetName: target.name,
+      sourceTitle: cleanTitle,
+      sourceCategory: cleanCategory,
+      sourceUrl: cleanUrl,
+      sourcePrice: cleanPrice,
+      sourceRank: i + 1,
+      sourceAvailability: "UNKNOWN",
+    });
   }
 
   const finishedAt = new Date().toISOString();

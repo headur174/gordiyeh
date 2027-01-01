@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Radar,
   Plus,
@@ -15,6 +16,7 @@ import {
   Search,
   Edit3,
   Upload,
+  Download,
   Bell,
   X,
   Play,
@@ -25,11 +27,13 @@ import {
   Lightbulb,
 } from 'lucide-react';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { WATCHLIST_STARTER_SOURCES } from '../../data/watchlistStarterSources';
 import {
   WatchlistFinding,
   WatchlistRewrittenContent,
   WatchlistRunRecord,
   WatchlistTarget,
+  WatchlistSourceType,
 } from '../../types';
 
 interface StockAlertRow {
@@ -121,6 +125,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
   const [editingTargetId, setEditingTargetId] = useState<string | null>(null);
   const [targetName, setTargetName] = useState('');
   const [targetSiteUrl, setTargetSiteUrl] = useState('');
+  const [targetSourceType, setTargetSourceType] = useState<WatchlistSourceType>('SPECIALTY_STORE');
   const [targetScope, setTargetScope] = useState<'FULL_SITE' | 'CATEGORIES'>('CATEGORIES');
   const [targetScheduleMinutes, setTargetScheduleMinutes] = useState<number>(360);
   const [targetMaxItems, setTargetMaxItems] = useState<number>(15);
@@ -129,6 +134,13 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
     { id: 'cat_1', label: 'پرفروش‌ترین‌ها', url: '' },
   ]);
   const [savingTarget, setSavingTarget] = useState(false);
+
+  // Workbook / CSV bulk source import state.
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [bulkImportRows, setBulkImportRows] = useState<Array<Record<string, unknown>>>([]);
+  const [bulkImportFilename, setBulkImportFilename] = useState('');
+  const [bulkImporting, setBulkImporting] = useState(false);
+  const [marketAnalytics, setMarketAnalytics] = useState<any>(null);
 
   // Manual Paste Ingest Modal State
   const [ingestTarget, setIngestTarget] = useState<WatchlistTarget | null>(null);
@@ -184,6 +196,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
       setRuns(Array.isArray(data.runs) ? data.runs : []);
       setStockAlerts(Array.isArray(data.stockAlerts) ? data.stockAlerts : []);
       if (data.summary) setSummary(data.summary);
+      setMarketAnalytics(data.marketAnalytics || null);
     } catch {
       setBanner({ kind: 'error', text: 'خطا در ارتباط با سرور برای دریافت لیست دیده‌بان.' });
     } finally {
@@ -199,6 +212,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
     setEditingTargetId(null);
     setTargetName('');
     setTargetSiteUrl('');
+    setTargetSourceType('SPECIALTY_STORE');
     setTargetScope('CATEGORIES');
     setTargetScheduleMinutes(360);
     setTargetMaxItems(15);
@@ -211,6 +225,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
     setEditingTargetId(t.id);
     setTargetName(t.name);
     setTargetSiteUrl(t.siteUrl);
+    setTargetSourceType(t.sourceType || 'GENERAL_STORE');
     setTargetScope(t.scope);
     setTargetScheduleMinutes(t.scheduleMinutes);
     setTargetMaxItems(t.maxItemsPerScan || 15);
@@ -241,6 +256,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
           id: editingTargetId || undefined,
           name: targetName.trim(),
           siteUrl: targetSiteUrl.trim(),
+          sourceType: targetSourceType,
           scope: targetScope,
           categoryUrls: targetScope === 'CATEGORIES' ? cleanedCategories : [],
           scheduleMinutes: Number(targetScheduleMinutes || 360),
@@ -264,6 +280,117 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
     } finally {
       setSavingTarget(false);
     }
+  };
+
+  const normalizeImportHeader = (value: unknown): string =>
+    String(value || "").trim().toLowerCase().replace(/[\s_-]+/g, "").replace(/[آأإ]/g, "ا");
+
+  const handleBulkFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0];
+    if (!picked) return;
+    setBulkImportFilename(picked.name);
+    setBanner(null);
+    try {
+      if (picked.size > 2 * 1024 * 1024) throw new Error("حجم فایل باید حداکثر ۲ مگابایت باشد.");
+      const workbook = XLSX.read(await picked.arrayBuffer(), { type: "array" });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!firstSheet) throw new Error("فایل شیت قابل خواندن ندارد.");
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: "" });
+      const aliases: Record<string, string[]> = {
+        name: ["name", "sitename", "نامسایت", "ناممنبع", "منبع"],
+        siteUrl: ["siteurl", "url", "website", "آدرسسایت", "لینکسایت", "آدرساصلی"],
+        sourceType: ["sourcetype", "نوعمنبع", "نوع"],
+        scope: ["scope", "نوعپایش", "محدودهپایش"],
+        categoryLabel: ["categorylabel", "category", "نامدسته", "عنواندسته", "دسته"],
+        categoryUrl: ["categoryurl", "categorylink", "لینکدسته", "آدرسدسته"],
+        scheduleMinutes: ["scheduleminutes", "intervalminutes", "فاصلهاسکن", "دقیقه"],
+        maxItemsPerScan: ["maxitemsperscan", "سقفمحصول", "حداکثرمحصول"],
+        enabled: ["enabled", "active", "فعال"],
+      };
+      const normalized = rawRows.map((row) => {
+        const mapped: Record<string, unknown> = {};
+        const source = new Map(Object.entries(row).map(([key, value]) => [normalizeImportHeader(key), value]));
+        for (const [field, keys] of Object.entries(aliases)) {
+          const hit = keys.find((key) => source.has(normalizeImportHeader(key)));
+          if (hit) mapped[field] = source.get(normalizeImportHeader(hit));
+        }
+        return mapped;
+      }).filter((row) => String(row.name || "").trim() && String(row.siteUrl || "").trim());
+      if (!normalized.length) throw new Error("هیچ ردیف معتبری با ستون‌های name و siteUrl پیدا نشد.");
+      setBulkImportRows(normalized.slice(0, 300));
+      if (normalized.length > 300) setBanner({ kind: "info", text: "فقط ۳۰۰ ردیف اول پیش‌نمایش و قابل ورود هستند." });
+    } catch (error: any) {
+      setBulkImportRows([]);
+      setBanner({ kind: "error", text: error?.message || "خواندن فایل ناموفق بود." });
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const downloadWatchlistTemplate = () => {
+    const starterRows = WATCHLIST_STARTER_SOURCES.map((source) => [
+      source.name, source.siteUrl, source.sourceType, source.scope, source.categoryLabel,
+      source.categoryUrl, source.scheduleMinutes, source.maxItemsPerScan, source.enabled ? "TRUE" : "FALSE",
+    ]);
+    const workbook = XLSX.utils.book_new();
+    const sourcesSheet = XLSX.utils.aoa_to_sheet([
+      ["name", "siteUrl", "sourceType", "scope", "categoryLabel", "categoryUrl", "scheduleMinutes", "maxItemsPerScan", "enabled"],
+      ...starterRows,
+    ]);
+    sourcesSheet["!cols"] = [{ wch: 24 }, { wch: 48 }, { wch: 22 }, { wch: 16 }, { wch: 28 }, { wch: 48 }, { wch: 18 }, { wch: 18 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(workbook, sourcesSheet, "Sources");
+    const guideSheet = XLSX.utils.aoa_to_sheet([
+      ["راهنمای فایل دیده‌بان گوردیه"],
+      ["name", "نام نمایشی منبع"],
+      ["siteUrl", "آدرس اصلی یا صفحه پرفروش‌های همان دامنه"],
+      ["sourceType", "MARKETPLACE / SPECIALTY_STORE / PRICE_COMPARISON / OFFICIAL_BRAND / GENERAL_STORE"],
+      ["scope", "FULL_SITE یا CATEGORIES"],
+      ["categoryLabel", "عنوان صفحه یا دسته"],
+      ["categoryUrl", "اختیاری؛ باید روی همان دامنه باشد"],
+      ["scheduleMinutes", "حداقل ۵ دقیقه؛ برای منابع جدید روزانه پیشنهاد می‌شود"],
+      ["maxItemsPerScan", "بین ۱ تا ۴۰"],
+      ["enabled", "TRUE یا FALSE؛ منابع پیش‌فرض غیرفعال هستند"],
+    ]);
+    guideSheet["!cols"] = [{ wch: 24 }, { wch: 95 }];
+    XLSX.utils.book_append_sheet(workbook, guideSheet, "Guide");
+    XLSX.writeFile(workbook, "gordiyeh-market-watch-import.xlsx");
+  };
+
+  const submitBulkSources = async (sources: Array<Record<string, unknown>>) => {
+    if (bulkImporting || !sources.length) return;
+    setBulkImporting(true);
+    setBanner(null);
+    try {
+      const response = await fetch("/api/v1/admin/watchlist/import-targets", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sources }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBanner({ kind: "error", text: data?.error || "ورود گروهی منابع ناموفق بود." });
+        return;
+      }
+      setBulkImportOpen(false);
+      setBulkImportRows([]);
+      setBanner({
+        kind: data.rejectedRows > 0 ? "info" : "success",
+        text: `ورود منابع پایان یافت: ${data.createdCount || 0} منبع جدید، ${data.updatedCount || 0} منبع ادغام‌شده، ${data.rejectedRows || 0} ردیف ردشده. منابع جدید غیرفعال باقی می‌مانند تا دسترسی و کیفیت استخراجشان بررسی شود.`,
+      });
+      await loadOverview(true);
+    } catch {
+      setBanner({ kind: "error", text: "خطا در ارتباط با سرور هنگام ورود منابع." });
+    } finally {
+      setBulkImporting(false);
+    }
+  };
+
+  const handleUseStarterSources = async () => {
+    await submitBulkSources(WATCHLIST_STARTER_SOURCES.map((source) => ({ ...source })));
+  };
+
+  const handleImportPreview = async () => {
+    if (bulkImportRows.length) await submitBulkSources(bulkImportRows);
   };
 
   const handleDeleteTarget = async (target: WatchlistTarget) => {
@@ -680,6 +807,15 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setBulkImportOpen(true)}
+            className="px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-xs font-bold text-[var(--text-main)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import گروهی</span>
+          </button>
+
+          <button
+            type="button"
             onClick={openCreateTargetModal}
             className="px-4 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] text-[#F7F3EA] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
@@ -894,6 +1030,38 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Observed market trends from repeat snapshots */}
+      {marketAnalytics && (
+        <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-[var(--text-main)]">روندهای مشاهده‌شده بازار</h3>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1">مقایسه برداشت‌های تکراری ۳۰ روز اخیر؛ رتبه و قیمت فقط با داده‌های ثبت‌شده منبع مقایسه می‌شوند.</p>
+            </div>
+            <span className="text-[10px] text-[var(--text-muted)]">{marketAnalytics.snapshotCount || 0} برداشت تاریخی</span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div className="rounded-xl bg-[var(--bg-card)] p-3"><div className="text-[10px] text-[var(--text-muted)]">مشاهده تکراری</div><strong className="text-lg tabular-nums">{marketAnalytics.repeatObservedCount || 0}</strong></div>
+            <div className="rounded-xl bg-[var(--bg-card)] p-3"><div className="text-[10px] text-[var(--text-muted)]">بهبود رتبه در منبع</div><strong className="text-lg tabular-nums">{marketAnalytics.rankingImprovedCount || 0}</strong></div>
+            <div className="rounded-xl bg-[var(--bg-card)] p-3"><div className="text-[10px] text-[var(--text-muted)]">تاریخچه قیمت</div><strong className="text-lg tabular-nums">{marketAnalytics.productsWithPriceHistory || 0}</strong></div>
+            <div className="rounded-xl bg-[var(--bg-card)] p-3"><div className="text-[10px] text-[var(--text-muted)]">محصولات رصدشده</div><strong className="text-lg tabular-nums">{marketAnalytics.trackedProductsCount || 0}</strong></div>
+          </div>
+          {(marketAnalytics.risingProducts || []).length ? (
+            <div className="space-y-2">
+              <strong className="text-xs">محصولات با بهبود رتبه در حداقل یک منبع</strong>
+              {(marketAnalytics.risingProducts || []).map((product: any) => (
+                <div key={product.productKey} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-color)] pt-2 text-xs">
+                  <div className="min-w-0"><div className="font-bold truncate">{product.title}</div><div className="text-[10px] text-[var(--text-muted)]">{product.sourcesCount} منبع · {product.observations} برداشت</div></div>
+                  <div className="text-left text-[11px] text-emerald-700 dark:text-emerald-400">بهبود رتبه در {product.rankImprovements} منبع</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-[var(--text-muted)]">برای نمایش روند، هر محصول باید حداقل در دو نوبت اسکن شود. هنوز تاریخچه کافی وجود ندارد.</p>
+          )}
+        </section>
+      )}
 
       {/* Tabs + Filters */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-4">
@@ -1478,6 +1646,72 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
         </div>
       )}
 
+      {/* Bulk Source Import Modal */}
+      {bulkImportOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div role="dialog" aria-modal="true" aria-label="ورود گروهی منابع دیده‌بان" className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl w-full max-w-4xl p-4 sm:p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] pb-3">
+              <div>
+                <h3 className="text-sm font-black text-[var(--text-main)]">ورود گروهی منابع بازار</h3>
+                <p className="text-[11px] text-[var(--text-muted)] mt-1">فایل XLSX یا CSV را انتخاب کن؛ پیش‌نمایش قبل از ثبت نمایش داده می‌شود.</p>
+              </div>
+              <button type="button" onClick={() => setBulkImportOpen(false)} aria-label="بستن" className="p-2 rounded-lg hover:bg-[var(--bg-card)]"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={downloadWatchlistTemplate} className="px-3 py-2 rounded-lg border border-[var(--border-color)] text-xs font-bold inline-flex items-center gap-2">
+                <Download className="w-3.5 h-3.5" /> دانلود قالب Excel و فهرست منتخب
+              </button>
+              <button type="button" onClick={() => void handleUseStarterSources()} disabled={bulkImporting} className="px-3 py-2 rounded-lg bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold inline-flex items-center gap-2 disabled:opacity-60">
+                <Plus className="w-3.5 h-3.5" /> افزودن منابع منتخب ایران و جهان
+              </button>
+            </div>
+            <label className="block rounded-xl border border-dashed border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-center cursor-pointer">
+              <Upload className="w-5 h-5 mx-auto mb-2 text-[var(--accent-text)]" />
+              <span className="block text-xs font-bold">انتخاب فایل XLSX یا CSV</span>
+              <span className="block mt-1 text-[11px] text-[var(--text-muted)]">حداکثر ۳۰۰ ردیف؛ ستون‌های name و siteUrl الزامی‌اند.</span>
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => void handleBulkFileChange(e)} className="sr-only" />
+            </label>
+            {bulkImportFilename && <p className="text-[11px] text-[var(--text-muted)]">فایل انتخاب‌شده: {bulkImportFilename}</p>}
+            {bulkImportRows.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <strong>{bulkImportRows.length} ردیف برای بررسی</strong>
+                  <span className="text-[var(--text-muted)]">ردیف‌های تکراری با دامنه و نوع منبع ادغام می‌شوند.</span>
+                </div>
+                <div className="max-h-64 overflow-auto rounded-lg border border-[var(--border-color)]">
+                  <table className="w-full text-[11px] text-right">
+                    <thead className="sticky top-0 bg-[var(--bg-card)]">
+                      <tr><th className="p-2">منبع</th><th className="p-2">نوع</th><th className="p-2">آدرس</th><th className="p-2">دسته</th><th className="p-2">فعال</th></tr>
+                    </thead>
+                    <tbody>
+                      {bulkImportRows.slice(0, 12).map((row, index) => (
+                        <tr key={index} className="border-t border-[var(--border-color)]">
+                          <td className="p-2">{String(row.name || "—")}</td>
+                          <td className="p-2">{String(row.sourceType || "GENERAL_STORE")}</td>
+                          <td className="p-2 max-w-[210px] truncate" dir="ltr">{String(row.siteUrl || "")}</td>
+                          <td className="p-2">{String(row.categoryLabel || "—")}</td>
+                          <td className="p-2">{String(row.enabled || "FALSE")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {bulkImportRows.length > 12 && <p className="text-[10px] text-[var(--text-muted)]">۱۲ ردیف نخست از {bulkImportRows.length} ردیف نمایش داده شده است.</p>}
+              </div>
+            )}
+            <div className="rounded-lg bg-[var(--bg-card)] p-3 text-[11px] text-[var(--text-muted)] leading-6">
+              منابع پیش‌فرض غیرفعال وارد می‌شوند. قبل از فعال‌سازی، دسترسی و کیفیت استخراج هر سایت را بررسی کن.
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--border-color)] pt-3">
+              <button type="button" onClick={() => setBulkImportOpen(false)} className="px-4 py-2 rounded-lg border border-[var(--border-color)] text-xs font-bold">بستن</button>
+              <button type="button" onClick={() => void handleImportPreview()} disabled={!bulkImportRows.length || bulkImporting} className="px-5 py-2 rounded-lg bg-[var(--accent-primary)] text-[#F7F3EA] text-xs font-bold disabled:opacity-50">
+                {bulkImporting ? "در حال اعتبارسنجی و ثبت..." : "تأیید و ثبت منابع"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Add/Edit Target Modal */}
       {targetModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
@@ -1527,7 +1761,22 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold block">نوع منبع</label>
+                <select
+                  aria-label="نوع منبع دیده‌بان"
+                  value={targetSourceType}
+                  onChange={(e) => setTargetSourceType(e.target.value as WatchlistSourceType)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs"
+                >
+                  <option value="MARKETPLACE">مارکت‌پلیس</option>
+                  <option value="SPECIALTY_STORE">فروشگاه تخصصی</option>
+                  <option value="PRICE_COMPARISON">مقایسه قیمت</option>
+                  <option value="OFFICIAL_BRAND">برند رسمی</option>
+                  <option value="GENERAL_STORE">فروشگاه عمومی</option>
+                </select>
+              </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold block">محدوده پایش</label>
                 <select

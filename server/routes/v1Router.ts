@@ -8661,7 +8661,8 @@ v1Router.get("/admin/watchlist/overview", requirePermission("catalog.manage", "V
       stockAlertsWaitingCount: stockAlerts.length,
     };
 
-    return res.json({ success: true, targets, findings, runs, stockAlerts, summary });
+    const marketAnalytics = CommerceDB.getWatchlistMarketAnalytics(30);
+    return res.json({ success: true, targets, findings, runs, stockAlerts, summary, marketAnalytics });
   } catch (err: any) {
     console.error("Watchlist overview error:", err);
     return res.status(500).json({ error: "خطا در خواندن اطلاعات دیده‌بان پرفروش‌ها." });
@@ -8713,6 +8714,9 @@ v1Router.post("/admin/watchlist/targets", requirePermission("catalog.manage", "E
       name: name.slice(0, 120),
       siteUrl,
       scope,
+      sourceType: ["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND", "GENERAL_STORE"].includes(String(req.body?.sourceType))
+        ? String(req.body.sourceType) as "MARKETPLACE" | "SPECIALTY_STORE" | "PRICE_COMPARISON" | "OFFICIAL_BRAND" | "GENERAL_STORE"
+        : "GENERAL_STORE",
       categoryUrls,
       scheduleMinutes,
       enabled,
@@ -8723,6 +8727,135 @@ v1Router.post("/admin/watchlist/targets", requirePermission("catalog.manage", "E
   } catch (err: any) {
     console.error("Save watchlist target error:", err);
     return res.status(500).json({ error: "خطا در ذخیره هدف دیده‌بان." });
+  }
+});
+
+v1Router.post("/admin/watchlist/import-targets", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const rawRows = Array.isArray(req.body?.sources) ? req.body.sources : [];
+    if (!rawRows.length) return res.status(400).json({ error: "فایل یا فهرست واردشده خالی است." });
+    if (rawRows.length > 300) return res.status(413).json({ error: "در هر بار حداکثر ۳۰۰ ردیف منبع قابل ورود است." });
+
+    const allowedTypes = ["MARKETPLACE", "SPECIALTY_STORE", "PRICE_COMPARISON", "OFFICIAL_BRAND", "GENERAL_STORE"];
+    const groups = new Map<string, any>();
+    const rowErrors: Array<{ row: number; error: string }> = [];
+
+    for (let index = 0; index < rawRows.length; index++) {
+      const row = rawRows[index] || {};
+      const name = String(row.name || row.siteName || "").trim().slice(0, 120);
+      const siteUrl = String(row.siteUrl || row.url || "").trim();
+      const sourceType = allowedTypes.includes(String(row.sourceType)) ? String(row.sourceType) : "GENERAL_STORE";
+      if (name.length < 2 || !siteUrl) {
+        rowErrors.push({ row: index + 2, error: "نام منبع یا آدرس سایت خالی است." });
+        continue;
+      }
+
+      let parsedSite: URL;
+      try { parsedSite = new URL(siteUrl); }
+      catch {
+        rowErrors.push({ row: index + 2, error: "آدرس سایت معتبر نیست." });
+        continue;
+      }
+      const siteCheck = await validateWebhookUrlAsync(siteUrl);
+      if (!siteCheck.isSafe) {
+        rowErrors.push({ row: index + 2, error: `آدرس سایت رد شد: ${siteCheck.reason || "نشانی غیرمجاز"}` });
+        continue;
+      }
+
+      const categoryUrl = String(row.categoryUrl || "").trim();
+      if (categoryUrl) {
+        const categoryCheck = await validateWebhookUrlAsync(categoryUrl);
+        if (!categoryCheck.isSafe) {
+          rowErrors.push({ row: index + 2, error: `آدرس دسته رد شد: ${categoryCheck.reason || "نشانی غیرمجاز"}` });
+          continue;
+        }
+        try {
+          const parsedCategory = new URL(categoryUrl);
+          if (parsedCategory.hostname.toLowerCase().replace(/^www\./, "") !== parsedSite.hostname.toLowerCase().replace(/^www\./, "")) {
+            rowErrors.push({ row: index + 2, error: "آدرس دسته‌بندی باید متعلق به همان دامنه منبع باشد." });
+            continue;
+          }
+        } catch {
+          rowErrors.push({ row: index + 2, error: "آدرس دسته‌بندی معتبر نیست." });
+          continue;
+        }
+      }
+
+      const normalizedHost = parsedSite.hostname.toLowerCase().replace(/^www\./, "");
+      const groupKey = `${normalizedHost}::${sourceType}`;
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, {
+          name, siteUrl, sourceType,
+          scope: row.scope === "CATEGORIES" ? "CATEGORIES" : "FULL_SITE",
+          scheduleMinutes: Math.max(5, Math.min(43200, Math.round(Number(row.scheduleMinutes || 1440)))),
+          maxItemsPerScan: Math.max(1, Math.min(40, Math.round(Number(row.maxItemsPerScan || 25)))),
+          enabled: row.enabled === true || String(row.enabled).toLowerCase() === "true" || String(row.enabled) === "1",
+          categories: [], rows: 0,
+        });
+      }
+      const group = groups.get(groupKey);
+      group.rows++;
+      if (row.scope === "CATEGORIES") group.scope = "CATEGORIES";
+      if (categoryUrl) {
+        const key = categoryUrl.replace(/\/$/, "").toLowerCase();
+        if (!group.categories.some((category: any) => category.url.replace(/\/$/, "").toLowerCase() === key)) {
+          group.categories.push({
+            id: `wcat_${crypto.randomUUID().slice(0, 8)}`,
+            label: String(row.categoryLabel || row.category || "صفحه محصولات").trim().slice(0, 80),
+            url: categoryUrl,
+          });
+        }
+      }
+    }
+
+    const existingTargets = CommerceDB.listWatchlistTargets() as any[];
+    let createdCount = 0;
+    let updatedCount = 0;
+    let importedRows = 0;
+    const savedTargets: any[] = [];
+
+    for (const group of groups.values()) {
+      const host = new URL(group.siteUrl).hostname.toLowerCase().replace(/^www\./, "");
+      const existing = existingTargets.find((target) => {
+        try {
+          const targetHost = new URL(target.siteUrl).hostname.toLowerCase().replace(/^www\./, "");
+          return targetHost === host && target.sourceType === group.sourceType;
+        } catch { return false; }
+      });
+      const mergedCategories = [...(Array.isArray(existing?.categoryUrls) ? existing.categoryUrls : [])];
+      for (const category of group.categories) {
+        if (!mergedCategories.some((old: any) => String(old.url || "").replace(/\/$/, "").toLowerCase() === category.url.replace(/\/$/, "").toLowerCase())) {
+          mergedCategories.push(category);
+        }
+      }
+      if (group.scope === "CATEGORIES" && mergedCategories.length === 0) {
+        mergedCategories.push({ id: `wcat_${crypto.randomUUID().slice(0, 8)}`, label: "صفحه اصلی منبع", url: group.siteUrl });
+      }
+      const target = CommerceDB.saveWatchlistTarget({
+        id: existing?.id || `wt_${crypto.randomUUID().slice(0, 10)}`,
+        name: existing?.name || group.name,
+        siteUrl: existing?.siteUrl || group.siteUrl,
+        sourceType: group.sourceType,
+        scope: existing?.scope === "FULL_SITE" && group.scope !== "CATEGORIES" ? "FULL_SITE" : group.scope,
+        categoryUrls: mergedCategories.slice(0, 12),
+        scheduleMinutes: existing?.scheduleMinutes || group.scheduleMinutes,
+        enabled: existing ? Boolean(existing.enabled) : group.enabled,
+        maxItemsPerScan: existing?.maxItemsPerScan || group.maxItemsPerScan,
+      });
+      if (existing) updatedCount++;
+      else createdCount++;
+      importedRows += group.rows;
+      savedTargets.push(target);
+    }
+
+    return res.status(200).json({
+      success: true, createdCount, updatedCount, importedRows, groupCount: groups.size,
+      rejectedRows: rowErrors.length, rowErrors: rowErrors.slice(0, 100), targets: savedTargets,
+      note: "منابع جدید ذخیره شدند؛ اسکن خودکار فقط برای منبعی اجرا می‌شود که مدیر آن را فعال کرده باشد.",
+    });
+  } catch (err: any) {
+    console.error("Bulk watchlist import error:", err);
+    return res.status(500).json({ error: "ورود گروهی منابع دیده‌بان ناموفق بود." });
   }
 });
 
