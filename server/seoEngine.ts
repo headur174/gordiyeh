@@ -1040,8 +1040,8 @@ export async function getLlmsTxtAsync(siteUrl: string, full = false): Promise<st
     `- XML Sitemap: ${cleanBase}/sitemap.xml`,
     `- Crawler Directives: ${cleanBase}/robots.txt`,
     `- Blog RSS 2.0 Feed: ${cleanBase}/blog/rss.xml`,
-    `- Torob Product Feed (JSON): ${cleanBase}/api/v1/torob/feed`,
-    `- Emalls Product Feed (JSON): ${cleanBase}/api/v1/emalls/feed`,
+    `- Torob Product Feed (JSON): ${cleanBase}/api/v1/integrations/torob/feed`,
+    `- Emalls Product Feed (JSON): ${cleanBase}/api/v1/integrations/emalls/feed`,
     `- Public Podcast Episodes API (approved public episodes): ${cleanBase}/api/v1/podcast/public`,
     `- Podcast RSS 2.0 Feed: ${cleanBase}/api/v1/podcast/rss.xml`,
     ""
