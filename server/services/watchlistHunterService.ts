@@ -1574,7 +1574,17 @@ export async function importWatchlistProductByUrl(input: {
   }
 
   const overrideTitle = String(input.overrideTitle || "").trim();
-  const overridePrice = Math.max(0, Math.round(Number(input.overridePrice || 0)));
+  const rawOverridePrice = Number(input.overridePrice || 0);
+  const overrideCurrency =
+    extracted?.sourceCurrency && extracted.sourceCurrency !== "UNKNOWN"
+      ? extracted.sourceCurrency
+      : getDefaultSourceCurrency(url);
+  const overridePrice =
+    Number.isFinite(rawOverridePrice) && rawOverridePrice > 0
+      ? overrideCurrency === "TOMAN"
+        ? Math.round(rawOverridePrice)
+        : Math.round(rawOverridePrice * 100) / 100
+      : 0;
 
   if (!extracted && overrideTitle.length >= 3) {
     extractionSource = "MANUAL_FALLBACK";
@@ -1583,7 +1593,7 @@ export async function importWatchlistProductByUrl(input: {
       sourceTitle: overrideTitle.slice(0, 180),
       sourceCategory: String(input.categoryHint || "کالای دیجیتال").slice(0, 80),
       sourcePrice: overridePrice,
-      sourceCurrency: overridePrice > 0 ? "TOMAN" : "UNKNOWN",
+      sourceCurrency: overridePrice > 0 ? overrideCurrency : "UNKNOWN",
       sourceImage: "",
       sourceRank: 1,
       sourceSalesBadge: "ورود با لینک مستقیم",
@@ -1605,7 +1615,7 @@ export async function importWatchlistProductByUrl(input: {
   if (overrideTitle.length >= 3) extracted.sourceTitle = overrideTitle.slice(0, 180);
   if (overridePrice > 0) {
     extracted.sourcePrice = overridePrice;
-    extracted.sourceCurrency = "TOMAN";
+    extracted.sourceCurrency = overrideCurrency;
   }
   if (input.categoryHint) extracted.sourceCategory = input.categoryHint.slice(0, 80);
 
