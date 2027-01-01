@@ -44,6 +44,7 @@ import { AdminNotificationService } from "../services/adminNotificationService";
 import { SmsEventTemplateService, type SmsProviderKey } from "../services/smsEventTemplateService";
 import { BUILTIN_ROLE_DEFINITIONS } from "../security/permissionsCatalog";
 import { CryptoVault } from "../cryptoVault";
+import { getDatabaseBackupScheduler } from "../services/databaseBackupScheduler";
 
 export const hybridRouter = express.Router();
 export const shippingDomainService = new ShippingDomainService(CommerceDB.getRawDb());
@@ -1385,6 +1386,59 @@ hybridRouter.post(
   "/admin/orders/:id/supplier-verify",
   requirePermission(["orders.operations", "orders.manager_approve"], "EDIT"),
   (req, res) => handleOrderVerifyOrManagerApprove(req, res)
+);
+
+// ============================================================================
+// DATABASE BACKUP STATUS AND MANUAL RUN
+// ============================================================================
+hybridRouter.get(
+  "/admin/system/backup/status",
+  requirePermission("settings.system", "VIEW"),
+  async (_req, res) => {
+    try {
+      const scheduler = getDatabaseBackupScheduler();
+      if (!scheduler) return res.status(503).json({ success: false, error: "سرویس پشتیبان‌گیری راه‌اندازی نشده است." });
+      return res.json({ success: true, backup: await scheduler.getOperationalStatus() });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: error?.message || "دریافت وضعیت پشتیبان‌گیری ناموفق بود." });
+    }
+  }
+);
+
+hybridRouter.post(
+  "/admin/system/backup/run",
+  requirePermission("settings.system", "EDIT"),
+  async (req, res) => {
+    try {
+      const scheduler = getDatabaseBackupScheduler();
+      if (!scheduler) return res.status(503).json({ success: false, error: "سرویس پشتیبان‌گیری راه‌اندازی نشده است." });
+      const actor = getRequestAuthActor(req);
+      const result = await scheduler.runNow();
+      try {
+        CommerceDB.recordAdminOperation({
+          operationType: "DATABASE_BACKUP_MANUAL_RUN",
+          mode: "MANUAL",
+          targetType: "DATABASE_BACKUP",
+          targetId: result.status === "SUCCESS" ? result.backupPath.split(/[\\/]/).pop() || "snapshot" : "manual-run",
+          actor: actor.username,
+          actorRole: actor.role,
+          reason: result.status === "SUCCESS" ? "اجرای دستی پشتیبان‌گیری دیتابیس"
+            : result.status === "FAILED" ? result.error : `Backup status: ${result.status}`,
+          details: result.status === "SUCCESS"
+            ? { sizeBytes: result.sizeBytes, offsiteStatus: result.offsiteStatus }
+            : { status: result.status },
+        });
+      } catch (auditError: any) {
+        console.error("[DatabaseBackup] Audit log write failed:", auditError?.message || auditError);
+      }
+      if (result.status === "FAILED") return res.status(502).json({ success: false, error: result.error, result });
+      if (result.status === "LOCKED") return res.status(409).json({ success: false, error: "پشتیبان‌گیری دیگری در حال اجراست.", result });
+      if (result.status === "DISABLED") return res.status(503).json({ success: false, error: "پشتیبان‌گیری دستی در دسترس نیست.", result });
+      return res.json({ success: true, result, backup: await scheduler.getOperationalStatus() });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: error?.message || "اجرای پشتیبان‌گیری ناموفق بود." });
+    }
+  }
 );
 
 hybridRouter.post(

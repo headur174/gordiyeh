@@ -1,163 +1,130 @@
-# Commerce OS — Database Backup & Recovery Package
+# گوردیه — راهنمای پشتیبان‌گیری و بازیابی دیتابیس و رسانه‌ها
 
-This document specifies the operational procedures for creating point-in-time consistent backups of the SQLite database in WAL mode, restoring from backups, handling disaster recovery, rotating encryption keys, and recovering from process crashes.
+## دامنه
 
----
+هر Recovery Point شامل دو جزء است که با یک قفل نوشتن مشترک گرفته می‌شوند:
 
-## 1. SQLite WAL Consistency Fundamentals
+1. Snapshot سازگار با WAL از SQLite فروشگاه با `VACUUM INTO`.
+2. آرشیو فشرده از تمام فایل‌های عادی داخل `UPLOADS_DIR`، از جمله تصاویر، ویدئوها، فایل‌های صوتی و خروجی‌های پادکست.
 
-When SQLite operates in **Write-Ahead Logging (`PRAGMA journal_mode = WAL`)**, the database consists of three interrelated files:
-1. `commerce.db`: The main database page file.
-2. `commerce.db-wal`: The write-ahead log containing uncommitted or uncheckpointed changes.
-3. `commerce.db-shm`: The shared memory index file.
+Manifest هر دو جزء را با نام فایل، اندازه، تعداد فایل‌های رسانه و SHA-256 ثبت می‌کند. فایل‌های رسانه به‌صورت Stream خوانده می‌شوند؛ محتوای هر فایل جداگانه Hash و با اطلاعات اولیه/پایانی فایل تطبیق داده می‌شود. مسیرهای نامعتبر، traversal، symlink و فایل‌های غیرعادی رد می‌شوند. سقف تعداد فایل، سقف هر فایل و سقف مجموع محتوا از طریق متغیرهای محیطی قابل تنظیم‌اند؛ مقدار `0` برای هرکدام به معنی غیرفعال‌کردن همان سقف صریح است. در نتیجه ۵۰ GiB دیگر محدودیت ثابت کد نیست و رشد رسانه‌ها با کنترل ظرفیت واقعی دیسک مدیریت می‌شود.
 
-### ⚠️ Critical Rule: Never Copy a Live WAL Database with `cp`
-Copying `commerce.db` while active transactions are in progress can result in a corrupted or torn read because transactions reside partially in the `-wal` file.
+**محدودیت دامنه:** فایل‌های پیوست پشتیبانی که در مسیر `support_attachments` قرار می‌گیرند، خارج از `UPLOADS_DIR` هستند و در این مرحله Backup نمی‌شوند. فایل‌های خارج از دیتابیس و `UPLOADS_DIR`، Secretها و تنظیمات Liara نیز خارج از دامنه‌اند. تا زمان پوشش سایر مسیرهای ذخیره‌سازی، این راهکار را Backup کامل همه داده‌های برنامه تلقی نکنید.
 
----
+کلیدهای رمزنگاری داده‌های داخل دیتابیس مانند `DB_ENCRYPTION_KEY` و keyring داخل Backup قرار نمی‌گیرند و باید جداگانه در Secret Store امن نگهداری شوند.
 
-## 2. Zero-Downtime Backup Procedures
+## سازگاری Snapshot
 
-### Method A: Native SQLite Hot Backup (`VACUUM INTO`)
-Commerce OS utilizes the SQLite `VACUUM INTO` command, which locks the database read-only for micro-moments and generates an atomic, self-contained single-file backup with all WAL changes consolidated.
+تمام مسیرهای شناخته‌شدهٔ نوشتن و حذف در `UPLOADS_DIR` از قفل مشترک استفاده می‌کنند. تهیهٔ Backup همان قفل را می‌گیرد، بنابراین آپلود، حذف یا خروجی رسانه‌ای در حین Snapshot اجرا نمی‌شود. فایل قفل کنار پوشه قرار دارد و وارد آرشیو نمی‌شود.
 
-In application code (`server/dbConfig.ts`):
-```typescript
-import { createConsistentBackup } from "./server/dbConfig";
+پوشه‌های Backup باید خارج از `UPLOADS_DIR` قرار بگیرند. اگر `BACKUP_LOCAL_DIR` داخل `UPLOADS_DIR` باشد، تهیهٔ Snapshot رد می‌شود تا آرشیو خودش را وارد Backup نکند.
 
-// Safe, path-validated atomic backup
-const backupPath = "/data/backups/commerce-backup-2026-11-06.db";
-const result = createConsistentBackup(backupPath);
-console.log(`Backup completed: ${result.backupPath} (${result.sizeBytes} bytes)`);
-```
+## تضمین‌های ایمنی
 
-Via SQLite CLI:
+- Snapshot دیتابیس با `VACUUM INTO` گرفته می‌شود؛ فایل زنده SQLite مستقیماً کپی نمی‌شود.
+- آرشیو رسانه و فایل دیتابیس با مجوز محدود `0600` و انتشار no-overwrite ساخته می‌شوند.
+- Manifest اندازه و SHA-256 دیتابیس و آرشیو رسانه را جداگانه ثبت می‌کند.
+- وجود هر دو فایل و تطبیق هش هر دو برای معتبر دانستن آخرین Recovery Point ضروری است.
+- Retention دیتابیس، آرشیو رسانه و Manifest متناظر را فقط به‌صورت جفتی حذف می‌کند؛ نسخهٔ ناقص یا قدیمی بدون Manifest برای بررسی دستی نگه داشته می‌شود.
+- Restore فقط به یک پوشه Staging جدید و خالی انجام می‌شود؛ هرگز روی دیتابیس یا `UPLOADS_DIR` فعلی ادغام یا بازنویسی نمی‌کند.
+- Restore قبل از انتشار پوشه نهایی، SQLite `integrity_check`، `foreign_key_check`، هش آرشیو و هش هر فایل رسانه را بررسی می‌کند.
+- اگر انتشار یکی از دو جزء در مقصد staging شکست بخورد، پوشه staging ناقص پاک می‌شود.
+- اسکریپت Restore در `NODE_ENV=production` مسدود است و به `RESTORE_CONFIRM=YES` نیاز دارد.
+- پنل ادمین فقط وضعیت و اجرای Backup دستی را ارائه می‌دهد؛ Restore عملیاتی از پنل وجود ندارد.
+- زمان‌بندی خودکار پیش‌فرض خاموش است.
+- پیش از ارسال Offsite، هم دیتابیس و هم آرشیو رسانه با AES-256-GCM رمزنگاری می‌شوند. انتقال فقط HTTPS است و S3 Server-Side Encryption نوع AES256 نیز اجباری است.
+- Offsite تنها وقتی موفق اعلام می‌شود که هر دو شیء رمز‌شده و Manifest بارگذاری شده باشند. شکست هر جزء، کل جفت Offsite را Failed می‌کند و Retention نسخه‌های قبلی متوقف می‌شود.
+
+## متغیرهای محیطی
+
+| متغیر | پیش‌فرض | کاربرد |
+|---|---:|---|
+| `DB_BACKUP_ENABLED` | `false` | روشن/خاموش‌کردن زمان‌بندی خودکار |
+| `BACKUP_INTERVAL_HOURS` | `24` | فاصله زمان‌بندی؛ ۱ تا ۱۶۸ ساعت |
+| `BACKUP_RETENTION_DAYS` | `14` | نگهداری جفت Recovery Point محلی؛ ۱ تا ۳۶۵ روز |
+| `BACKUP_UPLOADS_MAX_FILES` | `100000` | حداکثر تعداد فایل رسانه؛ مقدار `0` بدون سقف صریح |
+| `BACKUP_UPLOADS_MAX_FILE_BYTES` | `0` | حداکثر اندازه هر فایل به بایت؛ مقدار `0` بدون سقف صریح |
+| `BACKUP_UPLOADS_MAX_TOTAL_BYTES` | `0` | حداکثر مجموع محتوای رسانه به بایت؛ مقدار `0` بدون سقف صریح |
+| `BACKUP_MIN_FREE_BYTES` | `536870912` | حداقل فضای آزاد رزروشده پس از بکاپ؛ پیش‌فرض ۵۱۲ MiB |
+| `BACKUP_MIN_FREE_PERCENT` | `10` | حداقل درصد فضای دیسک که باید آزاد بماند؛ ۰ تا ۹۰ |
+| `BACKUP_LOCAL_DIR` | `<dataDir>/backups` | مسیر محلی روی دیسک پایدار، خارج از UPLOADS_DIR |
+| `BACKUP_ENCRYPTION_KEY` | خالی | کلید AES-256 با ۶۴ رقم hex؛ برای Offsite الزامی |
+| `BACKUP_S3_ENDPOINT` | خالی | میزبان HTTPS فضای S3-compatible |
+| `BACKUP_S3_BUCKET` | خالی | نام Bucket خصوصی |
+| `BACKUP_S3_ACCESS_KEY_ID` | خالی | فقط در Secret Store |
+| `BACKUP_S3_SECRET_ACCESS_KEY` | خالی | فقط در Secret Store |
+| `BACKUP_S3_REGION` | `us-east-1` | منطقه امضای SigV4 |
+| `BACKUP_S3_PREFIX` | `gordiyeh/database-backups` | پیشوند مسیر اشیا |
+| `BACKUP_S3_SERVER_SIDE_ENCRYPTION` | `true` | رمزنگاری سمت ارائه‌دهنده؛ قابل خاموش‌کردن نیست |
+
+کلید Offsite باید خارج از چت و در محیط امن تولید و ذخیره شود. کلید گم‌شده به معنی عدم امکان رمزگشایی نسخه‌های Offsite است. کلید را در Git، خروجی CI یا گزارش‌ها قرار ندهید.
+
+پیش از Snapshot، برنامه اندازه دیتابیس و محتوای رسانه را برآورد و فضای قابل‌استفاده مقصد را با `statfs` بررسی می‌کند. برآورد محافظه‌کارانه بر مبنای حجم خام رسانه و دیتابیس، سربار آرشیو و Metadata فایل‌ها (۴ KiB برای هر فایل) و در صورت فعال‌بودن Offsite یک کپی موقت رمز‌شده است. بکاپ فقط وقتی شروع می‌شود که پس از فضای موردنیاز، هر دو شرط فضای آزاد مطلق و درصد رزروشده رعایت شوند. عدم امکان خواندن ظرفیت دیسک به معنی توقف امن عملیات است، نه ادامه بدون کنترل. Restore نیز پیش از کپی دیتابیس و رسانه، ظرفیت کل پوشه Staging را براساس Manifest برآورد می‌کند؛ استخراج رسانه دوباره به‌صورت مستقل بررسی می‌شود.
+
+`BACKUP_UPLOADS_MAX_FILES` به‌صورت پیش‌فرض ۱۰۰٬۰۰۰ باقی می‌ماند تا تعداد بسیار زیاد فایل‌های کوچک کنترل شود؛ این مقدار قابل افزایش یا با `0` غیرفعال است. سقف ۲ GiB برای هر فایل و ۵۰ GiB برای کل رسانه دیگر پیش‌فرض اجباری نیستند. غیرفعال‌کردن سقف صریح به معنی بی‌نهایت‌بودن ظرفیت نیست؛ فضای واقعی دیسک و فضای رزروشده همچنان محدودیت قطعی‌اند.
+
+## تهیه Backup
+
+### اجرای دستی از پنل
+
+در تنظیمات سیستم، بخش «پشتیبان‌گیری و بازیابی دیتابیس و رسانه‌ها» وضعیت آخرین جفت Snapshot، حجم دیتابیس، تعداد/حجم فایل‌های رسانه، اندازه آرشیو، صحت و وضعیت Offsite را نمایش می‌دهد. اجرای دستی نیازمند مجوز `settings.system / EDIT` است و در Audit Log ثبت می‌شود.
+
+### اجرای دستی از CLI
+
 ```bash
-sqlite3 /data/commerce.db "VACUUM INTO '/data/backups/commerce-backup-$(date +%Y%m%d%H%M%S).db';"
+npm run backup:local
 ```
 
-### Method B: Automated Cron Backup Script
-Save as `/usr/local/bin/backup-commerce.sh`:
+Snapshot دیتابیس و `UPLOADS_DIR` با یک قفل مشترک ساخته و بررسی می‌شود. فایل‌های رسانه در آرشیو gzip قرار می‌گیرند. در صورت پیکربندی کامل S3، هر دو جزء با AES-256-GCM رمزنگاری و سپس بارگذاری می‌شوند. فایل‌های رمز‌شده موقت پس از عملیات حذف می‌شوند.
+
+### ساختار Recovery Point محلی
+
+برای هر اجرا دو فایل و یک Manifest مشترک ساخته می‌شود:
+
+- `commerce-<timestamp>-<id>.db`
+- `commerce-<timestamp>-<id>.uploads.gz`
+- `commerce-<timestamp>-<id>.db.json`
+
+آخرین وضعیت در `latest.json` و تاریخچه اجراها در `backup-history.jsonl` ثبت می‌شوند. هر سه فایل باید با هم نگهداری شوند.
+
+### فعال‌سازی زمان‌بندی
+
+فقط پس از بررسی ظرفیت دیسک پایدار، موفقیت تست Restore جفت دیتابیس/رسانه و تصمیم درباره فایل‌های خارج از `UPLOADS_DIR`، مقدار `DB_BACKUP_ENABLED=true` را در Secret/Environment Store تنظیم کنید. زمان‌بند در شروع سرور مقدار را می‌خواند و هر ۱۵ دقیقه موعد را بررسی می‌کند. مقدار پیش‌فرض خاموش است.
+
+## بازیابی آزمایشی به Staging
+
+مقصد باید یک پوشه جدید و خالی باشد. ابزار دو مسیر زیر را داخل آن می‌سازد: `commerce.db` و `uploads/`.
+
+از نسخه محلی:
+
 ```bash
-#!/bin/bash
-set -euo pipefail
-
-BACKUP_DIR="/data/backups"
-TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-BACKUP_FILE="${BACKUP_DIR}/commerce_${TIMESTAMP}.db"
-
-mkdir -p "${BACKUP_DIR}"
-
-# Atomic snapshot using VACUUM INTO
-sqlite3 /data/commerce.db "VACUUM INTO '${BACKUP_FILE}';"
-
-# Verify integrity of backup copy
-INTEGRITY=$(sqlite3 "${BACKUP_FILE}" "PRAGMA integrity_check;")
-if [ "${INTEGRITY}" != "ok" ]; then
-    echo "ERROR: Backup integrity check failed: ${INTEGRITY}" >&2
-    rm -f "${BACKUP_FILE}"
-    exit 1
-fi
-
-# Compress backup
-gzip -9 "${BACKUP_FILE}"
-
-# Keep only the last 14 days of backups
-find "${BACKUP_DIR}" -name "commerce_*.db.gz" -mtime +14 -delete
-
-echo "Backup successful: ${BACKUP_FILE}.gz"
+NODE_ENV=staging RESTORE_CONFIRM=YES npm run restore:staging -- \
+  /data/backups/commerce-<timestamp>-<id>.db \
+  /tmp/gordiyeh-recovery-check
 ```
 
----
+از S3، آرگومان اول را با `s3://<bucket>/<database-object-key>.enc` جایگزین کنید. ابزار به‌کمک Manifest، شیء رمز‌شده رسانه متناظر را هم پیدا می‌کند. تنظیمات S3 و `BACKUP_ENCRYPTION_KEY` باید فقط در محیط امن عملیات موجود باشند.
 
-## 3. Database Restore Procedure
+در بازیابی، ابتدا هر دو شیء دریافت و Hash آن‌ها تطبیق داده می‌شود، سپس AES-GCM رمزگشایی می‌شوند. پس از آن دیتابیس و تک‌تک فایل‌های آرشیو رسانه بررسی و در فضای موقت Staging استخراج می‌شوند. فقط بعد از موفقیت تمام بررسی‌ها، پوشه مقصد منتشر می‌شود.
 
-To restore Commerce OS from a backup file:
+**این ابزار برای Restore مستقیم Production نیست.** جایگزینی عملیاتی نیازمند Runbook مستقل، توقف کنترل‌شده سرویس، نگهداری نسخه فعلی، بررسی کلیدهای رمزنگاری و مجوز انتشار جداگانه است. این PR هیچ عملیات Production انجام نمی‌دهد.
 
-1. **Stop the Application Server**:
-   ```bash
-   # Liara: Stop the app from console, or locally:
-   systemctl stop commerce-os # or docker stop commerce-os
-   ```
+## تست پذیرش
 
-2. **Archive the Current Broken/Corrupted Database**:
-   ```bash
-   TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-   mv /data/commerce.db "/data/commerce.db.corrupt.${TIMESTAMP}"
-   rm -f /data/commerce.db-wal /data/commerce.db-shm
-   ```
-
-3. **Restore the Verified Backup**:
-   ```bash
-   gunzip -c /data/backups/commerce_20261106_120000.db.gz > /data/commerce.db
-   ```
-
-4. **Verify Integrity**:
-   ```bash
-   sqlite3 /data/commerce.db "PRAGMA integrity_check;"
-   # Expected output: ok
-   ```
-
-5. **Start Application Server**:
-   ```bash
-   systemctl start commerce-os # or docker start commerce-os
-   ```
-
----
-
-## 4. Encryption Key Lifecycle & Key Rotation
-
-Commerce OS implements AES-256-GCM v2 with key identifier tracking. All encrypted payloads include the key ID in their header:
-`v2:k1:<iv_hex>:<auth_tag_hex>:<ciphertext_hex>`
-
-### Generating a New Production Key
 ```bash
-openssl rand -hex 32
-# Example output: a8f41398c7b80e8e04b2b1d6f0288f638148b8c2c8f821639d48b111a4325a90
+npm run test:backup
+npm run lint
+npm run build
+npm run test:all
 ```
 
-### Zero-Downtime Key Rotation Sequence
+تست‌ها باید شامل WAL، عدم بازنویسی، قفل هم‌زمان نوشتن رسانه و Backup، آرشیو فایل‌های تو‌در‌تو و نام‌های فارسی، رد symlink و مسیر مخرب، رد مقصد Restore موجود، تطبیق SHA-256 هر فایل، `foreign_key_check`، زمان‌بندی/قفل، Retention جفتی، رمزنگاری AES-GCM و بازیابی کامل از S3 Mock باشند. هیچ تستی به Bucket، Secret یا دیتابیس زنده متصل نمی‌شود.
 
-When rotating from key `k1` to key `k2`:
+## مانیتورینگ و محدودیت باقی‌مانده
 
-1. **Step 1: Configure Keyring in Environment**:
-   Keep `k1` in the keyring so existing records can be read, and define `k2` as the active key:
-   ```ini
-   DB_ENCRYPTION_KEY_ID="k2"
-   DB_ENCRYPTION_KEY="<new_k2_64_hex_key>"
-   DB_ENCRYPTION_KEYRING='{"k1":"<old_k1_64_hex_key>"}'
-   ```
-
-2. **Step 2: Start Application**:
-   New writes will automatically encrypt using `k2`. Reads for records encrypted with `k1` will automatically resolve `k1` from the keyring and decrypt cleanly.
-
-3. **Step 3: Background Batch Re-encryption**:
-   Execute the re-encryption utility without taking the database offline:
-   ```typescript
-   import { reencryptBatch } from "./server/cryptoVault";
-
-   // Re-encrypt up to 500 records per transaction with crash resilience
-   let offset = 0;
-   while (true) {
-     const result = reencryptBatch(db, "k2", 500, offset);
-     console.log(`Re-encrypted ${result.migratedCount} records.`);
-     if (result.migratedCount === 0 || result.remainingCount === 0) break;
-     offset += result.migratedCount;
-   }
-   ```
-
-4. **Step 4: Retire Old Key**:
-   Once all records are migrated to `k2`, remove `k1` from `DB_ENCRYPTION_KEYRING`.
-
----
-
-## 5. Crash Recovery & Resilience
-
-1. **Outbox Worker Recovery**:
-   - The outbox worker uses timed lease tokens (`lease_token TEXT`, `lease_expires_at INTEGER`).
-   - If a worker process terminates during event delivery, the lease expires within 60 seconds.
-   - The recovered worker automatically re-claims expired events and resumes processing.
-2. **Order & Payment Atomicity**:
-   - Orders are registered using `BEGIN IMMEDIATE` SQLite transactions.
-   - Stock reduction and outbox event creation are committed in the same atomic transaction.
-   - If a crash occurs before commit, SQLite rolls back the journal, preserving accurate inventory.
+- `latest.json`: Manifest آخرین Recovery Point کامل.
+- `backup-history.jsonl`: تاریخچهٔ اجراها.
+- شکست Backup رسانه یا Offsite باید به‌عنوان شکست کل جفت بررسی شود.
+- فضای Backup محلی باید جداگانه پایش شود؛ آرشیو رسانه می‌تواند از دیتابیس بزرگ‌تر باشد.
+- Restore آزمایشی را دوره‌ای اجرا کنید؛ وجود فایل یا Manifest به‌تنهایی بازیابی‌پذیری را ثابت نمی‌کند.
+- `support_attachments` و سایر مسیرهای خارج از دیتابیس و `UPLOADS_DIR` در این مرحله پوشش داده نشده‌اند. نسخه‌های دیتابیس‌تنها که پیش از قالب جفتی جدید ساخته شده‌اند، برای Restore کامل رسانه/دیتابیس پذیرفته نمی‌شوند و برای بازیابی کامل باید از Recovery Point جدید جفتی استفاده شود؛ نسخه‌های قبلی محلی به‌صورت خودکار حذف نمی‌شوند.

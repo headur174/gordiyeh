@@ -3,6 +3,8 @@ import multer from 'multer';
 import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
+import { resolveUploadsDir } from './storagePaths';
+import { withUploadsDirectoryLock } from './services/uploadsDirectoryLock';
 import { requireAdminAuth } from './cmsApi';
 import { validateWebhookUrlAsync } from './utils/ssrfGuard';
 import { CommerceDB } from './db';
@@ -53,14 +55,6 @@ const upload = multer({
     }
   },
 });
-
-function resolveUploadsDir(): string {
-  if (process.env.UPLOADS_DIR) return path.resolve(process.env.UPLOADS_DIR);
-  if ((process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'test') && process.env.COMMERCE_DB_PATH) {
-    return path.join(path.dirname(path.resolve(process.env.COMMERCE_DB_PATH)), 'uploads');
-  }
-  return path.resolve(process.cwd(), 'public', 'uploads');
-}
 
 export const uploadsDir = resolveUploadsDir();
 if (!fs.existsSync(uploadsDir)) {
@@ -330,7 +324,7 @@ mediaRouter.post('/fetch-reference', requireAdminAuth, async (req: Request, res:
         return res.status(400).json({ error: 'Invalid target path' });
       }
       const webpBuffer = await resized.webp({ quality: 88 }).toBuffer();
-      await fs.promises.writeFile(resolvedTarget, webpBuffer);
+      await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(resolvedTarget, webpBuffer));
       const outMeta = await sharp(webpBuffer).metadata();
       return res.status(201).json({
         success: true,
@@ -418,7 +412,7 @@ mediaRouter.post(
           }
           width = metadata.width;
           height = metadata.height;
-          await imageInstance.webp({ quality: 85 }).toFile(resolvedTarget);
+          await withUploadsDirectoryLock(uploadsDir, () => imageInstance.webp({ quality: 85 }).toFile(resolvedTarget));
         } catch {
           return res.status(400).json({ error: 'InvalidImageFile: Corrupted or unsupported image payload' });
         }
@@ -458,7 +452,7 @@ mediaRouter.post(
           return res.status(400).json({ error: 'Invalid target path' });
         }
 
-        await fs.promises.writeFile(resolvedTarget, file.buffer);
+        await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(resolvedTarget, file.buffer));
         const publicUrl = `/uploads/${filename}`;
 
         return res.status(201).json({
@@ -494,7 +488,7 @@ mediaRouter.post(
           return res.status(400).json({ error: 'Invalid target path' });
         }
 
-        await fs.promises.writeFile(resolvedTarget, file.buffer);
+        await withUploadsDirectoryLock(uploadsDir, () => fs.promises.writeFile(resolvedTarget, file.buffer));
         const publicUrl = `/uploads/podcasts/${filename}`;
 
         return res.status(201).json({
@@ -554,7 +548,7 @@ mediaRouter.delete('/:filename', requireAdminAuth, async (req: Request, res: Res
       return res.status(404).json({ error: 'Media asset not found' });
     }
 
-    await fs.promises.unlink(targetPath);
+    await withUploadsDirectoryLock(uploadsDir, () => fs.promises.unlink(targetPath));
     return res.json({ success: true, deleted: rawName });
   } catch (err: any) {
     console.error('[Media:Delete] Error deleting upload:', err);
