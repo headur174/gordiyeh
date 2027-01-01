@@ -145,6 +145,19 @@ async function runSeoTests() {
     assert(txtRobots.includes('Disallow: /tasks'), 'robots.txt disallows /tasks');
     assert(txtRobots.includes('Sitemap:'), 'robots.txt references sitemap');
 
+    // Public AI-readable content feeds are exceptions to the broad /api disallow.
+    for (const publicFeed of [
+      '/api/v1/torob/feed',
+      '/api/v1/integrations/torob/feed',
+      '/api/v1/emalls/feed',
+      '/api/v1/integrations/emalls/feed',
+      '/api/v1/podcast/rss.xml',
+    ]) {
+      assert(txtRobots.includes(`Allow: ${publicFeed}`), `robots.txt allows public content feed ${publicFeed}`);
+    }
+    assert(txtRobots.includes('Disallow: /api'), 'robots.txt keeps non-public API routes disallowed');
+    assert(txtRobots.includes('Disallow: /admin'), 'robots.txt keeps admin routes disallowed');
+
     // 9. X-Robots-Tag on private routes
     console.log('\n9. Testing X-Robots-Tag on /cart');
     const resCart = await fetch(`${baseUrl}/cart`);
