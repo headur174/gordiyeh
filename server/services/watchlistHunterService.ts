@@ -1328,8 +1328,7 @@ export function importWatchlistFindingToCatalog(input: {
           returnRate: 0,
           complaintRate: 0,
           isActive: true,
-          verificationSource: "MANUAL" as const,
-          verificationNote: "واردشده از دیده‌بان با وضعیت به‌زودی",
+          verificationNote: "پیش‌نویس دیده‌بان؛ نیازمند بررسی و تأیید دستی مدیر",
         },
       ]
     : matchedList.map((m, idx) => ({
@@ -1346,11 +1345,10 @@ export function importWatchlistFindingToCatalog(input: {
         returnRate: 1.5,
         complaintRate: 0.5,
         isActive: true,
-        verificationSource: "MANUAL" as const,
         verificationNote:
           m.matchType === "EXACT"
-            ? `تطبیق مستقیم با منبع (${Math.round(m.similarityScore * 100)}٪)`
-            : `تطبیق مشابه با منبع (${Math.round(m.similarityScore * 100)}٪)`,
+            ? `تطبیق خودکار اولیه با منبع (${Math.round(m.similarityScore * 100)}٪)؛ نیازمند تأیید دستی مدیر`
+            : `تطبیق مشابه خودکار با منبع (${Math.round(m.similarityScore * 100)}٪)؛ نیازمند تأیید دستی مدیر`,
       }));
 
   const selectedOfferId = supplierOffers[0].id;
@@ -1371,7 +1369,7 @@ export function importWatchlistFindingToCatalog(input: {
     baseCost,
     targetMargin: 28,
     minMargin: 15,
-    status: "PUBLISHED",
+    status: "UNPUBLISHED",
     availabilityStatus: isComingSoon ? "COMING_SOON" : "IN_STOCK",
     comingSoonNote: isComingSoon ? "این محصول به‌زودی توسط تیم تأمین گُردیه موجود می‌شود." : undefined,
     sourceWatchlistId: finding.id,

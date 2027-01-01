@@ -5667,6 +5667,8 @@ export const CommerceDB = {
         | "PENDING"
         | "IMPORTED_IN_STOCK"
         | "IMPORTED_COMING_SOON"
+        | "PUBLISHED_IN_STOCK"
+        | "PUBLISHED_COMING_SOON"
         | "DISMISSED",
       importedProductId: r.imported_product_id || null,
       rewrittenDraft: (() => {
@@ -5699,7 +5701,7 @@ export const CommerceDB = {
     supplierCount: number;
     bestSupplierCost: number;
     totalSupplierStock: number;
-    importStatus?: "PENDING" | "IMPORTED_IN_STOCK" | "IMPORTED_COMING_SOON" | "DISMISSED";
+    importStatus?: "PENDING" | "IMPORTED_IN_STOCK" | "IMPORTED_COMING_SOON" | "PUBLISHED_IN_STOCK" | "PUBLISHED_COMING_SOON" | "DISMISSED";
     importedProductId?: string | null;
     rewrittenDraft?: any | null;
   }) {

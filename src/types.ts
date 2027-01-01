@@ -173,6 +173,12 @@ export interface CanonicalProduct {
   targetMargin: number; // %
   minMargin: number; // %
   status: 'PUBLISHED' | 'UNPUBLISHED' | 'OUT_OF_STOCK' | 'KILL_LIST';
+  /** Explicit human publication decision; absent until a manager approves a draft. */
+  publicationApproval?: {
+    approvedBy: string;
+    approvedAt: string;
+    note: string;
+  };
   availabilityStatus?: 'IN_STOCK' | 'COMING_SOON' | 'OUT_OF_STOCK';
   comingSoonNote?: string;
   sourceWatchlistId?: string;
@@ -304,7 +310,13 @@ export interface WatchlistFinding {
   supplierCount: number;
   bestSupplierCost: number;
   totalSupplierStock: number;
-  importStatus: 'PENDING' | 'IMPORTED_IN_STOCK' | 'IMPORTED_COMING_SOON' | 'DISMISSED';
+  importStatus:
+    | 'PENDING'
+    | 'IMPORTED_IN_STOCK'
+    | 'IMPORTED_COMING_SOON'
+    | 'PUBLISHED_IN_STOCK'
+    | 'PUBLISHED_COMING_SOON'
+    | 'DISMISSED';
   importedProductId?: string | null;
   rewrittenDraft?: WatchlistRewrittenContent | null;
   similarStrategyAdvice?: SimilarStrategyAdvice[];
