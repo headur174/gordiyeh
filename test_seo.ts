@@ -152,6 +152,8 @@ async function runSeoTests() {
       '/api/v1/emalls/feed',
       '/api/v1/integrations/emalls/feed',
       '/api/v1/podcast/rss.xml',
+      '/api/v1/podcast/public',
+      '/api/v1/podcast/public/',
     ]) {
       assert(txtRobots.includes(`Allow: ${publicFeed}`), `robots.txt allows public content feed ${publicFeed}`);
     }
