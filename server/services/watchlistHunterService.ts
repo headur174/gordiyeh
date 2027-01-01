@@ -390,12 +390,12 @@ function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): st
     if (/^[A-Z]{3}$/.test(explicit)) return explicit;
   }
   const raw = String(rawPrice || "");
-  if (/تومان|تومن|ریال|\\bIRR\\b/i.test(raw)) return "TOMAN";
-  if (/\\bUSD\\b|dollars?|\\$/i.test(raw)) return "USD";
-  if (/\\bEUR\\b|euros?|€/i.test(raw)) return "EUR";
-  if (/\\bGBP\\b|pounds?|£/i.test(raw)) return "GBP";
-  if (/\\bCNY\\b|yuan|¥/i.test(raw)) return "CNY";
-  if (/\\bAED\\b|درهم/i.test(raw)) return "AED";
+  if (/تومان|تومن|ریال|\bIRR\b/i.test(raw)) return "TOMAN";
+  if (/\bUSD\b|dollars?|\$/i.test(raw)) return "USD";
+  if (/\bEUR\b|euros?|€/i.test(raw)) return "EUR";
+  if (/\bGBP\b|pounds?|£/i.test(raw)) return "GBP";
+  if (/\bCNY\b|yuan|¥/i.test(raw)) return "CNY";
+  if (/\bAED\b|درهم/i.test(raw)) return "AED";
   return "UNKNOWN";
 }
 
@@ -1537,6 +1537,7 @@ export async function importWatchlistProductByUrl(input: {
       sourceTitle: overrideTitle.slice(0, 180),
       sourceCategory: String(input.categoryHint || "کالای دیجیتال").slice(0, 80),
       sourcePrice: overridePrice,
+      sourceCurrency: overridePrice > 0 ? "TOMAN" : "UNKNOWN",
       sourceImage: "",
       sourceRank: 1,
       sourceSalesBadge: "ورود با لینک مستقیم",
@@ -1556,7 +1557,10 @@ export async function importWatchlistProductByUrl(input: {
   }
 
   if (overrideTitle.length >= 3) extracted.sourceTitle = overrideTitle.slice(0, 180);
-  if (overridePrice > 0) extracted.sourcePrice = overridePrice;
+  if (overridePrice > 0) {
+    extracted.sourcePrice = overridePrice;
+    extracted.sourceCurrency = "TOMAN";
+  }
   if (input.categoryHint) extracted.sourceCategory = input.categoryHint.slice(0, 80);
 
   const match = matchFindingAgainstSuppliers({
@@ -1575,6 +1579,7 @@ export async function importWatchlistProductByUrl(input: {
     sourceTitle: extracted.sourceTitle,
     sourceCategory: extracted.sourceCategory,
     sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency || "UNKNOWN",
     sourceImage: extracted.sourceImage,
     sourceRank: 1,
     sourceSalesBadge: extracted.sourceSalesBadge,
@@ -1589,6 +1594,22 @@ export async function importWatchlistProductByUrl(input: {
     rewrittenDraft: existing?.rewrittenDraft || null,
     discoveredAt: existing?.discoveredAt || new Date().toISOString(),
   }) as WatchlistFinding;
+
+  CommerceDB.recordWatchlistSnapshot({
+    findingId: savedFinding.id,
+    productKey: normalizeTextForMatch(extracted.sourceTitle),
+    targetId: target.id,
+    targetName: target.name,
+    sourceTitle: extracted.sourceTitle,
+    sourceCategory: extracted.sourceCategory,
+    sourceUrl: extracted.sourceUrl,
+    sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency || "UNKNOWN",
+    sourceRank: 1,
+    sourceAvailability: extracted.sourceAvailability || "UNKNOWN",
+    sourceStock: extracted.sourceStock ?? null,
+    sourceSalesBadge: extracted.sourceSalesBadge,
+  });
 
   let autoRewritten = false;
   if (input.autoRewrite && process.env.GEMINI_API_KEY) {
