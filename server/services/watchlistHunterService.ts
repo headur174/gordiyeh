@@ -382,6 +382,17 @@ function safeExternalUrl(raw: unknown, baseOrigin: string): string {
   return "";
 }
 
+function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): string {
+  const explicit = String(explicitCurrency || "").trim().toUpperCase();
+  if (explicit) {
+    if (explicit === "IRT" || explicit === "IRR") return "TOMAN";
+    if (/^[A-Z]{3}$/.test(explicit)) return explicit;
+  }
+  const raw = String(rawPrice || "");
+  if (/تومان|تومن|ریال|\\bIRR\\b/i.test(raw)) return "TOMAN";
+  return "UNKNOWN";
+}
+
 function parsePersianOrLatinPrice(raw: unknown): number {
   const normalized = String(raw || "")
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
@@ -403,6 +414,7 @@ export interface ExtractedTrendProduct {
   sourceTitle: string;
   sourceCategory: string;
   sourcePrice: number;
+  sourceCurrency?: string;
   sourceImage: string;
   sourceRank: number;
   sourceSalesBadge: string;
@@ -495,6 +507,7 @@ export function extractTrendingProductsFromPayload(
       sourceTitle: cleanTitle,
       sourceCategory: stripHtmlTags(item.sourceCategory || categoryHint || "عمومی").slice(0, 80),
       sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0))),
+      sourceCurrency: String(item.sourceCurrency || "UNKNOWN").toUpperCase(),
       sourceImage: safeImageUrl(item.sourceImage, origin),
       sourceRank: Math.max(1, Math.round(Number(item.sourceRank || results.length + 1))),
       sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "ترتیب استخراج صفحه؛ فروش واقعی تأیید نشده").slice(0, 120),
@@ -543,17 +556,17 @@ export function extractTrendingProductsFromPayload(
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
         const numericPrice = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
-        const finalPrice =
-          node.currency_code === "IRR" ||
-          node.prices?.currency_code === "IRR" ||
-          node.default_variant?.price?.selling_price
-            ? Math.round(numericPrice / 10)
-            : numericPrice;
+        const rawCurrency = node.currency_code || node.prices?.currency_code ||
+          node.default_variant?.price?.currency_code ||
+          (node.default_variant?.price?.selling_price ? "IRR" : "");
+        const finalPrice = rawCurrency === "IRR" ? Math.round(numericPrice / 10) : numericPrice;
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
         pushCandidate({
           sourceTitle: String(title),
           sourceUrl: String(node.permalink || node.url?.uri || node.url || pageUrl),
           sourceCategory: node.categories?.[0]?.name || node.category || categoryHint,
           sourcePrice: finalPrice,
+          sourceCurrency,
           sourceImage: node.images?.[0]?.src || node.images?.main?.url?.[0] || node.image || "",
           sourceSalesBadge: node.total_sales
             ? `${node.total_sales} فروش اعلام‌شده در API`
@@ -593,6 +606,7 @@ export function extractTrendingProductsFromPayload(
               sourcePrice: parsePersianOrLatinPrice(
                 offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0
               ),
+              sourceCurrency: detectSourceCurrency(offer?.priceCurrency, offer?.price),
               sourceImage: Array.isArray(itemObj?.image) ? itemObj.image[0] : itemObj?.image || "",
               sourceRank: Math.max(1, Number(el?.position || results.length + 1)),
               sourceSalesBadge: `موقعیت ${el?.position || results.length + 1} در فهرست؛ فروش واقعی تأیید نشده`,
@@ -642,6 +656,7 @@ export function extractTrendingProductsFromPayload(
         sourceUrl: hrefMatch ? hrefMatch[1] : pageUrl,
         sourceCategory: categoryHint,
         sourcePrice: priceMatch ? parsePersianOrLatinPrice(priceMatch[1]) : 0,
+        sourceCurrency: detectSourceCurrency("", priceMatch?.[1]),
         sourceImage: imgMatch ? imgMatch[1] : "",
         sourceSalesBadge: "ترتیب استخراج کارت؛ فروش واقعی تأیید نشده",
         sourceAvailability: /ناموجود|اتمام موجودی|out of stock|sold out/i.test(chunk)
@@ -848,6 +863,7 @@ export async function scanWatchlistTarget(
       sourceCategory: item.sourceCategory,
       sourceUrl: item.sourceUrl,
       sourcePrice: item.sourcePrice,
+      sourceCurrency: item.sourceCurrency,
       sourceRank: item.sourceRank,
       sourceStock: item.sourceStock,
       sourceAvailability: item.sourceAvailability,
@@ -967,6 +983,7 @@ export function ingestWatchlistManualItems(
       sourceTitle: cleanTitle,
       sourceCategory: cleanCategory,
       sourcePrice: cleanPrice,
+      sourceCurrency: detectSourceCurrency((raw as any).currency),
       sourceImage: safeImageUrl(raw.image || "", origin),
       sourceRank: i + 1,
       sourceSalesBadge: stripHtmlTags(raw.salesBadge || "ثبت از لیست دیده‌بان").slice(0, 60),
@@ -988,6 +1005,7 @@ export function ingestWatchlistManualItems(
       sourceCategory: cleanCategory,
       sourceUrl: cleanUrl,
       sourcePrice: cleanPrice,
+      sourceCurrency: "UNKNOWN",
       sourceRank: i + 1,
       sourceAvailability: "UNKNOWN",
     });

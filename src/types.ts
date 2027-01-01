@@ -294,6 +294,7 @@ export interface WatchlistFinding {
   sourceTitle: string;
   sourceCategory: string;
   sourcePrice: number;
+  sourceCurrency?: string;
   sourceImage: string;
   sourceRank: number;
   sourceSalesBadge: string;

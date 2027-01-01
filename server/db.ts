@@ -691,6 +691,7 @@ function initSchema() {
       source_title TEXT NOT NULL,
       source_category TEXT NOT NULL DEFAULT 'عمومی',
       source_price INTEGER NOT NULL DEFAULT 0,
+      source_currency TEXT NOT NULL DEFAULT 'UNKNOWN',
       source_image TEXT NOT NULL DEFAULT '',
       source_rank INTEGER NOT NULL DEFAULT 1,
       source_sales_badge TEXT NOT NULL DEFAULT '',
@@ -736,6 +737,7 @@ function initSchema() {
       source_category TEXT NOT NULL DEFAULT 'عمومی',
       source_url TEXT NOT NULL,
       source_price INTEGER NOT NULL DEFAULT 0,
+      source_currency TEXT NOT NULL DEFAULT 'UNKNOWN',
       source_rank INTEGER NOT NULL DEFAULT 0,
       source_stock INTEGER,
       source_availability TEXT NOT NULL DEFAULT 'UNKNOWN',
@@ -759,9 +761,14 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_product_stock_alerts_pid ON product_stock_alerts(product_id, created_at DESC);
   `);
 
-  // Additive migration for source classification on existing watchlist databases.
+  // Additive migrations for market source and currency fields on existing watchlists.
   try {
     db.exec("ALTER TABLE watchlist_targets ADD COLUMN source_type TEXT NOT NULL DEFAULT 'GENERAL_STORE';");
+  } catch {
+    // Column already exists.
+  }
+  try {
+    db.exec("ALTER TABLE watchlist_findings ADD COLUMN source_currency TEXT NOT NULL DEFAULT 'UNKNOWN';");
   } catch {
     // Column already exists.
   }
@@ -5471,6 +5478,7 @@ export const CommerceDB = {
     sourceCategory: string;
     sourceUrl: string;
     sourcePrice: number;
+    sourceCurrency?: string;
     sourceRank: number;
     sourceStock?: number | null;
     sourceAvailability?: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN";
@@ -5481,9 +5489,9 @@ export const CommerceDB = {
     db.prepare(`
       INSERT INTO watchlist_finding_snapshots (
         id, finding_id, product_key, target_id, target_name, source_title,
-        source_category, source_url, source_price, source_rank, source_stock,
+        source_category, source_url, source_price, source_currency, source_rank, source_stock,
         source_availability, source_sales_badge, captured_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       `wfs_${crypto.randomUUID().slice(0, 16)}`,
       snapshot.findingId,
@@ -5494,6 +5502,7 @@ export const CommerceDB = {
       snapshot.sourceCategory || "عمومی",
       snapshot.sourceUrl,
       Math.max(0, Math.round(Number(snapshot.sourcePrice || 0))),
+      String(snapshot.sourceCurrency || "UNKNOWN").toUpperCase().slice(0, 8),
       Math.max(0, Math.round(Number(snapshot.sourceRank || 0))),
       snapshot.sourceStock === null || snapshot.sourceStock === undefined
         ? null
@@ -5509,7 +5518,7 @@ export const CommerceDB = {
     const since = new Date(Date.now() - windowDays * 86400_000).toISOString();
     const rows = db.prepare(`
       SELECT product_key, target_id, target_name, source_title, source_category,
-        source_url, source_price, source_rank, source_stock, source_availability,
+        source_url, source_price, source_currency, source_rank, source_stock, source_availability,
         source_sales_badge, captured_at
       FROM watchlist_finding_snapshots
       WHERE captured_at >= ?
@@ -5531,7 +5540,8 @@ export const CommerceDB = {
       if (!group.sources.has(sourceKey)) group.sources.set(sourceKey, []);
       group.sources.get(sourceKey).push({
         targetId: sourceKey, targetName: String(row.target_name), sourceUrl: String(row.source_url),
-        price: Number(row.source_price || 0), rank: Number(row.source_rank || 0),
+        price: Number(row.source_price || 0), currency: String(row.source_currency || "UNKNOWN"),
+        rank: Number(row.source_rank || 0),
         stock: row.source_stock === null ? null : Number(row.source_stock),
         availability: String(row.source_availability || "UNKNOWN"),
         capturedAt: String(row.captured_at), salesBadge: String(row.source_sales_badge || ""),
@@ -5542,12 +5552,16 @@ export const CommerceDB = {
       const priceChanges: number[] = [];
       let rankImprovements = 0;
       let comparableSources = 0;
-      const latestPrices: number[] = [];
+      const latestPricesByCurrency: Record<string, { min: number; max: number }> = {};
       for (const observations of group.sources.values()) {
         if (!observations.length) continue;
         const first = observations[0], last = observations[observations.length - 1];
-        if (first.price > 0 && last.price > 0) {
-          latestPrices.push(last.price);
+        if (first.price > 0 && last.price > 0 && first.currency === last.currency) {
+          const currency = first.currency || "UNKNOWN";
+          const range = latestPricesByCurrency[currency] || { min: last.price, max: last.price };
+          range.min = Math.min(range.min, last.price);
+          range.max = Math.max(range.max, last.price);
+          latestPricesByCurrency[currency] = range;
           if (observations.length > 1) priceChanges.push(((last.price - first.price) / first.price) * 100);
         }
         if (observations.length > 1 && first.rank > 0 && last.rank > 0) {
@@ -5561,8 +5575,7 @@ export const CommerceDB = {
       return {
         productKey: group.productKey, title: group.title, category: group.category,
         observations: group.observations, sourcesCount: group.sources.size, latestCapturedAt: group.latestCapturedAt,
-        latestPriceMin: latestPrices.length ? Math.min(...latestPrices) : null,
-        latestPriceMax: latestPrices.length ? Math.max(...latestPrices) : null,
+        latestPricesByCurrency,
         averagePriceChangePercent, rankImprovements, comparableSources,
         trendSignal: rankImprovements > 0 ? "RANK_IMPROVING" : "NOT_ENOUGH_EVIDENCE",
       };
@@ -5626,6 +5639,7 @@ export const CommerceDB = {
       sourceTitle: String(r.source_title),
       sourceCategory: String(r.source_category || "عمومی"),
       sourcePrice: Number(r.source_price || 0),
+      sourceCurrency: String(r.source_currency || "UNKNOWN"),
       sourceImage: String(r.source_image || ""),
       sourceRank: Number(r.source_rank || 1),
       sourceSalesBadge: String(r.source_sales_badge || ""),
@@ -5675,6 +5689,7 @@ export const CommerceDB = {
     sourceTitle: string;
     sourceCategory: string;
     sourcePrice: number;
+    sourceCurrency?: string;
     sourceImage: string;
     sourceRank: number;
     sourceSalesBadge: string;
@@ -5698,15 +5713,16 @@ export const CommerceDB = {
     db.prepare(`
       INSERT INTO watchlist_findings (
         id, target_id, target_name, source_url, source_title, source_category,
-        source_price, source_image, source_rank, source_sales_badge, source_specs_json,
+        source_price, source_currency, source_image, source_rank, source_sales_badge, source_specs_json,
         match_status, matched_suppliers_json, supplier_count, best_supplier_cost, total_supplier_stock,
         import_status, imported_product_id, rewritten_draft_json, discovered_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         target_name = excluded.target_name,
         source_title = excluded.source_title,
         source_category = excluded.source_category,
         source_price = excluded.source_price,
+        source_currency = excluded.source_currency,
         source_image = excluded.source_image,
         source_rank = excluded.source_rank,
         source_sales_badge = excluded.source_sales_badge,
@@ -5728,6 +5744,7 @@ export const CommerceDB = {
       finding.sourceTitle,
       finding.sourceCategory || "عمومی",
       Math.max(0, Math.round(Number(finding.sourcePrice || 0))),
+      String(finding.sourceCurrency || existing?.sourceCurrency || "UNKNOWN").toUpperCase().slice(0, 8),
       finding.sourceImage || "",
       Math.max(1, Math.round(Number(finding.sourceRank || 1))),
       finding.sourceSalesBadge || "",
