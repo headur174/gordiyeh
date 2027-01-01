@@ -3378,24 +3378,17 @@ v1Router.get(["/integrations/torob/feed", "/torob/feed", "/torob/products"], asy
     const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || "100"), 10) || 100));
 
     const eligibleProducts: any[] = [];
-    const excludedProducts: any[] = [];
+    // Keep exclusion diagnostics private: this route is a public marketplace feed.
+    let excludedCount = 0;
 
     for (const p of allProducts) {
       if (p.status === "KILL_LIST" || p.status === "UNPUBLISHED") {
-        excludedProducts.push({
-          id: p.id,
-          title: p.title,
-          reason: "وضعیت محصول غیرفعال یا در لیست سیاه است",
-        });
+        excludedCount += 1;
         continue;
       }
       const compliance = evaluateMarketplaceCompliance(p);
       if (!compliance.isCompliant) {
-        excludedProducts.push({
-          id: p.id,
-          title: p.title,
-          reason: compliance.violationReason,
-        });
+        excludedCount += 1;
         continue;
       }
 
@@ -3448,8 +3441,7 @@ v1Router.get(["/integrations/torob/feed", "/torob/feed", "/torob/products"], asy
       max_pages: maxPages,
       current_page: page,
       total_eligible: totalCount,
-      total_excluded_for_compliance: excludedProducts.length,
-      excluded_summary: excludedProducts,
+      total_excluded_for_compliance: excludedCount,
       products: pagedProducts,
     });
   } catch (err: any) {

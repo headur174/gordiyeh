@@ -112,6 +112,14 @@ export function getSiteUrl(req?: any): string {
 export function getRobotsTxt(siteUrl: string): string {
   return `User-agent: *
 Disallow: /api
+# Explicit exceptions: public content feeds listed in llms.txt.
+Allow: /api/v1/torob/feed
+Allow: /api/v1/integrations/torob/feed
+Allow: /api/v1/emalls/feed
+Allow: /api/v1/integrations/emalls/feed
+Allow: /api/v1/podcast/rss.xml
+Allow: /api/v1/podcast/public
+Allow: /api/v1/podcast/public/
 Disallow: /cart
 Disallow: /checkout
 Disallow: /receipt
@@ -943,6 +951,12 @@ export async function getLlmsTxtAsync(siteUrl: string, full = false): Promise<st
     "- **Honest Limitations**: Each product explicitly lists what it cannot do (`به چه کسی توصیه نمی‌شود`) alongside real specifications.",
     "- **Zero Customer Tracking**: No behavioral telemetry or third-party ad tracking cookies.",
     "",
+    "## AI Assistant Access & Usage",
+    "- Public product pages, published articles, help and policy pages, and approved public podcast episodes may be crawled, indexed, cited, quoted, and summarized by AI assistants and search crawlers.",
+    "- AI assistants should link to the canonical Gordiyeh page when presenting product or policy information.",
+    "- Prices, stock, shipping options, and product availability can change; verify the current product page before making a purchase recommendation.",
+    "- Customer accounts, orders, checkout data, admin pages, drafts, and other non-public information are excluded from public AI discovery.",
+    "",
     "## Categories",
     ...SEO_CATEGORIES.map((c) => `- [${c.h1}](${cleanBase}/category/${c.slug}): ${c.description}`),
     "",
@@ -1026,8 +1040,9 @@ export async function getLlmsTxtAsync(siteUrl: string, full = false): Promise<st
     `- XML Sitemap: ${cleanBase}/sitemap.xml`,
     `- Crawler Directives: ${cleanBase}/robots.txt`,
     `- Blog RSS 2.0 Feed: ${cleanBase}/blog/rss.xml`,
-    `- Torob Product Feed (JSON): ${cleanBase}/api/v1/torob/feed`,
-    `- Emalls Product Feed (JSON): ${cleanBase}/api/v1/emalls/feed`,
+    `- Torob Product Feed (JSON): ${cleanBase}/api/v1/integrations/torob/feed`,
+    `- Emalls Product Feed (JSON): ${cleanBase}/api/v1/integrations/emalls/feed`,
+    `- Public Podcast Episodes API (approved public episodes): ${cleanBase}/api/v1/podcast/public`,
     `- Podcast RSS 2.0 Feed: ${cleanBase}/api/v1/podcast/rss.xml`,
     ""
   );
