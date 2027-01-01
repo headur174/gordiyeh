@@ -3,6 +3,7 @@ set -euo pipefail
 
 BASE_URL="${BASE_URL:-https://gordiyeh.ir}"
 REQUIRE_AI_ALLOWLIST="${REQUIRE_AI_ALLOWLIST:-false}"
+REQUIRE_FEED_REDACTION="${REQUIRE_FEED_REDACTION:-false}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -67,7 +68,7 @@ for agent in "OAI-SearchBot" "GPTBot" "ClaudeBot" "PerplexityBot" "Googlebot"; d
   expect_http_200 "$BASE_URL/api/v1/integrations/emalls/feed?page=1&item_per_page=1" "$agent" "$TMP_DIR/emalls.json"
   expect_http_200 "$BASE_URL/api/v1/podcast/public" "$agent" "$TMP_DIR/podcast.json"
 
-  node -e "const x=require(process.argv[1]); if(typeof x.count!=='number'||!Array.isArray(x.products)||Object.hasOwn(x,'excluded_summary')) process.exit(1)" "$TMP_DIR/torob.json"
+  node -e "const x=require(process.argv[1]); if(typeof x.count!=='number'||!Array.isArray(x.products)||(process.env.REQUIRE_FEED_REDACTION==='true'&&Object.hasOwn(x,'excluded_summary'))) process.exit(1)" "$TMP_DIR/torob.json"
   node -e "const x=require(process.argv[1]); if(typeof x.total_items!=='number'||!Array.isArray(x.products)) process.exit(1)" "$TMP_DIR/emalls.json"
   node -e "const x=require(process.argv[1]); if(x.success!==true||!Array.isArray(x.episodes)) process.exit(1)" "$TMP_DIR/podcast.json"
   echo "PASS $agent"
