@@ -390,6 +390,11 @@ function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): st
   }
   const raw = String(rawPrice || "");
   if (/تومان|تومن|ریال|\\bIRR\\b/i.test(raw)) return "TOMAN";
+  if (/\\bUSD\\b|dollars?|\\$/i.test(raw)) return "USD";
+  if (/\\bEUR\\b|euros?|€/i.test(raw)) return "EUR";
+  if (/\\bGBP\\b|pounds?|£/i.test(raw)) return "GBP";
+  if (/\\bCNY\\b|yuan|¥/i.test(raw)) return "CNY";
+  if (/\\bAED\\b|درهم/i.test(raw)) return "AED";
   return "UNKNOWN";
 }
 
@@ -556,9 +561,9 @@ export function extractTrendingProductsFromPayload(
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
         const numericPrice = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
-        const rawCurrency = node.currency_code || node.prices?.currency_code ||
+        const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
           node.default_variant?.price?.currency_code ||
-          (node.default_variant?.price?.selling_price ? "IRR" : "");
+          (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
         const finalPrice = rawCurrency === "IRR" ? Math.round(numericPrice / 10) : numericPrice;
         const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
         pushCandidate({
@@ -603,9 +608,14 @@ export function extractTrendingProductsFromPayload(
               sourceTitle: String(name),
               sourceUrl: String(itemObj?.url || el?.url || pageUrl),
               sourceCategory: itemObj?.category || categoryHint,
-              sourcePrice: parsePersianOrLatinPrice(
-                offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0
-              ),
+              sourcePrice: (() => {
+                const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
+                const parsedPrice = parsePersianOrLatinPrice(rawOfferPrice);
+                const currency = String(offer?.priceCurrency || "").toUpperCase();
+                return currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
+                  ? Math.round(parsedPrice / 10)
+                  : parsedPrice;
+              })(),
               sourceCurrency: detectSourceCurrency(offer?.priceCurrency, offer?.price),
               sourceImage: Array.isArray(itemObj?.image) ? itemObj.image[0] : itemObj?.image || "",
               sourceRank: Math.max(1, Number(el?.position || results.length + 1)),
@@ -716,17 +726,16 @@ export function extractSingleProductFromUrlPayload(
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
         const numeric = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
-        const finalPrice =
-          node.currency_code === "IRR" ||
-          node.prices?.currency_code === "IRR" ||
-          node.default_variant?.price?.selling_price
-            ? Math.round(numeric / 10)
-            : numeric;
+        const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
+          node.default_variant?.price?.currency_code ||
+          (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
+        const finalPrice = rawCurrency === "IRR" ? Math.round(numeric / 10) : numeric;
         return {
           sourceUrl: pageUrl,
           sourceTitle: stripHtmlTags(String(singleTitle)).slice(0, 180),
           sourceCategory: stripHtmlTags(String(node.category?.title_fa || node.categories?.[0]?.name || categoryHint)).slice(0, 80),
           sourcePrice: Math.max(0, finalPrice),
+          sourceCurrency: detectSourceCurrency(rawCurrency, rawPrice),
           sourceImage: safeImageUrl(node.images?.main?.url?.[0] || node.images?.[0]?.src || node.image, new URL(pageUrl).origin),
           sourceRank: 1,
           sourceSalesBadge: "ورود با لینک مستقیم",

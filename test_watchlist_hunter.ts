@@ -152,9 +152,20 @@ async function runTests(): Promise<void> {
   ]);
   const extractedJson = extractTrendingProductsFromPayload(sampleWooJson, "https://woo.example.com/wp-json/wc/store/products", "اسپیکر", 5);
   assert(
-    extractedJson.length === 1 && extractedJson[0].sourceTitle.includes("G2000") && extractedJson[0].sourcePrice === 5200000,
+    extractedJson.length === 1 && extractedJson[0].sourceTitle.includes("G2000") &&
+      extractedJson[0].sourcePrice === 5200000 && extractedJson[0].sourceCurrency === "TOMAN",
     "WL-EXTRACT-02",
     "WooCommerce Store JSON extractor normalizes rials/price cleanly"
+  );
+
+  const sampleUsdJson = JSON.stringify([
+    { name: "Compact Travel Gadget", permalink: "https://woo.example.com/p/usb-gadget", price: 49.99, currency_code: "USD" },
+  ]);
+  const extractedUsd = extractTrendingProductsFromPayload(sampleUsdJson, "https://woo.example.com/shop", "Gadgets", 5);
+  assert(
+    extractedUsd.length === 1 && extractedUsd[0].sourcePrice === 50 && extractedUsd[0].sourceCurrency === "USD",
+    "WL-EXTRACT-03",
+    "Foreign source prices preserve their currency and are not classified as Toman"
   );
 
   // 2. Real HTTP server + CLI --port precedence over PORT=8080
