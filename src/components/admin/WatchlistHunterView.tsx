@@ -84,8 +84,8 @@ const formatSourcePrice = (value: number, currency?: string): string => {
   const num = Number(value || 0);
   if (!Number.isFinite(num) || num <= 0) return '—';
   const code = String(currency || 'UNKNOWN').toUpperCase();
-  const faAmount = Math.round(num).toLocaleString('fa-IR');
-  const enAmount = Math.round(num).toLocaleString('en-US');
+  const faAmount = num.toLocaleString('fa-IR', { maximumFractionDigits: 2 });
+  const enAmount = num.toLocaleString('en-US', { maximumFractionDigits: 2 });
   if (code === 'TOMAN') return `${faAmount} تومان`;
   if (code === 'IRR') return `${faAmount} ریال`;
   if (code === 'USD') return `${enAmount}`;
@@ -93,6 +93,7 @@ const formatSourcePrice = (value: number, currency?: string): string => {
   if (code === 'GBP') return `£${enAmount}`;
   if (code === 'CNY') return `¥${enAmount}`;
   if (code === 'AED') return `${faAmount} درهم`;
+  if (/^[A-Z]{3}$/.test(code)) return `${enAmount} ${code}`;
   return `${faAmount} · واحد پول نامشخص`;
 };
 

@@ -5501,7 +5501,7 @@ export const CommerceDB = {
       snapshot.sourceTitle,
       snapshot.sourceCategory || "عمومی",
       snapshot.sourceUrl,
-      Math.max(0, Math.round(Number(snapshot.sourcePrice || 0))),
+      Math.max(0, Math.round(Number(snapshot.sourcePrice || 0) * 100) / 100),
       String(snapshot.sourceCurrency || "UNKNOWN").toUpperCase().slice(0, 8),
       Math.max(0, Math.round(Number(snapshot.sourceRank || 0))),
       snapshot.sourceStock === null || snapshot.sourceStock === undefined
@@ -5743,7 +5743,7 @@ export const CommerceDB = {
       finding.sourceUrl,
       finding.sourceTitle,
       finding.sourceCategory || "عمومی",
-      Math.max(0, Math.round(Number(finding.sourcePrice || 0))),
+      Math.max(0, Math.round(Number(finding.sourcePrice || 0) * 100) / 100),
       String(finding.sourceCurrency || existing?.sourceCurrency || "UNKNOWN").toUpperCase().slice(0, 8),
       finding.sourceImage || "",
       Math.max(1, Math.round(Number(finding.sourceRank || 1))),

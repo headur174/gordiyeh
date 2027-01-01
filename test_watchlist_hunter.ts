@@ -160,11 +160,11 @@ async function runTests(): Promise<void> {
   );
 
   const sampleUsdJson = JSON.stringify([
-    { name: "Compact Travel Gadget", permalink: "https://woo.example.com/p/usb-gadget", price: 49.99, currency_code: "USD" },
+    { name: "Compact Travel Gadget", permalink: "https://woo.example.com/p/usb-gadget", price: "49.99", currency_code: "USD" },
   ]);
   const extractedUsd = extractTrendingProductsFromPayload(sampleUsdJson, "https://woo.example.com/shop", "Gadgets", 5);
   assert(
-    extractedUsd.length === 1 && extractedUsd[0].sourcePrice === 50 && extractedUsd[0].sourceCurrency === "USD",
+    extractedUsd.length === 1 && extractedUsd[0].sourcePrice === 49.99 && extractedUsd[0].sourceCurrency === "USD",
     "WL-EXTRACT-03",
     "Foreign source prices preserve their currency and are not classified as Toman"
   );

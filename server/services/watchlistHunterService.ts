@@ -415,11 +415,22 @@ function parsePersianOrLatinPrice(raw: unknown): number {
   if (!m) return 0;
   let val = parseInt(m[0], 10);
   if (!Number.isFinite(val) || val <= 0) return 0;
-  // Heuristic: if price appears in Rials on Iranian portals (e.g. >= 5,000,000 when typical gadget, or explicit ريال)
-  if (/ریال|IRR/i.test(String(raw || "")) && val >= 10000) {
-    val = Math.round(val / 10);
-  }
+  if (/ریال|IRR/i.test(String(raw || "")) && val >= 10000) val = Math.round(val / 10);
   return val;
+}
+
+function parsePriceWithCurrency(raw: unknown, currency?: unknown): number {
+  const code = String(currency || "").trim().toUpperCase();
+  if (code && !["IRR", "IRT", "TOMAN"].includes(code)) {
+    const normalized = String(raw || "")
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[,٬\s]/g, "")
+      .replace(/[^0-9.]/g, "");
+    const amount = Number(normalized);
+    return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0;
+  }
+  return parsePersianOrLatinPrice(raw);
 }
 
 export interface ExtractedTrendProduct {
@@ -568,11 +579,12 @@ export function extractTrendingProductsFromPayload(
           node.retailPrice ??
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
-        const numericPrice = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
         const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
           node.default_variant?.price?.currency_code ||
           (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
-        const finalPrice = rawCurrency === "IRR" ? Math.round(numericPrice / 10) : numericPrice;
+        const parsedPrice = typeof rawPrice === "number" ? rawPrice : parsePriceWithCurrency(rawPrice, rawCurrency);
+        const numericPrice = Math.round((parsedPrice / priceDivisor) * 100) / 100;
+        const finalPrice = rawCurrency === "IRR" ? Math.round((numericPrice / 10) * 100) / 100 : numericPrice;
         const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
         pushCandidate({
           sourceTitle: String(title),
@@ -618,10 +630,10 @@ export function extractTrendingProductsFromPayload(
               sourceCategory: itemObj?.category || categoryHint,
               sourcePrice: (() => {
                 const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
-                const parsedPrice = parsePersianOrLatinPrice(rawOfferPrice);
                 const currency = String(offer?.priceCurrency || "").toUpperCase();
+                const parsedPrice = parsePriceWithCurrency(rawOfferPrice, currency);
                 return currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
-                  ? Math.round(parsedPrice / 10)
+                  ? Math.round((parsedPrice / 10) * 100) / 100
                   : parsedPrice;
               })(),
               sourceCurrency: detectSourceCurrency(offer?.priceCurrency, offer?.price),
@@ -673,8 +685,10 @@ export function extractTrendingProductsFromPayload(
         sourceTitle: titleMatch[1],
         sourceUrl: hrefMatch ? hrefMatch[1] : pageUrl,
         sourceCategory: categoryHint,
-        sourcePrice: priceMatch ? parsePersianOrLatinPrice(priceMatch[1]) : 0,
         sourceCurrency: detectSourceCurrency("", priceMatch?.[1]),
+        sourcePrice: priceMatch
+          ? parsePriceWithCurrency(priceMatch[1], detectSourceCurrency("", priceMatch?.[1]))
+          : 0,
         sourceImage: imgMatch ? imgMatch[1] : "",
         sourceSalesBadge: "ترتیب استخراج کارت؛ فروش واقعی تأیید نشده",
         sourceAvailability: /ناموجود|اتمام موجودی|out of stock|sold out/i.test(chunk)
