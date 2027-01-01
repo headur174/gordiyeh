@@ -385,7 +385,7 @@ function safeExternalUrl(raw: unknown, baseOrigin: string): string {
 
 export function getDefaultSourceCurrency(sourceUrl: string): "TOMAN" | "USD" {
   try {
-    const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\\./, "");
+    const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\./, "");
     const iranianCommercialDomains = [
       "digikala.com",
       "technolife.com",
