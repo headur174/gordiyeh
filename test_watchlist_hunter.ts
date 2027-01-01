@@ -398,18 +398,21 @@ async function runTests(): Promise<void> {
           {
             title: firstCatalogTitle,
             price: 3900000,
+            currency: "TOMAN",
             category: firstCatalogProd?.category || "کالای دیجیتال",
             url: "https://example.com/item-exact",
           },
           {
             title: `${partialPhrase} مسافرتی نسل آلومینیومی صنعتی مدل Z9`,
             price: 2900000,
+            currency: "TOMAN",
             category: firstCatalogProd?.category || "لوازم تخصصی",
             url: "https://example.com/item-similar",
           },
           {
             title: "تلسکوپ لیزری کوانتومی فرابنفش مدل Q998877",
             price: 4500000,
+            currency: "TOMAN",
             category: "تجهیزات فضایی",
             url: "https://example.com/item-none",
           },
@@ -418,6 +421,55 @@ async function runTests(): Promise<void> {
     });
     const ingestData = await ingestRes.json();
     assert(ingestRes.status === 200 && ingestData.findings?.length === 3, "WL-INGEST-01", "Ingested 3 findings cleanly");
+
+    const foreignManualRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets/${encodeURIComponent(bulkTarget.id)}/ingest`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        rawText: "USB-C Travel Hub | 49.99 | https://www.geekbuying.com/item/usb-hub | Gadgets",
+      }),
+    });
+    const foreignManualData = await foreignManualRes.json();
+    assert(
+      foreignManualRes.status === 200 &&
+        foreignManualData.findings?.[0]?.sourcePrice === 49.99 &&
+        foreignManualData.findings?.[0]?.sourceCurrency === "USD",
+      "WL-CURRENCY-08",
+      "Manual foreign-source imports preserve decimal USD prices"
+    );
+
+    const iranianTargetRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        name: "فروشگاه ایرانی برای تست ارز",
+        siteUrl: "https://higajet.com/",
+        scope: "FULL_SITE",
+        scheduleMinutes: 1440,
+        enabled: false,
+      }),
+    });
+    const iranianTargetData = await iranianTargetRes.json();
+    const iranianManualRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/targets/${encodeURIComponent(iranianTargetData.target.id)}/ingest`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        rawText: "کابل شارژ سریع | 1,850,000 تومان | https://higajet.com/p/fast-cable | لوازم جانبی\nپایه نگهدارنده | 18,500,000 ریال | https://higajet.com/p/phone-stand | گجت",
+      }),
+    });
+    const iranianManualData = await iranianManualRes.json();
+    assert(
+      iranianTargetRes.status === 201 &&
+        iranianManualRes.status === 200 &&
+        iranianManualData.findings?.length === 2 &&
+        iranianManualData.findings[0].sourcePrice === 1850000 &&
+        iranianManualData.findings[0].sourceCurrency === "TOMAN" &&
+        iranianManualData.findings[1].sourcePrice === 1850000 &&
+        iranianManualData.findings[1].sourceCurrency === "TOMAN",
+      "WL-CURRENCY-09",
+      "Iranian manual entries default to Toman and normalize explicit Rials by 10"
+    );
+
     const overviewWithSnapshotsRes = await fetch(`${baseUrl}/api/v1/admin/watchlist/overview`, { headers: adminHeaders });
     const overviewWithSnapshots = await overviewWithSnapshotsRes.json();
     assert(
