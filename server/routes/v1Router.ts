@@ -110,6 +110,7 @@ import {
   isVerifiedCustomerAuthorized,
   setCustomerSessionCookie,
   clearCustomerSessionCookie,
+  clearGuestSessionCookie,
   setGuestSessionCookie,
   signCustomerToken,
   verifyCustomerToken,
@@ -4596,6 +4597,7 @@ v1Router.get("/auth/session", (req, res) => {
 v1Router.post("/auth/session/logout", (req, res) => {
   revokeCustomerToken(extractPresentedCustomerToken(req));
   clearCustomerSessionCookie(res, req);
+  clearGuestSessionCookie(res, req);
   return res.json({ success: true, message: "از حساب کاربری خارج شدید." });
 });
 

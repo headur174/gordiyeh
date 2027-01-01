@@ -149,6 +149,11 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
   await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
+  const origin = await page.evaluate(() => window.location.origin);
+  await page.context().addCookies([
+    { name: "gordiyeh_customer_session", value: "previous-customer-session", url: origin, httpOnly: true, sameSite: "Lax" },
+    { name: "gordiyeh_guest_session", value: "previous-guest-session", url: origin, httpOnly: true, sameSite: "Lax" },
+  ]);
   await page.evaluate(() => {
     localStorage.setItem("commerce_os_support_phone", "09123456789");
     localStorage.setItem("commerce_os_customer_accounts_v1", JSON.stringify({ sample: { fullName: "نمونه" } }));
@@ -165,8 +170,30 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_orders"))).toBeNull();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("gordiyeh_checkout_idem_v2"))).toBeNull();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("gordiyeh_pay_verify_ORDER-123"))).toBeNull();
+  const remainingCookies = await page.context().cookies();
+  expect(remainingCookies.some((cookie) => cookie.name === "gordiyeh_customer_session")).toBe(false);
+  expect(remainingCookies.some((cookie) => cookie.name === "gordiyeh_guest_session")).toBe(false);
 });
 
+
+test("kiosk remains blocked and preserves customer data when server logout cannot be confirmed", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-31T12:00:00Z") });
+  await mockAdaptiveConfig(page, enabledProfiles);
+  await page.route("**/api/v1/auth/session/logout", (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ success: false, error: "temporary failure" }),
+  }));
+  await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
+  await page.evaluate(() => localStorage.setItem("commerce_os_support_phone", "09123456789"));
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("خروج امن از حساب قبلی");
+  await expect(page).toHaveURL(/experience=kiosk/);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_support_phone"))).toBe("09123456789");
+  await expect(page.getByRole("button", { name: "تلاش دوباره برای پاک‌سازی امن" })).toBeEnabled();
+});
 
 test("adaptive experience public feed is available without admin credentials", async ({ page }) => {
   const response = await page.request.get("/api/v1/adaptive-experience");
