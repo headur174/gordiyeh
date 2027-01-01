@@ -192,15 +192,17 @@ jobs:
           done
 
           echo "Checking LLM guide, full guide, sitemap and public storefront..."
-          for path in "/llms.txt" "/llms-full.txt" "/sitemap.xml" "/product/massage-gun"; do
-            status="$(fetch_status "$BASE_URL$path" "OAI-SearchBot" "$TMP_DIR/$(echo "$path" | tr '/.' '__').body")"
+          for item in "llms|/llms.txt" "llms-full|/llms-full.txt" "sitemap|/sitemap.xml" "product|/product/massage-gun"; do
+            name="${item%%|*}"
+            path="${item#*|}"
+            status="$(fetch_status "$BASE_URL$path" "OAI-SearchBot" "$TMP_DIR/$name.body")"
             test "$status" = "200" || {
               echo "::error::Public discovery URL $path returned HTTP $status"
               exit 1
             }
           done
-          grep -qi "GORDIYEH" "$TMP_DIR/__llms_txt.body"
-          grep -qi "urlset" "$TMP_DIR/__sitemap_xml.body"
+          grep -qi "GORDIYEH" "$TMP_DIR/llms.body"
+          grep -qi "urlset" "$TMP_DIR/sitemap.body"
 
           echo "Checking public catalogue feeds through several AI crawler user agents..."
           for agent in "OAI-SearchBot" "GPTBot" "ClaudeBot" "PerplexityBot" "Googlebot"; do
