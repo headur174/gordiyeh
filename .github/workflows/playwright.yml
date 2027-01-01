@@ -151,3 +151,75 @@ jobs:
           LIARA_API_TOKEN: ${{ secrets.LIARA_API_TOKEN }}
         run: |
           liara deploy --app="gordiyeh" --api-token="$LIARA_API_TOKEN" --no-app-logs --no-cache --message="GitHub Actions ${GITHUB_SHA}"
+
+      # Read-only production verification. This runs only after a successful main deployment.
+      # It uses real external GitHub runner egress to detect DNS, TLS, CDN/WAF and crawler-UA blocks.
+      - name: Verify public AI crawler access after Liara deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_URL="https://gordiyeh.ir"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          fetch_status() {
+            local url="$1"
+            local agent="$2"
+            local output="$3"
+            curl --silent --show-error --location --max-time 30 \
+              --retry 4 --retry-delay 5 --retry-all-errors \
+              --user-agent "$agent" --output "$output" --write-out '%{http_code}' "$url"
+          }
+
+          echo "Checking robots.txt and AI feed exceptions..."
+          robots_status="$(fetch_status "$BASE_URL/robots.txt" "OAI-SearchBot" "$TMP_DIR/robots.txt")"
+          test "$robots_status" = "200"
+          for rule in \
+            "User-agent: *" \
+            "Allow: /" \
+            "Allow: /api/v1/integrations/torob/feed" \
+            "Allow: /api/v1/integrations/emalls/feed" \
+            "Allow: /api/v1/podcast/rss.xml" \
+            "Allow: /api/v1/podcast/public" \
+            "Disallow: /api" \
+            "Disallow: /admin" \
+            "Disallow: /cart" \
+            "Disallow: /checkout"; do
+            grep -Fqx "$rule" "$TMP_DIR/robots.txt" || {
+              echo "::error::robots.txt is missing expected rule: $rule"
+              exit 1
+            }
+          done
+
+          echo "Checking LLM guide, full guide, sitemap and public storefront..."
+          for path in "/llms.txt" "/llms-full.txt" "/sitemap.xml" "/product/massage-gun"; do
+            status="$(fetch_status "$BASE_URL$path" "OAI-SearchBot" "$TMP_DIR/$(echo "$path" | tr '/.' '__').body")"
+            test "$status" = "200" || {
+              echo "::error::Public discovery URL $path returned HTTP $status"
+              exit 1
+            }
+          done
+          grep -qi "GORDIYEH" "$TMP_DIR/__llms_txt.body"
+          grep -qi "urlset" "$TMP_DIR/__sitemap_xml.body"
+
+          echo "Checking public catalogue feeds through several AI crawler user agents..."
+          for agent in "OAI-SearchBot" "GPTBot" "ClaudeBot" "PerplexityBot" "Googlebot"; do
+            torob_status="$(fetch_status "$BASE_URL/api/v1/integrations/torob/feed?page=1&limit=1" "$agent" "$TMP_DIR/torob.json")"
+            emalls_status="$(fetch_status "$BASE_URL/api/v1/integrations/emalls/feed?page=1&item_per_page=1" "$agent" "$TMP_DIR/emalls.json")"
+            podcast_status="$(fetch_status "$BASE_URL/api/v1/podcast/public" "$agent" "$TMP_DIR/podcast.json")"
+            test "$torob_status" = "200" || { echo "::error::$agent was blocked from the public Torob feed (HTTP $torob_status)"; exit 1; }
+            test "$emalls_status" = "200" || { echo "::error::$agent was blocked from the public Emalls feed (HTTP $emalls_status)"; exit 1; }
+            test "$podcast_status" = "200" || { echo "::error::$agent was blocked from approved public podcast data (HTTP $podcast_status)"; exit 1; }
+
+            node -e "const x=require(process.argv[1]); if(typeof x.count!=='number'||!Array.isArray(x.products)) process.exit(1)" "$TMP_DIR/torob.json"
+            node -e "const x=require(process.argv[1]); if(typeof x.total_items!=='number'||!Array.isArray(x.products)) process.exit(1)" "$TMP_DIR/emalls.json"
+            node -e "const x=require(process.argv[1]); if(x.success!==true||!Array.isArray(x.episodes)) process.exit(1)" "$TMP_DIR/podcast.json"
+            echo "PASS $agent"
+          done
+
+          echo "Verifying private admin API is still not anonymously readable..."
+          private_status="$(fetch_status "$BASE_URL/api/v1/admin/me" "OAI-SearchBot" "$TMP_DIR/private.json")"
+          case "$private_status" in
+            401|403) echo "PASS private admin API remains protected (HTTP $private_status)" ;;
+            *) echo "::error::Admin API unexpectedly returned HTTP $private_status"; exit 1 ;;
+          esac
