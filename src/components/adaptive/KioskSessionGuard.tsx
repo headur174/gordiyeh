@@ -22,7 +22,14 @@ export const KioskSessionGuard: React.FC<Props> = ({ enabled, config, children }
     };
     const resetSession = () => {
       clearTimers(); clearKioskCustomerContext();
-      try { sessionStorage.removeItem("gordiyeh_checkout_idem_v2"); } catch {}
+      try {
+        sessionStorage.removeItem("gordiyeh_checkout_idem_v2");
+        // Remove order-scoped payment verification credentials from the previous kiosk visitor.
+        for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+          const key = sessionStorage.key(index);
+          if (key?.startsWith("gordiyeh_pay_verify_")) sessionStorage.removeItem(key);
+        }
+      } catch {}
       window.location.replace("/?experience=kiosk");
     };
     const scheduleIdle = (delaySeconds = config.inactivityTimeoutSeconds - config.warningSeconds) => {

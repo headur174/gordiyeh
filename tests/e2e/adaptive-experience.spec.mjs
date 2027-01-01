@@ -153,6 +153,8 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
     localStorage.setItem("commerce_os_support_phone", "09123456789");
     localStorage.setItem("commerce_os_customer_accounts_v1", JSON.stringify({ sample: { fullName: "نمونه" } }));
     localStorage.setItem("commerce_os_orders", JSON.stringify([{ orderNumber: "TEST" }]));
+    sessionStorage.setItem("gordiyeh_checkout_idem_v2", JSON.stringify({ key: "idem_test_key" }));
+    sessionStorage.setItem("gordiyeh_pay_verify_ORDER-123", "temporary-payment-token");
   });
   await page.clock.fastForward(55_000);
   await expect(page.getByRole("alertdialog")).toBeVisible();
@@ -161,6 +163,8 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_support_phone"))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_customer_accounts_v1"))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_orders"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("gordiyeh_checkout_idem_v2"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("gordiyeh_pay_verify_ORDER-123"))).toBeNull();
 });
 
 
