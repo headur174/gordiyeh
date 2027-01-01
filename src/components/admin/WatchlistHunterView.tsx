@@ -88,7 +88,7 @@ const formatSourcePrice = (value: number, currency?: string): string => {
   const enAmount = num.toLocaleString('en-US', { maximumFractionDigits: 2 });
   if (code === 'TOMAN') return `${faAmount} تومان`;
   if (code === 'IRR') return `${faAmount} ریال`;
-  if (code === 'USD') return `${enAmount}`;
+  if (code === 'USD') return `${enAmount} USD`;
   if (code === 'EUR') return `€${enAmount}`;
   if (code === 'GBP') return `£${enAmount}`;
   if (code === 'CNY') return `¥${enAmount}`;
@@ -2024,8 +2024,9 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
 
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               اگر سایت مرجع محدودیت ضدربات دارد یا فهرست پرفروش‌ها را آماده دارید، هر محصول را در یک خط با قالب{' '}
-              <span className="font-mono text-[var(--accent-primary)]">عنوان | قیمت به تومان | لینک | دسته</span>{' '}
-              یا فقط عنوان محصول وارد کنید:
+              <span className="font-mono text-[var(--accent-primary)]">عنوان | قیمت با واحد منبع | لینک | دسته</span>{' '}
+              وارد کنید. قیمت سایت ایرانی را به تومان و قیمت سایت خارجی را به دلار وارد کنید؛ برای شفافیت می‌توانید واحد را هم بنویسید، مثل{' '}
+              <span className="font-mono">1,850,000 تومان</span> یا <span className="font-mono">49.99 USD</span>.
             </p>
 
             <input
@@ -2043,7 +2044,7 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
               aria-label="فهرست دستی محصولات، هر محصول در یک خط"
                        value={ingestRawText}
               onChange={(e) => setIngestRawText(e.target.value)}
-              placeholder={'پاوربانک انکر ۲۰۰۰۰ میلی‌آمپر | 2850000 | https://example.com/p1 | پاوربانک\nهاب تایپ‌سی ۶ پورت یوجرین | 1950000'}
+              placeholder={'پاوربانک انکر ۲۰۰۰۰ میلی‌آمپر | 2850000 تومان | https://shop.ir/p1 | پاوربانک\nUSB-C Travel Hub | 49.99 USD | https://store.example.com/p2 | گجت'}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs leading-relaxed"
             />
 
