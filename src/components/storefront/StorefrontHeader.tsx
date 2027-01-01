@@ -292,7 +292,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
     <>
       <header className="w-full gordiyeh-sticky-header border-b border-[var(--border-color)] sticky top-0 z-30 font-sans text-right select-none transition-colors duration-200">
       {/* Single-Row Clean Header (Brand Lockup — Nav Links — Icon Actions) */}
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
+      <div className="gordiyeh-adaptive-container px-2.5 sm:px-6 h-16 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
         {/* Zone 1: Brand Lockup & Mobile Menu Trigger */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button

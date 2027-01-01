@@ -777,6 +777,20 @@ export function clearSavedSupportPhone(): void {
   } catch {}
 }
 
+/** Clear browser-local customer context after an explicitly configured public kiosk timeout. */
+export function clearKioskCustomerContext(): void {
+  activeSessionToken = null;
+  guestPhoneTokens.clear();
+  sessionAccountsMemory.clear();
+  inMemoryVisitorId = null;
+  try {
+    [SUPPORT_PHONE_STORAGE_KEY, CHAT_VISITOR_ID_STORAGE_KEY, SUPPORT_SESSIONS_STORAGE_KEY,
+      CUSTOMER_ACCOUNTS_STORAGE_KEY, "commerce_os_last_customer", "commerce_os_orders"]
+      .forEach((key) => localStorage.removeItem(key));
+    emitSupportUpdated("");
+  } catch {}
+}
+
 function resolveOwnerKeyFromString(rawOwnerOrPhone?: string | null): string {
   const normalizedPhone = normalizeIranianPhone(rawOwnerOrPhone || '');
   if (isValidIranianPhone(normalizedPhone)) return normalizedPhone;

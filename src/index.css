@@ -689,3 +689,73 @@ html[data-a11y-motion="reduced"] *::after {
   font-size: 0.8125rem !important;
   line-height: 1.65 !important;
 }
+
+/* ========================================================
+   Gordiyeh Adaptive Experience — shared layout tokens
+   ======================================================== */
+:root {
+  --gordiyeh-adaptive-content-max: 80rem;
+  --gordiyeh-adaptive-admin-max: 90rem;
+  --gordiyeh-visual-viewport-height: 100dvh;
+}
+
+@media (min-width: 1536px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 90rem;
+    --gordiyeh-adaptive-admin-max: 100rem;
+  }
+}
+@media (min-width: 1920px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 100rem;
+    --gordiyeh-adaptive-admin-max: 112rem;
+  }
+}
+@media (min-width: 2560px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 120rem;
+    --gordiyeh-adaptive-admin-max: 128rem;
+  }
+}
+@media (min-width: 3200px) {
+  :root {
+    --gordiyeh-adaptive-content-max: 128rem;
+    --gordiyeh-adaptive-admin-max: 144rem;
+  }
+}
+
+.gordiyeh-adaptive-container {
+  width: 100%;
+  max-width: var(--gordiyeh-adaptive-content-max);
+  margin-inline: auto;
+}
+
+.gordiyeh-adaptive-container--admin {
+  max-width: var(--gordiyeh-adaptive-admin-max);
+}
+
+.gordiyeh-adaptive-product-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+@media (min-width: 1536px) {
+  .gordiyeh-adaptive-hero { min-height: clamp(27rem, 34vw, 40rem); }
+}
+
+.gordiyeh-adaptive-visual-viewport-panel {
+  max-height: min(82vh, calc(var(--gordiyeh-visual-viewport-height, 100dvh) - 7.5rem));
+}
+
+
+
+/* TV/remote focus affordance: only active in explicitly selected display/kiosk modes. */
+html[data-adaptive-purpose="display"] :where(a, button, input, select, textarea, [tabindex]):focus-visible,
+html[data-adaptive-purpose="kiosk"] :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 5px solid var(--accent-primary, #D6A84B) !important;
+  outline-offset: 5px !important;
+  scroll-margin-block: 6rem;
+}
+html[data-adaptive-purpose="display"],
+html[data-adaptive-purpose="kiosk"] {
+  --gordiyeh-remote-focus-ring: 5px;
+}

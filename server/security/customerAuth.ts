@@ -264,6 +264,24 @@ export function clearCustomerSessionCookie(
   else res.setHeader("Set-Cookie", cookie);
 }
 
+
+export function clearGuestSessionCookie(
+  res: { setHeader: (name: string, value: string | string[]) => any; getHeader: (name: string) => any },
+  req?: Request
+): void {
+  const isHttps = process.env.NODE_ENV === "production" || Boolean(req && (req.secure || String(req.headers["x-forwarded-proto"] || "").includes("https")));
+  const parts = [
+    "gordiyeh_guest_session=", "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+  ];
+  if (isHttps) parts.push("Secure");
+  const cookie = parts.join("; ");
+  const previous = res.getHeader("Set-Cookie");
+  if (Array.isArray(previous)) res.setHeader("Set-Cookie", [...previous, cookie]);
+  else if (typeof previous === "string" && previous) res.setHeader("Set-Cookie", [previous, cookie]);
+  else res.setHeader("Set-Cookie", cookie);
+}
+
 export function isVerifiedCustomerAuthorized(req: Request, phone: string): boolean {
   if (isAdminRequest(req)) return true;
   const token = extractPresentedCustomerToken(req);
