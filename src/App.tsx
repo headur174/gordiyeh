@@ -1188,6 +1188,23 @@ export default function App() {
     }).catch(() => {});
   };
 
+  const handleApproveProductPublication = async (productId: string, reviewNote: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`/api/v1/admin/products/${encodeURIComponent(productId)}/approve-publication`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmReview: true, reviewNote }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.product) return false;
+      setProducts(prev => prev.map(product => product.id === productId ? data.product : product));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleBulkImportProducts = (importedProducts: CanonicalProduct[]) => {
     if (!Array.isArray(importedProducts) || importedProducts.length === 0) return;
     setProducts(prev => {
@@ -1421,6 +1438,7 @@ export default function App() {
                   onRepriceProduct={handleRepriceProduct}
                   onAddProduct={handleAddProduct}
                   onUpdateProduct={handleUpdateProduct}
+                  onApproveProduct={handleApproveProductPublication}
                   onBulkImportProducts={handleBulkImportProducts}
                   onRefreshState={refreshBootstrapData}
                 />

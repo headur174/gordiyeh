@@ -458,9 +458,10 @@ async function runTests(): Promise<void> {
     assert(
       importInStockRes.status === 201 &&
         importInStockData.product?.availabilityStatus === "IN_STOCK" &&
+        importInStockData.product?.status === "UNPUBLISHED" &&
         importInStockData.product?.supplierOffers?.[0]?.stock > 0,
       "WL-IMPORT-01",
-      "Imported List 1 product as IN_STOCK with matched supplier offers and positive stock"
+      "Imported List 1 as an unpublished draft with matched supplier offers and positive stock"
     );
 
     // 11. Import List 2 (NO_SUPPLIER) as COMING_SOON ("به‌زودی")
@@ -486,19 +487,44 @@ async function runTests(): Promise<void> {
     assert(
       importComingRes.status === 201 &&
         importComingData.product?.availabilityStatus === "COMING_SOON" &&
+        importComingData.product?.status === "UNPUBLISHED" &&
         importComingData.product?.supplierOffers?.[0]?.stock === 0,
       "WL-IMPORT-02",
-      "Imported List 2 product with COMING_SOON ('به‌زودی') status and 0 stock"
+      "Imported List 2 as an unpublished COMING_SOON draft with 0 stock"
     );
 
-    // Verify public bootstrap keeps availabilityStatus='COMING_SOON'
+    // Unpublished drafts must stay hidden from public APIs until a manager approves them.
+    const pendingBootRes = await fetch(`${baseUrl}/api/bootstrap`);
+    const pendingBootJson = await pendingBootRes.json();
+    const pendingDraft = (pendingBootJson.data?.products || []).find((p: any) => p.id === comingSoonProdId);
+    const pendingProductDetail = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(comingSoonProdId)}`);
+    assert(
+      !pendingDraft && pendingProductDetail.status === 404,
+      "WL-PUB-01",
+      "Unpublished draft is absent from public bootstrap and direct product detail APIs"
+    );
+
+    const approvalRes = await fetch(`${baseUrl}/api/v1/admin/products/${encodeURIComponent(comingSoonProdId)}/approve-publication`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({ confirmReview: true, reviewNote: "محتوا، قیمت و وضعیت به‌زودی بررسی شد." }),
+    });
+    const approvalData = await approvalRes.json();
+    assert(
+      approvalRes.status === 200 &&
+        approvalData.product?.status === "PUBLISHED" &&
+        approvalData.product?.publicationApproval?.note === "محتوا، قیمت و وضعیت به‌زودی بررسی شد.",
+      "WL-PUB-02",
+      "Explicit manager approval publishes the draft and records an approval note"
+    );
+
     const postBootRes = await fetch(`${baseUrl}/api/bootstrap`);
     const postBootJson = await postBootRes.json();
     const publicComingSoon = (postBootJson.data?.products || []).find((p: any) => p.id === comingSoonProdId);
     assert(
-      publicComingSoon?.availabilityStatus === "COMING_SOON",
-      "WL-PUB-01",
-      "Public storefront bootstrap preserves availabilityStatus='COMING_SOON' badge"
+      publicComingSoon?.availabilityStatus === "COMING_SOON" && publicComingSoon?.status === "PUBLISHED",
+      "WL-PUB-03",
+      "Only the manually approved COMING_SOON product appears on the public storefront"
     );
 
     // 12. Customer Stock Alert ("خبرم کن") validation and persistence
