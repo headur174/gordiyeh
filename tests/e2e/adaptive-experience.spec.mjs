@@ -231,3 +231,123 @@ test("Backspace remains available while editing text in kiosk mode", async ({ pa
   await page.keyboard.press("Backspace");
   await expect(page.locator("#remote-back-input")).toHaveValue("abc");
 });
+
+
+test("storefront responsive QA covers real mobile, tablet and desktop viewport dimensions", async ({ page }, testInfo) => {
+  const viewports = [
+    { name: "mobile-360", width: 360, height: 800 },
+    { name: "mobile-390", width: 390, height: 844 },
+    { name: "tablet-portrait", width: 768, height: 1024 },
+    { name: "tablet-landscape", width: 1024, height: 768 },
+    { name: "desktop-1440", width: 1440, height: 900 },
+  ];
+
+  const response = await page.goto("/");
+  expect(response?.status()).toBe(200);
+  await expect(page.locator("#main-content")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-adaptive-viewport-width",
+      String(viewport.width)
+    );
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-adaptive-viewport-height",
+      String(viewport.height)
+    );
+
+    const metrics = await page.evaluate(() => {
+      const elementIsVisible = (element) => {
+        if (!(element instanceof HTMLElement)) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+      };
+      const box = (selector) => {
+        const element = document.querySelector(selector);
+        if (!(element instanceof HTMLElement)) return null;
+        const rect = element.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left * 100) / 100,
+          right: Math.round(rect.right * 100) / 100,
+          width: Math.round(rect.width * 100) / 100,
+          height: Math.round(rect.height * 100) / 100,
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+        };
+      };
+      const target = (name, selector) => {
+        const element = document.querySelector(selector);
+        const rect = element instanceof HTMLElement ? element.getBoundingClientRect() : null;
+        return {
+          name,
+          visible: elementIsVisible(element),
+          width: rect ? Math.round(rect.width * 100) / 100 : 0,
+          height: rect ? Math.round(rect.height * 100) / 100 : 0,
+        };
+      };
+      const header = box("header .gordiyeh-adaptive-container");
+      const main = box("#main-content");
+      const footer = box("footer .gordiyeh-adaptive-container");
+      const regions = [
+        ["header", header],
+        ["main", main],
+        ["footer", footer],
+      ].filter(([, region]) => region !== null);
+      const outsideViewport = regions
+        .filter(([, region]) => region.left < -1 || region.right > window.innerWidth + 1)
+        .map(([name, region]) => ({ name, left: region.left, right: region.right }));
+
+      return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        documentClientWidth: document.documentElement.clientWidth,
+        documentScrollWidth: document.documentElement.scrollWidth,
+        bodyClientWidth: document.body.clientWidth,
+        bodyScrollWidth: document.body.scrollWidth,
+        header,
+        main,
+        footer,
+        outsideViewport,
+        headerContentOverflow: Boolean(header && header.scrollWidth > header.clientWidth + 1),
+        footerContentOverflow: Boolean(footer && footer.scrollWidth > footer.clientWidth + 1),
+        mobileMenuVisible: elementIsVisible(document.querySelector('button[aria-label="منوی دسته‌بندی و صفحات"]')),
+        desktopNavVisible: elementIsVisible(document.querySelector('nav[aria-label="ناوبری اصلی"]')),
+        touchTargets: [
+          target("mobile-menu", 'button[aria-label="منوی دسته‌بندی و صفحات"]'),
+          target("search", 'button[aria-label="جستجو در محصولات"]'),
+          target("accessibility", 'button[aria-label^="تنظیمات دسترس‌پذیری ویژه"]'),
+        ],
+      };
+    });
+
+    // Attach viewport-specific evidence to the HTML report even when an assertion below fails.
+    await testInfo.attach(`${viewport.name}-${viewport.width}x${viewport.height}.json`, {
+      body: Buffer.from(JSON.stringify(metrics, null, 2)),
+      contentType: "application/json",
+    });
+    await testInfo.attach(`${viewport.name}-${viewport.width}x${viewport.height}.png`, {
+      body: await page.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
+
+    expect(metrics.viewportWidth, `${viewport.name}: actual layout viewport width`).toBe(viewport.width);
+    expect(metrics.viewportHeight, `${viewport.name}: actual layout viewport height`).toBe(viewport.height);
+    expect(metrics.documentScrollWidth, `${viewport.name}: document horizontal overflow`).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+    expect(metrics.bodyScrollWidth, `${viewport.name}: body horizontal overflow`).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+    expect(metrics.outsideViewport, `${viewport.name}: primary shell regions outside viewport`).toEqual([]);
+    expect(metrics.headerContentOverflow, `${viewport.name}: header content exceeds its shell`).toBe(false);
+    expect(metrics.footerContentOverflow, `${viewport.name}: footer content exceeds its shell`).toBe(false);
+
+    const isMobileNavigation = viewport.width < 1024;
+    expect(metrics.mobileMenuVisible, `${viewport.name}: mobile menu breakpoint`).toBe(isMobileNavigation);
+    expect(metrics.desktopNavVisible, `${viewport.name}: desktop navigation breakpoint`).toBe(!isMobileNavigation);
+
+    for (const control of metrics.touchTargets.filter((item) => item.visible)) {
+      expect(control.width, `${viewport.name}: ${control.name} width`).toBeGreaterThanOrEqual(38);
+      expect(control.height, `${viewport.name}: ${control.name} height`).toBeGreaterThanOrEqual(38);
+    }
+  }
+});
