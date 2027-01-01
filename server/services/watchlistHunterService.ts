@@ -383,7 +383,26 @@ function safeExternalUrl(raw: unknown, baseOrigin: string): string {
   return "";
 }
 
-function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): string {
+export function getDefaultSourceCurrency(sourceUrl: string): "TOMAN" | "USD" {
+  try {
+    const host = new URL(sourceUrl).hostname.toLowerCase().replace(/^www\\./, "");
+    const iranianCommercialDomains = [
+      "digikala.com",
+      "technolife.com",
+      "torob.com",
+      "higajet.com",
+      "gajetlife.com",
+    ];
+    const isIranianSource =
+      host.endsWith(".ir") ||
+      iranianCommercialDomains.some((domain) => host === domain || host.endsWith("." + domain));
+    return isIranianSource ? "TOMAN" : "USD";
+  } catch {
+    return "USD";
+  }
+}
+
+function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown, fallbackCurrency = "UNKNOWN"): string {
   const explicit = String(explicitCurrency || "").trim().toUpperCase();
   if (explicit) {
     if (explicit === "IRT" || explicit === "IRR") return "TOMAN";
@@ -396,7 +415,7 @@ function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): st
   if (/\bGBP\b|pounds?|£/i.test(raw)) return "GBP";
   if (/\bCNY\b|yuan|¥/i.test(raw)) return "CNY";
   if (/\bAED\b|درهم/i.test(raw)) return "AED";
-  return "UNKNOWN";
+  return fallbackCurrency;
 }
 
 export function getComparableSourcePriceToman(price: number | undefined, currency: string | undefined): number {
@@ -522,6 +541,7 @@ export function extractTrendingProductsFromPayload(
   maxItems: number
 ): ExtractedTrendProduct[] {
   const origin = new URL(pageUrl).origin;
+  const defaultCurrency = getDefaultSourceCurrency(pageUrl);
   const results: ExtractedTrendProduct[] = [];
   const seenUrls = new Set<string>();
 
@@ -538,7 +558,7 @@ export function extractTrendingProductsFromPayload(
       sourceTitle: cleanTitle,
       sourceCategory: stripHtmlTags(item.sourceCategory || categoryHint || "عمومی").slice(0, 80),
       sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0) * 100) / 100),
-      sourceCurrency: String(item.sourceCurrency || "UNKNOWN").toUpperCase(),
+      sourceCurrency: detectSourceCurrency(item.sourceCurrency, item.sourcePrice, defaultCurrency),
       sourceImage: safeImageUrl(item.sourceImage, origin),
       sourceRank: Math.max(1, Math.round(Number(item.sourceRank || results.length + 1))),
       sourceSalesBadge: stripHtmlTags(item.sourceSalesBadge || "ترتیب استخراج صفحه؛ فروش واقعی تأیید نشده").slice(0, 120),
@@ -587,12 +607,13 @@ export function extractTrendingProductsFromPayload(
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
         const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
-          node.default_variant?.price?.currency_code ||
-          (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
-        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
+          node.default_variant?.price?.currency_code || "").toUpperCase();
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice, defaultCurrency);
         const parsedPrice = typeof rawPrice === "number" ? rawPrice : parsePriceWithCurrency(rawPrice, rawCurrency || sourceCurrency);
         const numericPrice = Math.round((parsedPrice / priceDivisor) * 100) / 100;
-        const finalPrice = rawCurrency === "IRR" ? Math.round((numericPrice / 10) * 100) / 100 : numericPrice;
+        const finalPrice = rawCurrency === "IRR" && !/ریال|IRR/i.test(String(rawPrice))
+          ? Math.round((numericPrice / 10) * 100) / 100
+          : numericPrice;
         pushCandidate({
           sourceTitle: String(title),
           sourceUrl: String(node.permalink || node.url?.uri || node.url || pageUrl),
@@ -631,20 +652,19 @@ export function extractTrendingProductsFromPayload(
             const name = itemObj?.name || el?.name;
             if (!name) continue;
             const offer = Array.isArray(itemObj?.offers) ? itemObj.offers[0] : itemObj?.offers;
+            const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
+            const currency = String(offer?.priceCurrency || "").toUpperCase();
+            const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice, defaultCurrency);
+            const parsedOfferPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
+            const normalizedOfferPrice = currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
+              ? Math.round((parsedOfferPrice / 10) * 100) / 100
+              : parsedOfferPrice;
             pushCandidate({
               sourceTitle: String(name),
               sourceUrl: String(itemObj?.url || el?.url || pageUrl),
               sourceCategory: itemObj?.category || categoryHint,
-              sourcePrice: (() => {
-                const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
-                const currency = String(offer?.priceCurrency || "").toUpperCase();
-                const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice);
-                const parsedPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
-                return currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
-                  ? Math.round((parsedPrice / 10) * 100) / 100
-                  : parsedPrice;
-              })(),
-              sourceCurrency: detectSourceCurrency(offer?.priceCurrency, offer?.price),
+              sourcePrice: normalizedOfferPrice,
+              sourceCurrency,
               sourceImage: Array.isArray(itemObj?.image) ? itemObj.image[0] : itemObj?.image || "",
               sourceRank: Math.max(1, Number(el?.position || results.length + 1)),
               sourceSalesBadge: `موقعیت ${el?.position || results.length + 1} در فهرست؛ فروش واقعی تأیید نشده`,
@@ -659,11 +679,19 @@ export function extractTrendingProductsFromPayload(
           }
         } else if (node["@type"] === "Product" && node.name) {
           const offer = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+          const rawOfferPrice = offer?.price || offer?.lowPrice || 0;
+          const currency = String(offer?.priceCurrency || "").toUpperCase();
+          const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice, defaultCurrency);
+          const parsedOfferPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
+          const sourcePrice = currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
+            ? Math.round((parsedOfferPrice / 10) * 100) / 100
+            : parsedOfferPrice;
           pushCandidate({
             sourceTitle: String(node.name),
             sourceUrl: String(node.url || pageUrl),
             sourceCategory: node.category || categoryHint,
-            sourcePrice: parsePersianOrLatinPrice(offer?.price || offer?.lowPrice || 0),
+            sourcePrice,
+            sourceCurrency,
             sourceImage: Array.isArray(node.image) ? node.image[0] : node.image || "",
             sourceSalesBadge: "کالای پرفروش صفحه",
             sourceSpecs: node.description ? [String(node.description).slice(0, 160)] : [],
@@ -693,9 +721,9 @@ export function extractTrendingProductsFromPayload(
         sourceTitle: titleMatch[1],
         sourceUrl: hrefMatch ? hrefMatch[1] : pageUrl,
         sourceCategory: categoryHint,
-        sourceCurrency: detectSourceCurrency("", priceMatch?.[1]),
+        sourceCurrency: detectSourceCurrency("", priceMatch?.[1], defaultCurrency),
         sourcePrice: priceMatch
-          ? parsePriceWithCurrency(priceMatch[1], detectSourceCurrency("", priceMatch?.[1]))
+          ? parsePriceWithCurrency(priceMatch[1], detectSourceCurrency("", priceMatch?.[1], defaultCurrency))
           : 0,
         sourceImage: imgMatch ? imgMatch[1] : "",
         sourceSalesBadge: "ترتیب استخراج کارت؛ فروش واقعی تأیید نشده",
@@ -726,7 +754,8 @@ export function extractTrendingProductsFromPayload(
       sourceTitle: ogTitle,
       sourceUrl: pageUrl,
       sourceCategory: categoryHint,
-      sourcePrice: parsePersianOrLatinPrice(ogPrice),
+      sourcePrice: parsePriceWithCurrency(ogPrice, detectSourceCurrency("", ogPrice, defaultCurrency)),
+      sourceCurrency: detectSourceCurrency("", ogPrice, defaultCurrency),
       sourceImage: ogImg || "",
       sourceSalesBadge: "استخراج صفحه محصول",
       sourceSpecs: ogDesc ? [ogDesc.slice(0, 180)] : [],
@@ -755,17 +784,22 @@ export function extractSingleProductFromUrlPayload(
           node.price ??
           0;
         const priceDivisor = node.prices?.currency_minor_unit ? Math.pow(10, Number(node.prices.currency_minor_unit)) : 1;
-        const numeric = typeof rawPrice === "number" ? Math.round(rawPrice / priceDivisor) : parsePersianOrLatinPrice(rawPrice);
         const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
-          node.default_variant?.price?.currency_code ||
-          (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
-        const finalPrice = rawCurrency === "IRR" ? Math.round(numeric / 10) : numeric;
+          node.default_variant?.price?.currency_code || "").toUpperCase();
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice, getDefaultSourceCurrency(pageUrl));
+        const parsedPrice = typeof rawPrice === "number"
+          ? rawPrice
+          : parsePriceWithCurrency(rawPrice, rawCurrency || sourceCurrency);
+        const numeric = parsedPrice / priceDivisor;
+        const finalPrice = rawCurrency === "IRR" && !/ریال|IRR/i.test(String(rawPrice))
+          ? Math.round((numeric / 10) * 100) / 100
+          : Math.round(numeric * 100) / 100;
         return {
           sourceUrl: pageUrl,
           sourceTitle: stripHtmlTags(String(singleTitle)).slice(0, 180),
           sourceCategory: stripHtmlTags(String(node.category?.title_fa || node.categories?.[0]?.name || categoryHint)).slice(0, 80),
           sourcePrice: Math.max(0, finalPrice),
-          sourceCurrency: detectSourceCurrency(rawCurrency, rawPrice),
+          sourceCurrency,
           sourceImage: safeImageUrl(node.images?.main?.url?.[0] || node.images?.[0]?.src || node.image, new URL(pageUrl).origin),
           sourceRank: 1,
           sourceSalesBadge: "ورود با لینک مستقیم",
