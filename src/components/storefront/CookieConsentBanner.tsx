@@ -70,19 +70,22 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
       aria-modal="false"
       aria-label="تنظیمات کوکی‌ها و حریم خصوصی"
       dir="rtl"
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-lg z-[60] bg-[var(--bg-surface)] border border-[var(--border-active)] rounded-3xl shadow-2xl p-5 text-right text-[var(--text-main)] animate-in fade-in slide-in-from-bottom-3"
+      className="gordiyeh-cookie-consent-banner fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-lg z-[60] bg-[var(--bg-surface)] border border-[var(--border-active)] rounded-3xl shadow-2xl p-5 text-right text-[var(--text-main)] animate-in fade-in slide-in-from-bottom-3"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/40 text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)]/40 text-[var(--accent-primary)] flex items-center justify-center shrink-0">
             <Cookie className="w-4.5 h-4.5" />
           </div>
           <div>
             <h3 className="text-xs sm:text-sm font-bold text-[var(--text-main)]">
               مدیریت کوکی‌ها و حافظه مرورگر
             </h3>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+            <p className="hidden sm:block text-[11px] text-[var(--text-muted)] mt-0.5">
               کوکی‌های ضروری برای خرید و ورود همیشه فعال هستند؛ موارد غیراختیاری با انتخاب شما کنترل می‌شوند.
+            </p>
+            <p className="sm:hidden text-[10px] text-[var(--text-muted)] mt-0.5 leading-5">
+              کوکی‌های ضروری همیشه فعال‌اند؛ موارد اختیاری با انتخاب شما کنترل می‌شوند.
             </p>
           </div>
         </div>
@@ -98,7 +101,7 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
         )}
       </div>
 
-      <div className="mt-3 text-[11px] text-[var(--text-secondary)] leading-[1.8]">
+      <div className="hidden sm:block mt-3 text-[11px] text-[var(--text-secondary)] leading-[1.8]">
         در نسخه فعلی، هیچ ردیاب تبلیغاتی شخص ثالثی بدون اجازه شما اجرا نمی‌شود. برای جزئیات بیشتر{' '}
         {onOpenPolicyPage ? (
           <button
@@ -129,6 +132,43 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
         )}{' '}
         را مطالعه کنید.
       </div>
+
+      <details className="sm:hidden mt-2 text-[11px] text-[var(--text-secondary)] leading-[1.8]">
+        <summary className="min-h-9 flex items-center cursor-pointer font-semibold text-[var(--accent-text)]">
+          جزئیات حریم خصوصی و کوکی‌ها
+        </summary>
+        <p className="pt-1">
+          در نسخه فعلی، هیچ ردیاب تبلیغاتی شخص ثالثی بدون اجازه شما اجرا نمی‌شود. برای جزئیات بیشتر{' '}
+          {onOpenPolicyPage ? (
+            <button
+              type="button"
+              onClick={() => onOpenPolicyPage('cookies')}
+              className="text-[var(--accent-text)] font-bold underline cursor-pointer"
+            >
+              سیاست کوکی‌ها
+            </button>
+          ) : (
+            <a href="/page/cookies" className="text-[var(--accent-text)] font-bold underline">
+              سیاست کوکی‌ها
+            </a>
+          )}{' '}
+          و{' '}
+          {onOpenPolicyPage ? (
+            <button
+              type="button"
+              onClick={() => onOpenPolicyPage('privacy')}
+              className="text-[var(--accent-text)] font-bold underline cursor-pointer"
+            >
+              حریم خصوصی
+            </button>
+          ) : (
+            <a href="/page/privacy" className="text-[var(--accent-text)] font-bold underline">
+              حریم خصوصی
+            </a>
+          )}{' '}
+          را مطالعه کنید.
+        </p>
+      </details>
 
       {showCustomize && (
         <div className="mt-3.5 space-y-2.5 p-3 rounded-2xl bg-[var(--bg-main)] border border-[var(--border-color)] text-xs">
@@ -182,12 +222,12 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="gordiyeh-cookie-consent-banner__actions mt-3 sm:mt-4 grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
         <button
           type="button"
           disabled={saving}
           onClick={() => void handleSave(true, true)}
-          className="px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+          className="min-h-10 px-3.5 py-2 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-secondary)] disabled:opacity-50 text-[#F7F3EA] text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
           <CheckCircle2 className="w-3.5 h-3.5" />
           <span>پذیرش همه</span>
@@ -197,7 +237,7 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
           type="button"
           disabled={saving}
           onClick={() => void handleSave(false, false)}
-          className="px-3.5 py-2 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] disabled:opacity-50 text-[var(--text-main)] text-[11px] font-bold cursor-pointer transition-colors"
+          className="min-h-10 px-3.5 py-2 rounded-xl bg-[var(--bg-main)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] disabled:opacity-50 text-[var(--text-main)] text-[11px] font-bold cursor-pointer transition-colors"
         >
           رد کوکی‌های غیراختیاری
         </button>
@@ -207,7 +247,7 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void handleSave(analyticsEnabled, advertisingEnabled)}
-            className="px-3.5 py-2 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-[11px] font-bold cursor-pointer transition-colors mr-auto"
+            className="min-h-10 col-span-2 sm:col-span-1 px-3.5 py-2 rounded-xl bg-[var(--accent-soft)] border border-[var(--border-active)] text-[var(--accent-text)] text-[11px] font-bold cursor-pointer transition-colors sm:mr-auto"
           >
             ذخیره تنظیمات انتخابی
           </button>
@@ -215,7 +255,7 @@ export const CookieConsentBanner: React.FC<CookieConsentBannerProps> = ({
           <button
             type="button"
             onClick={() => setShowCustomize(true)}
-            className="px-3 py-2 rounded-xl text-[var(--accent-text)] hover:bg-[var(--bg-card)] text-[11px] font-bold flex items-center gap-1 cursor-pointer mr-auto"
+            className="min-h-10 col-span-2 sm:col-span-1 px-3 py-2 rounded-xl text-[var(--accent-text)] hover:bg-[var(--bg-card)] text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer sm:mr-auto"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>تنظیمات انتخابی</span>

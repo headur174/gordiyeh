@@ -759,3 +759,32 @@ html[data-adaptive-purpose="display"],
 html[data-adaptive-purpose="kiosk"] {
   --gordiyeh-remote-focus-ring: 5px;
 }
+
+/* Cookie consent stays clear of the fixed mobile navigation and respects the visible viewport. */
+@media (max-width: 639px) {
+  .gordiyeh-cookie-consent-banner {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 4.25rem);
+    max-height: min(
+      52dvh,
+      calc(
+        var(--gordiyeh-visual-viewport-height, 100dvh) - 6.5rem -
+        env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+      )
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.75rem;
+    border-radius: 1.25rem;
+    scrollbar-width: thin;
+  }
+
+  .gordiyeh-cookie-consent-banner__actions > button {
+    width: 100%;
+    min-height: 2.5rem;
+    justify-content: center;
+  }
+
+  .gordiyeh-cookie-consent-banner__actions > button:last-child {
+    grid-column: 1 / -1;
+  }
+}

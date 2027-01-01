@@ -876,7 +876,7 @@ export const StorefrontHeader: React.FC<StorefrontHeaderProps> = ({
       )}
 
       {/* Compact Sticky Mobile Bottom Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-color)] py-1.5 px-3 flex items-center justify-around shadow-xl text-[var(--text-main)]">
+      <div data-testid="mobile-bottom-nav" className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-color)] py-1.5 px-3 flex items-center justify-around shadow-xl text-[var(--text-main)]">
         <button
           type="button"
           onClick={() => { onNavigateStorePage('HOME'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
