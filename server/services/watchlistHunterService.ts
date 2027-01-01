@@ -405,7 +405,7 @@ export function getDefaultSourceCurrency(sourceUrl: string): "TOMAN" | "USD" {
 function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown, fallbackCurrency = "UNKNOWN"): string {
   const explicit = String(explicitCurrency || "").trim().toUpperCase();
   if (explicit) {
-    if (explicit === "IRT" || explicit === "IRR") return "TOMAN";
+    if (["IRT", "IRR", "TOMAN", "RIAL", "RIYAL"].includes(explicit)) return "TOMAN";
     if (/^[A-Z]{3}$/.test(explicit)) return explicit;
   }
   const raw = String(rawPrice || "");
@@ -1033,9 +1033,15 @@ export function ingestWatchlistManualItems(
       safeExternalUrl(raw.url || "", origin) ||
       `${origin}/trending/${encodeURIComponent(cleanTitle.slice(0, 40))}#${i + 1}`;
     const cleanCategory = stripHtmlTags(raw.category || "عمومی").slice(0, 80);
-    const cleanPrice = Math.max(0, Math.round(Number(raw.price || 0)));
-    // The manual-paste UI labels this field as Toman; structured imports may supply an explicit currency.
-    const sourceCurrency = raw.currency ? detectSourceCurrency(raw.currency) : "TOMAN";
+    const rawAmount = Number(raw.price || 0);
+    const rawCurrency = String(raw.currency || "").trim().toUpperCase();
+    const sourceCurrency = rawCurrency
+      ? detectSourceCurrency(rawCurrency, undefined, getDefaultSourceCurrency(cleanUrl))
+      : getDefaultSourceCurrency(cleanUrl);
+    const isRialAmount = ["IRR", "RIAL", "RIYAL", "ریال"].includes(rawCurrency);
+    const cleanPrice = sourceCurrency === "TOMAN"
+      ? Math.max(0, Math.round(isRialAmount ? rawAmount / 10 : rawAmount))
+      : Math.max(0, Math.round(rawAmount * 100) / 100);
 
     const match = matchFindingAgainstSuppliers({
       sourceTitle: cleanTitle,
