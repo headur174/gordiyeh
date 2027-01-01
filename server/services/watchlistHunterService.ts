@@ -145,6 +145,7 @@ export function matchFindingAgainstSuppliers(input: {
   sourceTitle: string;
   sourceCategory?: string;
   sourcePrice?: number;
+  sourceCurrency?: string;
 }): {
   matchStatus: "EXACT_SUPPLIER" | "SIMILAR_SUPPLIER" | "NO_SUPPLIER";
   matchedSuppliers: WatchlistSupplierMatch[];
@@ -158,6 +159,7 @@ export function matchFindingAgainstSuppliers(input: {
 
   const candidates: WatchlistSupplierMatch[] = [];
   const seenKeys = new Set<string>();
+  const sourcePriceToman = getComparableSourcePriceToman(input.sourcePrice, input.sourceCurrency);
 
   // 1. Match against live Catalog Products & their attached SupplierOffers
   for (const prod of products) {
@@ -251,8 +253,7 @@ export function matchFindingAgainstSuppliers(input: {
     );
     if (alreadyInCatalog) continue;
 
-    const estimatedCost =
-      input.sourcePrice && input.sourcePrice > 0 ? Math.round(input.sourcePrice * 0.72) : 0;
+    const estimatedCost = sourcePriceToman > 0 ? Math.round(sourcePriceToman * 0.72) : 0;
 
     candidates.push({
       supplierId: supId,
@@ -291,7 +292,7 @@ export function matchFindingAgainstSuppliers(input: {
       matchType: "SIMILAR",
       similarityScore: Math.min(0.58, sim.score),
       matchedTerms: sim.matchedTerms,
-      purchasePrice: input.sourcePrice && input.sourcePrice > 0 ? Math.round(input.sourcePrice * 0.74) : 0,
+      purchasePrice: sourcePriceToman > 0 ? Math.round(sourcePriceToman * 0.74) : 0,
       estimatedStock: 10,
       leadTimeHours: sup.avgDispatchHours || 24,
       phone: sup.phone,
@@ -396,6 +397,13 @@ function detectSourceCurrency(explicitCurrency: unknown, rawPrice?: unknown): st
   if (/\\bCNY\\b|yuan|¥/i.test(raw)) return "CNY";
   if (/\\bAED\\b|درهم/i.test(raw)) return "AED";
   return "UNKNOWN";
+}
+
+export function getComparableSourcePriceToman(price: number | undefined, currency: string | undefined): number {
+  const amount = Number(price || 0);
+  return String(currency || "").toUpperCase() === "TOMAN" && Number.isFinite(amount) && amount > 0
+    ? Math.round(amount)
+    : 0;
 }
 
 function parsePersianOrLatinPrice(raw: unknown): number {
@@ -832,6 +840,7 @@ export async function scanWatchlistTarget(
       sourceTitle: item.sourceTitle,
       sourceCategory: item.sourceCategory,
       sourcePrice: item.sourcePrice,
+      sourceCurrency: item.sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -944,6 +953,7 @@ export function ingestWatchlistManualItems(
     image?: string;
     salesBadge?: string;
     specs?: string[];
+    currency?: string;
   }>
 ): WatchlistFinding[] {
   const target = CommerceDB.getWatchlistTarget(targetId) as WatchlistTarget | null;
@@ -968,11 +978,14 @@ export function ingestWatchlistManualItems(
       `${origin}/trending/${encodeURIComponent(cleanTitle.slice(0, 40))}#${i + 1}`;
     const cleanCategory = stripHtmlTags(raw.category || "عمومی").slice(0, 80);
     const cleanPrice = Math.max(0, Math.round(Number(raw.price || 0)));
+    // The manual-paste UI labels this field as Toman; structured imports may supply an explicit currency.
+    const sourceCurrency = raw.currency ? detectSourceCurrency(raw.currency) : "TOMAN";
 
     const match = matchFindingAgainstSuppliers({
       sourceTitle: cleanTitle,
       sourceCategory: cleanCategory,
       sourcePrice: cleanPrice,
+      sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -992,7 +1005,7 @@ export function ingestWatchlistManualItems(
       sourceTitle: cleanTitle,
       sourceCategory: cleanCategory,
       sourcePrice: cleanPrice,
-      sourceCurrency: detectSourceCurrency((raw as any).currency),
+      sourceCurrency,
       sourceImage: safeImageUrl(raw.image || "", origin),
       sourceRank: i + 1,
       sourceSalesBadge: stripHtmlTags(raw.salesBadge || "ثبت از لیست دیده‌بان").slice(0, 60),
@@ -1014,7 +1027,7 @@ export function ingestWatchlistManualItems(
       sourceCategory: cleanCategory,
       sourceUrl: cleanUrl,
       sourcePrice: cleanPrice,
-      sourceCurrency: "UNKNOWN",
+      sourceCurrency,
       sourceRank: i + 1,
       sourceAvailability: "UNKNOWN",
     });
@@ -1058,6 +1071,7 @@ export function rematchAllFindingsWithSuppliers(): { updatedCount: number; exact
       sourceTitle: f.sourceTitle,
       sourceCategory: f.sourceCategory,
       sourcePrice: f.sourcePrice,
+      sourceCurrency: f.sourceCurrency,
     });
     if (match.matchStatus === "EXACT_SUPPLIER") exactCount++;
     else if (match.matchStatus === "SIMILAR_SUPPLIER") similarCount++;
@@ -1109,8 +1123,8 @@ export async function rewriteFindingWithGemini(findingId: string): Promise<{
   const prompt = [
     `عنوان منبع مرجع (کپی نکن، مفهوم را بازنویسی کن): ${finding.sourceTitle}`,
     `دسته‌بندی: ${finding.sourceCategory}`,
-    `قیمت مشاهده‌شده در بازار: ${finding.sourcePrice ? `${finding.sourcePrice.toLocaleString("en-US")} تومان` : "نامشخص"}`,
-    finding.bestSupplierCost > 0 ? `کمترین هزینه تأمین ثبت‌شده: ${finding.bestSupplierCost.toLocaleString("en-US")} تومان` : "",
+    `قیمت مشاهده‌شده در بازار: ${finding.sourcePrice > 0 ? `${finding.sourcePrice.toLocaleString("en-US")} ${finding.sourceCurrency || "واحد پول نامشخص"}` : "نامشخص"}`,
+    finding.bestSupplierCost > 0 ? `کمترین هزینه تأمین ثبت‌شده در گوردیه: ${finding.bestSupplierCost.toLocaleString("en-US")} تومان` : "",
     finding.sourceSpecs.length > 0 ? `نکات مرجع: ${finding.sourceSpecs.join(" | ")}` : "",
   ]
     .filter(Boolean)
@@ -1167,11 +1181,14 @@ export async function rewriteFindingWithGemini(findingId: string): Promise<{
   }
 
   const parsed = JSON.parse(rawJson);
-  const baseCost = finding.bestSupplierCost > 0 ? finding.bestSupplierCost : Math.round((finding.sourcePrice || 1200000) * 0.72);
+  const comparableSourcePriceToman = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
+  const baseCost = Math.max(0, finding.bestSupplierCost || 0);
   const suggestedRetailPrice =
-    finding.sourcePrice > 0
-      ? finding.sourcePrice
-      : Math.max(baseCost + 150000, Math.round(baseCost * 1.32));
+    comparableSourcePriceToman > 0
+      ? comparableSourcePriceToman
+      : baseCost > 0
+      ? Math.max(baseCost + 150000, Math.round(baseCost * 1.32))
+      : 0;
 
   const draft: WatchlistRewrittenContent = {
     title: String(parsed.title || finding.sourceTitle).trim().slice(0, 140),
@@ -1249,22 +1266,22 @@ export function importWatchlistFindingToCatalog(input: {
     (input.selectedSupplierId && matchedList.find((m) => m.supplierId === input.selectedSupplierId)) ||
     matchedList[0];
 
+  const comparableSourcePriceToman = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
   const baseCost = isComingSoon
-    ? Math.max(0, finding.bestSupplierCost || Math.round((finding.sourcePrice || 0) * 0.72))
-    : Math.max(1000, Number(chosenSupplier?.purchasePrice || finding.bestSupplierCost || Math.round((finding.sourcePrice || 1000000) * 0.72)));
+    ? Math.max(0, finding.bestSupplierCost || (comparableSourcePriceToman > 0 ? Math.round(comparableSourcePriceToman * 0.72) : 0))
+    : Math.max(0, Number(chosenSupplier?.purchasePrice || finding.bestSupplierCost || (comparableSourcePriceToman > 0 ? Math.round(comparableSourcePriceToman * 0.72) : 0)));
 
-  const retailPrice = Math.max(
-    10000,
-    Math.round(
-      Number(
-        input.retailPrice ||
-          override.suggestedRetailPrice ||
-          baseDraft?.suggestedRetailPrice ||
-          finding.sourcePrice ||
-          Math.round(baseCost * 1.32)
-      )
-    )
+  const proposedRetailPrice = Number(
+    input.retailPrice ||
+    override.suggestedRetailPrice ||
+    baseDraft?.suggestedRetailPrice ||
+    comparableSourcePriceToman ||
+    (baseCost > 0 ? Math.round(baseCost * 1.32) : 0)
   );
+  if (!Number.isFinite(proposedRetailPrice) || proposedRetailPrice < 10000) {
+    throw new Error("قیمت فروش معتبر به تومان وارد کنید؛ قیمت منبع خارجی بدون نرخ تبدیل معتبر برای قیمت‌گذاری گوردیه استفاده نمی‌شود.");
+  }
+  const retailPrice = Math.round(proposedRetailPrice);
 
   const productId = finding.importedProductId || `prod_wl_${crypto.randomUUID().slice(0, 8)}`;
   const slug =
@@ -1411,7 +1428,7 @@ export function buildSimilarProductAdvice(finding: WatchlistFinding): SimilarStr
   const best = finding.matchedSuppliers[0];
   const advice: SimilarStrategyAdvice[] = [];
 
-  const refPrice = finding.sourcePrice > 0 ? finding.sourcePrice : best.purchasePrice * 1.35;
+  const refPrice = getComparableSourcePriceToman(finding.sourcePrice, finding.sourceCurrency);
   const estMargin =
     refPrice > 0 && best.purchasePrice > 0
       ? Math.round(((refPrice - best.purchasePrice) / refPrice) * 100)
@@ -1532,6 +1549,7 @@ export async function importWatchlistProductByUrl(input: {
     sourceTitle: extracted.sourceTitle,
     sourceCategory: extracted.sourceCategory,
     sourcePrice: extracted.sourcePrice,
+    sourceCurrency: extracted.sourceCurrency,
   });
 
   const existing = CommerceDB.getWatchlistFindingBySourceUrl(target.id, extracted.sourceUrl) as WatchlistFinding | null;

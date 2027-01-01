@@ -18,6 +18,7 @@ import { assertSafeTestEnvironment } from "./test_support_auth";
 import {
   extractSingleProductFromUrlPayload,
   extractTrendingProductsFromPayload,
+  getComparableSourcePriceToman,
 } from "./server/services/watchlistHunterService";
 
 async function findFreePort(): Promise<number> {
@@ -167,6 +168,10 @@ async function runTests(): Promise<void> {
     "WL-EXTRACT-03",
     "Foreign source prices preserve their currency and are not classified as Toman"
   );
+
+  assert(getComparableSourcePriceToman(5200000, "TOMAN") === 5200000, "WL-CURRENCY-01", "Toman source price can be compared to local supplier cost");
+  assert(getComparableSourcePriceToman(49.99, "USD") === 0, "WL-CURRENCY-02", "USD source price is excluded from local supplier cost estimation until a real FX conversion is available");
+  assert(getComparableSourcePriceToman(0, "UNKNOWN") === 0, "WL-CURRENCY-03", "Unknown currency cannot be used for supplier cost or margin estimates");
 
   // 2. Real HTTP server + CLI --port precedence over PORT=8080
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gordiyeh-watchlist-"));
