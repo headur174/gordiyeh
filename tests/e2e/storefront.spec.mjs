@@ -120,3 +120,56 @@ test("checkout validation focuses the invalid field and clears the error after c
   await expect(phoneField).toHaveAttribute("aria-invalid", "false");
   await expect(addressError).toHaveCount(0);
 });
+
+
+test("mobile cookie consent stays compact and does not cover the fixed bottom navigation", async ({ page }) => {
+  for (const viewport of [
+    { width: 360, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+
+    const banner = page.getByRole("dialog", { name: "تنظیمات کوکی‌ها و حریم خصوصی" });
+    const bottomNav = page.getByTestId("mobile-bottom-nav");
+    await expect(banner).toBeVisible();
+    await expect(bottomNav).toBeVisible();
+
+    const layout = await page.evaluate(() => {
+      const banner = document.querySelector('[role="dialog"][aria-label="تنظیمات کوکی‌ها و حریم خصوصی"]');
+      const nav = document.querySelector('[data-testid="mobile-bottom-nav"]');
+      if (!(banner instanceof HTMLElement) || !(nav instanceof HTMLElement)) {
+        throw new Error("Cookie banner or mobile navigation is missing.");
+      }
+      const bannerRect = banner.getBoundingClientRect();
+      const navRect = nav.getBoundingClientRect();
+      return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        banner: {
+          top: bannerRect.top,
+          bottom: bannerRect.bottom,
+          height: bannerRect.height,
+          clientWidth: banner.clientWidth,
+          scrollWidth: banner.scrollWidth,
+        },
+        nav: { top: navRect.top, bottom: navRect.bottom, height: navRect.height },
+      };
+    });
+
+    expect(layout.viewportWidth).toBe(viewport.width);
+    expect(layout.viewportHeight).toBe(viewport.height);
+    expect(layout.banner.height).toBeLessThanOrEqual(viewport.height * 0.35);
+    expect(layout.banner.bottom).toBeLessThanOrEqual(layout.nav.top - 4);
+    expect(layout.banner.scrollWidth).toBeLessThanOrEqual(layout.banner.clientWidth + 1);
+
+    for (const label of ["پذیرش همه", "رد کوکی‌های غیراختیاری", "تنظیمات انتخابی"]) {
+      const button = banner.getByRole("button", { name: label });
+      await expect(button).toBeVisible();
+      await expect(button).toHaveCSS("min-height", "40px");
+    }
+
+    await banner.locator("details > summary").click();
+    await expect(banner.getByText(/هیچ ردیاب تبلیغاتی شخص ثالثی بدون اجازه شما اجرا نمی‌شود/)).toBeVisible();
+  }
+});
