@@ -8914,11 +8914,35 @@ v1Router.post("/admin/watchlist/targets/:id/ingest", requirePermission("catalog.
         // Supports formats: "عنوان | قیمت | لینک | دسته‌بندی" or simple title
         const parts = line.split("|").map((p: string) => p.trim());
         const title = parts[0] || "";
-        const priceNum = parts[1] ? Number(String(parts[1]).replace(/[^\d]/g, "")) : 0;
+        const rawPriceText = String(parts[1] || "");
+        const normalizedPrice = rawPriceText
+          .replace(/[۰-۹]/g, (d: string) => String(d.charCodeAt(0) - 0x06f0))
+          .replace(/[٠-٩]/g, (d: string) => String(d.charCodeAt(0) - 0x0660))
+          .replace(/[,٬\s]/g, "")
+          .replace(/[^0-9.]/g, "");
+        const parsedPrice = Number(normalizedPrice);
+        const priceNum = Number.isFinite(parsedPrice) && parsedPrice > 0
+          ? Math.round(parsedPrice * 100) / 100
+          : 0;
+        const currency = /ریال|\bIRR\b|\bRIAL\b/i.test(rawPriceText)
+          ? "IRR"
+          : /تومان|تومن|\bIRT\b|\bTOMAN\b/i.test(rawPriceText)
+          ? "TOMAN"
+          : /\bUSD\b|dollars?|دلار|\$/i.test(rawPriceText)
+          ? "USD"
+          : /\bEUR\b|euros?|€/i.test(rawPriceText)
+          ? "EUR"
+          : /\bGBP\b|pounds?|£/i.test(rawPriceText)
+          ? "GBP"
+          : /\bCNY\b|yuan|¥/i.test(rawPriceText)
+          ? "CNY"
+          : /\bAED\b|درهم/i.test(rawPriceText)
+          ? "AED"
+          : undefined;
         const url = parts[2] || undefined;
         const category = parts[3] || String(req.body?.defaultCategory || "عمومی");
         if (title.length >= 3) {
-          parsedItems.push({ title, price: Number.isFinite(priceNum) ? priceNum : 0, url, category });
+          parsedItems.push({ title, price: priceNum, url, category, ...(currency ? { currency } : {}) });
         }
       }
     }
