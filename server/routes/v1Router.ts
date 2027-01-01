@@ -905,7 +905,11 @@ v1Router.get("/bootstrap", async (req, res) => {
       return res.json({
         success: true,
         data: {
-          products: Array.isArray(data.products) ? data.products.map(sanitizeProductForPublic) : [],
+          products: Array.isArray(data.products)
+            ? data.products
+                .filter((product: any) => product?.status !== "UNPUBLISHED" && product?.status !== "KILL_LIST")
+                .map(sanitizeProductForPublic)
+            : [],
           siteConfig: data.siteConfig,
           categories: data.categories,
         },
@@ -925,7 +929,11 @@ v1Router.get("/bootstrap", async (req, res) => {
 v1Router.get("/products", async (req, res) => {
   try {
     const list = await commerceRepo.products.getProducts();
-    const products = isAdminRequest(req) ? list : list.map(sanitizeProductForPublic);
+    const products = isAdminRequest(req)
+      ? list
+      : list
+          .filter((product: any) => product?.status !== "UNPUBLISHED" && product?.status !== "KILL_LIST")
+          .map(sanitizeProductForPublic);
     res.json({ success: true, products });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to read products" });
@@ -935,7 +943,7 @@ v1Router.get("/products", async (req, res) => {
 v1Router.get("/products/:id", async (req, res) => {
   try {
     const product = await commerceRepo.products.getProductById(req.params.id);
-    if (!product) {
+    if (!product || (!isAdminRequest(req) && (product.status === "UNPUBLISHED" || product.status === "KILL_LIST"))) {
       return res.status(404).json({ error: "محصول یافت نشد" });
     }
     res.json({ success: true, product: isAdminRequest(req) ? product : sanitizeProductForPublic(product) });
@@ -8656,8 +8664,10 @@ v1Router.get("/admin/watchlist/overview", requirePermission("catalog.manage", "V
       exactSupplierCount: findings.filter((f) => f.matchStatus === "EXACT_SUPPLIER").length,
       similarSupplierCount: findings.filter((f) => f.matchStatus === "SIMILAR_SUPPLIER").length,
       noSupplierCount: findings.filter((f) => f.matchStatus === "NO_SUPPLIER").length,
-      importedInStockCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK").length,
-      importedComingSoonCount: findings.filter((f) => f.importStatus === "IMPORTED_COMING_SOON").length,
+      importedInStockCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK" || f.importStatus === "PUBLISHED_IN_STOCK").length,
+      importedComingSoonCount: findings.filter((f) => f.importStatus === "IMPORTED_COMING_SOON" || f.importStatus === "PUBLISHED_COMING_SOON").length,
+      pendingApprovalCount: findings.filter((f) => f.importStatus === "IMPORTED_IN_STOCK" || f.importStatus === "IMPORTED_COMING_SOON").length,
+      publishedFromWatchlistCount: findings.filter((f) => f.importStatus === "PUBLISHED_IN_STOCK" || f.importStatus === "PUBLISHED_COMING_SOON").length,
       stockAlertsWaitingCount: stockAlerts.length,
     };
 
@@ -9008,10 +9018,68 @@ v1Router.post("/admin/watchlist/findings/:id/import", requirePermission("catalog
   }
 });
 
+v1Router.post("/admin/products/:id/approve-publication", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
+  try {
+    const product = await commerceRepo.products.getProductById(req.params.id);
+    if (!product) return res.status(404).json({ error: "محصول پیش‌نویس یافت نشد." });
+    if (product.status !== "UNPUBLISHED") {
+      return res.status(409).json({ error: "فقط پیش‌نویسِ در انتظار تأیید قابل انتشار است." });
+    }
+
+    const reviewNote = String(req.body?.reviewNote || "").trim().slice(0, 500);
+    if (req.body?.confirmReview !== true || reviewNote.length < 4) {
+      return res.status(400).json({ error: "برای انتشار، تأیید صریح و یادداشت بررسی مدیر الزامی است." });
+    }
+    if (String(product.title || "").trim().length < 3 ||
+        String(product.description || "").trim().length < 10 ||
+        String(product.category || "").trim().length < 2 ||
+        !Number.isFinite(Number(product.retailPrice)) || Number(product.retailPrice) < 10000) {
+      return res.status(400).json({ error: "عنوان، توضیحات، دسته‌بندی و قیمت نهایی باید پیش از تأیید کامل شوند." });
+    }
+
+    const actor = getRequestAuthActor(req);
+    const approvedBy = String(actor?.username || actor?.displayName || "مدیر").slice(0, 120);
+    const approvedAt = new Date().toISOString();
+
+    if (product.availabilityStatus === "IN_STOCK") {
+      const activeOffer = (Array.isArray(product.supplierOffers) ? product.supplierOffers : [])
+        .find((offer: any) => offer.id === product.selectedOfferId);
+      if (!activeOffer || activeOffer.isActive === false || Number(activeOffer.stock || 0) <= 0 ||
+          Number(activeOffer.offerPrice || activeOffer.costPrice || 0) <= 0) {
+        return res.status(400).json({ error: "برای انتشار با وضعیت موجود، آفر انتخاب‌شده باید قیمت و موجودی معتبر داشته باشد." });
+      }
+      product.supplierOffers = product.supplierOffers.map((offer: any) => offer.id === activeOffer.id
+        ? { ...offer, verificationSource: "MANUAL", verifiedBy: approvedBy, lastCheckedAt: approvedAt, verificationNote: reviewNote }
+        : offer);
+    } else if (product.availabilityStatus === "COMING_SOON") {
+      product.supplierOffers = (product.supplierOffers || []).map((offer: any) => ({ ...offer, isActive: false }));
+    }
+
+    product.status = "PUBLISHED";
+    product.publicationApproval = { approvedBy, approvedAt, note: reviewNote };
+    product.updatedAt = approvedAt;
+    await commerceRepo.products.saveProduct(product);
+
+    if (product.sourceWatchlistId) {
+      const finding = CommerceDB.getWatchlistFinding(product.sourceWatchlistId);
+      if (finding) {
+        CommerceDB.upsertWatchlistFinding({
+          ...finding,
+          importStatus: product.availabilityStatus === "COMING_SOON" ? "PUBLISHED_COMING_SOON" : "PUBLISHED_IN_STOCK",
+        });
+      }
+    }
+    return res.json({ success: true, product });
+  } catch (err: any) {
+    console.error("Manual product publication approval failed:", err);
+    return res.status(500).json({ error: "ثبت تأیید و انتشار محصول ناموفق بود." });
+  }
+});
+
 v1Router.post("/products/:id/stock-alert", (req, res) => {
   try {
     const product = CommerceDB.getProductById(req.params.id);
-    if (!product) {
+    if (!product || product.status === "UNPUBLISHED" || product.status === "KILL_LIST") {
       return res.status(404).json({ error: "محصول یافت نشد." });
     }
     const contact = normalizeDigits(String(req.body?.contact || "")).trim();
