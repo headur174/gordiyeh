@@ -537,7 +537,7 @@ export function extractTrendingProductsFromPayload(
       sourceUrl: cleanUrl,
       sourceTitle: cleanTitle,
       sourceCategory: stripHtmlTags(item.sourceCategory || categoryHint || "عمومی").slice(0, 80),
-      sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0))),
+      sourcePrice: Math.max(0, Math.round(Number(item.sourcePrice || 0) * 100) / 100),
       sourceCurrency: String(item.sourceCurrency || "UNKNOWN").toUpperCase(),
       sourceImage: safeImageUrl(item.sourceImage, origin),
       sourceRank: Math.max(1, Math.round(Number(item.sourceRank || results.length + 1))),

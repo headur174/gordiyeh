@@ -955,10 +955,15 @@ v1Router.get("/products/:id", async (req, res) => {
 v1Router.put("/products/:id", requirePermission("catalog.manage", "EDIT"), async (req, res) => {
   try {
     const prevProduct = await commerceRepo.products.getProductById(req.params.id).catch(() => null);
-    await commerceRepo.products.saveProduct(req.body);
+    if (!prevProduct) return res.status(404).json({ error: "محصول یافت نشد." });
+    if (prevProduct.status === "UNPUBLISHED" && req.body?.status !== "UNPUBLISHED") {
+      return res.status(409).json({ error: "پیش‌نویس فقط از مسیر تأیید دستی مدیر قابل انتشار است." });
+    }
+    const updatedProduct = { ...req.body, id: req.params.id, status: prevProduct.status === "UNPUBLISHED" ? "UNPUBLISHED" : req.body?.status };
+    await commerceRepo.products.saveProduct(updatedProduct);
 
     try {
-      const updated = req.body;
+      const updated = updatedProduct;
       const rules = await commerceRepo.rules.getRules().catch(() => []);
       const priceRule = rules.find((r: any) => r.id === "rule_max_price_change");
       const priceThreshold = Number(priceRule?.thresholdValue) || 15;
@@ -1042,7 +1047,7 @@ v1Router.put("/products/:id", requirePermission("catalog.manage", "EDIT"), async
       // Non-blocking telemetry
     }
 
-    res.json({ success: true, product: req.body });
+    res.json({ success: true, product: updatedProduct });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to update product" });
   }
@@ -9029,6 +9034,9 @@ v1Router.post("/admin/products/:id/approve-publication", requirePermission("cata
     const reviewNote = String(req.body?.reviewNote || "").trim().slice(0, 500);
     if (req.body?.confirmReview !== true || reviewNote.length < 4) {
       return res.status(400).json({ error: "برای انتشار، تأیید صریح و یادداشت بررسی مدیر الزامی است." });
+    }
+    if (!["IN_STOCK", "COMING_SOON"].includes(String(product.availabilityStatus || ""))) {
+      return res.status(400).json({ error: "وضعیت موجودی باید پیش از انتشار به‌صورت دستی مشخص شود." });
     }
     if (String(product.title || "").trim().length < 3 ||
         String(product.description || "").trim().length < 10 ||

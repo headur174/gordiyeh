@@ -504,6 +504,20 @@ async function runTests(): Promise<void> {
       "Unpublished draft is absent from public bootstrap and direct product detail APIs"
     );
 
+    const bypassDraft = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(comingSoonProdId)}`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({ id: comingSoonProdId, status: "PUBLISHED" }),
+    });
+    const stillPrivateDraft = await fetch(`${baseUrl}/api/bootstrap`);
+    const stillPrivateJson = await stillPrivateDraft.json();
+    assert(
+      bypassDraft.status === 409 &&
+        !(stillPrivateJson.data?.products || []).some((product: any) => product.id === comingSoonProdId),
+      "WL-PUB-04",
+      "Generic product updates cannot bypass the explicit manager publication approval route"
+    );
+
     const approvalRes = await fetch(`${baseUrl}/api/v1/admin/products/${encodeURIComponent(comingSoonProdId)}/approve-publication`, {
       method: "POST",
       headers: adminHeaders,
@@ -715,7 +729,7 @@ async function runTests(): Promise<void> {
       }
     );
     const queuedSurgeData = await queuedSurgeRes.json();
-    const queuedProdCheckRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const queuedProdCheckRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const queuedProdCheck = await queuedProdCheckRes.json();
     assert(
       queuedSurgeRes.status === 201 &&
@@ -750,7 +764,7 @@ async function runTests(): Promise<void> {
         }),
       }
     );
-    const afterInvalidApproveRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const afterInvalidApproveRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const afterInvalidApprove = await afterInvalidApproveRes.json();
     assert(
       invalidPriceApproveRes.status === 400 &&
@@ -824,7 +838,7 @@ async function runTests(): Promise<void> {
       }
     );
     const autoSurgeData = await autoSurgeRes.json();
-    const afterAutoProdRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`);
+    const afterAutoProdRes = await fetch(`${baseUrl}/api/v1/products/${encodeURIComponent(surgeProdId)}`, { headers: adminHeaders });
     const afterAutoProd = await afterAutoProdRes.json();
     assert(
       autoSurgeRes.status === 201 &&
