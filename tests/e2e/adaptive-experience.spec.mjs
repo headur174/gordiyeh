@@ -163,8 +163,10 @@ test("kiosk idle warning resets only browser-local customer context", async ({ p
   });
   await page.clock.fastForward(55_000);
   await expect(page.getByRole("alertdialog")).toBeVisible();
+  const kioskReload = page.waitForNavigation({ waitUntil: "domcontentloaded" });
   await page.clock.fastForward(5_000);
-  await expect(page).toHaveURL(/experience=kiosk/);
+  await kioskReload;
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_support_phone"))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_customer_accounts_v1"))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("commerce_os_orders"))).toBeNull();
