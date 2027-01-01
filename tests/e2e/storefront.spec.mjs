@@ -170,6 +170,26 @@ test("mobile cookie consent stays compact and does not cover the fixed bottom na
     }
 
     await banner.locator("details > summary").click();
-    await expect(banner.getByText(/هیچ ردیاب تبلیغاتی شخص ثالثی بدون اجازه شما اجرا نمی‌شود/)).toBeVisible();
+    const privacyDetails = banner.locator("details p");
+    await expect(privacyDetails).toBeVisible();
+    await expect(privacyDetails).toContainText("هیچ ردیاب تبلیغاتی شخص ثالثی بدون اجازه شما اجرا نمی‌شود");
+
+    const expandedLayout = await page.evaluate(() => {
+      const banner = document.querySelector('[role="dialog"][aria-label="تنظیمات کوکی‌ها و حریم خصوصی"]');
+      const nav = document.querySelector('[data-testid="mobile-bottom-nav"]');
+      if (!(banner instanceof HTMLElement) || !(nav instanceof HTMLElement)) {
+        throw new Error("Cookie banner or mobile navigation is missing.");
+      }
+      return {
+        bannerHeight: banner.getBoundingClientRect().height,
+        bannerBottom: banner.getBoundingClientRect().bottom,
+        navTop: nav.getBoundingClientRect().top,
+        bannerScrollHeight: banner.scrollHeight,
+        bannerClientHeight: banner.clientHeight,
+      };
+    });
+    expect(expandedLayout.bannerHeight).toBeLessThanOrEqual(viewport.height * 0.52 + 1);
+    expect(expandedLayout.bannerBottom).toBeLessThanOrEqual(expandedLayout.navTop - 4);
+    expect(expandedLayout.bannerScrollHeight).toBeGreaterThanOrEqual(expandedLayout.bannerClientHeight);
   }
 });
