@@ -581,7 +581,9 @@ export const WatchlistHunterView: React.FC<WatchlistHunterViewProps> = ({
           notSuitableFor: '',
           seoTitle: '',
           seoDescription: '',
-          suggestedRetailPrice: f.sourcePrice || (f.bestSupplierCost > 0 ? Math.round(f.bestSupplierCost * 1.24) : 0),
+          suggestedRetailPrice: f.sourceCurrency === 'TOMAN'
+            ? f.sourcePrice
+            : (f.bestSupplierCost > 0 ? Math.round(f.bestSupplierCost * 1.24) : 0),
           generatedBy: 'MANUAL',
           updatedAt: '',
         };
