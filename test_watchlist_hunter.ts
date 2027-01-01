@@ -765,7 +765,7 @@ async function runTests(): Promise<void> {
       body: JSON.stringify({
         productUrl: "https://example.com/product/direct-curated-item",
         overrideTitle: `${partialPhrase} مسافرتی مدل اختصاصی لینک مستقیم`,
-        overridePrice: 3250000,
+        overridePrice: 49.99,
         categoryHint: firstCatalogProd?.category || "لوازم تخصصی",
       }),
     });
@@ -773,7 +773,8 @@ async function runTests(): Promise<void> {
     assert(
       urlImportRes.status === 201 &&
         urlImportData.finding?.targetId === "wt_direct_links" &&
-        urlImportData.finding?.sourcePrice === 3250000 &&
+        urlImportData.finding?.sourcePrice === 49.99 &&
+        urlImportData.finding?.sourceCurrency === "USD" &&
         Array.isArray(urlImportData.similarStrategyAdvice) &&
         urlImportData.similarStrategyAdvice.length === 3,
       "WL-URL-04",
