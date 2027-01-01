@@ -430,6 +430,13 @@ function parsePriceWithCurrency(raw: unknown, currency?: unknown): number {
     const amount = Number(normalized);
     return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0;
   }
+  const plain = String(raw || "").replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[,٬\s]/g, "");
+  if (!code && /^\d+\.\d{1,2}$/.test(plain)) {
+    const amount = Number(plain);
+    return Number.isFinite(amount) && amount > 0 ? amount : 0;
+  }
   return parsePersianOrLatinPrice(raw);
 }
 
@@ -582,10 +589,10 @@ export function extractTrendingProductsFromPayload(
         const rawCurrency = String(node.currency_code || node.prices?.currency_code ||
           node.default_variant?.price?.currency_code ||
           (node.default_variant?.price?.selling_price ? "IRR" : "")).toUpperCase();
-        const parsedPrice = typeof rawPrice === "number" ? rawPrice : parsePriceWithCurrency(rawPrice, rawCurrency);
+        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
+        const parsedPrice = typeof rawPrice === "number" ? rawPrice : parsePriceWithCurrency(rawPrice, rawCurrency || sourceCurrency);
         const numericPrice = Math.round((parsedPrice / priceDivisor) * 100) / 100;
         const finalPrice = rawCurrency === "IRR" ? Math.round((numericPrice / 10) * 100) / 100 : numericPrice;
-        const sourceCurrency = detectSourceCurrency(rawCurrency, rawPrice);
         pushCandidate({
           sourceTitle: String(title),
           sourceUrl: String(node.permalink || node.url?.uri || node.url || pageUrl),
@@ -631,7 +638,8 @@ export function extractTrendingProductsFromPayload(
               sourcePrice: (() => {
                 const rawOfferPrice = offer?.priceSpecification?.price || offer?.price || offer?.lowPrice || 0;
                 const currency = String(offer?.priceCurrency || "").toUpperCase();
-                const parsedPrice = parsePriceWithCurrency(rawOfferPrice, currency);
+                const sourceCurrency = detectSourceCurrency(currency, rawOfferPrice);
+                const parsedPrice = parsePriceWithCurrency(rawOfferPrice, currency || sourceCurrency);
                 return currency === "IRR" && !/ریال|IRR/i.test(String(rawOfferPrice))
                   ? Math.round((parsedPrice / 10) * 100) / 100
                   : parsedPrice;
