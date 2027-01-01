@@ -169,6 +169,62 @@ async function runTests(): Promise<void> {
     "Foreign source prices preserve their currency and are not classified as Toman"
   );
 
+  const extractedIranianDefault = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "کابل شارژ سریع", permalink: "https://www.higajet.com/p/fast-cable", price: "1850000" }]),
+    "https://www.higajet.com/",
+    "لوازم جانبی",
+    5
+  );
+  assert(
+    extractedIranianDefault.length === 1 &&
+      extractedIranianDefault[0].sourcePrice === 1850000 &&
+      extractedIranianDefault[0].sourceCurrency === "TOMAN",
+    "WL-CURRENCY-04",
+    "Known Iranian .com sources default to Toman when the API omits currency metadata"
+  );
+
+  const extractedIranianIrDomain = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "پایه نگهدارنده موبایل", price: "740000" }]),
+    "https://gadgetim.ir/shop/",
+    "گجت",
+    5
+  );
+  assert(
+    extractedIranianIrDomain.length === 1 &&
+      extractedIranianIrDomain[0].sourcePrice === 740000 &&
+      extractedIranianIrDomain[0].sourceCurrency === "TOMAN",
+    "WL-CURRENCY-05",
+    "Iranian .ir sources default to Toman"
+  );
+
+  const extractedForeignDefault = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "USB-C Travel Hub", permalink: "https://www.geekbuying.com/item/usb-hub", price: "49.99" }]),
+    "https://www.geekbuying.com/bestselling",
+    "Gadgets",
+    5
+  );
+  assert(
+    extractedForeignDefault.length === 1 &&
+      extractedForeignDefault[0].sourcePrice === 49.99 &&
+      extractedForeignDefault[0].sourceCurrency === "USD",
+    "WL-CURRENCY-06",
+    "Foreign sources default to USD when currency metadata is absent"
+  );
+
+  const extractedExplicitEur = extractTrendingProductsFromPayload(
+    JSON.stringify([{ name: "European Gadget", price: "39.95", currency_code: "EUR" }]),
+    "https://www.geekbuying.com/shop",
+    "Gadgets",
+    5
+  );
+  assert(
+    extractedExplicitEur.length === 1 &&
+      extractedExplicitEur[0].sourcePrice === 39.95 &&
+      extractedExplicitEur[0].sourceCurrency === "EUR",
+    "WL-CURRENCY-07",
+    "A source-declared non-USD currency takes precedence over the country default"
+  );
+
   assert(getComparableSourcePriceToman(5200000, "TOMAN") === 5200000, "WL-CURRENCY-01", "Toman source price can be compared to local supplier cost");
   assert(getComparableSourcePriceToman(49.99, "USD") === 0, "WL-CURRENCY-02", "USD source price is excluded from local supplier cost estimation until a real FX conversion is available");
   assert(getComparableSourcePriceToman(0, "UNKNOWN") === 0, "WL-CURRENCY-03", "Unknown currency cannot be used for supplier cost or margin estimates");
