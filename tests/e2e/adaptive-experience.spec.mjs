@@ -83,6 +83,7 @@ test("experience purpose is explicit and disabled or invalid profiles fail safel
 test("TV remote arrow keys move focus spatially in kiosk mode", async ({ page }) => {
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<main><button id="remote-a" style="position:absolute;left:20px;top:20px">A</button><button id="remote-b" style="position:absolute;left:220px;top:20px">B</button></main>';
     document.getElementById("remote-a")?.focus();
@@ -94,8 +95,9 @@ test("TV remote arrow keys move focus spatially in kiosk mode", async ({ page })
 test("remote navigation does not hijack arrow keys inside editable controls", async ({ page }) => {
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   await page.evaluate(() => {
-    document.body.innerHTML = '<input id="remote-input" value="abcd" />';
+    document.body.innerHTML = '<input id="remote-input" dir="ltr" value="abcd" />';
     const input = document.getElementById("remote-input");
     input?.focus();
     if (input instanceof HTMLInputElement) input.setSelectionRange(2, 2);
@@ -109,6 +111,7 @@ test("remote navigation does not hijack arrow keys inside editable controls", as
 test("remote focus stays inside the active dialog", async ({ page }) => {
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<main><button id="outside">Outside</button><section role="dialog" aria-modal="true"><button id="dialog-a" style="position:absolute;left:20px;top:80px">A</button><button id="dialog-b" style="position:absolute;left:220px;top:80px">B</button></section></main>';
     document.getElementById("dialog-a")?.focus();
@@ -174,6 +177,7 @@ test("adaptive experience public feed is available without admin credentials", a
 test("TV remote Back key cannot leave display or kiosk profiles accidentally", async ({ page }) => {
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   const prevented = await page.evaluate(() => {
     const event = new KeyboardEvent("keydown", { key: "BrowserBack", code: "BrowserBack", bubbles: true, cancelable: true });
     document.dispatchEvent(event);
@@ -186,6 +190,7 @@ test("TV remote Back key cannot leave display or kiosk profiles accidentally", a
 test("Backspace remains available while editing text in kiosk mode", async ({ page }) => {
   await mockAdaptiveConfig(page, enabledProfiles);
   await page.goto("/?experience=kiosk");
+  await expect(page.locator("html")).toHaveAttribute("data-adaptive-purpose", "kiosk");
   await page.evaluate(() => {
     document.body.innerHTML = '<input id="remote-back-input" value="abcd" />';
     const input = document.getElementById("remote-back-input");
