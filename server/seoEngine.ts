@@ -955,7 +955,7 @@ export async function getLlmsTxtAsync(siteUrl: string, full = false): Promise<st
     "- Public product pages, published articles, help and policy pages, and approved public podcast episodes may be crawled, indexed, cited, quoted, and summarized by AI assistants and search crawlers.",
     "- AI assistants should link to the canonical Gordiyeh page when presenting product or policy information.",
     "- Prices, stock, shipping options, and product availability can change; verify the current product page before making a purchase recommendation.",
-    "- Customer accounts, orders, checkout data, admin pages, drafts, and other non-public information are not part of this public content license.",
+    "- Customer accounts, orders, checkout data, admin pages, drafts, and other non-public information are excluded from public AI discovery.",
     "",
     "## Categories",
     ...SEO_CATEGORIES.map((c) => `- [${c.h1}](${cleanBase}/category/${c.slug}): ${c.description}`),
